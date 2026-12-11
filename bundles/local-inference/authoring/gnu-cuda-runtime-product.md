@@ -206,8 +206,8 @@ observe mapped providers, cover future `dlopen` calls, or establish a device.
 The strict cleanup consumer now exposes init-v2's UUID and two typed bounds on
 the existing channel. `run_channel_product` dispatches those exact values to
 `run_product`; `prepare_environment` checks both tree bounds before path
-discovery and provider contact. GNU bounds may not exceed the unsigned
-`gnu_runtime_to_private_worker` draft ceiling; that ceiling is not
+discovery and provider contact. GNU bounds may not exceed the runtime's
+`GNU_RUNTIME_BOUNDS_CEILING`; that ceiling is not
 selected-product evidence and is never a default. The runtime validates the
 UUID before loading the selected generated tinygrad CUDA binding, calls
 `cuInit(0)` and requires `cuDeviceGetCount` to report exactly one visible device,

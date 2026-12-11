@@ -14,8 +14,8 @@ from bootstrap_support import _member, _environment, inspect_layout, install_exa
 from driver_closure import TreeBounds, inspect_cuda_driver_closure
 
 
-# Exact ceiling from gnu_runtime_to_private_worker in the unsigned product draft.
-# Actual retained GNU bounds must be supplied separately and remain within it.
+# Exact ceiling for the retained GNU runtime tree. Actual retained GNU bounds
+# must be supplied separately and remain within it.
 GNU_RUNTIME_BOUNDS_CEILING = TreeBounds(10000, 64, 134217728, 268435456)
 
 
