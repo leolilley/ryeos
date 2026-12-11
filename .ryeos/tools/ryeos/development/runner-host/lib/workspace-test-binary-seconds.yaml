@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T01:26:26Z:603bef3efd72d4a3a432909495a6089c84adf70c8910eb13a5cc38c34355b8fc:V+WTCtJ+jyZbzSi5wC3CA1jvzmND8yGPwK2p+8OiXpowJcPAceF+MCRIoNEwWBW6hJ9NW4st1zZRIxYnWPXmBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T04:56:18Z:e24f25de45135288b39ff9860983b8c1800b5e83c28aba36ee6ceedc74957147:ZVNO53RXCz212QsapMiukw9yK3J7ysyBmLDF9ydo/GzC1mmA4BsQYCfmdDRHdjfxZ2poWUVo93S5NGcVSaJbBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
@@ -203,6 +203,7 @@ seconds:
   ryeos-ui: 148.4
   ryeos-ui-presentation-contract: 0.5
   ryeos-ui::authority_answer_table: 182.7
+  ryeos-ui::authority_gate_table: 19.7
   ryeos-ui::collection_kind_schema: 0.1
   ryeos-ui::live_path_sites_guard: 32.8
   ryeos-ui::live_project_path: 19.0

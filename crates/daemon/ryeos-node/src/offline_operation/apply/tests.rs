@@ -4160,3 +4160,5 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
         "without a pin the ledger result is consistency only"
     );
 }
+
+mod gate_probe;

@@ -94,10 +94,6 @@ pub fn sites_in(source: &str) -> Vec<(String, &'static str)> {
             if !term.starts_with('.') && at > 0 && is_ident(text[at - 1]) {
                 continue;
             }
-            if term.starts_with('.') && at > 0 && !(is_ident(text[at - 1]) || text[at - 1] == b')')
-            {
-                continue;
-            }
             if preceded_by_fn(&text[..at]) {
                 continue;
             }

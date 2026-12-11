@@ -111,7 +111,7 @@ fn callee_of(term: &str) -> Option<&'static str> {
 }
 
 /// The callees probed here, in table order.
-const PROBED_HERE: [&str; 8] = [
+const PROBED_HERE: [&str; 9] = [
     "operator_authority::require_admitted_operator",
     "operator_authority::require_admitted_operator_or_this_node",
     "operator_authority::require_local_configured_operator",
@@ -119,6 +119,7 @@ const PROBED_HERE: [&str; 8] = [
     "HandlerContext::is_owner",
     "TrustStore::speaks_for",
     "Authorizer::authorize",
+    "compiled_binding::capability_refusal",
     "CallbackRuntimeMethodSurface::authorize",
 ];
 const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.rs";
@@ -273,6 +274,19 @@ fn probe_shape(
                     .map_err(anyhow::Error::new),
             ),
         ),
+        (
+            PROBED_HERE[7],
+            if ryeos_ui::compiled_binding::missing_capabilities(
+                &context.scopes,
+                &[PROBE_CAP.to_owned()],
+            )
+            .is_empty()
+            {
+                "admit".to_owned()
+            } else {
+                "refuse:capability_required".to_owned()
+            },
+        ),
     ])
 }
 
@@ -313,6 +327,10 @@ fn setup_of(callee: &str) -> &'static str {
         "TrustStore::speaks_for" => {
             "owner: the principal the operator's key belongs to; key: the caller's"
         }
+        "compiled_binding::capability_refusal" => {
+            "required: the probe capability; the check refuses exactly when \
+             compiled_binding::missing_capabilities names one"
+        }
         "Authorizer::authorize" => {
             "policy: require ryeos.execute.service.gate-table/probe, which shapes g02 and on hold"
         }
@@ -339,7 +357,7 @@ async fn live_probes() -> Vec<Probe> {
         let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
         let answers = match shape_context(&state, signer, forwarder).await {
             Ok(context) => probe_shape(&state, &context, &operator_key),
-            Err(before) => PROBED_HERE[..7]
+            Err(before) => PROBED_HERE[..8]
                 .iter()
                 .map(|callee| (*callee, before.clone()))
                 .collect(),
@@ -351,7 +369,7 @@ async fn live_probes() -> Vec<Probe> {
                 .insert((*shape).to_owned(), answer);
         }
     }
-    cells.insert(PROBED_HERE[7], callback_cases());
+    cells.insert(PROBED_HERE[8], callback_cases());
     PROBED_HERE
         .iter()
         .map(|callee| {
