@@ -6635,6 +6635,80 @@ mod tests {
         assert_eq!(turns_before_event(&only_malformed, anchor).unwrap(), 2);
     }
 
+    /// The folded conversation's text, in order, for a window.
+    fn anchored_texts(events: &[ReplayedEventRecord], anchor: i64) -> Vec<String> {
+        fold_messages_anchored(events, Some(anchor))
+            .unwrap()
+            .iter()
+            .map(|folded| folded.message.joined_text())
+            .collect()
+    }
+
+    #[test]
+    fn an_answered_empty_correction_leaves_a_compaction_window_as_it_leaves_a_live_request() {
+        // Turn 3 is an empty reply with its correction, turn 4 answers it.
+        let mut with_empty = windowed_events();
+        let mut correction = empty_correction(3, 1);
+        correction.chain_seq = 100;
+        let mut empty = reasoning_only(3, "stop");
+        empty.chain_seq = 99;
+        with_empty.splice(
+            2..2,
+            [
+                event_at("cognition_in", 98, json!({"turn": 3, "purpose": "turn"})),
+                empty,
+                correction,
+            ],
+        );
+        let texts = anchored_texts(&with_empty, 26);
+        assert!(
+            !texts.iter().any(|text| text == "answer or call"),
+            "{texts:?}"
+        );
+        // What the live run held after answering: the window without the
+        // empty exchange.
+        assert_eq!(texts, anchored_texts(&windowed_events(), 26));
+    }
+
+    #[test]
+    fn a_correction_answered_after_the_compaction_is_dropped_from_the_rebuilt_window() {
+        // The correction sits in the window, the compaction record follows it,
+        // and the answering reply comes after the record: the rebuild sees
+        // the answer and sends neither.
+        let mut events = vec![
+            event_at("cognition_in", 20, json!({"turn": 3, "purpose": "turn"})),
+            reasoning_only(3, "stop"),
+        ];
+        events[1].chain_seq = 21;
+        let mut correction = empty_correction(3, 1);
+        correction.chain_seq = 22;
+        events.push(correction);
+        events.push(event_at(
+            "cognition_compaction",
+            23,
+            serde_json::to_value(compaction_record("pressure")).unwrap(),
+        ));
+        events.push(event_at(
+            "cognition_in",
+            24,
+            json!({"turn": 4, "purpose": "turn"}),
+        ));
+        events.push(event_at("cognition_out", 25, out(4, "the answer")));
+        let texts = anchored_texts(&events, 23);
+        assert!(
+            !texts.iter().any(|text| text == "answer or call"),
+            "{texts:?}"
+        );
+        assert_eq!(texts.last().map(String::as_str), Some("the answer"));
+        // Without the answer the correction is sent once.
+        let unanswered = &events[..4];
+        let texts = anchored_texts(unanswered, 23);
+        assert!(
+            texts.iter().any(|text| text == "answer or call"),
+            "{texts:?}"
+        );
+    }
+
     #[test]
     fn the_record_tells_a_same_thread_recovery_what_a_compaction_dropped() {
         // The compacted conversation holds no notice and no warning (both were

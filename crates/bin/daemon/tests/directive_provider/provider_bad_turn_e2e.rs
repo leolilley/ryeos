@@ -851,6 +851,31 @@ async fn repeated_empties_with_no_output_end_the_run_at_the_declared_count() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_repeat_end_at_the_streak_limit_ends_as_repeated_not_as_exhausted() {
+    let script = format!("steps:\n{}", zero_token_empty_step(5));
+    let policy = format!("{}  repeat_end_after: 2\n", empty_policy(2));
+    let rig = start_rig(
+        &script,
+        RigOptions {
+            exec_yaml: Some(execution("")),
+            provider_top_extra: policy,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let (thread_id, status) = run_to_terminal(&rig).await;
+    assert_eq!(status, "failed");
+    assert_eq!(rig.stub.requests().await.len(), 2);
+    let record = thread_record(&rig, &thread_id).await;
+    assert!(record.contains("empty_reply_repeated"), "{record}");
+    assert!(
+        !record.contains("empty_reply_retries_exhausted"),
+        "{record}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn exhausted_empty_corrections_fail_typed() {
     let script = format!("steps:\n{}", empty_step(5));
     let rig = start_rig(
