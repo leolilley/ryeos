@@ -200,8 +200,7 @@ async fn measure(label: &str, first: &str, second: &str) -> (usize, usize) {
 
     let requests = rig.stub.requests().await;
     assert_eq!(requests.len(), 3, "stage one: two requests; stage two: one");
-    let (one_first, one_final, two_first) =
-        (&requests[0].body, &requests[1].body, &requests[2].body);
+    let (one_final, two_first) = (&requests[1].body, &requests[2].body);
 
     // Stage one's final request is longer than stage two's first, and its
     // marks sit past the opening.
