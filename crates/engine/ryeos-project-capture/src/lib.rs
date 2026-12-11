@@ -697,6 +697,12 @@ fn ingest_project_tree_inner(
             if let Some(include) = include
                 && policy.sync_scope == ryeos_state::project_sync::ProjectSyncScope::AiOnly
             {
+                // A directory above a sync root is walked, not skipped: the
+                // roots below it are what ships. Files outside every root are
+                // still skipped one by one.
+                if is_directory && include.is_ancestor_of_a_root(&rel) {
+                    return Ok(false);
+                }
                 let skipped = !matches!(
                     ryeos_state::project_sync::classify_project_ai_path(
                         &rel,
@@ -713,7 +719,6 @@ fn ingest_project_tree_inner(
                 }
                 return Ok(skipped);
             }
-            let _ = is_directory;
             Ok(false)
         },
         |relative, file| {
@@ -1232,5 +1237,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod ai_only_tests;
 #[cfg(test)]
 mod left_out_tests;

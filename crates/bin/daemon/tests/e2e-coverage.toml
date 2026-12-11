@@ -843,6 +843,7 @@ paths = [
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
+    "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
     "crates/engine/ryeos-node-runtime/src/node_policy/sections/isolation.rs",
     "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
@@ -852,6 +853,7 @@ paths = [
     "crates/kernel/lillux/src/root_enclosure.rs",
     "crates/kernel/lillux/tests/private_source_owner.rs",
     "crates/kernel/lillux/tests/root_overlay_native.rs",
+    "crates/tools/guest-wire-verifier/tests/native.rs",
     "crates/tools/lillux-isolation-adapter/**",
 ]
 
