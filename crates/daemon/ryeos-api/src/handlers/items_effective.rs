@@ -381,6 +381,60 @@ fn read_launch_digest(
 /// Map typed engine errors to HTTP-appropriate handler errors with
 /// stable error codes. Renderers can branch on these instead of
 /// parsing error messages.
+/// The structured 422 for a contract violation. `code` is `contract_violation`
+/// for a composed value and `source_contract_violation` for a source value,
+/// which also names the layer the item was read from.
+fn contract_violation_error(
+    code: &str,
+    canonical_ref: String,
+    layer: Option<String>,
+    report: ryeos_engine::contracts::InstanceValidationReport,
+) -> HandlerError {
+    let error_count = report.errors.len();
+    let warn_count = report.warnings.len();
+    let error_suffix = if error_count == 1 { "" } else { "s" };
+    let warning_suffix = if warn_count == 1 { "" } else { "s" };
+    let layer_text = layer
+        .as_deref()
+        .map(|layer| format!(" in the {layer} layer"))
+        .unwrap_or_default();
+    let summary = format!(
+        "{code}: `{canonical_ref}`{layer_text} ({error_count} error{error_suffix}, {warn_count} warning{warning_suffix})",
+    );
+
+    let violations_to_json = |violations: &[ryeos_engine::contracts::InstanceViolation]| {
+        violations
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "path": v.path,
+                    "code": v.code.to_string(),
+                    "expected": v.expected,
+                    "found": v.found,
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut body = serde_json::json!({
+        "error": summary,
+        "error_code": code,
+        "details": {
+            "errors": violations_to_json(&report.errors),
+            "warnings": violations_to_json(&report.warnings),
+        }
+    });
+    if let Some(layer) = layer {
+        body["layer"] = Value::String(layer);
+    }
+
+    HandlerError::Structured {
+        code: code.into(),
+        status: axum::http::StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
+        body,
+    }
+}
+
 fn map_engine_error(e: EngineError) -> HandlerError {
     match &e {
         EngineError::EffectiveItemNotFound { canonical_ref: _ } => HandlerError::NotFound,
@@ -406,45 +460,17 @@ fn map_engine_error(e: EngineError) -> HandlerError {
         EngineError::ComposedValueContractViolation {
             canonical_ref,
             report,
-        } => {
-            let error_count = report.errors.len();
-            let warn_count = report.warnings.len();
-            let error_suffix = if error_count == 1 { "" } else { "s" };
-            let warning_suffix = if warn_count == 1 { "" } else { "s" };
-            let summary = format!(
-                "contract_violation: `{canonical_ref}` ({error_count} error{error_suffix}, {warn_count} warning{warning_suffix})",
-            );
-
-            let violations_to_json =
-                |violations: &[ryeos_engine::contracts::InstanceViolation]| {
-                    violations
-                        .iter()
-                        .map(|v| {
-                            serde_json::json!({
-                                "path": v.path,
-                                "code": v.code.to_string(),
-                                "expected": v.expected,
-                                "found": v.found,
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                };
-
-            let body = serde_json::json!({
-                "error": summary,
-                "error_code": "contract_violation",
-                "details": {
-                    "errors": violations_to_json(&report.errors),
-                    "warnings": violations_to_json(&report.warnings),
-                }
-            });
-
-            HandlerError::Structured {
-                code: "contract_violation".into(),
-                status: axum::http::StatusCode::UNPROCESSABLE_ENTITY.as_u16(),
-                body,
-            }
-        }
+        } => contract_violation_error("contract_violation", canonical_ref, None, report),
+        EngineError::SourceValueContractViolation {
+            canonical_ref,
+            layer,
+            report,
+        } => contract_violation_error(
+            "source_contract_violation",
+            canonical_ref,
+            Some(layer),
+            report,
+        ),
         _ => HandlerError::Internal(e.to_string()),
     }
 }
@@ -671,6 +697,38 @@ mod tests {
             code,
             expected: expected.to_string(),
             found: found.to_string(),
+        }
+    }
+
+    #[test]
+    fn source_contract_violation_maps_to_its_own_code_and_names_item_layer_and_field() {
+        let report = InstanceValidationReport {
+            errors: vec![violation(
+                "owner",
+                InstanceViolationCode::MissingRequiredField,
+                "string",
+                "absent",
+            )],
+            warnings: vec![],
+        };
+        let err = EngineError::SourceValueContractViolation {
+            canonical_ref: "node:child".into(),
+            layer: "project".into(),
+            report,
+        };
+        match map_engine_error(err) {
+            crate::handler_error::HandlerError::Structured { code, body, .. } => {
+                assert_eq!(code, "source_contract_violation");
+                assert_eq!(body["error_code"], "source_contract_violation");
+                assert_eq!(body["layer"], "project");
+                let text = body["error"].as_str().unwrap();
+                assert!(
+                    text.contains("node:child") && text.contains("project layer"),
+                    "{text}"
+                );
+                assert_eq!(body["details"]["errors"][0]["path"], "owner");
+            }
+            other => panic!("expected Structured, got {other:?}"),
         }
     }
 
