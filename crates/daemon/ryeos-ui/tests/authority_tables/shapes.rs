@@ -1,0 +1,305 @@
+//! The planted node both authority tables run against: a test state with
+//! every service bundle installed under the standard profile's compiled
+//! policy, and one signing key per grant shape. These are the tables'
+//! fixtures, not policy.
+#![allow(dead_code)]
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lillux::crypto::SigningKey;
+use ryeos_app::state::AppState;
+use ryeos_node_runtime::identity::{
+    AuthorizedBy, AuthorizedKeySubject, GrantExpiry, GrantTerms, WildcardPolicy,
+};
+
+pub const ORIGIN_SITE: &str = "site:answer-table-origin";
+pub const PLANTED_CLASS: &str = "answer-table-class";
+/// Seed of shape g02's key, whose grant a row's `params` may name.
+pub const EXACT_SEED: u8 = 0xa2;
+
+/// The ten planted grant shapes, by cell key, with what each is. They are
+/// this test's fixtures, not policy.
+pub const SHAPES: [(&str, &str); 10] = [
+    (
+        "g01_full",
+        "the bootstrap full grant: scopes [\"*\"], local client, the node's operator key",
+    ),
+    (
+        "g02_exact",
+        "a local-client grant whose only scopes are the capabilities the service requires",
+    ),
+    ("g03_none", "a local-client grant with no scopes"),
+    (
+        "g04_other",
+        "a second identity's local-client grant of shape g02",
+    ),
+    (
+        "g05_second_key",
+        "a second key of the operator's owner (added to its principal record), shape g02",
+    ),
+    (
+        "g06_remote_principal",
+        "a remote-principal grant with a configured origin site, shape g02, forwarded: its request carries the source-node proof of a remote node of that site holding the forwarded-operator attestation scope",
+    ),
+    (
+        "g07_remote_node",
+        "a remote-node grant with a configured origin site, shape g02",
+    ),
+    (
+        "g08_class",
+        "a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02",
+    ),
+    (
+        "g09_lapsed",
+        "a local-client grant of shape g02 whose expiry has passed",
+    ),
+    ("g10_no_key", "an unsigned request"),
+];
+
+pub fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+pub fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+pub fn fingerprint(key: &SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.verifying_key())
+}
+
+pub fn public_b64(key: &SigningKey) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+}
+
+pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
+    GrantTerms {
+        expires_at,
+        authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+    }
+}
+
+/// The keys of the planted shapes. The operator key is the node's own
+/// fixture operator.
+pub struct Keys {
+    pub operator: SigningKey,
+    pub exact: SigningKey,
+    pub none: SigningKey,
+    pub other: SigningKey,
+    pub second: SigningKey,
+    pub remote_principal: SigningKey,
+    pub remote_node: SigningKey,
+    pub class: SigningKey,
+    pub lapsed: SigningKey,
+    /// A remote node of the origin site that forwards g06's requests.
+    pub forwarder: SigningKey,
+}
+
+pub fn remove_grant(state: &AppState, key: &SigningKey) {
+    let path = state
+        .config
+        .authorized_keys_dir
+        .join(format!("{}.toml", fingerprint(key)));
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("remove {}: {error}", path.display()),
+    }
+}
+
+pub fn local_grant(state: &AppState, key: &SigningKey, scopes: &[String], expiry: GrantExpiry) {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &public_b64(key),
+        scopes,
+        "answer-table",
+        "answer-table",
+        "2026-01-01T00:00:00Z",
+        &terms(expiry),
+        state.identity.signing_key(),
+        WildcardPolicy::AllowBootstrap,
+    )
+    .expect("write a local-client grant");
+}
+
+pub fn remote_grant(
+    state: &AppState,
+    key: &SigningKey,
+    scopes: &[String],
+    subject: AuthorizedKeySubject<'_>,
+) {
+    remove_grant(state, key);
+    ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &public_b64(key),
+        scopes,
+        "answer-table",
+        "answer-table",
+        "2026-01-01T00:00:00Z",
+        &terms(GrantExpiry::At(4_102_444_800)),
+        state.identity.signing_key(),
+        subject,
+    )
+    .expect("write a remote grant");
+}
+
+/// Write every planted grant for one service's capabilities.
+pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
+    let far = || GrantExpiry::At(4_102_444_800);
+    local_grant(state, &keys.operator, &["*".to_owned()], GrantExpiry::Never);
+    local_grant(state, &keys.exact, caps, far());
+    local_grant(state, &keys.none, &[], far());
+    local_grant(state, &keys.other, caps, far());
+    local_grant(state, &keys.second, caps, far());
+    remote_grant(
+        state,
+        &keys.remote_principal,
+        caps,
+        AuthorizedKeySubject::RemotePrincipal {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
+    remote_grant(
+        state,
+        &keys.remote_node,
+        caps,
+        AuthorizedKeySubject::RemoteNode {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
+    remove_grant(state, &keys.class);
+    let scopes: Vec<&str> = caps.iter().map(String::as_str).collect();
+    ryeos_api::test_support::admit_key_into_class(state, &keys.class, PLANTED_CLASS, &scopes);
+    local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
+}
+
+/// Add to the engine every bundle under `bundles/` that ships a service item
+/// and is not already one of its roots, so every service resolves as it does
+/// on a node with all its bundles installed.
+pub fn install_every_service_bundle(engine: &mut ryeos_engine::engine::Engine) {
+    let known: BTreeSet<PathBuf> = engine
+        .bundle_roots
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    let mut bundles: Vec<PathBuf> = std::fs::read_dir(repo().join("bundles"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|bundle| bundle.join(".ryeos/services").is_dir())
+        .collect();
+    bundles.sort();
+    for bundle in bundles {
+        let canonical = bundle.canonicalize().unwrap();
+        if !known.contains(&canonical) {
+            engine.bundle_roots.push(canonical);
+        }
+    }
+}
+
+/// The standard profile's node policy for a local host, compiled as a node
+/// compiles its generation, so every service meets the sections a fresh
+/// standard node has rather than the test state's partial set.
+pub fn standard_profile_policy(
+    state: &AppState,
+) -> ryeos_node_runtime::node_policy::NodePolicySnapshot {
+    use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
+    use ryeos_node_runtime::node_policy::{NodePolicyTable, compile_generation};
+    let path = repo().join("bundles/.ryeos/node/init/profiles/standard.yaml");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let profile: NodeInitProfile =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw)).unwrap();
+    let profile = profile.for_host_class("local").unwrap();
+    let table = NodePolicyTable::new();
+    let generation = profile.validated_generation(&table, &path).unwrap();
+    compile_generation(
+        &state.config.app_root,
+        &table,
+        &generation,
+        state.identity.fingerprint(),
+    )
+    .unwrap()
+    .with_authorized_keys_dir(state.config.authorized_keys_dir.clone())
+}
+
+/// A planted node: its state, the shapes' keys and the operator's principal.
+/// The first two fields own the state's folder and store.
+pub struct Planted {
+    pub _tmp: tempfile::TempDir,
+    pub _owner: ryeos_app::test_support::TestStateStore,
+    pub state: AppState,
+    pub keys: Keys,
+    pub operator_id: String,
+}
+
+/// Build the planted node. `every_cap` is every capability under test; the
+/// planted membership class's ceiling lists those a class may hold.
+pub fn planted_node(every_cap: &[&str]) -> Planted {
+    let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles_and(
+        install_every_service_bundle,
+    );
+    state.node_policy = Arc::new(standard_profile_policy(&state));
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("the fixture operator");
+    let keys = Keys {
+        operator: operator.signing_key().clone(),
+        exact: key(EXACT_SEED),
+        none: key(0xa3),
+        other: key(0xa4),
+        second: key(0xa5),
+        remote_principal: key(0xa6),
+        remote_node: key(0xa7),
+        class: key(0xa8),
+        lapsed: key(0xa9),
+        forwarder: key(0xaa),
+    };
+    let class_caps: Vec<&str> = every_cap
+        .iter()
+        .copied()
+        .filter(|cap| {
+            !ryeos_node_runtime::node_policy::sections::membership::names_launch_capability(cap)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    ryeos_api::test_support::set_membership_classes(&mut state, &[(PLANTED_CLASS, &class_caps)]);
+    ryeos_api::test_support::add_key_to_operator_record(&mut state, &keys.second);
+    let operator_id = operator.principal_id();
+    remote_grant(
+        &state,
+        &keys.forwarder,
+        &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+        AuthorizedKeySubject::RemoteNode {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
+    Planted {
+        _tmp,
+        _owner,
+        state,
+        keys,
+        operator_id,
+    }
+}
+
+/// The shapes' signers in [`SHAPES`] order; g10 signs nothing.
+pub fn signers(keys: &Keys) -> [Option<&SigningKey>; 10] {
+    [
+        Some(&keys.operator),
+        Some(&keys.exact),
+        Some(&keys.none),
+        Some(&keys.other),
+        Some(&keys.second),
+        Some(&keys.remote_principal),
+        Some(&keys.remote_node),
+        Some(&keys.class),
+        Some(&keys.lapsed),
+        None,
+    ]
+}
