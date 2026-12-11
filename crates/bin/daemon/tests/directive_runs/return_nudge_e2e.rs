@@ -80,9 +80,14 @@ async fn a_nudge_is_one_extra_turn_then_the_run_settles_success_with_no_outputs(
         .map(|record| record.to_string())
         .unwrap_or_default();
     assert!(record.contains("success"), "{record}");
+    let recorded = events
+        .iter()
+        .map(|(_, _, payload)| payload.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
-        record.contains("were never emitted via directive_return"),
-        "{record}"
+        recorded.contains("were never emitted via directive_return"),
+        "{recorded}"
     );
 }
 
