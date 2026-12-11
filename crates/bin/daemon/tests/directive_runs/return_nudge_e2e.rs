@@ -58,9 +58,11 @@ async fn launch_and_wait(rig: &stub_rig::Rig) -> Value {
         "ref_bindings": { "model": DIRECTIVE_REF },
         "project_path": rig.project_str(),
         "parameters": { "name": "probe" },
-        "execution_policy": json!(ryeos_app::execution_policy::ExecutionPolicy::local_live(
-            ryeos_app::execution_policy::ExecutionResponse::Wait
-        )),
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        )
+        .retain_child_results()
+        .expect("a waited policy that keeps child results"),
     });
     let bytes = serde_json::to_vec(&body).expect("encode launch");
     let mut request = reqwest::Client::new()
@@ -77,8 +79,10 @@ async fn launch_and_wait(rig: &stub_rig::Rig) -> Value {
         request = request.header(name, value);
     }
     let response = request.send().await.expect("send launch");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-    response.json().await.expect("launch answer")
+    let status = response.status();
+    let answer: Value = response.json().await.expect("launch answer");
+    assert_eq!(status, reqwest::StatusCode::OK, "{answer:#}");
+    answer
 }
 
 #[tokio::test(flavor = "multi_thread")]
