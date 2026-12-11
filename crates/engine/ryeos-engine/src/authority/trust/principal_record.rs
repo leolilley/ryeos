@@ -1,19 +1,22 @@
-//! Principal records: a root key's solo inception plus a hash-chained list of
-//! events signed by the principal's own keys.
+//! Principal records: a root key's signed inception plus a hash-chained list
+//! of events signed by the principal's own keys.
 //!
-//! The principal id is the id of the root key's solo inception, so a record
-//! needs no inception kind of its own. Events add keys, retire them, revoke
-//! them, and vouch for statements a revoked key made. Every event names the
-//! digest of the one before it (the first names the inception digest, the
-//! hex inside the principal id), so a record is one line of history and two
-//! different events at one sequence number are a fork. Event digests are
-//! written `sha256:<hex>`; the principal id keeps its bare hex.
+//! The principal id is the root key's solo id. The record carries the root
+//! key's signed inception body ([`SignedPrincipalInception`]), which states
+//! where the root key's private half is held. Events add keys, retire them,
+//! revoke them, and vouch for statements a revoked key made. Every event names
+//! the digest of the one before it (the first names the inception body's
+//! digest), so a record is one line of history and two different events at one
+//! sequence number are a fork. Digests are written `sha256:<hex>`; the
+//! principal id keeps its bare hex.
 //!
 //! This module is pure: it holds no store, reads no clock and does no I/O.
 //! There are no time fields; order is the sequence number alone.
 //!
 //! Rules checked by [`PrincipalRecord::verify`]:
 //! * the record's principal is the solo principal of the root key it carries;
+//! * the inception names that principal and root key, states a known custody
+//!   and is signed by the root key;
 //! * sequence numbers run 1, 2, 3 ... with no gap and no repeat;
 //! * each event's signer is a key that is active just before the event (the
 //!   root is active from inception; an added key is active until it is
@@ -34,7 +37,7 @@ use lillux::crypto::{Signature, Signer as _, SigningKey};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
-use super::KeyCustody;
+use super::{KeyCustody, SignedPrincipalInception};
 
 /// Schema tag of the signed event body.
 pub const PRINCIPAL_EVENT_SCHEMA: &str = "ryeos/principal-event/v2";
@@ -120,11 +123,17 @@ pub enum PrincipalRecordRefusal {
         "principal_record_event_kind_unknown: event {seq} has a kind this release does not know"
     )]
     EventKindUnknown { seq: u64 },
-    #[error("principal_record_custody_missing: add_key event {seq} states no custody")]
+    #[error("principal_record_inception_missing: the record carries no signed inception")]
+    InceptionMissing,
+    #[error("principal_record_inception_malformed: {0}")]
+    InceptionMalformed(String),
+    #[error("principal_record_inception_signature: the inception is not signed by the root key")]
+    InceptionSignature,
+    #[error("principal_record_custody_missing: event {seq} states no custody (0 is the inception)")]
     CustodyMissing { seq: u64 },
     #[error(
-        "principal_record_custody_unknown: add_key event {seq} states a custody this release \
-         does not know"
+        "principal_record_custody_unknown: event {seq} states a custody this release does not \
+         know (0 is the inception)"
     )]
     CustodyUnknown { seq: u64 },
     #[error("principal_record_malformed: {0}")]
@@ -154,6 +163,9 @@ impl PrincipalRecordRefusal {
             Self::KeyNotAdmitted { refusal, .. } => refusal.code(),
             Self::SchemaRetired { .. } => "principal_record_schema_retired",
             Self::EventKindUnknown { .. } => "principal_record_event_kind_unknown",
+            Self::InceptionMissing => "principal_record_inception_missing",
+            Self::InceptionMalformed(_) => "principal_record_inception_malformed",
+            Self::InceptionSignature => "principal_record_inception_signature",
             Self::CustodyMissing { .. } => "principal_record_custody_missing",
             Self::CustodyUnknown { .. } => "principal_record_custody_unknown",
             Self::Malformed(_) => "principal_record_malformed",
@@ -362,7 +374,8 @@ impl SignedPrincipalEvent {
     }
 }
 
-/// A principal record: the root key, and every event in order.
+/// A principal record: the root key, its signed inception, and every event in
+/// order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrincipalRecord {
@@ -370,6 +383,10 @@ pub struct PrincipalRecord {
     pub principal: String,
     /// Tagged `<algorithm>:<base64>` public key of the root.
     pub root_public: String,
+    /// The root key's signed inception; required. It is read when absent so
+    /// the record is refused typed (`principal_record_inception_missing`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inception: Option<SignedPrincipalInception>,
     pub events: Vec<SignedPrincipalEvent>,
 }
 
@@ -398,7 +415,8 @@ pub enum PrincipalHeadRelation {
     /// The new record is a strict prefix of the old one (it is older).
     Behind,
     /// The records disagree from event `seq` on. Records of different
-    /// principals share no history and diverge at event 1.
+    /// principals, or of one principal with different inceptions, share no
+    /// history and diverge at event 1.
     Fork { seq: u64 },
 }
 
@@ -523,10 +541,15 @@ impl VerifiedPrincipalRecord {
         self.digests.len() as u64
     }
 
-    /// Tagged `sha256:<hex>` digest of the last event; the tagged inception
+    /// Tagged `sha256:<hex>` digest of the last event; the inception body's
     /// digest when there are none.
     pub fn head_digest(&self) -> &str {
         self.digests.last().unwrap_or(&self.inception_digest)
+    }
+
+    /// The inception body's digest, the anchor of the event chain.
+    pub fn inception_digest(&self) -> &str {
+        &self.inception_digest
     }
 
     /// The tagged digests of every event, in order.
@@ -592,13 +615,13 @@ impl VerifiedPrincipalRecord {
     }
 }
 
-/// Relate `new` to a pinned `old`: `new` extends `old` when `old`'s event
-/// digests are a prefix of `new`'s.
+/// Relate `new` to a pinned `old`: `new` extends `old` when both have the same
+/// inception and `old`'s event digests are a prefix of `new`'s.
 pub fn compare_principal_heads(
     old: &VerifiedPrincipalRecord,
     new: &VerifiedPrincipalRecord,
 ) -> PrincipalHeadRelation {
-    if old.principal != new.principal {
+    if old.principal != new.principal || old.inception_digest != new.inception_digest {
         return PrincipalHeadRelation::Fork { seq: 1 };
     }
     let common = old.digests.len().min(new.digests.len());
@@ -615,6 +638,18 @@ pub fn compare_principal_heads(
 }
 
 impl PrincipalRecord {
+    /// A record rooted at `root` with its signed inception stating `custody`
+    /// and no events.
+    pub fn incept(root: &SigningKey, custody: KeyCustody) -> Result<Self, PrincipalRecordRefusal> {
+        let inception = SignedPrincipalInception::sign(root, custody)?;
+        Ok(Self {
+            principal: inception.body.principal.clone(),
+            root_public: inception.body.subject_public.clone(),
+            inception: Some(inception),
+            events: Vec::new(),
+        })
+    }
+
     /// Check every rule and replay the events into a [`VerifiedPrincipalRecord`].
     /// With no owner facts every key is judged under the operator row, the
     /// strictest. Only tests call it: every node path (pin write, pin read,
@@ -673,13 +708,18 @@ impl PrincipalRecord {
                 "the principal is not the solo principal of the root key".into(),
             ));
         }
-        let inception_digest = format!(
-            "sha256:{}",
-            principal
-                .as_text()
-                .strip_prefix(ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX)
-                .unwrap_or_default()
-        );
+        let inception = self.inception.as_ref().ok_or(R::InceptionMissing)?;
+        inception
+            .body
+            .shape_check(&self.principal, &self.root_public)?;
+        if !check_signature(
+            &root_key,
+            &inception.signature,
+            inception.body.signing_text()?.as_bytes(),
+        ) {
+            return Err(R::InceptionSignature);
+        }
+        let inception_digest = inception.digest()?;
 
         if self.events.len() > MAX_PRINCIPAL_EVENTS {
             return Err(R::TooLarge(format!(
@@ -911,7 +951,6 @@ pub fn principal_record_vouching_for_tests(
 ) -> PrincipalRecord {
     use base64::Engine as _;
 
-    use ryeos_state::principal_id::PRINCIPAL_ID_V1_PREFIX;
     let fingerprint = |key: &SigningKey| {
         format!(
             "fp:{}",
@@ -924,15 +963,15 @@ pub fn principal_record_vouching_for_tests(
             base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
         )
     };
-    let principal = PrincipalId::solo(&fingerprint(root))
-        .expect("a root fingerprint has a solo principal")
-        .to_string();
-    let mut previous = format!(
-        "sha256:{}",
-        principal
-            .strip_prefix(PRINCIPAL_ID_V1_PREFIX)
-            .unwrap_or_default()
-    );
+    let mut record =
+        PrincipalRecord::incept(root, KeyCustody::File).expect("a fixture record incepts");
+    let principal = record.principal.clone();
+    let mut previous = record
+        .inception
+        .as_ref()
+        .expect("an incepted record has its inception")
+        .digest()
+        .expect("a fixture inception has a digest");
     // Callers hold bare content digests; the record stores them tagged.
     let vouched: Vec<String> = vouched
         .iter()
@@ -969,11 +1008,8 @@ pub fn principal_record_vouching_for_tests(
         previous = event.digest().expect("a fixture event has a digest");
         signed.push(event);
     }
-    PrincipalRecord {
-        principal,
-        root_public: public(root),
-        events: signed,
-    }
+    record.events = signed;
+    record
 }
 
 #[cfg(test)]
@@ -1049,6 +1085,7 @@ mod tests {
     struct Fx {
         root: SigningKey,
         principal: String,
+        signed_inception: SignedPrincipalInception,
         inception: String,
         events: Vec<SignedPrincipalEvent>,
     }
@@ -1060,10 +1097,12 @@ mod tests {
 
         fn with_root(root: SigningKey) -> Self {
             let principal = PrincipalId::solo(&fp(&root)).unwrap().as_text();
-            let inception = format!("sha256:{}", principal.strip_prefix("pid:v1:").unwrap());
+            let signed_inception = SignedPrincipalInception::sign(&root, KeyCustody::File).unwrap();
+            let inception = signed_inception.digest().unwrap();
             Self {
                 root,
                 principal,
+                signed_inception,
                 inception,
                 events: Vec::new(),
             }
@@ -1128,6 +1167,7 @@ mod tests {
             PrincipalRecord {
                 principal: self.principal.clone(),
                 root_public: public(&self.root),
+                inception: Some(self.signed_inception.clone()),
                 events: self.events.clone(),
             }
         }
@@ -2134,7 +2174,7 @@ mod tests {
         assert_eq!(key_set(&fx.events[1]), sorted_names(&["body", "signature"]));
         assert_eq!(
             key_set(&fx.record()),
-            sorted_names(&["principal", "root_public", "events"])
+            sorted_names(&["principal", "root_public", "inception", "events"])
         );
     }
 
@@ -2229,8 +2269,9 @@ mod tests {
         assert_eq!(code(&record), "principal_record_event_kind_unknown");
     }
 
-    /// A record with only its inception: its root key is the only key, and no
-    /// event signature is checked, so a P-256 root shows the row choice alone.
+    /// A record with only its root key and no inception: the root key is read
+    /// (and judged under the owner's row) before the inception is looked at,
+    /// so a P-256 root shows the row choice alone.
     fn p256_root_record() -> (PrincipalRecord, String) {
         let root = record_key(
             PLANTED,
@@ -2247,6 +2288,7 @@ mod tests {
             PrincipalRecord {
                 principal,
                 root_public: p256_tagged(),
+                inception: None,
                 events: Vec::new(),
             },
             fingerprint,
@@ -2254,12 +2296,19 @@ mod tests {
     }
 
     #[test]
-    fn under_a_table_admitting_p256_for_principal_keys_a_members_record_reads_and_the_operators_does_not()
+    fn under_a_table_admitting_p256_for_principal_keys_a_members_root_key_is_admitted_and_the_operators_is_not()
      {
         let (record, fingerprint) = p256_root_record();
         let member = PrincipalOwnerFacts::default();
-        let read = record.verify_judged(PLANTED, Some(&member)).unwrap();
-        assert_eq!(read.principal().as_text(), record.principal);
+        // The member's root key is admitted; the record stops only at its
+        // missing inception.
+        assert_eq!(
+            record
+                .verify_judged(PLANTED, Some(&member))
+                .unwrap_err()
+                .code(),
+            "principal_record_inception_missing"
+        );
         let operator = PrincipalOwnerFacts::from_operator_fingerprints([fingerprint]);
         match record.verify_judged(PLANTED, Some(&operator)) {
             Err(PrincipalRecordRefusal::KeyNotAdmitted { field, refusal }) => {
