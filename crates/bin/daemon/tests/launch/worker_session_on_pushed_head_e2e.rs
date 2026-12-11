@@ -580,48 +580,70 @@ async fn direct_dispatch_of_a_worker_item_on_a_pinned_source_is_refused_typed() 
     let (mut daemon, _fixture) = start_node().await?;
     let project = plant_project()?;
     push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
 
-    let policy = pinned_policy(current_head_source(), ExecutionResponse::Wait)?;
-    let refused = daemon
-        .post_json(
-            "/execute",
-            json!({
-                "item_ref": WORKER_ITEM,
-                "ref_bindings": {},
-                "project_path": project.path().display().to_string(),
-                "parameters": {},
-                "execution_policy": policy,
-            }),
-        )
-        .await?;
+    let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
     assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
-    // Nothing is asserted about the executions directory here. `/execute`
-    // resolves a pinned project source, materialising its workspace, before
-    // the root preflight refuses, and that workspace is left behind. That is
-    // an open defect of every refused pinned launch, not of this rule: this
-    // case neither pins it nor claims it away.
+    assert_eq!(
+        materialised_workspaces(&daemon)?,
+        before,
+        "a refused pinned dispatch releases the workspace it resolved"
+    );
     Ok(())
 }
 
-/// The chain root a launch answer names.
-fn launch_root(launch: &Value) -> Option<String> {
-    [
-        "/thread_id",
-        "/chain_root_id",
-        "/result/thread_id",
-        "/result/chain_root_id",
-        "/thread/chain_root_id",
-    ]
-    .iter()
-    .find_map(|pointer| launch.pointer(pointer).and_then(Value::as_str))
-    .map(str::to_owned)
+/// `/execute` of the worker item on the caller's pushed head, which the root
+/// preflight refuses after the pinned source has been resolved.
+async fn direct_pinned_dispatch(
+    h: &DaemonHarness,
+    project: &Path,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let policy = pinned_policy(current_head_source(), ExecutionResponse::Wait)?;
+    h.post_json(
+        "/execute",
+        json!({
+            "item_ref": WORKER_ITEM,
+            "ref_bindings": {},
+            "project_path": project.display().to_string(),
+            "parameters": {},
+            "execution_policy": policy,
+        }),
+    )
+    .await
 }
 
-/// Two requests carry one launch at the same instant. Each holds the launch's
-/// pinned workspace while it runs, and the request that loses drops its hold
-/// on the way out. That drop must release nothing the admitted launch still
-/// binds: the admitted launch finishes on its workspace, the workspace still
-/// has its record and its directory, and the candidate is retained.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn n_refused_pinned_requests_leave_no_workspace() -> Result<()> {
+    let (mut daemon, _fixture) = start_node().await?;
+    let project = plant_project()?;
+    let head = push_head(&daemon, project.path()).await?;
+    let before = materialised_workspaces(&daemon)?;
+
+    for round in 0..4 {
+        // A refusal after the pinned source is resolved.
+        let refused = direct_pinned_dispatch(&daemon, project.path()).await?;
+        assert_refused_with(&mut daemon, &refused, NOT_ROOT_EXECUTABLE).await;
+
+        // A refusal of a named snapshot another principal cannot reach.
+        let policy = other_key_policy(PinnedSource::Snapshot { hash: head.clone() })?;
+        let refused = post_json_as(
+            &daemon,
+            &other_key(),
+            "/execute/launch",
+            &turn_launch_body(project.path(), &policy),
+        )
+        .await?;
+        assert_refused_with(&mut daemon, &refused, WORKER_SESSION_SNAPSHOT_NOT_REACHABLE).await;
+
+        assert_eq!(
+            materialised_workspaces(&daemon)?,
+            before,
+            "round {round}: refused pinned requests leave the executions directory unchanged"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_requests_for_one_launch_leave_the_admitted_workspace_bound() -> Result<()> {
     let (mut daemon, _fixture) = start_node().await?;
