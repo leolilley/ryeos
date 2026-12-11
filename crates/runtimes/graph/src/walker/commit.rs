@@ -15,7 +15,7 @@ use super::{Walker, hash_json_value, merge_into};
 mod action;
 mod errors;
 mod flow;
-mod follow;
+pub(in crate::walker) mod follow;
 mod foreach_done;
 mod foreach_failed;
 mod retry;
