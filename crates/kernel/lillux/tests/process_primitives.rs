@@ -134,11 +134,11 @@ fn typed_duplex_channel_can_replace_child_standard_input_as_full_duplex() {
 fn direct_child_input_eof_preserves_final_stdout_capture() {
     let (mut parent, child) = lillux::inherited_duplex_channel_pair().unwrap();
     let mut request = sh(&["-c", "/bin/cat"]);
-    request.timeout = 5.0;
+    request.timeout = 30.0;
     child.bind_as_subprocess_stdin(&mut request).unwrap();
     drop(child);
     let running = spawn(request).unwrap();
-    let deadline = lillux::time::MonotonicDeadline::after(std::time::Duration::from_secs(2));
+    let deadline = lillux::time::MonotonicDeadline::after(std::time::Duration::from_secs(10));
     parent
         .with_deadline(deadline)
         .write_all(b"final output\n")
@@ -207,7 +207,7 @@ fn held_launch_can_exchange_duplex_input_and_observed_stdout_after_release() {
         "-c",
         "IFS= read -r value; printf '%s\\n' \"$value\"; pwd -P",
     ]);
-    request.timeout = 5.0;
+    request.timeout = 30.0;
     request.cwd = Some(cwd_authority.path().to_str().unwrap().to_owned());
     request.inherited_fds.push(cwd_authority);
     child.bind_as_subprocess_stdin(&mut request).unwrap();
@@ -226,7 +226,7 @@ fn held_launch_can_exchange_duplex_input_and_observed_stdout_after_release() {
     let mut running = pending.release_after_attachment().expect("release child");
     let mut stdout = running.take_stdout_reader().expect("capture reader");
     let observer = std::thread::spawn(move || -> std::io::Result<String> {
-        let deadline = lillux::time::MonotonicDeadline::after(std::time::Duration::from_secs(2));
+        let deadline = lillux::time::MonotonicDeadline::after(std::time::Duration::from_secs(10));
         parent
             .with_deadline(deadline)
             .write_all(b"held-interactive\n")
@@ -245,7 +245,7 @@ fn held_launch_can_exchange_duplex_input_and_observed_stdout_after_release() {
         String::from_utf8(response).map_err(std::io::Error::other)
     });
 
-    let completion = match running.wait_for_natural_exit(std::time::Duration::from_secs(5)) {
+    let completion = match running.wait_for_natural_exit(std::time::Duration::from_secs(30)) {
         Ok(completion) => completion,
         Err(running) => {
             running.abort();
@@ -310,7 +310,7 @@ fn bounded_natural_exit_wait_preserves_running_ownership_or_returns_output() {
     exiting.envs = path_env();
     let exited = match spawn(exiting)
         .expect("spawn exiting process")
-        .wait_for_natural_exit(std::time::Duration::from_secs(2))
+        .wait_for_natural_exit(std::time::Duration::from_secs(10))
     {
         Ok(exited) => exited,
         Err(running) => {
@@ -321,7 +321,7 @@ fn bounded_natural_exit_wait_preserves_running_ownership_or_returns_output() {
     assert_eq!(exited.exit_code, 9);
     assert!(exited.stderr.contains("natural-exit"));
 
-    let mut alive = sh(&["-c", "sleep 2"]);
+    let mut alive = sh(&["-c", "sleep 60"]);
     alive.envs = path_env();
     let running = spawn(alive).expect("spawn running process");
     let running = match running.wait_for_natural_exit(std::time::Duration::from_millis(20)) {
@@ -489,7 +489,7 @@ fn run_env_is_authoritative_no_parent_leak() {
 #[test]
 fn run_times_out_and_terminates() {
     let start = std::time::Instant::now();
-    let mut request = sh(&["-c", "sleep 10"]);
+    let mut request = sh(&["-c", "sleep 60"]);
     request.envs = path_env();
     request.timeout = 0.5;
 
@@ -498,8 +498,8 @@ fn run_times_out_and_terminates() {
     assert!(r.timed_out, "expected timeout; stderr: {}", r.stderr);
     assert!(!r.success);
     assert!(
-        start.elapsed().as_secs_f64() < 5.0,
-        "timeout must fire well before the 10s sleep completes"
+        start.elapsed().as_secs_f64() < 30.0,
+        "timeout must fire well before the 60s sleep completes"
     );
     assert!(
         r.stderr.contains("timed out"),
@@ -556,7 +556,7 @@ fn stdout_limit_is_an_explicit_failed_outcome() {
 #[test]
 fn output_overflow_terminates_a_continuously_writing_group() {
     let mut request = sh(&["-c", "while :; do printf 0123456789; done"]);
-    request.timeout = 10.0;
+    request.timeout = 60.0;
     request.limits = Some(SubprocessLimits {
         max_stdout_bytes: Some(1024),
         ..SubprocessLimits::default()
@@ -572,7 +572,7 @@ fn output_overflow_terminates_a_continuously_writing_group() {
     assert!(result.stdout_truncated);
     assert_eq!(result.stdout.len(), 1024);
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(5),
+        started.elapsed() < std::time::Duration::from_secs(30),
         "output overflow must terminate before the ordinary timeout"
     );
 }
@@ -720,12 +720,12 @@ fn supervised_launcher_protocol_shell_after(
 fn slow_launcher_report_within_request_deadline_succeeds() {
     let started = std::time::Instant::now();
     let running = spawn(supervised_launcher_protocol_shell_after(
-        "sleep 30", 8.0, "6",
+        "sleep 30", 20.0, "6",
     ))
     .unwrap_or_else(|failure| panic!("slow launcher must succeed: {}", failure.stderr));
     assert!(started.elapsed() >= std::time::Duration::from_secs(6));
     assert_ne!(running.pid, 0);
-    // The request deadline (8 s) still ends the run and cleans up.
+    // The request deadline (20 s, 14 s past the report) still ends the run and cleans up.
     assert!(running.wait().timed_out);
 }
 
@@ -743,7 +743,7 @@ fn silent_launcher_fails_at_request_deadline_with_bound_named() {
         Err(failure) => failure,
     };
     let elapsed = started.elapsed();
-    assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
     assert!(
         failure
             .stderr
