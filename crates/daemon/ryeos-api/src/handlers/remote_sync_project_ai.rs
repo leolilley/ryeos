@@ -140,6 +140,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             "tree_entries": push.tree_entries,
             "blobs_uploaded": push.blobs_uploaded,
             "blobs_skipped": push.blobs_skipped,
+            "left_out": push.left_out_json(),
         },
         "expected_deployed_hash": expected_deployed_hash,
         "apply": apply,
