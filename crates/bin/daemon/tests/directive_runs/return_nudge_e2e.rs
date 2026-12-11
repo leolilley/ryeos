@@ -99,9 +99,27 @@ async fn a_nudge_is_one_extra_turn_then_the_run_settles_success_with_no_outputs(
     assert_eq!(result["outputs"], json!({}), "{body:#}");
     let warnings = result["warnings"].to_string();
     assert!(
-        warnings.contains("were never emitted via directive_return"),
+        warnings.contains(
+            "declared outputs (answer) were never emitted via directive_return; settling with empty outputs"
+        ),
         "{body:#}"
     );
+    // The chain holds exactly one recorded `nudge` input, and the thread's
+    // outcome is success.
+    let id = body["thread"]["thread_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the answer names the thread: {body:#}"))
+        .to_string();
+    let events = chain_event_list(&rig.h, &id).await;
+    assert_eq!(nudge_inputs(&events).len(), 1, "{events:?}");
+    let record = rig
+        .h
+        .get_thread(&id)
+        .await
+        .ok()
+        .flatten()
+        .expect("the thread record");
+    assert_eq!(record["result"]["outcome_code"], "success", "{record:#}");
     let bodies = rig.stub.request_bodies().await;
     assert_eq!(
         bodies.len(),
