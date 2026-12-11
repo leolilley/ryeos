@@ -5334,7 +5334,7 @@ mod tests {
 
     #[test]
     fn a_process_killed_inside_the_conditional_remove_is_settled_at_the_next_start() {
-        const CHILD: &str = "RYEOS_X35_KILL_CHILD_DIR";
+        const CHILD: &str = "RYEOS_CONDITIONAL_REMOVE_KILL_CHILD_DIR";
         if let Ok(dir) = std::env::var(CHILD) {
             let directory = lillux::PinnedDirectory::open(std::path::Path::new(&dir))
                 .unwrap()
