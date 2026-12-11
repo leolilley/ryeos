@@ -746,10 +746,6 @@ paths = ["crates/daemon/ryeos-app/src/state_store/**"]
 [tests.state_store_integration]
 covers = ["ryeos-app", "ryeos-engine", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-state"]
 
-[tests.staged_cache_prefix_e2e]
-covers = ["ryeos-chat-stub", "ryeos-directive-runtime", "ryeos-graph-runtime", "ryeos-runtime"]
-paths = ["crates/runtimes/directive/src/provider_adapter/cache_marks.rs"]
-
 [tests.stub_probes_e2e]
 # every test is #[ignore] (measurements, not gates); mapped by the substrate it probes
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-timeline"]

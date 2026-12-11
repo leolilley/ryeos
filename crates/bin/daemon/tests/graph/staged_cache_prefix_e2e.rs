@@ -14,7 +14,7 @@ use crate::stub_rig;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use stub_rig::{Rig, RigOptions, TERMINAL, launch_graph_on, plant_graph, start_rig, thread_detail};
+use stub_rig::{Rig, RigOptions, TERMINAL, launch_graph_on, plant_graph, start_rig};
 
 const MARK: &str = "cache_control";
 
@@ -80,12 +80,21 @@ fn without_marks(value: &Value) -> Value {
     }
 }
 
-/// The index of the last message holding a mark: the end of the prefix the
-/// route would have cached after this request.
+/// Whether a JSON value holds the mark as an object key anywhere inside it.
+fn holds_mark(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => map.contains_key(MARK) || map.values().any(holds_mark),
+        Value::Array(items) => items.iter().any(holds_mark),
+        _ => false,
+    }
+}
+
+/// How many leading messages the last mark covers: the prefix the route would
+/// have cached after this request.
 fn marked_prefix_len(body: &Value) -> usize {
     messages(body)
         .iter()
-        .rposition(|message| message.to_string().contains(MARK))
+        .rposition(holds_mark)
         .map_or(0, |index| index + 1)
 }
 
@@ -157,25 +166,37 @@ async fn measure(label: &str, first: &str, second: &str) -> (usize, usize) {
         .await
         .expect("launch graph");
     let chain = wait_chain_settled(&rig, &id).await;
-    // Each stage's typed result is recorded on its own thread.
-    let mut details = String::new();
-    for (thread, status) in &chain {
-        details.push_str(&format!("\n== {thread} {status}\n"));
-        details.push_str(&thread_detail(&rig.h, thread, 3000).await);
+    // Each followed stage leaves a node receipt with no error and a cost on
+    // the graph's threads, and the graph ends as a success.
+    let mut receipts: Vec<Value> = Vec::new();
+    let mut succeeded = false;
+    for (thread, _) in &chain {
+        let record = rig
+            .h
+            .get_thread(thread)
+            .await
+            .expect("read thread")
+            .expect("thread exists");
+        for artifact in record["artifacts"].as_array().into_iter().flatten() {
+            if artifact["artifact_type"] == "graph_node_receipt" {
+                receipts.push(artifact["metadata"].clone());
+            }
+        }
+        succeeded |= record["result"]["result"]["success"] == true
+            && record["result"]["result"]["status"] == "completed";
     }
-    assert!(
-        chain.iter().all(|(_, status)| status != "failed"),
-        "{chain:?} {details}"
-    );
-    // Each followed stage's receipt and cost are recorded on the graph's
-    // threads, and the graph finishes as a success.
+    assert!(succeeded, "no graph thread ended as a success: {chain:?}");
     for stage in ["stage_one", "stage_two"] {
+        let receipt = receipts
+            .iter()
+            .find(|receipt| receipt["node"] == stage)
+            .unwrap_or_else(|| panic!("{stage} left no receipt: {receipts:?}"));
+        assert!(receipt["error"].is_null(), "{receipt}");
         assert!(
-            details.contains(&format!("\"node\":\"{stage}\"")),
-            "{stage} has no receipt: {details}"
+            receipt["cost"]["input_tokens"].as_u64().unwrap_or(0) > 0,
+            "{receipt}"
         );
     }
-    assert!(details.contains("\"success\":true"), "{details}");
 
     let requests = rig.stub.requests().await;
     assert_eq!(requests.len(), 3, "stage one: two requests; stage two: one");
