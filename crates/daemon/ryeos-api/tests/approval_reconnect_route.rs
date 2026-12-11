@@ -1,0 +1,223 @@
+//! A pending approval through the registered `worker-executions` routes: it is
+//! still there when a client reads again, a decision bound to a stale request
+//! or option set is refused typed, a second decision on a decided approval is
+//! refused typed, and none of the refusals reaches the worker.
+
+use ryeos_api::registry::build_service_registry;
+use ryeos_api::test_support as test_state;
+use ryeos_api::test_support::dedicated_session_fixtures::{
+    PendingTurnFixture, create_pending_approval, project_turn_start, reserve_approval,
+    seed_pending_turn_fixture_owned_by,
+};
+use ryeos_app::handler_context::HandlerContext;
+use ryeos_app::handler_error::HandlerError;
+use ryeos_app::runtime_db::{ApprovalDecisionLostCas, DedicatedSessionApprovalRecord};
+use ryeos_app::state::AppState;
+use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const APPROVALS_CAP: &str = "ryeos.execute.service.worker-executions/approvals";
+const RESOLVE_CAP: &str = "ryeos.execute.service.worker-executions/resolve-approval";
+
+fn operator(state: &AppState) -> String {
+    ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+        .unwrap()
+        .principal_id()
+}
+
+fn context(owner: &str) -> HandlerContext {
+    HandlerContext::new_with_authority(
+        owner.to_owned(),
+        vec![APPROVALS_CAP.to_owned(), RESOLVE_CAP.to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+}
+
+async fn call(
+    state: &Arc<AppState>,
+    owner: &str,
+    endpoint: &str,
+    params: Value,
+) -> anyhow::Result<Value> {
+    build_service_registry()
+        .get(endpoint)
+        .unwrap_or_else(|| panic!("{endpoint} is registered"))(
+        params,
+        context(owner),
+        Arc::clone(state),
+    )
+    .await
+}
+
+fn refusal(error: &anyhow::Error) -> (&str, u16) {
+    match error.downcast_ref::<HandlerError>() {
+        Some(HandlerError::Structured { code, status, .. }) => (code.as_str(), *status),
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}
+
+struct Seeded {
+    state: Arc<AppState>,
+    owner: String,
+    root: &'static str,
+    pending: PendingTurnFixture,
+    _tmp: tempfile::TempDir,
+    _store_owner: ryeos_app::test_support::TestStateStore,
+}
+
+fn seeded(root: &'static str) -> Seeded {
+    let (tmp, store_owner, state) = test_state::build_test_state();
+    let owner = operator(&state);
+    let pending = seed_pending_turn_fixture_owned_by(
+        &state,
+        root,
+        false,
+        json!(ryeos_state::objects::PERSISTENT_SESSION_CAPSULE_SCHEMA_VERSION),
+        &owner,
+    );
+    project_turn_start(&state, root, &pending.turn_id);
+    Seeded {
+        state: Arc::new(state),
+        owner,
+        root,
+        pending,
+        _tmp: tmp,
+        _store_owner: store_owner,
+    }
+}
+
+async fn listed(seed: &Seeded) -> Vec<Value> {
+    call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.approvals",
+        json!({"chain_root_id": seed.root}),
+    )
+    .await
+    .unwrap()["approvals"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn resolve_params(seed: &Seeded, approval: &DedicatedSessionApprovalRecord) -> Value {
+    json!({
+        "chain_root_id": seed.root,
+        "approval_id": approval.approval_id,
+        "request_digest": approval.request_digest,
+        "option_set_digest": approval.option_set_digest,
+        "accept": false,
+    })
+}
+
+fn stored_state(seed: &Seeded, approval_id: &str) -> String {
+    seed.state
+        .state_store
+        .dedicated_session_approval(seed.root, approval_id)
+        .unwrap()
+        .unwrap()
+        .state
+}
+
+#[tokio::test]
+async fn a_pending_approval_is_read_again_unchanged_after_a_reconnect() {
+    let seed = seeded("T-approval-reconnect");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    let first = listed(&seed).await;
+    let second = listed(&seed).await;
+    assert_eq!(first.len(), 1);
+    assert_eq!(first, second);
+    assert_eq!(first[0]["approval_id"], approval.approval_id);
+    assert_eq!(first[0]["request_digest"], approval.request_digest);
+    assert_eq!(first[0]["state"], "pending");
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+}
+
+#[tokio::test]
+async fn a_decision_bound_to_a_stale_request_is_refused_typed_and_leaves_it_pending() {
+    let seed = seeded("T-approval-stale-request");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    let mut params = resolve_params(&seed, &approval);
+    params["request_digest"] = json!("f".repeat(64));
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        params,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("approval_request_stale", 409));
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+    assert_eq!(listed(&seed).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_decision_naming_another_option_set_is_refused_typed_through_the_route() {
+    let seed = seeded("T-approval-option-set-route");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    let mut params = resolve_params(&seed, &approval);
+    params["option_set_digest"] = json!("e".repeat(64));
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        params,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("approval_option_set_mismatch", 409));
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+}
+
+#[tokio::test]
+async fn a_second_decision_on_a_decided_approval_is_refused_typed_and_reaches_no_worker() {
+    let seed = seeded("T-approval-decided-once");
+    let decided = reserve_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    assert_eq!(
+        stored_state(&seed, &decided.approval_id),
+        "decision_reserved"
+    );
+    let approval = seed
+        .state
+        .state_store
+        .dedicated_session_approval(seed.root, &decided.approval_id)
+        .unwrap()
+        .unwrap();
+    // A reconnecting client no longer sees it as pending.
+    assert!(listed(&seed).await.is_empty());
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        resolve_params(&seed, &approval),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("approval_not_pending", 409));
+    // The refusal came before any contact with the worker: the approval is
+    // still exactly where the first decision left it.
+    assert_eq!(
+        stored_state(&seed, &decided.approval_id),
+        "decision_reserved"
+    );
+    // The store's own compare and set refuses a second reservation by type.
+    let again = seed
+        .state
+        .state_store
+        .reserve_dedicated_session_approval_decision(
+            seed.root,
+            &decided.approval_id,
+            1,
+            &decided.request_digest,
+            "fp:test-operator",
+            &json!({"kind": "approval_decision"}),
+            &"d".repeat(64),
+            "reservation-again",
+        )
+        .unwrap_err();
+    assert!(again.downcast_ref::<ApprovalDecisionLostCas>().is_some());
+}
