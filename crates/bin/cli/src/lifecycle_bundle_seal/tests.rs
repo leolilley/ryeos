@@ -148,8 +148,8 @@ fn verify_tree(root: &Path, trust: &TrustStore) -> (usize, usize) {
         };
         match ryeos_engine::trust::verify_item_signature(&text, &header, &envelope, trust, &context)
         {
-            Ok(_) => good += 1,
-            Err(_) => bad += 1,
+            Ok((ryeos_engine::contracts::TrustClass::Trusted, _)) => good += 1,
+            Ok(_) | Err(_) => bad += 1,
         }
     }
     (good, bad)
@@ -279,7 +279,7 @@ fn with_the_key_gone_a_changed_byte_fails_and_no_other_key_vouches_for_the_seed(
         "every signed file names the first seal's key, never the second's: {held:?} vs {first_fingerprint}"
     );
     let (good, bad) = verify_tree(&fixture.source, &other_trust);
-    assert!(bad >= 1, "good {good}, bad {bad}, signers {held:?}");
+    assert!(bad >= 1, "good {good}, bad {bad}");
 }
 
 #[test]
