@@ -540,3 +540,51 @@ pub fn signed_request_headers(
         ),
     ]
 }
+
+/// The source-node forwarding proof a remote node of `site_id` adds when it
+/// forwards a request its principal signed: `primary` is that principal's
+/// `ryeos-request-v1` headers (from [`signed_request_headers`]) for the same
+/// request, and `forwarder` is the remote node's key.
+pub fn forwarding_proof_headers(
+    primary: &[(String, String)],
+    forwarder: &lillux::crypto::SigningKey,
+    site_id: &str,
+    audience: &str,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let header = |name: &str| {
+        primary
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_else(|| panic!("the primary headers carry {name}"))
+    };
+    let forwarding_key_id = format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&forwarder.verifying_key())
+    );
+    let content_hash = crate::auth::forwarding_request_content_hash(
+        method,
+        &ryeos_request_signing::canonical_path_and_query(path_and_query),
+        &lillux::cas::sha256_hex(body),
+        header("x-ryeos-timestamp"),
+        header("x-ryeos-nonce"),
+        audience,
+        header("x-ryeos-key-id"),
+        header("x-ryeos-signature"),
+        &forwarding_key_id,
+        site_id,
+    );
+    let signature = lillux::crypto::Signer::sign(forwarder, content_hash.as_bytes());
+    vec![
+        ("x-ryeos-forwarding-key-id".to_owned(), forwarding_key_id),
+        ("x-ryeos-forwarding-site-id".to_owned(), site_id.to_owned()),
+        (
+            "x-ryeos-forwarding-signature".to_owned(),
+            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        ),
+    ]
+}

@@ -4,7 +4,12 @@
 # and `changes_with` are hand-written.
 #
 # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any
-# other answer, past authentication); stopped:timeout.
+# other answer, past authentication); stopped:timeout. A cell's code is
+# the answer body's `code`, `error_code` or `error.code`, or status_<n>
+# when it has none: refuse:status_401 is the request's authentication
+# (signature, grant, expiry). A handler's own refusal with no code
+# reaches a non-operator as one fixed sentence, so its cell reads
+# service_refused/the_service_refused_the_request.
 #
 # A family row that changes an answer moves the row's `after` cells into
 # `today` and clears `changes_with` in the same branch, so the test always
@@ -23,7 +28,7 @@
 #   g03_none: a local-client grant with no scopes
 #   g04_other: a second identity's local-client grant of shape g02
 #   g05_second_key: a second key of the operator's owner (added to its principal record), shape g02
-#   g06_remote_principal: a remote-principal grant with a configured origin site, shape g02, signed directly
+#   g06_remote_principal: a remote-principal grant with a configured origin site, shape g02, forwarded: its request carries the source-node proof of a remote node of that site holding the forwarded-operator attestation scope
 #   g07_remote_node: a remote-node grant with a configured origin site, shape g02
 #   g08_class: a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02
 #   g09_lapsed: a local-client grant of shape g02 whose expiry has passed

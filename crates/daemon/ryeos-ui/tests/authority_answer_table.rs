@@ -72,7 +72,7 @@ const SHAPES: [(&str, &str); 10] = [
     ),
     (
         "g06_remote_principal",
-        "a remote-principal grant with a configured origin site, shape g02, signed directly",
+        "a remote-principal grant with a configured origin site, shape g02, forwarded: its request carries the source-node proof of a remote node of that site holding the forwarded-operator attestation scope",
     ),
     (
         "g07_remote_node",
@@ -279,6 +279,8 @@ struct Keys {
     remote_node: SigningKey,
     class: SigningKey,
     lapsed: SigningKey,
+    /// A remote node of the origin site that forwards g06's requests.
+    forwarder: SigningKey,
 }
 
 fn remove_grant(state: &AppState, key: &SigningKey) {
@@ -460,16 +462,34 @@ fn execute_body(service: &Service, params: Option<&Value>, operator: &str) -> Ve
 /// answer (past the request's authentication, refused later), and
 /// `stopped:timeout` when no answer came within [`CALL_LIMIT`]. The second
 /// value is the start of the answer's body, for reading a stopped call.
-async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> (String, String) {
+async fn call(
+    api: &ApiState,
+    signer: Option<&SigningKey>,
+    forwarder: Option<&SigningKey>,
+    body: &[u8],
+) -> (String, String) {
     let mut builder = Request::builder()
         .method(Method::POST)
         .uri("/execute")
         .header("content-type", "application/json");
     if let Some(key) = signer {
         let audience = api.app.identity.principal_id();
-        for (name, value) in ryeos_api::test_support::signed_request_headers(
+        let mut headers = ryeos_api::test_support::signed_request_headers(
             key, &audience, "POST", "/execute", body,
-        ) {
+        );
+        if let Some(forwarder) = forwarder {
+            let proof = ryeos_api::test_support::forwarding_proof_headers(
+                &headers,
+                forwarder,
+                ORIGIN_SITE,
+                &audience,
+                "POST",
+                "/execute",
+                body,
+            );
+            headers.extend(proof);
+        }
+        for (name, value) in headers {
             builder = builder.header(name, value);
         }
     }
@@ -487,6 +507,7 @@ async fn call(api: &ApiState, signer: Option<&SigningKey>, body: &[u8]) -> (Stri
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     let code = body
         .get("code")
+        .or_else(|| body.get("error_code"))
         .or_else(|| body.pointer("/error/code"))
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -603,13 +624,39 @@ fn api_state(state: AppState) -> ApiState {
     }
 }
 
+/// Add to the engine every bundle under `bundles/` that ships a service item
+/// and is not already one of its roots, so every service resolves as it does
+/// on a node with all its bundles installed.
+fn install_every_service_bundle(engine: &mut ryeos_engine::engine::Engine) {
+    let known: BTreeSet<PathBuf> = engine
+        .bundle_roots
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    let mut bundles: Vec<PathBuf> = std::fs::read_dir(repo().join("bundles"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|bundle| bundle.join(".ryeos/services").is_dir())
+        .collect();
+    bundles.sort();
+    for bundle in bundles {
+        let canonical = bundle.canonicalize().unwrap();
+        if !known.contains(&canonical) {
+            engine.bundle_roots.push(canonical);
+        }
+    }
+}
+
 /// The live answers for every shipped service, one row each.
 async fn live_rows(
     services: &[Service],
     checked_in: Option<&Table>,
     details: &mut BTreeMap<String, String>,
 ) -> Vec<Row> {
-    let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles();
+    let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles_and(
+        install_every_service_bundle,
+    );
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("the fixture operator");
@@ -623,6 +670,7 @@ async fn live_rows(
         remote_node: key(0xa7),
         class: key(0xa8),
         lapsed: key(0xa9),
+        forwarder: key(0xaa),
     };
     let every_cap: Vec<&str> = services
         .iter()
@@ -640,6 +688,14 @@ async fn live_rows(
     for thread in PLANTED_THREADS {
         plant_thread(&state, thread, &operator_id);
     }
+    remote_grant(
+        &state,
+        &keys.forwarder,
+        &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+        AuthorizedKeySubject::RemoteNode {
+            origin_site_id: ORIGIN_SITE,
+        },
+    );
     let api = api_state(state);
     let listed = gap_list();
 
@@ -665,7 +721,8 @@ async fn live_rows(
         ];
         let mut today = BTreeMap::new();
         for ((shape, _), signer) in SHAPES.iter().zip(signers) {
-            let (cell, detail) = call(&api, signer, &body).await;
+            let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
+            let (cell, detail) = call(&api, signer, forwarder, &body).await;
             if *shape == "g01_full" {
                 details.insert(service.id.clone(), detail);
             }
@@ -695,7 +752,12 @@ fn header() -> String {
          # and `changes_with` are hand-written.\n\
          #\n\
          # Cells: admit (2xx); refuse:<code> (401 or 403); stopped:<code> (any\n\
-         # other answer, past authentication); stopped:timeout.\n\
+         # other answer, past authentication); stopped:timeout. A cell's code is\n\
+         # the answer body's `code`, `error_code` or `error.code`, or status_<n>\n\
+         # when it has none: refuse:status_401 is the request's authentication\n\
+         # (signature, grant, expiry). A handler's own refusal with no code\n\
+         # reaches a non-operator as one fixed sentence, so its cell reads\n\
+         # service_refused/the_service_refused_the_request.\n\
          #\n\
          # A family row that changes an answer moves the row's `after` cells into\n\
          # `today` and clears `changes_with` in the same branch, so the test always\n\
