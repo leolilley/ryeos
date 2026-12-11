@@ -52,7 +52,8 @@ envelope = find_envelope(json.loads(raw) if raw.strip() else None) or {}
 request = envelope.get("request") or {}
 query = request.get("query") or {}
 body = request.get("body") or {}
-event = str(body.get("event", ""))
+payload = body.get("json") or {}
+event = str(payload.get("event", ""))
 marker_dir = query.get("marker_dir")
 wrote_marker = False
 if marker_dir and event:
