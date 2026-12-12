@@ -3089,6 +3089,13 @@ pub type TreeInventory = std::collections::BTreeMap<String, TreeInventoryEntry>;
 /// so a write names the file written rather than a directory it created on
 /// the way; a directory is named only when no file or symlink differs.
 pub fn first_inventory_difference(before: &TreeInventory, after: &TreeInventory) -> Option<String> {
+    inventory_differences(before, after).into_iter().next()
+}
+
+/// Every path that differs between two inventories, in path order: files and
+/// symlinks when any differ (so a write names the file written rather than a
+/// directory it created on the way), otherwise the differing directories.
+pub fn inventory_differences(before: &TreeInventory, after: &TreeInventory) -> Vec<String> {
     let mut paths: Vec<&String> = before.keys().chain(after.keys()).collect();
     paths.sort();
     paths.dedup();
@@ -3102,11 +3109,16 @@ pub fn first_inventory_difference(before: &TreeInventory, after: &TreeInventory)
             .flatten()
             .all(|entry| matches!(entry, TreeInventoryEntry::Directory { .. }))
     };
-    differing
+    let leaves: Vec<String> = differing
         .iter()
-        .find(|path| !is_directory(path))
-        .or_else(|| differing.first())
+        .filter(|path| !is_directory(path))
         .map(|path| (*path).clone())
+        .collect();
+    if leaves.is_empty() {
+        differing.into_iter().cloned().collect()
+    } else {
+        leaves
+    }
 }
 
 /// Hard limits for one descriptor-relative directory traversal.

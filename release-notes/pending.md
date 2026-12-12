@@ -118,6 +118,13 @@ A kind schema may declare `source_value_contract`, the shape an item's parsed so
 Detector: none: a new refusal for kinds that declare the new key; no shipped kind declares it yet, and a signed schema's content hash changes only when its own file does
 Operator steps: none
 
+## Sourced runs that write discarded files
+
+A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. Under enforced isolation the writes land in the isolation backend's own layer and are not detected by this check.
+
+Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
+Operator steps: none
+
 ## Node requirement refusal codes
 
 A launch refused for a node requirement now carries a stable code in its own field: `node_requirement_unmet`, `node_capability_report_absent`, `node_capability_report_invalid`, `node_capability_report_unreadable_persistent`, `node_requirement_credential_kind_refused` or `node_requirement_declaration_invalid`. For an unmet requirement it also carries every unmet entry (list, label, capability names, reason) as structured details. The `/execute` error code for this refusal changes from `capability_rejected`, and the retained thread failure code from `launch_failure` or `node_requirement_refused`, to the specific code; the HTTP status is unchanged. Earlier thread history keeps the old codes. Existing nodes need no step.
