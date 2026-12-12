@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:cf5dcdb975f494ad5551dd9936537b33163856b768f4c99ea536fce92144db38:duHgPhbMfMueBpiFAFzEzhq62jCpCNujPam22eFQAOvsH24ybynEh7Of6Gg9EPtkCxybU9f2ckbyEULJBhVoBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:d64edd52992ea55060fc06b8763c9e6f6d47e2ca8777abc97434fa58d22e92aa:n/JRvAONcmQBpEHj/LJ7Gr6vF5mV+YpAC3zQTmt+qQct00WO9fkNsxK8QvLLZcpVsMJ3OADH5UjWC9WyrEd1CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "architecture"
@@ -274,8 +274,8 @@ the apply lock's job).
   authority, workspace and lifeline through `ExecutionProvenance`, but it is
   otherwise an ordinary RyeOS execution. Its own effective program must own
   its command, external realizations, process environment, effects, limits and
-  capsule. Do not add deferred child environments or child-context targets to
-  the parent launch-preparer protocol/capsule.
+  admitted launch capsule. Do not add deferred child environments or child-context targets to
+  the parent launch-preparer protocol/admitted launch capsule.
 - Parent outer-program realization inheritance may supply the sealed byte view
   used while verifying a child plan when that child declares no replacement
   realization set. That preserves the execution view already admitted for an

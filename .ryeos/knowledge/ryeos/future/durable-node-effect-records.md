@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T01:40:35Z:881f590cba049a424868eff38e8d28eb881ec362c96c96b510f1e4db08cbce1e:xvtuaCRwWcCpRZmQX03DKLbnZ72414GfXPS7l5jsd7NqteXE2NnDU5Ssv9o44zKotp1YIsqvXPxbqNl74exOCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:84d48110542416e6c849b921dc7df46c3ed3b1826d982224a02284d97eaf9d57:vqP0EsKo6elGrOWH5sEFOnTSaoCO25k+tyqJCLGB5k5B00+oP76v9Up1tbWt1CvI9+6m6JtMbsiV339wI3yXBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, replay, cache, evidence, graph]
 version: "0.1.1"
@@ -99,7 +99,7 @@ first adoption review:
 2. **Object**: `graph_node_effect_record` — `{schema, kind, cache_key,
    effective_definition_digest, graph_id, node, action_digest, class,
    result, produced_by_thread, receipt_identity}`. Content-addressed;
-   a state-store index maps `cache_key → record hash` (the admitted-capsule
+   a state-store index maps `cache_key → record hash` (the admitted-launch-capsule
    indexing pattern).
 3. **Publication fence**: unchanged in spirit from today's in-run rule —
    a record becomes durable only after the producing run's checkpoint is
