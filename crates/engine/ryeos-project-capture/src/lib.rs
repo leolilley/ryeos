@@ -1241,3 +1241,5 @@ mod tests {
 mod ai_only_tests;
 #[cfg(test)]
 mod left_out_tests;
+
+// whole-repository change measurement

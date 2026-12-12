@@ -60,3 +60,5 @@ pub(crate) mod thread_diagnostics;
 mod timeline_text;
 pub mod transport;
 pub mod tty;
+
+// whole-repository change measurement

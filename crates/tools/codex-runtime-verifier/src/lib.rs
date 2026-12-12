@@ -2711,3 +2711,5 @@ mod tests {
         assert!(exactly_one_binary(&root, "bin/codex", &sha256, 268_435_456).is_err());
     }
 }
+
+// whole-repository change measurement

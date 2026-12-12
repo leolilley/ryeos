@@ -210,3 +210,5 @@ mod reserved_namespace_tests {
         );
     }
 }
+
+// whole-repository change measurement
