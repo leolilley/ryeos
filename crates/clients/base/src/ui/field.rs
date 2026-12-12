@@ -304,7 +304,8 @@ pub struct RyeosFieldGroupVm {
     pub parent_id: Option<String>,
     pub layout: FieldLayout,
     /// The id of the item a radial group is drawn around; `None` for every
-    /// other layout.
+    /// other layout. Absent from the serialised group when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub centre: Option<String>,
     pub collapsed: bool,
     pub aggregate: Option<Value>,
