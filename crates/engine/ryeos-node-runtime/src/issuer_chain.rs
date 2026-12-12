@@ -1,0 +1,266 @@
+//! A grant passed on is judged live against its issuer's holdings.
+//!
+//! A grant issued as [`IssueKind::PassedOn`] gives a capability the issuer
+//! held when it was written. It works only while the issuer still holds that
+//! capability at a scope that covers the grant's. This module walks that
+//! chain: from the grant to its issuer's holdings, and when the issuer holds
+//! the capability through a grant that was itself passed on, on to that
+//! grant's issuer, until a grant that stands on its own (an admission or
+//! genesis grant). Each link is judged now, so a capability the issuer lost
+//! stops working at the next check and works again when the issuer regains it.
+//!
+//! The issuer's holdings are read raw: their conditions are data, never judged
+//! against anyone's facts. A passed-on capability is covered only by an issuer
+//! entry whose conditions all appear on the passed-on entry too, so passing a
+//! capability on never sheds a condition. Which of the issuer's entries
+//! governs a name is decided by the same combining rule the one check uses
+//! (the most specific entries that match, [`specificity`]); an issuer that
+//! holds `*` and a narrower entry for one name does not hold that name at the
+//! scope of `*`.
+//!
+//! Decision 212 (sharing is a passed-on grant): the issuer's own things are
+//! what it can share, so an issuer's scope `own` covers only named owners
+//! that are the issuer, and never the receiver's own things.
+
+use std::collections::BTreeSet;
+
+use ryeos_runtime::authorizer::cap_matches;
+use ryeos_runtime::grant_check::Scope;
+use ryeos_state::principal_id::PrincipalId;
+
+use crate::condition::Condition;
+use crate::grant_body::{Issuance, IssueKind};
+
+/// One capability a grant holds, with its scope and conditions as data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holding {
+    pub capability: String,
+    pub scope: Scope,
+    pub resources: Option<Vec<String>>,
+    pub conditions: Vec<Condition>,
+    /// Whether the holder may pass this capability on. A role entry says so
+    /// in its item; a direct capability of a grant carries no such field and
+    /// the caller supplies `true` for it.
+    pub pass_on: bool,
+    /// How many hops down a chain the capability may be passed on, as the
+    /// role entry says. Carried for the row that counts hops; this module
+    /// does not enforce it.
+    pub max_hops: Option<u64>,
+}
+
+/// A grant that gives holdings to `holder` and says how it was issued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldGrant {
+    pub holder: PrincipalId,
+    pub issued: Issuance,
+    pub holdings: Vec<Holding>,
+}
+
+/// The live grants of one identity, read now: unexpired, and whose key the
+/// trust store still resolves to the identity. The node supplies them.
+pub trait IssuerGrants {
+    fn grants_of(&mut self, identity: &PrincipalId) -> Result<Vec<HeldGrant>, String>;
+}
+
+/// Why a passed-on holding is not live.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IssuerRefusal {
+    /// The issuer holds no live grant at all.
+    Missing { issuer: PrincipalId },
+    /// The chain returns to an identity already on it.
+    Cycle { issuer: PrincipalId },
+    /// The issuer no longer holds the capability at a covering scope, or the
+    /// link may not pass it on.
+    NotHolding {
+        link: PrincipalId,
+        capability: String,
+    },
+    /// The issuer's grants could not be read.
+    Store(String),
+}
+
+impl IssuerRefusal {
+    /// The refusal's stable code.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing { .. } => "issuer_missing",
+            Self::Cycle { .. } => "issuer_cycle",
+            Self::NotHolding { .. } => "issuer_not_holding",
+            Self::Store(_) => "issuer_unreadable",
+        }
+    }
+}
+
+/// How specific a pattern is: higher is more specific. The same order the one
+/// check applies (`ryeos_runtime::grant_check`).
+fn specificity(pattern: &str) -> (u8, usize) {
+    match pattern.find('*') {
+        None => (1, pattern.len()),
+        Some(prefix) => (0, prefix),
+    }
+}
+
+/// Whether `issuer` scope covers `passed` scope.
+fn scope_covers(issuer: &Scope, issuer_identity: &PrincipalId, passed: &Scope) -> bool {
+    match (issuer, passed) {
+        (Scope::Any, _) => true,
+        (Scope::NamedOwners(held), Scope::NamedOwners(wanted)) => {
+            wanted.iter().all(|owner| held.contains(owner))
+        }
+        // Own: the issuer's own things, shareable only as the named owner.
+        (Scope::Own, Scope::NamedOwners(wanted)) => {
+            wanted.iter().all(|owner| owner == issuer_identity)
+        }
+        _ => false,
+    }
+}
+
+fn resources_cover(issuer: &Option<Vec<String>>, passed: &Option<Vec<String>>) -> bool {
+    match (issuer, passed) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(held), Some(wanted)) => wanted.iter().all(|resource| held.contains(resource)),
+    }
+}
+
+/// Whether one issuer holding covers one passed-on holding, entry to entry:
+/// its pattern reaches the passed pattern, its scope and resources cover, and
+/// every condition it carries is also on the passed-on holding.
+fn entry_covers(issuer_identity: &PrincipalId, issuer: &Holding, passed: &Holding) -> bool {
+    cap_matches(&issuer.capability, &passed.capability)
+        && issuer.pass_on
+        && scope_covers(&issuer.scope, issuer_identity, &passed.scope)
+        && resources_cover(&issuer.resources, &passed.resources)
+        && issuer
+            .conditions
+            .iter()
+            .all(|condition| passed.conditions.contains(condition))
+}
+
+/// Whether the issuer, holding `issuer_holdings`, holds `passed` now.
+///
+/// For an exact name the issuer's most specific matching entries decide. For
+/// a wildcard pattern a covering entry is not enough when the issuer holds a
+/// more specific entry, inside the pattern, that does not itself cover: the
+/// receiver's wildcard would reach that name with none of the issuer's
+/// restriction.
+pub fn issuer_holds(
+    issuer_identity: &PrincipalId,
+    issuer_holdings: &[Holding],
+    passed: &Holding,
+) -> bool {
+    let matching: Vec<&Holding> = issuer_holdings
+        .iter()
+        .filter(|held| cap_matches(&held.capability, &passed.capability))
+        .collect();
+    let Some(top) = matching
+        .iter()
+        .map(|held| specificity(&held.capability))
+        .max()
+    else {
+        return false;
+    };
+    let covered = matching
+        .iter()
+        .filter(|held| specificity(&held.capability) == top)
+        .any(|held| entry_covers(issuer_identity, held, passed));
+    if !covered {
+        return false;
+    }
+    if !passed.capability.contains('*') {
+        return true;
+    }
+    // A wildcard passed on: no narrower issuer entry inside its reach may
+    // refuse to cover.
+    let covering_specificity = top;
+    !issuer_holdings.iter().any(|held| {
+        specificity(&held.capability) > covering_specificity
+            && cap_matches(&passed.capability, &held.capability)
+            && !entry_covers(issuer_identity, held, passed)
+    })
+}
+
+/// The holdings `identity` holds now, across its live grants, with every
+/// passed-on holding judged against its own issuer in turn. A passed-on
+/// holding that is not live is dropped from the result and listed in the
+/// second part with why.
+pub fn live_holdings(
+    identity: &PrincipalId,
+    source: &mut dyn IssuerGrants,
+) -> Result<(Vec<Holding>, Vec<(Holding, IssuerRefusal)>), IssuerRefusal> {
+    let mut path = BTreeSet::new();
+    walk(identity, source, &mut path)
+}
+
+fn walk(
+    identity: &PrincipalId,
+    source: &mut dyn IssuerGrants,
+    path: &mut BTreeSet<PrincipalId>,
+) -> Result<(Vec<Holding>, Vec<(Holding, IssuerRefusal)>), IssuerRefusal> {
+    if !path.insert(identity.clone()) {
+        return Err(IssuerRefusal::Cycle {
+            issuer: identity.clone(),
+        });
+    }
+    let grants = source.grants_of(identity).map_err(IssuerRefusal::Store)?;
+    if grants.is_empty() {
+        path.remove(identity);
+        return Err(IssuerRefusal::Missing {
+            issuer: identity.clone(),
+        });
+    }
+    let mut live = Vec::new();
+    let mut dead = Vec::new();
+    // The issuer's own holdings, read once per identity on this walk.
+    let mut issuer_cache: Vec<(PrincipalId, Vec<Holding>, Vec<(Holding, IssuerRefusal)>)> =
+        Vec::new();
+    for grant in grants {
+        if grant.issued.kind != IssueKind::PassedOn {
+            live.extend(grant.holdings);
+            continue;
+        }
+        let issuer = grant.issued.issuer.clone();
+        let index = match issuer_cache.iter().position(|(id, _, _)| *id == issuer) {
+            Some(index) => index,
+            None => {
+                match walk(&issuer, source, path) {
+                    Ok((holdings, refused)) => {
+                        issuer_cache.push((issuer.clone(), holdings, refused));
+                    }
+                    Err(refusal @ IssuerRefusal::Cycle { .. })
+                    | Err(refusal @ IssuerRefusal::Store(_)) => {
+                        path.remove(identity);
+                        return Err(refusal);
+                    }
+                    Err(refusal) => {
+                        for holding in grant.holdings {
+                            dead.push((holding, refusal.clone()));
+                        }
+                        continue;
+                    }
+                }
+                issuer_cache.len() - 1
+            }
+        };
+        let (_, issuer_holdings, _) = &issuer_cache[index];
+        for holding in grant.holdings {
+            if issuer_holds(&issuer, issuer_holdings, &holding) {
+                live.push(holding);
+            } else {
+                dead.push((
+                    holding.clone(),
+                    IssuerRefusal::NotHolding {
+                        link: issuer.clone(),
+                        capability: holding.capability.clone(),
+                    },
+                ));
+            }
+        }
+    }
+    path.remove(identity);
+    Ok((live, dead))
+}
+
+#[cfg(test)]
+#[path = "issuer_chain_tests.rs"]
+mod tests;
