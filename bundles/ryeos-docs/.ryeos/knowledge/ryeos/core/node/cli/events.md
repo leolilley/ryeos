@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T19:56:09Z:538e7f38902f8d72734244c8b3e8fffab856c04daf7921bf52685ef84001f581:qNruvu5uV4fYK3IQ+BCNNloQtFEiIOrvEmwP5V9SqLbG8FwoSKQYYK2B4ooTrF1IfRX1Vdl+mPUViHFTlyzoAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T21:30:12Z:bf33f40a42f272cd2d66df2cf61668cbd8bdeacb8de58035dc00d0d3a0cf2670:UaNqk2CgJnbquXoaJd9AS7i5UQEoRxlpxLOo2ts378kP2XidBw/kZh+ibiePwxDL2Jg7uqdhOCxFX3gaVBUyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -17,9 +17,10 @@ services; nothing here is a second store.
 
 ## Events
 
-Each event belongs to one chain and one thread and has `event_id`, `chain_seq`
-(the chain's order), `thread_seq`, `event_type`, `ts`, `thread_id` and
-`chain_root_id`.
+Each event belongs to one chain and one thread and has `event_hash` (its content
+hash), `chain_seq` (the chain's order, part of the signed event), `thread_seq`,
+`event_type`, `ts`, `thread_id` and `chain_root_id`. `event_id` is a
+node-local row number that a projection rebuild renumbers: never key on it.
 
 ### `thread_usage`
 
@@ -83,9 +84,9 @@ require.
 
 ## Resuming
 
-Replay pages are ordered by `chain_seq`. Events are never pruned from a chain, so a cursor is never "too old"; a cursor at or past the last event returns an empty page with no `next_cursor`, and a chain id that is unknown or not the caller's returns `not_found` (the two are not told apart). Pass the last `chain_seq` you read as
+Replay pages are ordered by `chain_seq`. Events are not removed one by one from a chain, and a rebuild of the node's projection replays them with the same `chain_seq` and `event_hash`, so a cursor is never "too old". A terminal chain can be retired as a whole under the node's thread-history retention; a retired chain answers `not_found`. A cursor at or past the last event returns an empty page with no `next_cursor`, and a chain id that is unknown, retired or not the caller's returns `not_found` (the cases are not told apart). Pass the last `chain_seq` you read as
 `after_chain_seq` to get the events after it; `next_cursor` is set when more
 remain. Open `threads.tail` first, then catch up with `events.chain_replay`
 from the last `chain_seq` you hold, so no event falls between the two. An event
-can then arrive on both: key events by `event_id` (or drop one whose `chain_seq`
+can then arrive on both: key events by `event_hash` (or drop one whose `chain_seq`
 you already hold) so a usage or outcome is counted once.
