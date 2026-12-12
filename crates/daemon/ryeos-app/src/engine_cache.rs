@@ -788,7 +788,7 @@ mod tests {
                         .get_or_insert_with::<_, BuildWaitError>(key.clone(), || {
                             build_count.fetch_add(1, Ordering::SeqCst);
                             // Simulate slow build.
-                            std::thread::sleep(Duration::from_millis(50));
+                            std::thread::sleep(Duration::from_secs(1));
                             Ok((eng.clone(), None))
                         })
                         .unwrap()
@@ -936,7 +936,7 @@ mod tests {
         let builder = std::thread::spawn(move || {
             barrier_b.wait();
             cache_b.get_or_insert_with::<_, BuildWaitError>(key_b, || {
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_secs(1));
                 Err(BuildWaitError {
                     message: "SENTINEL-DETAIL-checkout-snap-not-in-cas".into(),
                 })

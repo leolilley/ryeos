@@ -4,7 +4,7 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
 `process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
@@ -54,3 +54,9 @@ sleep or a sub-second deadline.
 | ryeos-app/src/process.rs:2055 | stand-in launcher `sleep 0.2` then publishes; a hard kill must wait for the record (production settle `WRAPPER_PUBLISH_SETTLE` is 3 s) | fixed | was `sleep 1` (2 s margin to the 3 s settle); now 0.2 s (2.8 s margin) |
 | ryeos-app/src/process.rs:2745 | `Graceful(2 s)` on a target that exits on SIGTERM | fixed | now 30 s; a clean exit returns at once |
 | ryeos-app/src/process.rs:2910 | `Graceful(1 s)` on a target that ignores SIGTERM; expiry and SIGKILL are the point | fixed | now 3 s so the trap marker is written before the grace expires; expiry is still certain, the test takes 3 s |
+| ryeos-app/src/engine_cache.rs:559-569, 583-593 | idle threshold 1 ms, sleep 5 ms, then sweep (in-use entry survives; idle entry is evicted) | safe | the sleep is a lower bound past the threshold; a stall only adds idle time, and the in-use entry survives whatever the time |
+| ryeos-app/src/engine_cache.rs:775-791 | four threads race one key; the builder sleeps so the others become waiters; one build expected | fixed | builder sleep 50 ms to 1 s: a thread delayed up to a second still finds the slot building |
+| ryeos-app/src/engine_cache.rs:925-953 | builder fails after a sleep; the waiter starts 10 ms after the barrier and must find the building slot | fixed | builder sleep 50 ms to 1 s (the waiter's 10 ms delay stays a lower bound); the margin is 990 ms, not 40 ms |
+| ryeos-app/src/callback_token.rs:2446-2451, 2498-2503, 2733-2734, 2760-2761 | a token minted with a zero lifetime, then a 10 ms sleep | safe | a zero lifetime is expired at mint; the sleep is a lower bound |
+| lillux-sqlite/src/lib.rs:5176 | a reader probe child holds a transaction, 20 s fallback sleep | safe | a fallback if the supervising parent dies; the parent kills it earlier |
+| lillux-sqlite/src/lib.rs:5215-5226, 6435-6445, 6718-6730 | 10 ms and 20 ms polls for a child's ready file or exit, 10 s deadline | safe | observation waits bounded at 10 s |
