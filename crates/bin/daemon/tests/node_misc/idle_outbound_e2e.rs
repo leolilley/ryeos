@@ -139,9 +139,16 @@ fn allowed_set() -> AllowedSet {
 fn rerun_in_namespace(name: &str, plant: bool) {
     let trace = tempfile::NamedTempFile::new().expect("trace file");
     let exe = std::env::current_exe().expect("test executable");
-    let mut command = Command::new("unshare");
+    // A namespace made by an unprivileged user maps the real root to nobody,
+    // and the daemon refuses a filesystem root it does not trust, so the
+    // namespace is made as root and the account is dropped again inside it.
+    let mut command = Command::new("sudo");
     command
-        .args(["-rn", "sh", "-c", "ip link set lo up && exec \"$0\" \"$@\""])
+        .args(["-n", "-E", "unshare", "-n", "sh", "-c"])
+        .arg(
+            "ip link set lo up && exec setpriv --reuid=\"$SUDO_UID\" --regid=\"$SUDO_GID\" \
+             --init-groups \"$0\" \"$@\"",
+        )
         .arg(&exe)
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
         .env(INNER, "1")
@@ -151,7 +158,7 @@ fn rerun_in_namespace(name: &str, plant: bool) {
     }
     let output = command
         .output()
-        .expect("run unshare; install util-linux and iproute2");
+        .expect("run sudo, unshare, ip and setpriv (util-linux, iproute2)");
     assert!(
         output.status.success(),
         "the namespace run failed:\n{}\n{}",
