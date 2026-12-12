@@ -1,0 +1,164 @@
+//! Reading one role item at the moment of a check. Nothing is cached: each
+//! read resolves the role's file, verifies its signature and returns its body,
+//! so a role re-signed a moment ago is the role the next check reads.
+//!
+//! A role found in two spaces is refused as ambiguous rather than letting one
+//! shadow the other. A node-space role counts only when the node's own key
+//! signed it, so a change to one goes through the node and the capability it
+//! checks; a bundle's role counts under the bundle's publisher trust.
+
+use std::path::PathBuf;
+
+use crate::canonical_ref::CanonicalRef;
+use crate::contracts::{ItemSpace, LogicalProject, LogicalProjectAbsence};
+use crate::engine::Engine;
+
+/// The kind role items are.
+pub const ROLE_KIND: &str = "role";
+
+/// A role item's verified body.
+#[derive(Debug, Clone)]
+pub struct RoleSource {
+    pub path: PathBuf,
+    pub space: ItemSpace,
+    /// The body without its signature line, as YAML.
+    pub body: serde_yaml::Value,
+}
+
+/// Why a role could not be read. Each has a code the refusal carries.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RoleSourceRefusal {
+    #[error("no role `{name}` exists on this node")]
+    Unknown { name: String },
+    #[error("role `{name}` is defined twice: {first} and {second}")]
+    Ambiguous {
+        name: String,
+        first: String,
+        second: String,
+    },
+    #[error("role `{name}` at {file} is not loaded: {reason}")]
+    Untrusted {
+        name: String,
+        file: String,
+        reason: String,
+    },
+    #[error("role `{name}` could not be read: {reason}")]
+    Unreadable { name: String, reason: String },
+}
+
+impl RoleSourceRefusal {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Unknown { .. } => "role_unknown",
+            Self::Ambiguous { .. } => "role_ambiguous",
+            Self::Untrusted { .. } => "role_untrusted",
+            Self::Unreadable { .. } => "role_unreadable",
+        }
+    }
+
+    pub fn role(&self) -> &str {
+        match self {
+            Self::Unknown { name }
+            | Self::Ambiguous { name, .. }
+            | Self::Untrusted { name, .. }
+            | Self::Unreadable { name, .. } => name,
+        }
+    }
+}
+
+impl Engine {
+    /// Read role `name` from the node's own space and its installed bundles
+    /// (never a project). `node_fingerprint` is the node's own key, the only
+    /// signer a node-space role counts under.
+    pub fn read_role(
+        &self,
+        name: &str,
+        node_fingerprint: &str,
+    ) -> Result<RoleSource, RoleSourceRefusal> {
+        let unreadable = |reason: String| RoleSourceRefusal::Unreadable {
+            name: name.to_owned(),
+            reason,
+        };
+        let Some(schema) = self.kinds.get(ROLE_KIND) else {
+            return Err(RoleSourceRefusal::Unknown {
+                name: name.to_owned(),
+            });
+        };
+        let reference = CanonicalRef::parse(&format!("{ROLE_KIND}:{name}"))
+            .map_err(|error| unreadable(error.to_string()))?;
+        let roots = self.resolution_roots(
+            None,
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        );
+        let resolved = match crate::item_resolution::resolve_item_full(&roots, schema, &reference) {
+            Ok(resolved) => resolved,
+            Err(crate::error::EngineError::ItemNotFound { .. }) => {
+                return Err(RoleSourceRefusal::Unknown {
+                    name: name.to_owned(),
+                });
+            }
+            Err(error) => return Err(unreadable(error.to_string())),
+        };
+        if let Some(other) = resolved.shadowed.first() {
+            return Err(RoleSourceRefusal::Ambiguous {
+                name: name.to_owned(),
+                first: resolved.winner_path.display().to_string(),
+                second: other.path.display().to_string(),
+            });
+        }
+        let file = resolved.winner_path.display().to_string();
+        let untrusted = |reason: String| RoleSourceRefusal::Untrusted {
+            name: name.to_owned(),
+            file: file.clone(),
+            reason,
+        };
+        let content = crate::item_resolution::read_item_source_no_follow(&resolved.winner_path)
+            .map_err(|error| unreadable(error.to_string()))?;
+        let envelope = schema
+            .spec_for(&resolved.matched_ext)
+            .map(|spec| spec.signature.clone())
+            .ok_or_else(|| unreadable(format!("no format for {}", resolved.matched_ext)))?;
+        let header = crate::item_resolution::parse_signature_header(&content, &envelope)
+            .ok_or_else(|| untrusted("it is not signed".to_owned()))?;
+        if resolved.winner_space == ItemSpace::Node && header.signer_fingerprint != node_fingerprint
+        {
+            return Err(untrusted(
+                "a role in the node's own space counts only when the node's key signed it"
+                    .to_owned(),
+            ));
+        }
+        let context = crate::trust::SignerContext::new(
+            resolved.winner_space,
+            ROLE_KIND,
+            roots.signer_project(),
+        );
+        let (class, _) = crate::trust::verify_item_signature(
+            &content,
+            &header,
+            &envelope,
+            &self.trust_store,
+            &context,
+        )
+        .map_err(|error| untrusted(error.to_string()))?;
+        if class != crate::contracts::TrustClass::Trusted {
+            return Err(untrusted(format!(
+                "its signer is {class:?} for kind role here"
+            )));
+        }
+        let body = lillux::signature::strip_signature_lines_with_envelope(
+            &content,
+            &envelope.prefix,
+            envelope.suffix.as_deref(),
+        );
+        let body = serde_yaml::from_str(&body).map_err(|error| unreadable(error.to_string()))?;
+        Ok(RoleSource {
+            path: resolved.winner_path,
+            space: resolved.winner_space,
+            body,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "role_source_tests.rs"]
+mod tests;
