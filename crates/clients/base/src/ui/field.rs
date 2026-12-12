@@ -218,6 +218,8 @@ pub enum FieldLayout {
     Stack,
     Grid,
     Overlay,
+    /// The group's items sit on a ring around its declared `centre` item.
+    Radial,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -301,6 +303,9 @@ pub struct RyeosFieldGroupVm {
     pub label: String,
     pub parent_id: Option<String>,
     pub layout: FieldLayout,
+    /// The id of the item a radial group is drawn around; `None` for every
+    /// other layout.
+    pub centre: Option<String>,
     pub collapsed: bool,
     pub aggregate: Option<Value>,
 }
@@ -562,6 +567,8 @@ struct FieldGroupProjection {
     parent: Option<String>,
     #[serde(default)]
     layout: Option<String>,
+    #[serde(default)]
+    centre: Option<String>,
     #[serde(default)]
     aggregate: Option<Value>,
 }
@@ -860,6 +867,17 @@ fn project_field_impl(
         }
     };
     let projection = projection.expect("checked above");
+    for group in &projection.groups {
+        if let Err(error) =
+            check_group_layout(&group.id, group.layout.as_deref(), group.centre.as_deref())
+        {
+            return placeholder_vm(
+                field_id,
+                title,
+                format!("invalid field projection: {error}"),
+            );
+        }
+    }
 
     let mut ordered_inputs = source_inputs.to_vec();
     ordered_inputs.sort_by_key(|input| input.channel);
@@ -1146,7 +1164,8 @@ fn project_field_impl(
             id: group.id.clone(),
             label: group.label.clone(),
             parent_id: group.parent.clone(),
-            layout: parse_layout(group.layout.as_deref(), &mut warnings),
+            layout: parse_layout(group.layout.as_deref()).unwrap_or_default(),
+            centre: group.centre.clone(),
             collapsed: local.collapsed_groups.contains(&group.id),
             aggregate: group.aggregate.clone(),
         })
@@ -1180,6 +1199,23 @@ fn project_field_impl(
             .then_with(|| left.order.cmp(&right.order))
             .then_with(|| left.id.cmp(&right.id))
     });
+    for group in &groups {
+        if let Err(error) = check_centre_member(
+            &group.id,
+            group.layout,
+            group.centre.as_deref(),
+            entities
+                .iter()
+                .filter(|entity| entity.group_id.as_deref() == Some(group.id.as_str()))
+                .map(|entity| entity.id.as_str()),
+        ) {
+            return placeholder_vm(
+                field_id,
+                title,
+                format!("invalid field projection: {error}"),
+            );
+        }
+    }
     let entity_ids = entities
         .iter()
         .map(|entity| entity.id.clone())
@@ -1751,6 +1787,8 @@ pub(crate) fn semantic_fingerprints(
 pub(crate) fn source_subject_fingerprint(source_ref: &str, params: &Value) -> String {
     hash_value(&json!({ "source_ref": source_ref, "params": params }))
 }
+
+use super::field_layout::{check_centre_member, check_group_layout, parse_layout};
 
 fn placeholder_vm(id: &str, title: &str, warning: String) -> RyeosFieldVm {
     RyeosFieldVm {
@@ -2818,10 +2856,6 @@ parse_enum!(parse_emphasis, FieldEmphasis, FieldEmphasis::Normal, {
 });
 parse_enum!(parse_motion, FieldMotion, FieldMotion::None, {
     "none" => FieldMotion::None, "pulse" => FieldMotion::Pulse, "flow" => FieldMotion::Flow
-});
-parse_enum!(parse_layout, FieldLayout, FieldLayout::Flow, {
-    "flow" => FieldLayout::Flow, "lanes" => FieldLayout::Lanes, "stack" => FieldLayout::Stack,
-    "grid" => FieldLayout::Grid, "overlay" => FieldLayout::Overlay
 });
 parse_enum!(parse_tone, RyeosTone, RyeosTone::Neutral, {
     "good" => RyeosTone::Good, "warn" => RyeosTone::Warn, "danger" => RyeosTone::Danger,

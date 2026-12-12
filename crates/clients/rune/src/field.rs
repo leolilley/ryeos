@@ -22,6 +22,7 @@ use ryeos_client_base::ui::view_model::RyeosTone;
 use ryeos_client_base::ui::{RyeosUiEvent, RyeosUiIntent};
 use ryeos_client_base::view_set::{FieldCursorState, FieldEventRefState};
 
+use crate::field_radial::Ring;
 use crate::theme::{self, Palette};
 use crate::{App, Local};
 
@@ -31,6 +32,8 @@ const EMPTY_GROUP_WIDTH: f32 = LAYOUT.px.field.empty_group_width;
 const RANK_SPACING: f32 = LAYOUT.px.field.rank_spacing;
 const GROUP_RIGHT_GUTTER: f32 = LAYOUT.px.field.group_right_gutter;
 const GROUP_HEADER_HEIGHT: f32 = LAYOUT.px.field.group_header_height;
+/// The width one item of a ring is placed with.
+const RADIAL_NODE_WIDTH: f32 = LAYOUT.px.field.radial_node_width;
 
 /// One placed entity, centred on `x`, `y`.
 struct Node<'a> {
@@ -301,6 +304,12 @@ fn layout(field: &RyeosFieldVm) -> Layout<'_> {
 
     // A group's column is as wide as its deepest rank, so later groups start
     // after the span the earlier one actually occupies.
+    let rings: HashMap<usize, Ring<'_>> = field
+        .groups
+        .iter()
+        .enumerate()
+        .filter_map(|(index, group)| Ring::of(group, &shown).map(|ring| (index, ring)))
+        .collect();
     let mut deepest: BTreeMap<usize, i64> =
         (0..field.groups.len()).map(|index| (index, 0)).collect();
     for (group, rank, _) in buckets.keys() {
@@ -313,7 +322,10 @@ fn layout(field: &RyeosFieldVm) -> Layout<'_> {
     let mut next_origin = 0.0;
     for (group, rank) in &deepest {
         origins.insert(*group, next_origin);
-        next_origin += if occupied.contains(group) {
+        next_origin += if let Some(ring) = rings.get(group) {
+            // A ring needs its own diameter and an item's width beyond it.
+            GROUP_WIDTH.max(2.0 * ring.radius() + RADIAL_NODE_WIDTH + GROUP_RIGHT_GUTTER / 2.0)
+        } else if occupied.contains(group) {
             GROUP_WIDTH.max(*rank as f32 * RANK_SPACING + GROUP_RIGHT_GUTTER)
         } else {
             EMPTY_GROUP_WIDTH + 24.0
@@ -339,6 +351,18 @@ fn layout(field: &RyeosFieldVm) -> Layout<'_> {
                 },
                 cycle: components[component_of[entity.id.as_str()]].len(),
             });
+        }
+    }
+    // A radial group's items sit around its centre, not in ranks.
+    for (group, ring) in &rings {
+        let radius = ring.radius();
+        let origin_x = 120.0 + origins.get(group).copied().unwrap_or(0.0) + radius;
+        let origin_y = 90.0 + radius + GROUP_HEADER_HEIGHT;
+        for (id, [dx, dy]) in ring.offsets() {
+            if let Some(node) = nodes.iter_mut().find(|node| node.entity.id == id) {
+                node.x = origin_x + dx;
+                node.y = origin_y + dy;
+            }
         }
     }
     let at: HashMap<&str, usize> = nodes
@@ -2043,6 +2067,80 @@ mod tests {
             "expansions": [], "changes": [], "warnings": [], "provenance": []
         }))
         .expect("valid field fixture")
+    }
+
+    /// One radial group of five items, the centre named in the data, given in
+    /// the order `ids` lists them.
+    fn radial_fixture(ids: &[&str]) -> RyeosFieldVm {
+        let n = Value::Null;
+        let entities: Vec<Value> = ids
+            .iter()
+            .map(|id| {
+                entity(
+                    id,
+                    json!("hub"),
+                    json!([]),
+                    n.clone(),
+                    n.clone(),
+                    n.clone(),
+                    false,
+                    "rect",
+                )
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "schema_version": "ryeos.ui.field.vm.v2", "id": "field:radial", "title": "Field",
+            "revision": "r", "structural_revision": "s", "data_revision": "d", "local_revision": "l",
+            "sources": [], "subjects": [],
+            "groups": [{ "id": "hub", "label": "Hub", "parent_id": null, "layout": "radial",
+                "centre": "c", "collapsed": false, "aggregate": null }],
+            "layers": [],
+            "entities": entities,
+            "relations": [relation("r1", "c", "a"), relation("r2", "c", "b")],
+            "previews": [], "metrics": [], "traversal": [], "selected": null, "compare": [],
+            "cursor": null, "replay": { "mode": "live", "playing": false, "anchor": null, "previous": null,
+                "next": null, "live_head": null, "rail": [], "outside_cut": [] },
+            "search": { "query": "", "match_ids": [], "active_match": null, "truncated": false },
+            "expansions": [], "changes": [], "warnings": [], "provenance": []
+        }))
+        .expect("valid radial fixture")
+    }
+
+    fn placed(field: &RyeosFieldVm) -> Vec<(String, [f32; 2])> {
+        let mut nodes: Vec<(String, [f32; 2])> = layout(field)
+            .nodes
+            .iter()
+            .map(|node| (node.entity.id.clone(), [node.x, node.y]))
+            .collect();
+        nodes.sort_by(|left, right| left.0.cmp(&right.0));
+        nodes
+    }
+
+    /// The centre sits at the middle and the four others on one ring around
+    /// it, at the shared offsets, whatever order the items arrive in.
+    #[test]
+    fn a_radial_group_puts_its_centre_in_the_middle_and_the_rest_on_a_ring() {
+        let first = placed(&radial_fixture(&["c", "a", "b", "d", "e"]));
+        let reordered = placed(&radial_fixture(&["e", "d", "b", "a", "c"]));
+        assert_eq!(first, reordered, "input order does not move an item");
+
+        let find = |id: &str| first.iter().find(|(name, _)| name == id).unwrap().1;
+        let centre = find("c");
+        let (radius, offsets) = ryeos_client_base::ui::field_layout::radial_offsets(4);
+        // The ring is sorted by id: a, b, d, e.
+        for (id, offset) in ["a", "b", "d", "e"].into_iter().zip(offsets) {
+            let at = find(id);
+            assert_eq!(
+                [at[0] - centre[0], at[1] - centre[1]],
+                offset,
+                "{id} sits at its ring offset"
+            );
+        }
+        for id in ["a", "b", "d", "e"] {
+            let at = find(id);
+            let distance = ((at[0] - centre[0]).powi(2) + (at[1] - centre[1]).powi(2)).sqrt();
+            assert!((distance - radius).abs() < 0.5, "{id} is {distance} from the centre");
+        }
     }
 
     /// Every entity's place: groups in authored order, each as wide as its

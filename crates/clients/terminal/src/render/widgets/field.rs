@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ryeos_client_base::layout::Rect;
 use ryeos_client_base::text_surface::{Style, TextSurface};
 use ryeos_client_base::ui::field::{
-    FieldFill, FieldShape, RyeosFieldEntityVm, RyeosFieldVm, RyeosSourcePhase,
+    FieldFill, FieldLayout, FieldShape, RyeosFieldEntityVm, RyeosFieldVm, RyeosSourcePhase,
 };
 
 use super::super::primitives::fill_line;
@@ -218,17 +218,55 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeosFieldVm) {
         if group.collapsed {
             continue;
         }
-        for entity in field
+        let members = field
             .entities
             .iter()
             .filter(|entity| entity.group_id.as_deref() == Some(group.id.as_str()))
-        {
-            if is_visible(entity, &hidden_layers) || selected == Some(entity.id.as_str()) {
-                lines.push(FieldLine::Entity {
-                    entity,
-                    depth: entity_depth(entity, &by_id),
-                });
+            .filter(|entity| {
+                is_visible(entity, &hidden_layers) || selected == Some(entity.id.as_str())
+            });
+        if group.layout == FieldLayout::Radial {
+            // The twin of the radial drawing: the centre first, then every
+            // other item, then each edge between them as a line of text.
+            let mut members = members.collect::<Vec<_>>();
+            let centre = group.centre.as_deref();
+            members.sort_by(|left, right| {
+                (Some(right.id.as_str()) == centre)
+                    .cmp(&(Some(left.id.as_str()) == centre))
+                    .then_with(|| left.order.unwrap_or(0).cmp(&right.order.unwrap_or(0)))
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            let shown = members
+                .iter()
+                .map(|entity| entity.id.as_str())
+                .collect::<BTreeSet<_>>();
+            for entity in &members {
+                lines.push(FieldLine::Entity { entity, depth: 0 });
             }
+            for relation in field.relations.iter().filter(|relation| {
+                shown.contains(relation.source_id.as_str())
+                    && shown.contains(relation.target_id.as_str())
+            }) {
+                let name = |id: &str| by_id.get(id).map_or(id, |entity| entity.label.as_str());
+                let arrow = if relation.directed { "->" } else { "--" };
+                let label = relation
+                    .label
+                    .as_deref()
+                    .map(|label| format!(" ({label})"))
+                    .unwrap_or_default();
+                lines.push(FieldLine::Edge(format!(
+                    "{} {arrow} {}{label}",
+                    name(&relation.source_id),
+                    name(&relation.target_id)
+                )));
+            }
+            continue;
+        }
+        for entity in members {
+            lines.push(FieldLine::Entity {
+                entity,
+                depth: entity_depth(entity, &by_id),
+            });
         }
     }
     for entity in field.entities.iter().filter(|entity| {
@@ -321,6 +359,7 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeosFieldVm) {
         FieldLine::Group {
             selected_within, ..
         } => *selected_within,
+        FieldLine::Edge(_) => false,
     });
     let offset = selected_line
         .map(|selected| selected.saturating_sub(available / 2))
@@ -344,6 +383,15 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeosFieldVm) {
                     style_muted()
                 };
                 surface.draw_text(rect.x as usize, y, &truncate(&text, list_width), style);
+            }
+            FieldLine::Edge(text) => {
+                let text = format!("    {text}");
+                surface.draw_text(
+                    rect.x as usize,
+                    y,
+                    &truncate(&text, list_width),
+                    style_muted(),
+                );
             }
             FieldLine::Entity { entity, depth } => {
                 let style = if entity.selected {
@@ -603,6 +651,8 @@ enum FieldLine<'a> {
         entity: &'a RyeosFieldEntityVm,
         depth: usize,
     },
+    /// One edge of a radial group, as text.
+    Edge(String),
 }
 
 fn is_visible(entity: &RyeosFieldEntityVm, hidden_layers: &BTreeSet<&str>) -> bool {
@@ -747,6 +797,70 @@ mod tests {
             .find(|y| row_text(&surface, *y).contains("▸ Work (1)"))
             .expect("group row");
         assert_eq!(surface.get(0, group_row).bg, ACCENT);
+    }
+
+    /// A radial group's items are given out of order and its centre is named
+    /// in the data.
+    fn radial_fixture() -> RyeosFieldVm {
+        let mut value = serde_json::to_value(fixture()).unwrap();
+        value["groups"][0]["layout"] = serde_json::json!("radial");
+        value["groups"][0]["centre"] = serde_json::json!("hub");
+        value["groups"][0]["collapsed"] = serde_json::json!(false);
+        value["selected"] = serde_json::Value::Null;
+        let template = value["entities"][0].clone();
+        value["entities"] = serde_json::Value::Array(
+            ["rim-b", "hub", "rim-a"]
+                .into_iter()
+                .map(|id| {
+                    let mut entity = template.clone();
+                    entity["id"] = serde_json::json!(id);
+                    entity["label"] = serde_json::json!(id);
+                    entity["order"] = serde_json::Value::Null;
+                    entity["selected"] = serde_json::json!(false);
+                    entity
+                })
+                .collect(),
+        );
+        value["relations"] = serde_json::json!(
+            ["rim-a", "rim-b"]
+                .iter()
+                .map(|target| serde_json::json!({
+                    "id": format!("edge:{target}"), "kind": "link", "source_id": "hub",
+                    "target_id": target, "directed": true, "tone": "neutral", "stroke": "solid",
+                    "emphasis": "normal", "motion": "none", "label": "uses", "layer_ids": [],
+                    "selected": false, "activate_intent": null, "accessibility_label": target
+                }))
+                .collect::<Vec<_>>()
+        );
+        serde_json::from_value(value).expect("valid radial fixture")
+    }
+
+    /// The list twin of the radial drawing: the centre first, the other items
+    /// in id order, then one text line per edge.
+    #[test]
+    fn a_radial_group_is_a_list_with_the_centre_first_and_each_edge_as_a_line() {
+        let mut surface = TextSurface::new(80, 30);
+        draw_field(&mut surface, Rect::new(0, 0, 80, 30), &radial_fixture());
+        let rows = (0..30).map(|y| row_text(&surface, y)).collect::<Vec<_>>();
+        let at = |needle: &str| {
+            rows.iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle:?} in\n{}", rows.join("\n")))
+        };
+        let (hub, a, b) = (at("hub  "), at("rim-a  "), at("rim-b  "));
+        assert!(
+            hub < a && a < b,
+            "centre, then the ring by id: {hub} {a} {b}"
+        );
+        let (edge_a, edge_b) = (at("hub -> rim-a (uses)"), at("hub -> rim-b (uses)"));
+        assert!(b < edge_a && edge_a < edge_b, "edges follow the items");
+        assert!(
+            rows.iter().all(
+                |row| !row.chars().any(|c| ('\u{2500}'..='\u{257F}').contains(&c))
+                    || row.contains('─')
+            ),
+            "no frame is drawn around the group"
+        );
     }
 
     #[test]
