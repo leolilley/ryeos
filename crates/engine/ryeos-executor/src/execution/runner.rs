@@ -11951,7 +11951,42 @@ mod tests {
         )
         .unwrap();
 
+        // A callee that retains workspace outputs declares a write beyond its
+        // result on the direct path.
+        let bounds = ryeos_state::external_content::products::ProductBounds {
+            maximum_entries: 8,
+            maximum_depth: 4,
+            maximum_file_bytes: 1_024,
+            maximum_total_bytes: 4_096,
+        };
+        let mut partition = ryeos_state::objects::WorkspaceOutputPartition {
+            schema: ryeos_state::objects::WORKSPACE_OUTPUT_PARTITION_SCHEMA.to_owned(),
+            recipe_binding: "product_recipe".to_owned(),
+            recipe_ref: "config:test/products".to_owned(),
+            recipe_raw_content_digest: "1".repeat(64),
+            declarations_hash: "2".repeat(64),
+            project_snapshot_policy_hash: "3".repeat(64),
+            roots: vec![ryeos_state::objects::WorkspaceOutputRoot {
+                name: "runtime".to_owned(),
+                path: "products/runtime".to_owned(),
+                storage: ryeos_state::external_content::products::ProductStorage::LargeContent,
+                declared_bounds: bounds.clone(),
+                effective_bounds: bounds,
+            }],
+            products: Vec::new(),
+            partition_identity: String::new(),
+            capture_policy_digest: "4".repeat(64),
+        };
+        partition.partition_identity = partition.derived_partition_identity().unwrap();
+        let output_bearing = pinned(PinnedProjectRealization::Cow {
+            terminal_publication: PinnedTerminalPublication::RetainResult,
+        })
+        .condition_initial_workspace_outputs(partition)
+        .unwrap();
+        assert!(output_bearing.workspace_outputs().is_some());
+
         for (authority, caps, expected) in [
+            (output_bearing, execute.clone(), "workspace outputs"),
             (
                 pinned(PinnedProjectRealization::Cow {
                     terminal_publication: PinnedTerminalPublication::AdvanceHead {
