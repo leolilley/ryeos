@@ -6568,21 +6568,21 @@ pub async fn run_and_wait(
     } else {
         None
     };
-    let created = state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &thread_id,
-            &params.resolved,
-            wait_project_authority.clone(),
-            ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
-            Some(&wait_launch_metadata),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("persist admitted waiting root before runtime preparation: {error:#}")
-        })
-        .inspect_err(|_e| {
-            guard.cleanup();
-        })?;
+    let (created, inherited_stop) = birth_direct_root(
+        &state,
+        &thread_id,
+        params.parent_thread_id.as_deref(),
+        &params.resolved,
+        wait_project_authority.clone(),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        &wait_launch_metadata,
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("persist admitted waiting root before runtime preparation: {error:#}")
+    })
+    .inspect_err(|_e| {
+        guard.cleanup();
+    })?;
     guard.track_thread(&created.thread_id);
     drop(wait_cas_guard);
     // The row and its capsule are durable, so realization roots are
@@ -6593,57 +6593,14 @@ pub async fn run_and_wait(
             anyhow::anyhow!("publish direct external realization roots: {error:#}")
         })?;
     }
-    if let Some(parent_thread_id) = params.parent_thread_id.as_deref() {
-        let linked = state
-            .state_store
-            .record_child_link(parent_thread_id, &created.thread_id, "dispatch")
-            .and_then(|inherited_stop| {
-                // A parent stopped during admission cannot author the
-                // lineage event; the child is stopped below instead.
-                if inherited_stop.is_none() {
-                    state
-                        .threads
-                        .require_dispatch_child_lineage(&created.thread_id)?;
-                }
-                Ok(inherited_stop)
-            });
-        let inherited_stop = match linked {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = guard
-                    .finalize_child_link_failure_if_current(
-                    json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    }),
-                )
-                    .map_err(|cleanup_error| {
-                        anyhow::anyhow!(
-                            "record waiting child lineage for {parent_thread_id} failed: {error}; conditional cleanup also failed: {cleanup_error:#}"
-                        )
-                    })?;
-                if !cleanup.is_settled() {
-                    tracing::warn!(
-                        thread_id = %created.thread_id,
-                        parent_thread_id,
-                        "waiting child-link cleanup refused because another launch owner advanced the row"
-                    );
-                }
-                guard.cleanup();
-                return Err(anyhow::anyhow!(
-                    "record waiting child lineage for {parent_thread_id}: {error}"
-                ));
-            }
-        };
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(
-                &state,
-                &created.thread_id,
-            )?;
-            guard.mark_finalized();
-            guard.cleanup();
-            anyhow::bail!("parent {parent_thread_id} was stop-requested before tool launch");
-        }
+    if inherited_stop.is_some() {
+        super::process_attachment::finalize_requested_stop_if_present(&state, &created.thread_id)?;
+        guard.mark_finalized();
+        guard.cleanup();
+        anyhow::bail!(
+            "parent {} was stop-requested before tool launch",
+            params.parent_thread_id.as_deref().unwrap_or_default()
+        );
     }
     if matches!(
         prepared_plan.execution_plan().endpoint_requirement,
@@ -7714,21 +7671,21 @@ pub async fn run_detached(
         &mut prepared_plan,
         protocol,
     )?;
-    let created = state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &thread_id,
-            &params.resolved,
-            bg_project_authority.clone(),
-            ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
-            Some(&bg_launch_metadata),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("persist admitted detached root before runtime preparation: {error:#}")
-        })
-        .inspect_err(|_e| {
-            guard.cleanup();
-        })?;
+    let (created, inherited_stop) = birth_direct_root(
+        &state,
+        &thread_id,
+        params.parent_thread_id.as_deref(),
+        &params.resolved,
+        bg_project_authority.clone(),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        &bg_launch_metadata,
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("persist admitted detached root before runtime preparation: {error:#}")
+    })
+    .inspect_err(|_e| {
+        guard.cleanup();
+    })?;
     guard.track_thread(&created.thread_id);
     drop(bg_cas_guard);
     // Row and capsule are durable: realization roots are capsule-reachable,
@@ -7738,57 +7695,14 @@ pub async fn run_detached(
             anyhow::anyhow!("publish direct external realization roots: {error:#}")
         })?;
     }
-    if let Some(parent_thread_id) = params.parent_thread_id.as_deref() {
-        let linked = state
-            .state_store
-            .record_child_link(parent_thread_id, &created.thread_id, "dispatch")
-            .and_then(|inherited_stop| {
-                // A parent stopped during admission cannot author the
-                // lineage event; the child is stopped below instead.
-                if inherited_stop.is_none() {
-                    state
-                        .threads
-                        .require_dispatch_child_lineage(&created.thread_id)?;
-                }
-                Ok(inherited_stop)
-            });
-        let inherited_stop = match linked {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = guard
-                    .finalize_child_link_failure_if_current(
-                    json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    }),
-                )
-                    .map_err(|cleanup_error| {
-                        anyhow::anyhow!(
-                            "record detached child lineage for {parent_thread_id} failed: {error}; conditional cleanup also failed: {cleanup_error:#}"
-                        )
-                    })?;
-                if !cleanup.is_settled() {
-                    tracing::warn!(
-                        thread_id = %created.thread_id,
-                        parent_thread_id,
-                        "detached child-link cleanup refused because another launch owner advanced the row"
-                    );
-                }
-                guard.cleanup();
-                return Err(anyhow::anyhow!(
-                    "record detached child lineage for {parent_thread_id}: {error}"
-                ));
-            }
-        };
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(
-                &state,
-                &created.thread_id,
-            )?;
-            guard.mark_finalized();
-            guard.cleanup();
-            anyhow::bail!("parent {parent_thread_id} was stop-requested before tool launch");
-        }
+    if inherited_stop.is_some() {
+        super::process_attachment::finalize_requested_stop_if_present(&state, &created.thread_id)?;
+        guard.mark_finalized();
+        guard.cleanup();
+        anyhow::bail!(
+            "parent {} was stop-requested before tool launch",
+            params.parent_thread_id.as_deref().unwrap_or_default()
+        );
     }
     if matches!(
         prepared_plan.execution_plan().endpoint_requirement,
@@ -12929,6 +12843,57 @@ mod member_recovery_tests {
                 .is_empty()
         );
     }
+}
+
+/// Birth a direct tool run as a chain root. A run that has a parent is
+/// admitted under it: its row, its link and the parent's lineage event are
+/// written in one step, so a parent that cannot admit a child leaves no row
+/// and no link, and the run is refused. Returns the born thread and a stop the
+/// child inherited from its parent, when it did.
+fn birth_direct_root(
+    state: &crate::state::AppState,
+    thread_id: &str,
+    parent_thread_id: Option<&str>,
+    request: &ryeos_app::thread_lifecycle::ResolvedExecutionRequest,
+    project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+    initial_events: Vec<ryeos_app::state_store::NewEventRecord>,
+    launch_metadata: &ryeos_app::launch_metadata::RuntimeLaunchMetadata,
+) -> Result<(
+    ryeos_app::state_store::ThreadDetail,
+    Option<ryeos_app::state_store::StopIntent>,
+)> {
+    let Some(parent_thread_id) = parent_thread_id else {
+        let created = state
+            .threads
+            .create_root_thread_with_events_and_launch_metadata(
+                thread_id,
+                request,
+                project_authority,
+                initial_events,
+                Some(launch_metadata),
+            )?;
+        return Ok((created, None));
+    };
+    let admitted = state
+        .threads
+        .admit_dispatch_child(
+            thread_id,
+            ryeos_app::thread_lifecycle::ManagedChildBirth {
+                request,
+                project_authority,
+                initial_events,
+                launch_metadata: Some(launch_metadata),
+            },
+            false,
+        )?
+        .ok_or_else(|| {
+            anyhow::anyhow!("parent {parent_thread_id} could not admit a child before tool launch")
+        })?;
+    let created = state
+        .threads
+        .get_thread(thread_id)?
+        .ok_or_else(|| anyhow::anyhow!("admitted child {thread_id} is missing after its birth"))?;
+    Ok((created, admitted.inherited_stop))
 }
 
 #[cfg(test)]

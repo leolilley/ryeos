@@ -715,26 +715,72 @@ impl StateStore {
         payload: Value,
         birth_refusal: Option<(&str, &str)>,
     ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth.map(BirthKind::Root),
+            relation,
+            cancel_on_parent_end,
+            payload,
+            birth_refusal,
+        )
+    }
+
+    /// As [`Self::admit_child_with_lineage`] for a child born as a member of
+    /// the parent's own chain, with the same parent check, link and event.
+    pub(crate) fn admit_chain_member_with_lineage(
+        &self,
+        thread: &NewThreadRecord,
+        parent_thread_id: &str,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        payload: Value,
+    ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            &thread.chain_root_id,
+            parent_thread_id,
+            &thread.thread_id,
+            Some(BirthKind::ChainMember(thread)),
+            relation,
+            cancel_on_parent_end,
+            payload,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_child_core(
+        &self,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<BirthKind<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        payload: Value,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<ChildAdmission> {
         if let Some(birth) = &birth
-            && birth.thread.thread_id != child_thread_id
+            && birth.thread().thread_id != child_thread_id
         {
             bail!(
                 "child birth names {}, not child {child_thread_id}",
-                birth.thread.thread_id
+                birth.thread().thread_id
             );
         }
         let permit = self.acquire_write_permit()?;
         // Capsule verification and CAS publication need only the permit; an
         // admission refused below leaves at most unreferenced content.
         let prepared = match &birth {
-            Some(birth) => Some(self.prepare_root_birth(
+            Some(BirthKind::Root(birth)) => Some(self.prepare_root_birth(
                 &permit,
                 birth.thread,
                 &birth.initial_events,
                 birth.launch_metadata,
                 &RootBirthOwner::External,
             )?),
-            None => None,
+            _ => None,
         };
         let active = self
             .active_in_process_handlers
@@ -766,8 +812,9 @@ impl StateStore {
         if !self.parent_admits_child_locked(&g, &parent)? {
             return refuse();
         }
+        let mut member_persisted = Vec::new();
         let birth = match (birth, prepared) {
-            (Some(birth), Some(prepared)) => Some(self.commit_root_birth_locked(
+            (Some(BirthKind::Root(birth)), Some(prepared)) => Some(self.commit_root_birth_locked(
                 &g,
                 &permit,
                 birth.thread,
@@ -776,6 +823,10 @@ impl StateStore {
                 RootBirthOwner::External,
                 prepared,
             )?),
+            (Some(BirthKind::ChainMember(thread)), _) => {
+                member_persisted = self.create_chain_member_locked(&g, &permit, thread)?;
+                None
+            }
             _ => None,
         };
         let inherited_stop = self.record_child_link_locked(
@@ -797,10 +848,28 @@ impl StateStore {
         )?;
         Ok(ChildAdmission::Admitted {
             birth,
+            member_persisted,
             inherited_stop,
             lineage: lineage.outcome,
             persisted: lineage.persisted,
         })
+    }
+}
+
+/// How a child admission births its child.
+enum BirthKind<'a> {
+    /// A fresh chain root, born through the managed-root path.
+    Root(ChildBirth<'a>),
+    /// A member of the parent's own chain.
+    ChainMember(&'a NewThreadRecord),
+}
+
+impl BirthKind<'_> {
+    fn thread(&self) -> &NewThreadRecord {
+        match self {
+            BirthKind::Root(birth) => birth.thread,
+            BirthKind::ChainMember(thread) => thread,
+        }
     }
 }
 

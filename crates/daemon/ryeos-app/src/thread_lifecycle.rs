@@ -4307,6 +4307,80 @@ impl ThreadLifecycleService {
         )
     }
 
+    /// Admit the child a runtime's `runtime.dispatch_action` callback
+    /// reserved when it runs as a member of its parent's chain: its row, its
+    /// link and the parent's lineage event, in one store critical section,
+    /// under the operation's first caller read from the retained action
+    /// intent. `None` means the parent could not admit a child and nothing was
+    /// written. A child with no retained intent has no caller to author its
+    /// event and is refused before anything is written.
+    pub fn admit_dispatch_chain_child(
+        &self,
+        params: &ThreadCreateParams,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        if params.thread_id == params.chain_root_id {
+            bail!(
+                "chain child `{}` must not be its chain's root",
+                params.thread_id
+            );
+        }
+        if params.captured_history_policy.is_some() {
+            bail!("non-root threads cannot carry a captured history policy");
+        }
+        let record = self.new_thread_record(params)?;
+        let Some(intent) = self
+            .state_store
+            .get_runtime_action_intent_by_child(&params.thread_id)?
+        else {
+            bail!(
+                "{CHILD_LINEAGE_UNRECORDABLE}: child {} has upstream {:?} but no runtime action intent, so no signed parent event can record it",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        };
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        if params.upstream_thread_id.as_deref() != Some(parent_thread_id) {
+            bail!(
+                "child {} names upstream {:?}, not its operation's first caller {parent_thread_id}",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        }
+        let mut payload = json!({
+            "child_thread_id": params.thread_id,
+            "item_id": params.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        match self.state_store.admit_chain_member_with_lineage(
+            &record,
+            parent_thread_id,
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                member_persisted,
+                inherited_stop,
+                lineage,
+                persisted,
+                ..
+            } => {
+                self.publish_records(&member_persisted);
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn admit_with_lineage(
         &self,
@@ -4590,11 +4664,11 @@ impl ThreadLifecycleService {
         self.persist_thread(params)
     }
 
-    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+    fn new_thread_record(&self, params: &ThreadCreateParams) -> Result<NewThreadRecord> {
         validate_kind(&params.kind, self.kind_profiles())?;
         validate_launch_mode(&params.launch_mode)?;
 
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: params.thread_id.clone(),
             chain_root_id: params.chain_root_id.clone(),
             kind: params.kind.clone(),
@@ -4617,7 +4691,11 @@ impl ThreadLifecycleService {
                 None
             },
             owner: None,
-        };
+        })
+    }
+
+    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+        let thread_record = self.new_thread_record(params)?;
 
         if params.thread_id == params.chain_root_id {
             let publication = self

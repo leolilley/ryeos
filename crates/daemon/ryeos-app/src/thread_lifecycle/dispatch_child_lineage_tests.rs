@@ -882,3 +882,115 @@ fn a_later_thread_replay_is_refused_and_the_reservation_records_it() {
         Some(PARENT_CANNOT_ADMIT_CHILD)
     );
 }
+
+/// Admit `child` as a member of `parent`'s own chain, as a method child is.
+fn admit_member(
+    state: &crate::state::AppState,
+    parent: &str,
+    child: &str,
+) -> crate::state_store::ChildAdmission {
+    let mut record = thread_record(child);
+    record.chain_root_id = parent.to_string();
+    record.upstream_thread_id = Some(parent.to_string());
+    record.captured_history_policy = None;
+    state
+        .state_store
+        .admit_chain_member_with_lineage(
+            &record,
+            parent,
+            "dispatch",
+            false,
+            json!({"child_thread_id": child, "spawn_reason": "dispatch"}),
+        )
+        .expect("admission runs")
+}
+
+#[test]
+fn an_admitted_chain_member_has_its_row_link_and_lineage_event() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+
+    match admit_member(&state, "T-parent", "T-member") {
+        crate::state_store::ChildAdmission::Admitted {
+            birth,
+            member_persisted,
+            inherited_stop,
+            lineage,
+            ..
+        } => {
+            assert!(birth.is_none(), "a chain member is not a root birth");
+            assert!(
+                !member_persisted.is_empty(),
+                "its birth events are published"
+            );
+            assert_eq!(inherited_stop, None);
+            assert_eq!(lineage, ChildLineageAppendOutcome::Appended);
+        }
+        other => panic!("expected an admitted chain member, got {other:?}"),
+    }
+    assert!(state.state_store.get_thread("T-member").unwrap().is_some());
+    assert_eq!(
+        state
+            .state_store
+            .child_link_relation("T-member")
+            .unwrap()
+            .as_deref(),
+        Some("dispatch")
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+}
+
+#[test]
+fn a_chain_member_under_a_settled_or_stopped_or_absent_parent_leaves_no_row_and_no_link() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    // An absent parent.
+    assert!(matches!(
+        admit_member(&state, "T-gone", "T-member-a"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-a");
+    // A settled parent.
+    running_parent(&state, "T-settled");
+    settle(&state, "T-settled");
+    assert!(matches!(
+        admit_member(&state, "T-settled", "T-member-b"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-b");
+    assert!(spawned_events(&state, "T-settled").is_empty());
+    // A stop-requested parent.
+    running_parent(&state, "T-stopped");
+    state
+        .state_store
+        .request_thread_stop(
+            "T-stopped",
+            crate::runtime_db::StopIntent::Cancel,
+            crate::runtime_db::StopOrigin::Explicit,
+        )
+        .expect("request stop");
+    assert!(matches!(
+        admit_member(&state, "T-stopped", "T-member-c"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-c");
+    assert!(spawned_events(&state, "T-stopped").is_empty());
+}
+
+#[test]
+fn a_chain_member_under_closed_admission_leaves_no_row_and_no_link() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .close_process_attachment_admission()
+        .expect("close admission");
+    assert!(matches!(
+        admit_member(&state, "T-parent", "T-member"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}

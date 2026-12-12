@@ -176,6 +176,19 @@ impl StateStore {
         }
         let permit = self.acquire_write_permit()?;
         let g = self.lock()?;
+        self.create_chain_member_locked(&g, &permit, thread)
+    }
+
+    /// Create a non-root member of an existing chain under the store lock and
+    /// the mutation permit the caller already holds, so a caller that must
+    /// write more in the same hold (a child's link and lineage event) shares
+    /// this one birth.
+    pub(super) fn create_chain_member_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        permit: &StateMutationPermit,
+        thread: &NewThreadRecord,
+    ) -> Result<Vec<PersistedEventRecord>> {
         if !self
             .process_attachment_admission_open
             .load(Ordering::Acquire)
@@ -230,7 +243,7 @@ impl StateStore {
         let result = match committed {
             Ok(committed) => committed_value(committed),
             Err(error) => {
-                let _ = self.delete_thread_runtime_locked(&g, &thread.thread_id);
+                let _ = self.delete_thread_runtime_locked(g, &thread.thread_id);
                 return Err(error);
             }
         };
