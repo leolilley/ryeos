@@ -5358,13 +5358,17 @@ mod tests {
             &grants,
             &old_fp,
             &base64::engine::general_purpose::STANDARD.encode(old_key.verifying_key().as_bytes()),
-            &["*".to_string()],
-            "operator",
-            &old_fp,
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
-            &ryeos_node_runtime::identity::GrantTerms::operator(
-                ryeos_node_runtime::identity::AuthorizedBy::principal_request(&old_fp, None),
-            ),
+            &ryeos_node_runtime::identity::GrantTerms {
+                expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+                authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                    &old_fp, None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::genesis(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                ),
+            },
             node.signing_key(),
             ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
         )
@@ -5476,7 +5480,7 @@ mod tests {
                 .expect("new operator grant");
         assert_eq!(
             grant.expires_at,
-            ryeos_node_runtime::identity::GrantExpiry::Never
+            ryeos_node_runtime::identity::GrantExpiry::None
         );
         assert_eq!(grant.authorized_by.principal, format!("fp:{old_fp}"));
         assert_eq!(

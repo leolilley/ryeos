@@ -93,10 +93,10 @@ fn current_row(state: &AppState, grant: &VerifiedAuthorizedKeyGrant) -> Value {
     };
     json!({
         "fingerprint": typed(&grant.fingerprint),
-        "label": grant.owner,
+        "label": grant.label(),
         "principal_class": grant.principal_class.as_str(),
-        "scopes": grant.scopes,
-        "granted_by": grant.granted_by,
+        "scopes": grant.content.capability_names(),
+        "issued": grant.issued,
         "created_at": grant.created_at,
         "expires_at": grant.expires_at.to_grant_text(),
         "state": "current",
@@ -113,7 +113,7 @@ fn unusable_row(fingerprint: &str, state: &str) -> Value {
         "label": null,
         "principal_class": null,
         "scopes": null,
-        "granted_by": null,
+        "issued": null,
         "created_at": null,
         "expires_at": null,
         "state": state,

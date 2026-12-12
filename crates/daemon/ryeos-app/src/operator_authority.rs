@@ -450,7 +450,7 @@ fn admitted_operator_authority_for_named_role(
             bail!("{role} grant cannot be remote_node")
         }
     };
-    let mut scopes = grant.scopes;
+    let mut scopes = grant.gate_scopes();
     scopes.sort();
     scopes.dedup();
     let authority = AdmittedOperatorAuthority {
@@ -534,7 +534,7 @@ pub fn retained_admitted_operator_authority(
             bail!("retained operator grant changed to remote_node")
         }
     }
-    let mut scopes = grant.scopes;
+    let mut scopes = grant.gate_scopes();
     scopes.sort();
     scopes.dedup();
     let authority = AdmittedOperatorAuthority {

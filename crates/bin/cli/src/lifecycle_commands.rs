@@ -4940,8 +4940,10 @@ fn grant_report(
                     ),
                     "class": grant.principal_class.as_str(),
                     "origin_site_id": grant.configured_origin_site_id,
-                    "label": grant.owner,
-                    "scope_count": grant.scopes.len(),
+                    "label": grant.label(),
+                    "identity": grant.content.identity.to_string(),
+                    "scope_count": grant.content.capabilities.len(),
+                    "roles": grant.content.roles,
                     "authorized_by": {
                         "principal": grant.authorized_by.principal,
                         "request_digest": grant.authorized_by.request_digest,
@@ -4949,12 +4951,18 @@ fn grant_report(
                 }));
                 let is_operator = grant.principal_class
                     == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient
-                    && grant.expires_at == GrantExpiry::Never;
-                if !is_operator && grant.scopes.iter().any(|scope| scope.contains('*')) {
+                    && grant.expires_at == GrantExpiry::None;
+                if !is_operator
+                    && grant
+                        .content
+                        .capability_names()
+                        .iter()
+                        .any(|scope| scope.contains('*'))
+                {
                     report.wildcard_holders.push(serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
+                        "label": grant.label(),
                         "fix": format!(
                             "re-authorize the key with an enumerated scope list: `ryeos authorize-key` for {} without a wildcard",
                             grant.fingerprint
@@ -4968,8 +4976,8 @@ fn grant_report(
                     serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
-                        "granted_by": grant.granted_by,
+                        "label": grant.label(),
+                        "issued": grant.issued,
                         "expires_at": grant.expires_at.to_grant_text(),
                         "fix": fix,
                     })
@@ -10525,17 +10533,25 @@ mod tests {
         };
         let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&key);
+        let identity: ryeos_node_runtime::identity::PrincipalId =
+            format!("pid:v1:{}", "7".repeat(64)).parse().unwrap();
         GrantFileInspection {
             name: fingerprint.clone(),
             state: GrantFileState::Current(Box::new(VerifiedAuthorizedKeyGrant {
                 public_key: key,
-                scopes: vec!["ryeos.execute.service.vault/list".to_owned()],
-                owner: format!("grant-{seed}"),
+                content: ryeos_node_runtime::identity::GrantContent::direct_any(
+                    identity.clone(),
+                    format!("grant-{seed}"),
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 principal_class: AuthorizedKeyPrincipalClass::RemoteNode,
                 configured_origin_site_id: Some("site:source".to_owned()),
                 source_file_hash: "0".repeat(64),
                 fingerprint,
-                granted_by: format!("fp:{}", "a".repeat(64)),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    identity,
+                    &"a".repeat(64),
+                ),
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
@@ -10549,7 +10565,7 @@ mod tests {
             GrantTombstone, TombstoneInspection, TombstoneState,
         };
         use ryeos_node_runtime::identity::GrantExpiry;
-        let operator_grant = doctor_grant(7, GrantExpiry::Never);
+        let operator_grant = doctor_grant(7, GrantExpiry::None);
         let operator = operator_grant.name.clone();
         let tombstone = |fingerprint: &str| TombstoneInspection {
             name: "t".to_owned(),
@@ -10594,7 +10610,7 @@ mod tests {
             doctor_grant(1, GrantExpiry::At(now - 1)),
             doctor_grant(2, GrantExpiry::At(now + 100)),
             doctor_grant(3, GrantExpiry::At(now + 10_000)),
-            doctor_grant(4, GrantExpiry::Never),
+            doctor_grant(4, GrantExpiry::None),
             GrantFileInspection {
                 name: "old".to_owned(),
                 state: GrantFileState::Stale(AuthorizedKeyError::StaleSchema {

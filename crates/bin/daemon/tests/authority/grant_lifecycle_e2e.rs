@@ -91,13 +91,18 @@ fn plant_grant(
         &authorized_keys_dir(state_path),
         &fingerprint(subject),
         &public_key_text(subject)["ed25519:".len()..],
-        &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
-        "lifecycle-fixture",
-        &granter,
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "lifecycle-fixture",
+            &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             expires_at,
             authorized_by: AuthorizedBy::principal_request(&granter, None),
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                ryeos_node_runtime::grant_body::test_identity(),
+                &granter,
+            ),
         },
         &fixture.node,
     )?;

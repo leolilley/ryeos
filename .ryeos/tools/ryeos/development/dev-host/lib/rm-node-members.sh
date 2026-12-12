@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T23:32:39Z:f2572b96465abe2a94700cf96abe2e7dd3fbf7055d844ccde9133c2b4be172ba:wAeqaoifZiXyLAqMTmFOUQPruMOxCxX4Vd+8aPtcEihhWkic3tdFiuGdF6e60q5r6+Sp0Usc+jhd8bMcC6+BAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T22:54:10Z:385928ddce020c0a41257536ec661f6025f4c447fe02bb9d4d346158904bae1e:KlkcUJtl3zhIK7rHdD7B8yY0qHgaoYsWnWkWnAxWA9LFD2gD7sOuXE7ZoR6gzc5ldvAOjPvill1D+Pw3rr1UAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -16,8 +16,9 @@
 #     (exit 4); no such table returns 3.
 #
 #   members_check <authorized-keys-dir> <registry>
-#     For every grant in the node's authorized-keys directory whose granted_by
-#     is `admission:<hash>` (a key an admission token admitted), prints one
+#     For every grant in the node's authorized-keys directory whose
+#     `[issued] evidence` is `admission:<hash>` (a key an admission token
+#     admitted), prints one
 #     line `token <hash> principal_class <class> key <fingerprint>` and checks
 #     the key against the registry. Returns 0 when every admitted key is
 #     registered (a node with no token-admitted key passes), 5 and names each
@@ -67,7 +68,8 @@ for path in sorted(auth.glob("*.toml")):
     except (OSError, ValueError) as error:
         print(f"{path}: grant does not parse: {error}", file=sys.stderr)
         sys.exit(4)
-    by = grant.get("granted_by", "")
+    issued = grant.get("issued", {})
+    by = issued.get("evidence", "") if isinstance(issued, dict) else ""
     if not isinstance(by, str) or not by.startswith("admission:"):
         continue
     key = grant.get("fingerprint", "")

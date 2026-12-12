@@ -303,13 +303,12 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fingerprint,
             &base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
-            &[SCOPE.to_owned()],
-            "grantee",
-            granted_by,
+            &ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[SCOPE.to_owned()]),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(4_000_000_000),
                 authorized_by: AuthorizedBy::principal_request(granted_by, None),
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
             },
             state.identity.signing_key(),
         )
