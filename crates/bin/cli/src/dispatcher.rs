@@ -1511,10 +1511,16 @@ async fn post_to_daemon(
     let body_bytes = serde_json::to_vec(body).expect("infallible: Value serialization");
     let url = format!("{}{}", discovered.base_url, route_path);
     let retry_until = std::time::Instant::now() + PROCESS_CREATION_BUSY_RETRY_BUDGET;
+    let over_socket = crate::transport::socket::selected()?;
     loop {
         // Each attempt carries its own nonce and timestamp.
         let headers = signer.sign("POST", route_path, &body_bytes, &discovered.principal_id)?;
-        match crate::transport::http::post_json(&url, &headers, &body_bytes).await {
+        let sent = if over_socket {
+            crate::transport::socket::post_json(app_root, route_path, &headers, &body_bytes).await
+        } else {
+            crate::transport::http::post_json(&url, &headers, &body_bytes).await
+        };
+        match sent {
             Ok(payload) => return Ok(payload),
             Err(error) => {
                 let remaining = retry_until.saturating_duration_since(std::time::Instant::now());
