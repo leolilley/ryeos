@@ -1473,7 +1473,7 @@ mod tests {
             state,
             publication: None,
             webhook_dedupe,
-            arrival: crate::auth::Arrival::Network,
+            arrival: Default::default(),
         }
     }
 

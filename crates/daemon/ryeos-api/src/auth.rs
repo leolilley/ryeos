@@ -64,11 +64,32 @@ pub(crate) enum Arrival {
     LocalSocket,
 }
 
-impl Arrival {
-    /// The arrival a request's extensions record; none recorded is
-    /// [`Arrival::Network`].
-    pub(crate) fn of(extensions: &axum::http::Extensions) -> Self {
-        extensions.get::<Self>().copied().unwrap_or(Self::Network)
+/// The arrival a route carries to admission. It can be read from a request's
+/// extensions or defaulted to the network, never stated as the local socket
+/// by a caller outside this crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestArrival(Arrival);
+
+impl Default for RequestArrival {
+    fn default() -> Self {
+        Self(Arrival::Network)
+    }
+}
+
+impl RequestArrival {
+    /// The arrival a request's extensions record; none recorded is the
+    /// network.
+    pub fn of(extensions: &axum::http::Extensions) -> Self {
+        Self(
+            extensions
+                .get::<Arrival>()
+                .copied()
+                .unwrap_or(Arrival::Network),
+        )
+    }
+
+    pub(crate) fn get(self) -> Arrival {
+        self.0
     }
 }
 

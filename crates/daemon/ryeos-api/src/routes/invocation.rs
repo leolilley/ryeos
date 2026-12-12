@@ -194,7 +194,7 @@ pub struct RouteInvocationContext {
     pub webhook_dedupe: Arc<crate::routes::webhook_dedupe::WebhookDedupeStore>,
     /// How the request reached the node, from its extensions; only the
     /// operator socket's entry point records anything but the network.
-    pub(crate) arrival: crate::auth::Arrival,
+    pub arrival: crate::auth::RequestArrival,
 }
 
 // ── Invocation result (output) ─────────────────────────────────────────────

@@ -55,6 +55,7 @@ async fn authenticate(
         publication: None,
         state: state.clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
         ui: get_ui_state(state).unwrap().clone(),

@@ -32,7 +32,7 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
 
         let principal = crate::auth::verify_request_arriving(
             &ctx.state,
-            ctx.arrival,
+            ctx.arrival.get(),
             method_str,
             &ctx.uri,
             &ctx.headers,

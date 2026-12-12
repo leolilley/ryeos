@@ -29,7 +29,7 @@ pub fn mark_arrival(request: &mut axum::extract::Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::Arrival;
+    use crate::auth::{Arrival, RequestArrival};
 
     #[test]
     fn only_the_mark_records_the_local_socket_and_no_header_does() {
@@ -39,9 +39,15 @@ mod tests {
             .header("x-forwarded-for", "127.0.0.1")
             .body(axum::body::Body::empty())
             .unwrap();
-        assert_eq!(Arrival::of(request.extensions()), Arrival::Network);
+        assert_eq!(
+            RequestArrival::of(request.extensions()).get(),
+            Arrival::Network
+        );
         mark_arrival(&mut request);
-        assert_eq!(Arrival::of(request.extensions()), Arrival::LocalSocket);
+        assert_eq!(
+            RequestArrival::of(request.extensions()).get(),
+            Arrival::LocalSocket
+        );
     }
 
     #[test]
