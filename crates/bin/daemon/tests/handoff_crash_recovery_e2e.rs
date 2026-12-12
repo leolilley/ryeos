@@ -217,7 +217,10 @@ fn authorize_remote_principal(
                 .collect::<Vec<_>>(),
         ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
