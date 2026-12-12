@@ -43,6 +43,7 @@ mod lifecycle_release_records;
 mod lifecycle_trust;
 pub mod node_descriptors;
 mod node_upgrade;
+mod node_upgrade_grants;
 pub mod offline_apply;
 pub mod offline_dispatch;
 pub mod package_dispatch;
