@@ -339,7 +339,21 @@ class E2ESelection(unittest.TestCase):
         self.assertIn("crash=false", out)
 
     def test_shard_count_steps(self):
-        self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 30, 31, 200)], [1, 1, 2, 2, 4, 4])
+        self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 16, 17, 24, 25, 200)], [1, 1, 2, 2, 4, 4, 8, 8])
+
+    def test_e2e_shards_are_balanced_by_measured_seconds_and_cover_every_selected_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, classify_mod.TEST_SECONDS, "seconds:\n  ryeosd::big_e2e: 100.0\n  ryeosd::mid_e2e: 60.0\n  ryeosd::small_e2e: 10.0\n  ryeosd::fam: 80.0\n")
+            layout = {"big_e2e": None, "mid_e2e": None, "small_e2e": None, "a": "fam", "b": "fam", "new_e2e": None}
+            selected = sorted(layout)
+            filters = classify_mod.e2e_shard_filters(root, layout, selected, 3)
+            self.assertEqual(len(filters), 3)
+            self.assertEqual(filters[0], "binary(big_e2e)")
+            self.assertIn("binary(mid_e2e)", filters[1])
+            ran = [name for f in filters for name in selected if f"binary({name})" in f or (f"(binary(fam) & test(/^(" in f and name in ("a", "b") and name in f)]
+            self.assertEqual(sorted(set(ran)), selected)
+            self.assertEqual(classify_mod.e2e_shard_filters(root, layout, ["small_e2e"], 3).count("none()"), 2)
 
     def test_glob(self):
         g = classify_mod.glob_regex
@@ -709,7 +723,7 @@ class WorkflowWiring(unittest.TestCase):
         text = (TOP / ".github/workflows/ci.yml").read_text()
         self.assertIn("process_scope: ${{ steps.classify.outputs.process_scope || 'ERROR' }}", text)
         self.assertIn("crash: ${{ steps.classify.outputs.crash || 'ERROR' }}", text)
-        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=", text)
+        self.assertIn("e2e_shards|e2e_binaries|e2e_filter|e2e_shard_filters|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=", text)
         self.assertIn("e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}", text)
         self.assertIn("e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}", text)
 

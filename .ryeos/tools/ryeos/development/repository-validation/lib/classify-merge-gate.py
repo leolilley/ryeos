@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:34:55Z:0febe09286c2beb80ef854888f0c7c1a1d31ad1df576e21c1ff3a4bed54d4a03:SVZ+IRJOFxEUIBm9mYJtSCUjC4nXZXwmACA2c9uxGUoh0EhDEsAKVnfe5Xtr8mZLgW9IRaLDa5ECHzb+NW/ZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T07:28:30Z:5f647a617d7c9bb4d2a9e4588805af4ad2a63c20499d4d91e9c7f45c239ea68c:pdjS0iX1uSkX8X9slonn5ZybtaG/n9xCaZLE8lwJHOrV0WQMxX2cSvWo458zpbLN7y33QnS/RHVeY2QO27rTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -530,8 +530,8 @@ E2E_COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
 # there selects all of them.
 E2E_EVERYTHING_PREFIXES = ("src/", "build.rs", "Cargo.toml")
 # Fewest binaries per shard before another shard is worth its setup.
-E2E_SHARD_STEPS = ((8, 1), (30, 2))
-E2E_MAX_SHARDS = 4
+E2E_SHARD_STEPS = ((8, 1), (16, 2), (24, 4))
+E2E_MAX_SHARDS = 8
 DOC_SUFFIXES = (".md", ".txt")
 
 
@@ -934,6 +934,42 @@ def e2e_shard_count(selected: int) -> int:
     return E2E_MAX_SHARDS
 
 
+def e2e_shard_filters(root: Path, layout: dict[str, str | None], selected: list[str], shards: int) -> list[str]:
+    """One nextest filterset per shard, the selected tests balanced by measured seconds.
+
+    A standalone test binary weighs its own measured seconds; a module of a
+    family weighs its family's measured seconds shared equally among the
+    family's modules (the data file measures whole binaries). A test with no
+    measurement weighs the mean of the measured ones. Heaviest first onto the
+    least-loaded shard, so no shard draws the slow tests of a hash partition's
+    bad luck. A shard that draws nothing gets a filterset that matches nothing.
+    """
+    try:
+        seconds = binary_test_seconds(root)
+    except (OSError, ValueError):  # no measurements: every test weighs the same; coverage is unaffected
+        seconds = {}
+    key = lambda name: f"{E2E_PACKAGE}::{layout[name] or name}"
+    modules: dict[str, int] = {}
+    for family in layout.values():
+        if family is not None:
+            modules[family] = modules.get(family, 0) + 1
+    measured = [seconds[key(n)] / (modules[layout[n]] if layout[n] else 1) for n in layout if key(n) in seconds]
+    mean = sum(measured) / len(measured) if measured else 1.0
+
+    def weight(name: str) -> float:
+        if key(name) not in seconds:
+            return mean
+        return seconds[key(name)] / (modules[layout[name]] if layout[name] else 1)
+
+    load = [0.0] * shards
+    bins: list[list[str]] = [[] for _ in range(shards)]
+    for name in sorted(selected, key=lambda n: (-weight(n), n)):
+        lightest = min(range(shards), key=lambda k: (load[k], k))
+        bins[lightest].append(name)
+        load[lightest] += weight(name)
+    return [e2e_binaries_and_filter(layout, names)[1] if names else "none()" for names in bins]
+
+
 def select_e2e_tests(root: str, paths: list[str]) -> tuple[list[str], list[str], str]:
     """Return (selected binaries, uncovered packages, reason).
 
@@ -1303,11 +1339,14 @@ def selection(
         binaries, e2e_filter = e2e_binaries_and_filter(layout, e2e)
         e2e_binaries = json.dumps(binaries, separators=(",", ":"))
         # Never empty: a matrix with no values is a workflow error even when the job is skipped.
-        e2e_shards = json.dumps(list(range(1, e2e_shard_count(len(e2e)) + 1)))
+        shard_count = e2e_shard_count(len(e2e))
+        e2e_shards = json.dumps(list(range(1, shard_count + 1)))
+        e2e_shard_filter_list = json.dumps(e2e_shard_filters(top, layout, e2e, shard_count), separators=(",", ":"))
         e2e_uncovered = json.dumps(uncovered, separators=(",", ":"))
     except BaseException as error:  # a fault must not read as "no e2e tests"
         e2e_names = None
         e2e_tests, e2e_shards, e2e_uncovered = "ERROR", "[1]", "[]"
+        e2e_shard_filter_list = '["ERROR"]'
         e2e_binaries, e2e_filter = "ERROR", "ERROR"
         e2e_routed, e2e_routed_all, e2e_exclude = "ERROR", "ERROR", "ERROR"
         process_scope_suites, authority = "ERROR", {"selected": False, "packages": []}
@@ -1335,6 +1374,7 @@ def selection(
         "e2e_uncovered": e2e_uncovered,
         "e2e_binaries": e2e_binaries,
         "e2e_filter": e2e_filter,
+        "e2e_shard_filters": e2e_shard_filter_list,
         "e2e_routed": e2e_routed,
         "e2e_routed_all": e2e_routed_all,
         "e2e_exclude": e2e_exclude,
@@ -1713,6 +1753,7 @@ def main() -> None:
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")
     print(f"e2e_filter={e2e_filter}")
+    print(f"e2e_shard_filters={sel['e2e_shard_filters']}")
     print(f"e2e_routed={e2e_routed}")
     print(f"e2e_routed_all={e2e_routed_all}")
     print(f"e2e_exclude={e2e_exclude}")

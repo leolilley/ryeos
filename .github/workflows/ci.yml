@@ -191,6 +191,8 @@ jobs:
       e2e_shards: ${{ steps.classify.outputs.e2e_shards || '[1]' }}
       e2e_binaries: ${{ steps.classify.outputs.e2e_binaries || 'ERROR' }}
       e2e_filter: ${{ steps.classify.outputs.e2e_filter || 'ERROR' }}
+      # One nextest filterset per e2e shard (the selected tests balanced by measured seconds).
+      e2e_shard_filters: ${{ steps.classify.outputs.e2e_shard_filters || '["ERROR"]' }}
       e2e_routed: ${{ steps.classify.outputs.e2e_routed || 'ERROR' }}
       e2e_routed_all: ${{ steps.classify.outputs.e2e_routed_all || 'ERROR' }}
       e2e_exclude: ${{ steps.classify.outputs.e2e_exclude }}
@@ -239,7 +241,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_shard_filters|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -2212,14 +2214,15 @@ jobs:
           # upload the files the test's own failure message only quotes a tail of.
           RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           # Only the selected tests: a family binary also holds tests the branch cannot reach.
-          E2E_FILTER: ${{ needs.classify.outputs.e2e_filter }}
-        run: >-
-          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier"; exit 1; };
-          ./scripts/gate.sh
-          --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst"
-          -E "$E2E_FILTER"
-          --partition "hash:${{ matrix.shard }}/$SHARDS"
-          --no-tests=pass
+          E2E_FILTERS: ${{ needs.classify.outputs.e2e_shard_filters }}
+        run: |
+          E2E_FILTER=$(printf '%s\n' "$E2E_FILTERS" | jq -r ".[${{ matrix.shard }} - 1] // \"ERROR\"")
+          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier for this shard"; exit 1; }
+          echo "shard ${{ matrix.shard }}/$SHARDS filterset: $E2E_FILTER"
+          ./scripts/gate.sh \
+            --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst" \
+            -E "$E2E_FILTER" \
+            --no-tests=pass
 
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
