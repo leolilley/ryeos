@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T01:15:11Z:6ac637aeb64fd4efbacd43caeb2b36d3fc6a50dcf9ce0c2dda151d0f2b958303:e4XHvoM8feOwtLQ+3He9UCMgqrHv3P1a/SKRuVboPdUBp4CdWgCzLxRxqmyhv8IW6o9OOiyp7/xGr9PE7Q/pBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T02:16:47Z:7577dca96e2e8954810477275f92344d70da9b65fdfeed03c35dcebf48808e18:MqeqqTmmFn39Y1gMpQtA8b0410ypnHQCDJwHei09/+WejDnNbsg8Qy78rz3C/901VdOjpzEWLYg0LvkIHJsBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -17,8 +17,8 @@ branches conflict there. The entries merge by key against the merge base:
   - a key both sides kept takes the one changed value, or the larger when both
     changed it (a later measurement replaces an earlier one).
 
-  merge BASE OURS THEIRS   prints the merged file body (comments from THEIRS,
-                           the side being merged into) on stdout
+  merge BASE INCOMING INTO prints the merged file body (comments from INTO, the
+                           side merged into) on stdout
   resolve                  in a git working tree in the middle of a merge: when
                            this file is the only unmerged path, writes the
                            merged body over it and stages it; any other
@@ -90,10 +90,11 @@ def render(comments: list[str], entries: dict[str, str], source: str) -> str:
     return "\n".join([*comments, "seconds:", *(f"  {k}: {v}" for k, v in entries.items()), *([source] if source else [])]) + "\n"
 
 
-def merge_texts(base: str, ours: str, theirs: str) -> str:
+def merge_texts(base: str, incoming: str, into: str) -> str:
+    """`incoming` is the side being merged in, `into` the side merged into (git's HEAD)."""
     _, b, bs = parse(base)
-    _, o, os_ = parse(ours)
-    comments, t, ts = parse(theirs)
+    _, o, os_ = parse(incoming)
+    comments, t, ts = parse(into)
     # The `source:` note says where the numbers were measured: the side that
     # changed it wins; when both did, the side merged into keeps its own.
     source = ts if ts != bs or os_ == bs else os_
@@ -110,7 +111,8 @@ def resolve() -> int:
         print(f"merge-seconds: refusing: the unmerged paths are not this file alone: {unmerged}", file=sys.stderr)
         return 1
     stage = {n: git("show", f":{n}:{SECONDS_FILE}") for n in (1, 2, 3)}
-    Path(SECONDS_FILE).write_text(merge_texts(stage[1], stage[2], stage[3]))
+    # Stage 2 is HEAD (merged into), stage 3 the branch being merged in.
+    Path(SECONDS_FILE).write_text(merge_texts(stage[1], stage[3], stage[2]))
     git("add", "--", SECONDS_FILE)
     return 0
 

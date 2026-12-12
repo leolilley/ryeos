@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T01:15:11Z:7d8d86f4809f8920cb5987befb7776ec996d463088fa52c76f9dbaaca08ac9de:A3d+giUIYRqRkEuXL08P20K8V+hJmWpG3InZxbBhJyTML6xaMVe/1JDxtVRHSo5A2BfWIn6fV+3Fpky+WSAJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T02:16:47Z:fa85cfa5d7ec0f7dccbbff10301f0c8616340d68beec292df7452c4da74543b9:PAawPLS3a9bQMIn9BHgfqlrb0B+k3BfAt+494H5rYB5QIiQMTKAfqDIjqLxvPf0JR4I1dY6c9ebVQlLAhSONAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -64,29 +64,35 @@ class Resolve(unittest.TestCase):
         return subprocess.run(["git", "-C", root, *args], check=True, capture_output=True, text=True,
                               env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"})
 
-    def repo(self, other_conflict: bool):
+    def repo(self, other_conflict: bool, source_notes: bool = False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = tmp.name
         self.run_git(root, "init", "-q", "-b", "main")
+        self.run_git(root, "config", "user.name", "t")
+        self.run_git(root, "config", "user.email", "t@example.invalid")
         path = Path(root) / ms.SECONDS_FILE
         path.parent.mkdir(parents=True)
-        path.write_text(body(a="1.0"))
+        note = (lambda n: f"source: {n}\n") if source_notes else (lambda n: "")
+        path.write_text(body(a="1.0") + note("base"))
         (Path(root) / "other.txt").write_text("base\n")
         self.run_git(root, "add", "-A")
         self.run_git(root, "commit", "-qm", "base")
         self.run_git(root, "checkout", "-qb", "side")
-        path.write_text(body(a="2.0", b="1.0"))
+        path.write_text(body(a="2.0", b="1.0") + note("incoming"))
         if other_conflict:
             (Path(root) / "other.txt").write_text("side\n")
         self.run_git(root, "commit", "-qam", "side")
         self.run_git(root, "checkout", "-q", "main")
-        path.write_text(body(a="3.0", c="1.0"))
+        path.write_text(body(a="3.0", c="1.0") + note("into"))
         if other_conflict:
             (Path(root) / "other.txt").write_text("main\n")
         self.run_git(root, "commit", "-qam", "main")
         merge = subprocess.run(["git", "-C", root, "merge", "side"], capture_output=True, text=True)
         self.assertNotEqual(merge.returncode, 0)
+        unmerged = sorted({line.split("\t", 1)[1] for line in self.run_git(root, "ls-files", "-u").stdout.splitlines()})
+        expected = [ms.SECONDS_FILE] if not other_conflict else sorted([ms.SECONDS_FILE, "other.txt"])
+        self.assertEqual(unmerged, expected)
         return root, path
 
     def test_a_conflict_in_this_file_alone_is_resolved_and_staged(self):
@@ -100,6 +106,16 @@ class Resolve(unittest.TestCase):
         _, entries, _ = ms.parse(path.read_text())
         self.assertEqual(entries, {"a": "3.0", "b": "1.0", "c": "1.0"})
         self.assertEqual(self.run_git(root, "ls-files", "-u").stdout, "")
+
+    def test_when_both_sides_changed_the_source_note_the_side_merged_into_keeps_its_own(self):
+        root, path = self.repo(False, source_notes=True)
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            self.assertEqual(ms.resolve(), 0)
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(path.read_text().endswith("source: into\n"), path.read_text())
 
     def test_any_other_conflict_still_refuses_and_changes_nothing(self):
         root, path = self.repo(True)
