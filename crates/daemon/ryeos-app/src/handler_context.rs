@@ -851,26 +851,8 @@ impl HandlerContext {
         if actual_scopes != expected_scopes {
             anyhow::bail!("handler scopes differ from sealed execution scopes");
         }
-        if (!self.verified)
-            && (self.authorized_key_class.is_some()
-                || self.authenticated_origin_site_id.is_some()
-                || self.authenticated_grant_authority.is_some())
-        {
+        if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
-        }
-        match self.authorized_key_class {
-            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
-                if self.authenticated_origin_site_id.is_some() =>
-            {
-                anyhow::bail!("local-client handler context carries a remote origin");
-            }
-            Some(
-                ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-                | ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal,
-            ) if self.authenticated_origin_site_id.is_none() => {
-                anyhow::bail!("remote handler context has no authenticated origin");
-            }
-            _ => {}
         }
         if let Some(origin) = self.authenticated_origin_site_id.as_deref() {
             ryeos_node_runtime::identity::validate_canonical_site_id(origin)?;
@@ -879,6 +861,21 @@ impl HandlerContext {
             anyhow::bail!("handler origin differs from sealed execution origin");
         }
         Ok(())
+    }
+
+    /// Whether the context holds anything only a verified key earns: a key
+    /// class, an origin, a grant authority, an identity, or a request fact
+    /// other than the browser session its own minted grant states.
+    fn carries_verified_authority(&self) -> bool {
+        let unverified_facts = ryeos_node_runtime::condition::RequestFacts {
+            browser_session: self.minted_session_grant.is_some(),
+            ..Default::default()
+        };
+        self.authorized_key_class.is_some()
+            || self.authenticated_origin_site_id.is_some()
+            || self.authenticated_grant_authority.is_some()
+            || self.identity.is_some()
+            || self.facts != unverified_facts
     }
 
     /// Narrow only the capability vector while preserving the exact
@@ -1509,6 +1506,42 @@ mod tests {
             None,
             "the service's own root never crosses, its origin does"
         );
+    }
+
+    #[test]
+    fn an_unverified_context_carries_no_authority() {
+        let bare = HandlerContext::new("fp:caller".into(), vec!["cap".into()], false);
+        assert!(
+            bare.validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_ok()
+        );
+
+        let session = HandlerContext::new("session:abc".into(), vec![], false)
+            .with_minted_session_grant(Some(MintedSessionGrant {
+                session_id: "abc".into(),
+                granted_caps: vec![],
+            }));
+        assert!(session.facts.browser_session);
+        assert!(
+            session
+                .validate_execution_authority("session:abc", &[], "site:a", "site:a")
+                .is_ok()
+        );
+
+        let mut with_identity = bare.clone();
+        with_identity.identity = Some(format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap());
+        let mut with_fact = bare.clone();
+        with_fact.facts.local_socket = true;
+        let mut with_class = bare.clone();
+        with_class.authorized_key_class =
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+        for context in [with_identity, with_fact, with_class] {
+            assert!(
+                context
+                    .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                    .is_err()
+            );
+        }
     }
 
     #[test]
