@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T03:45:48Z:6c9a696a4a31e3f3f548574e11ef1ba08ff7ef4956bf96f80c73c7823367342c:P1b5tCUezTF3DziVF4C1OumMfKauZ02bwUKkObPYQ3YcORux+R5r3zWD9ETbP4Hmx5cpqb9k1B/crnASN5XSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T06:23:01Z:13172ebf697c2da0f3a72c179ba743ac572bea931c713cbb906439d6cfc5a78e:cQbKBqv7WFbSuHCh0bK4A5irLTQ4YaIUdJUldNCj50D3tbtEpT4X6TqCRWNCChLOKV1z9dYfVmRZ5dguq7/IDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -111,7 +112,7 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 #   - it reads no file at all: a behaviour test, nothing to place;
 #   - it steps outside its package (`workspace_root(`, `ancestors(`, any `..`
 #     path step, or a `.parent()` call), apart from the relative path
-#     of an include_str!/include_bytes! of its own package: it can break on any
+#     of an include_str!/include_bytes! whose path stays inside its own package: it can break on any
 #     Rust change under crates/, so its test binary runs whenever one changes;
 #   - it reads only through CARGO_MANIFEST_DIR or include_str!/include_bytes!
 #     with no such step: its own package's tests already cover it;
@@ -121,9 +122,21 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 # to be written out in the test, as a literal or a join("bundles") chain.
 GUARD_STEM = re.compile(r"(?:^|_)guards?$")
 FILE_READS = re.compile(r"read_to_string|read_dir|fs::read|std::fs|File::open|include_str!|include_bytes!|rust_source_text")
-INCLUDE_OWN = re.compile(r"include_(?:str|bytes)!\s*\(\s*\"[^\"]*\"\s*\)")
+INCLUDE_OWN = re.compile(r"include_(?:str|bytes)!\s*\(\s*\"([^\"]*)\"\s*\)")
 WORKSPACE_REACH = re.compile(r"workspace_root\s*\(|\.ancestors\s*\(|[\"/]\.\.[\"/]|\.parent\s*\(")
 OWN_REACH = re.compile(r"CARGO_MANIFEST_DIR|include_(?:str|bytes)!")
+
+
+def without_own_includes(text: str, test_file: Path, package_dir: Path) -> str:
+    """`text` with the include_str!/include_bytes! calls whose literal path, resolved
+    from the test file, stays under the package directory taken out."""
+    package = Path(os.path.normpath(package_dir))
+
+    def inside(match: re.Match) -> str:
+        target = Path(os.path.normpath(test_file.parent / match.group(1)))
+        return "" if target == package or package in target.parents else match.group(0)
+
+    return INCLUDE_OWN.sub(inside, text)
 
 
 class GuardReachError(RuntimeError):
@@ -423,7 +436,7 @@ def discover_guards(root: Path) -> list[tuple[str, str, str, str]]:
             text = rs.read_text(errors="replace")
             if not FILE_READS.search(text):
                 continue
-            if WORKSPACE_REACH.search(INCLUDE_OWN.sub("", text)):
+            if WORKSPACE_REACH.search(without_own_includes(text, rs, root / directory)):
                 reach = "workspace"
             elif OWN_REACH.search(text):
                 reach = "own"

@@ -1595,6 +1595,14 @@ class SourceGuards(unittest.TestCase):
                 self.assertIn({"package": "other", "manifest": None, "args": self.guards(f"{name}_guard")}, out)
                 (self.root / f"crates/other/tests/{name}_guard.rs").unlink()
 
+    def test_an_include_is_own_only_while_its_path_stays_inside_the_package(self):
+        write(self.root, "crates/other/src/lib.rs", "pub fn f() {}\n")
+        write(self.root, "crates/other/tests/inside_guard.rs", 'fn r() { include_str!("../src/lib.rs"); }\n')
+        write(self.root, "crates/other/tests/outside_guard.rs", 'fn r() { include_str!("../../state/ryeos-state/src/lib.rs"); }\n')
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("outside_guard")}, out)
+        self.assertNotIn("inside_guard", str(out))
+
     def test_a_guard_in_a_family_runs_as_the_family_binary(self):
         write(self.root, "crates/other/tests/guards/main.rs", "mod a_guard;\n")
         write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)
