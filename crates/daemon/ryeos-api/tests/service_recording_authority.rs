@@ -165,6 +165,7 @@ async fn compiled_recorded_route_returns_thread_identity_and_persists_attributio
             state: state.clone(),
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         })
         .await
         .unwrap();
@@ -225,6 +226,7 @@ async fn public_identity_bootstrap_is_unrecorded() {
             state,
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         })
         .await
         .unwrap();
@@ -412,6 +414,7 @@ async fn anonymous_cap_protected_route_is_unauthorized_before_service_execution(
             state,
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         })
         .await
     {
@@ -461,6 +464,7 @@ async fn authenticated_route_cap_denial_is_forbidden_without_a_durable_thread() 
             state,
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         })
         .await
     {

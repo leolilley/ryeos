@@ -251,6 +251,7 @@ async fn shape_context(
         webhook_dedupe: std::sync::Arc::new(
             ryeos_api::routes::webhook_dedupe::WebhookDedupeStore::new(),
         ),
+        arrival: Default::default(),
     };
     match CompiledRyeosSignedVerifier.invoke(context).await {
         Ok(RouteInvocationResult::Principal(principal)) => Ok(principal.handler_context()),
