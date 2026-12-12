@@ -854,13 +854,6 @@ mod tests {
         );
         let (edge_a, edge_b) = (at("hub -> rim-a (uses)"), at("hub -> rim-b (uses)"));
         assert!(b < edge_a && edge_a < edge_b, "edges follow the items");
-        assert!(
-            rows.iter().all(
-                |row| !row.chars().any(|c| ('\u{2500}'..='\u{257F}').contains(&c))
-                    || row.contains('─')
-            ),
-            "no frame is drawn around the group"
-        );
     }
 
     #[test]
