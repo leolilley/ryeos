@@ -155,7 +155,7 @@ fn create_thread(
             owner: state
                 .engine
                 .trust_store
-                .owner_for(&requested_by)
+                .owner_for(requested_by)
                 .ok()
                 .map(|owner| owner.principal),
         })

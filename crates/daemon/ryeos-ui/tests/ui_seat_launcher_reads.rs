@@ -64,7 +64,7 @@ fn create_thread(state: &AppState, thread_id: &str, requested_by: &str) {
             owner: state
                 .engine
                 .trust_store
-                .owner_for(&requested_by)
+                .owner_for(requested_by)
                 .ok()
                 .map(|owner| owner.principal),
         })

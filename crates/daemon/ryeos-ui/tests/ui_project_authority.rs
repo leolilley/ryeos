@@ -82,7 +82,7 @@ fn create_project_thread_stating(
             owner: state
                 .engine
                 .trust_store
-                .owner_for(&test_state::FIXTURE_KEY)
+                .owner_for(test_state::FIXTURE_KEY)
                 .ok()
                 .map(|owner| owner.principal),
         })
@@ -127,7 +127,7 @@ fn create_outside_thread(
             owner: state
                 .engine
                 .trust_store
-                .owner_for(&test_state::FIXTURE_KEY)
+                .owner_for(test_state::FIXTURE_KEY)
                 .ok()
                 .map(|owner| owner.principal),
         })
