@@ -43,6 +43,13 @@ pub(super) fn build_snapshot(thread: &NewThreadRecord) -> ThreadSnapshot {
     }
 }
 
+/// A root birth's work done before the store lock: the birth snapshot and the
+/// attestation event for its admitted launch capsule.
+pub(super) struct PreparedRootBirth {
+    birth_snapshot: ThreadSnapshot,
+    attested: Option<NewEventRecord>,
+}
+
 impl StateStore {
     /// Raw root persistence is crate-private. The only production callers are
     /// lifecycle methods which first consume an opaque, current admission.
@@ -596,6 +603,39 @@ impl StateStore {
         launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
         birth_owner: RootBirthOwner<'_>,
     ) -> Result<CreatedThreadPublication> {
+        let permit = self.acquire_write_permit()?;
+        let prepared = self.prepare_root_birth(
+            &permit,
+            thread,
+            &initial_events,
+            launch_metadata,
+            &birth_owner,
+        )?;
+        let g = self.lock()?;
+        self.commit_root_birth_locked(
+            &g,
+            &permit,
+            thread,
+            initial_events,
+            launch_metadata,
+            birth_owner,
+            prepared,
+        )
+    }
+
+    /// The part of a root birth done before the store lock: the record and
+    /// owner checks, then capsule verification and CAS publication. These are
+    /// protected by the mutation permit, not the store mutex, so independent
+    /// births do not serialize every runtime/projection operation behind
+    /// content verification. Returns the birth to commit.
+    pub(super) fn prepare_root_birth(
+        &self,
+        permit: &StateMutationPermit,
+        thread: &NewThreadRecord,
+        initial_events: &[NewEventRecord],
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+        birth_owner: &RootBirthOwner<'_>,
+    ) -> Result<PreparedRootBirth> {
         if thread.thread_id != thread.chain_root_id || thread.upstream_thread_id.is_some() {
             bail!("create_root_thread_with_events requires a root thread record");
         }
@@ -605,10 +645,9 @@ impl StateStore {
         {
             bail!("root initial events must be durable");
         }
-        let permit = self.acquire_write_permit()?;
         let is_in_process_launch = launch_metadata.and_then(|metadata| metadata.launch_driver)
             == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
-        match (&birth_owner, is_in_process_launch) {
+        match (birth_owner, is_in_process_launch) {
             (RootBirthOwner::External, false) => {
                 let active = self
                     .active_in_process_handlers
@@ -639,7 +678,7 @@ impl StateStore {
         // do not serialize every runtime/projection operation behind content
         // verification. Admission state, the auxiliary runtime row, the
         // authoritative chain commit, and its projection remain one fenced
-        // critical section below.
+        // critical section in `commit_root_birth_locked`.
         let signer = Arc::clone(&self.lock()?.signer);
         let birth_snapshot = attach_admitted_launch_capsule(
             &self.state_authority,
@@ -654,12 +693,38 @@ impl StateStore {
             &birth_snapshot,
             launch_metadata,
         )?;
+        Ok(PreparedRootBirth {
+            birth_snapshot,
+            attested,
+        })
+    }
+
+    /// The fenced critical section of a root birth, under the store lock:
+    /// admission state, the auxiliary runtime row, the authoritative chain
+    /// commit and its projection. `prepared` comes from
+    /// [`Self::prepare_root_birth`] under the same permit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_root_birth_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        permit: &StateMutationPermit,
+        thread: &NewThreadRecord,
+        initial_events: Vec<NewEventRecord>,
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+        birth_owner: RootBirthOwner<'_>,
+        prepared: PreparedRootBirth,
+    ) -> Result<CreatedThreadPublication> {
+        let PreparedRootBirth {
+            birth_snapshot,
+            attested,
+        } = prepared;
+        let is_in_process_launch = launch_metadata.and_then(|metadata| metadata.launch_driver)
+            == Some(ryeos_state::objects::ExecutionLaunchDriver::InProcessHandler);
         let expected_birth_snapshot = birth_snapshot.clone();
         let thread_runtime = RuntimeInfo {
             launch_metadata: launch_metadata.cloned(),
             ..RuntimeInfo::default()
         };
-        let g = self.lock()?;
         if !self
             .process_attachment_admission_open
             .load(Ordering::Acquire)
@@ -678,7 +743,7 @@ impl StateStore {
         // Initial facet events are subject to the same collection/key/value
         // limits as ordinary appends. The new thread is not projected yet, so
         // the validator correctly evaluates this batch against an empty set.
-        validate_facet_event_admission(&g, &thread.thread_id, &initial_events)?;
+        validate_facet_event_admission(g, &thread.thread_id, &initial_events)?;
         let mut payload = json!({
             "kind": &thread.kind,
             "item_ref": &thread.item_ref,
@@ -747,7 +812,7 @@ impl StateStore {
                     .runtime_db
                     .set_launch_metadata(&thread.thread_id, launch_metadata)
             {
-                let _ = self.delete_thread_runtime_locked(&g, &thread.thread_id);
+                let _ = self.delete_thread_runtime_locked(g, &thread.thread_id);
                 return Err(error);
             }
         }
@@ -776,7 +841,7 @@ impl StateStore {
             Ok(committed) => committed_value(committed),
             Err(error) => {
                 match read_exact_committed_root(
-                    &g,
+                    g,
                     &thread.chain_root_id,
                     ExpectedRootCommit {
                         birth_snapshot: &expected_birth_snapshot,
@@ -869,7 +934,7 @@ impl StateStore {
                     Ok(RootCommitReadback::ProvenAbsent) => {}
                 }
                 let _selected_exclusion = self.selected_mutation_permit(
-                    &g,
+                    g,
                     SelectedMutationOperation::DeleteThread(&thread.thread_id),
                 )?;
                 if let Err(settle_error) = g.runtime_db.fail_launch_planning(&thread.thread_id) {
@@ -881,7 +946,7 @@ impl StateStore {
                 }
                 let cleanup = if is_in_process_launch {
                     g.runtime_db
-                        .discard_pending_in_process_handler_birth(&self.selected_mutation_permit(&g, SelectedMutationOperation::DiscardBirth(&thread.thread_id))?, &thread.thread_id)
+                        .discard_pending_in_process_handler_birth(&self.selected_mutation_permit(g, SelectedMutationOperation::DiscardBirth(&thread.thread_id))?, &thread.thread_id)
                         .and_then(|deleted| {
                             if deleted {
                                 Ok(())
@@ -892,7 +957,7 @@ impl StateStore {
                             }
                         })
                 } else {
-                    self.delete_thread_runtime_locked(&g, &thread.thread_id)
+                    self.delete_thread_runtime_locked(g, &thread.thread_id)
                         .map(|_| ())
                 };
                 if let Err(cleanup_error) = cleanup {

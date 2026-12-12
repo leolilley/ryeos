@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:ab91fa51cc378ddd8d71656718c8120c94ed78d1016d19a83c37706deff7c30d:msdVlQNSyMMJ/2eccINGGpVXH6bsEffFNwSTjZEADXQVDznAepx3rUcT/1bKF4schvGuzI3CULyLzbHOJV5NBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:f63f2ba0bab73b68882c0f5bc60b3e4eb8ba207f491f1fd7038567d817dbaa3c:aEe7PuqqlYxgnM6V70D2IYpvEOJe1jg+Z996VIbwRovh3OZ9zJb9gnBQYVcLu0fZeeIdTIwbtsHYPsTfa7USDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: native-modularity-and-bundle-composition
@@ -344,7 +344,7 @@ development costs.
 owns the related artifact/publication direction. Reuse its owners rather than
 inventing a second deployment or service-selection authority.
 
-[Generation state capsules](generation-state-capsules.md) and
+[Generation-state capsules](generation-state-capsules.md) and
 [Nested execution ownership and evidence](nested-execution-ownership-and-evidence.md)
 provide related state and execution context; this discussion does not change
 their operating contracts.

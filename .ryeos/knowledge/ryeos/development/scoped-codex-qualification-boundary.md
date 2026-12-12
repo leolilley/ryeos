@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:50d0b6228031a7cc5d4ea4c60e00117f85481e069885b5d6696e2463613a6974:FuvmyCDKTDLWCtDAS2yl7yY9HWRCOyxu9BZ3KYnrHc2Q/PaAHT9G6QK+7Ni5723bvxRz8hyaYPT8MMlebvejDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:b6a15dc6f0e9cf06d562b8686f5a2f949ab097e3bf4f6b0b3e27aefb8fe5490e:ioKTWGTMv0yVJm2wXxyweo/1uuMv5jS/CGrQCtsSmXvu69eC5vEdW6q7qLY7oKxPQnfE4cnrm1fBOXXdGqYqAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Scoped Codex qualification boundary
 
 ## Decision and claim
@@ -271,7 +271,7 @@ reloads the verifier's sealed launch purpose and exact process settlement,
 then reruns the issuance scoped-attempt corroboration against the retired
 owner-keyed journal and committed CAS observation. The reconstructed proof
 must equal the signed proof. A missing local settlement, attempt or admitted
-root capsule now makes fresh selection fail closed; retained recovery still
+root admitted launch capsule now makes fresh selection fail closed; retained recovery still
 uses its distinct attestation and closure path. The source also shares a
 validated borrowed qualification-execution purpose view across launch and
 evidence owners, checking that view against the complete sealed purpose
@@ -302,7 +302,7 @@ through the administrator-owned host association, with the exact signed
 fixture and verifier admitted there. Thus no joined native direct-target
 positive, malicious negative, or daemon-restart run has passed. The updated
 native test names the required completed root and published qualification
-capsule, but is not yet an executable acceptance path. Observation parsing
+admitted launch capsule, but is not yet an executable acceptance path. Observation parsing
 and synthetic receipts are not external-runtime qualification. Acceptance
 still requires exact pre-release ACK, target-namespace realization visibility,
 app-server conversation, provider contact accounting, whole-scope/writer

@@ -1,9 +1,9 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:b9c7a6bc14f14f94be6abf95861466267b2969f47f5ee1313640a9a5cede3203:O0cU5kz+dYtTFawPT3rsbgAvkxDIjj3gOSp1KO+rOHXEWjx+JAUFvA+HSboRYjZySYz2DPZfQOhVC6IWvTPTCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:81843e501da00d46cddaf705b4a80786932082e899366aa1e4c75a7c058428b1:4IIUTSV261AMgM58uDfcG7erY+E0dl155wOo5l3V9KlBv2jP24y/oK9Rj2MXDlZhIEKYvNNAjpz6AkpPYR0IDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: local-execution-roadmap
 title: Local Execution Roadmap
-description: Current recorded local-model foundation and the scheduled path through serious remote inference, traces, training, sealed qualification, generation capsules, and offline export
+description: Current recorded local-model foundation and the scheduled path through serious remote inference, traces, training, sealed qualification, generation-state capsules, and offline export
 entry_type: reference
 version: "0.3.1"
 ```
@@ -116,7 +116,7 @@ not enter a training realization.
    a concrete learning opportunity.
 6. Qualify one sealed inference scope when observed artifacts and numerics can
    be closed.
-7. Pull recorded generation capsules when prefix/recovery/search economics are
+7. Pull recorded generation-state capsules when prefix/recovery/search economics are
    material; add exact-resume claims only after qualification.
 8. Export a complete offline verification closure for independent acceptance.
 

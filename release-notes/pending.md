@@ -170,6 +170,10 @@ Detector: none: this changes what a push captures, not anything a node stores.
 Operator steps:
 - None: after upgrading, the next push of a project carries its listed `.ryeos` items; read the pushed tree to check.
 
+## Approval decision refusals
+
+The route `worker-executions.resolve-approval` now refuses a decision with typed 409 codes: `approval_not_pending` (the approval was already decided, expired or unknown; it was a 404), `approval_request_stale` (the decision names another request digest than the approval records; it was a 400) and `approval_decision_lost` (another decision or an expiry won the reservation first; it was a 500). The only client that reads this route, the timeline, does not match on those statuses.
+
 ## Cuts
 
 ### clean-cut
