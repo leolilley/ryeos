@@ -201,7 +201,7 @@ struct ReceiptLookupRequest {
 }
 
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 fn browser_session(ctx: &HandlerContext, state: &AppState) -> Result<BrowserSession, HandlerError> {

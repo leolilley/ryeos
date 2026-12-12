@@ -350,8 +350,8 @@ pub struct ArtRequest {
     pub headers: axum::http::HeaderMap,
     /// The raw `{sha256}` path value.
     pub key: String,
-    /// The route principal's id (`session:<id>`).
-    pub principal_id: String,
+    /// The browser session whose cookie the session verifier admitted.
+    pub browser_session_id: Option<String>,
     pub engine: Arc<Engine>,
 }
 
@@ -423,8 +423,8 @@ impl CompiledArtMode {
             return Err(RouteDispatchError::NotFound);
         }
         let session_id = request
-            .principal_id
-            .strip_prefix("session:")
+            .browser_session_id
+            .as_deref()
             .ok_or(RouteDispatchError::Unauthorized)?;
         let session = self
             .ui
@@ -563,7 +563,7 @@ impl CompiledResponseMode for CompiledArtMode {
             method: ctx.request_parts.method.clone(),
             headers: ctx.request_parts.headers.clone(),
             key,
-            principal_id: ctx.principal.id.clone(),
+            browser_session_id: ctx.principal.browser_session_id().map(str::to_owned),
             engine: ctx.state.engine.clone(),
         })
         .await

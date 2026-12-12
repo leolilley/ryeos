@@ -288,9 +288,7 @@ fn principal_class(context: Option<&HandlerContext>) -> String {
         ) {
             (Some(class), None) => format!("class {class:?}"),
             (Some(class), Some(site)) => format!("class {class:?} from site `{site}`"),
-            (None, _) if context.fingerprint.starts_with("session:") => {
-                "a browser session".to_owned()
-            }
+            (None, _) if context.browser_session_id().is_some() => "a browser session".to_owned(),
             (None, _) => "no authorized-key class".to_owned(),
         },
     }
@@ -471,7 +469,11 @@ mod tests {
 
         // A browser session.
         let session = "session:browser-1";
-        let context = HandlerContext::new(session.into(), vec!["*".into()], true);
+        let context = HandlerContext::new(session.into(), vec!["*".into()], true)
+            .with_minted_session_grant(Some(crate::handler_context::MintedSessionGrant {
+                session_id: "browser-1".into(),
+                granted_caps: Vec::new(),
+            }));
         let refusal = refused(admit(
             &state,
             &state.engine,
@@ -613,7 +615,17 @@ mod tests {
     #[test]
     fn principal_class_names_what_was_seen() {
         assert_eq!(principal_class(None), "node-internal launch");
-        let session = HandlerContext::new("session:abc".into(), Vec::new(), true);
+        let lookalike = HandlerContext::new("session:abc".into(), Vec::new(), true);
+        assert_eq!(
+            principal_class(Some(&lookalike)),
+            "no authorized-key class",
+            "a principal string alone is not a browser session"
+        );
+        let session =
+            lookalike.with_minted_session_grant(Some(crate::handler_context::MintedSessionGrant {
+                session_id: "abc".into(),
+                granted_caps: Vec::new(),
+            }));
         assert_eq!(principal_class(Some(&session)), "a browser session");
     }
 }

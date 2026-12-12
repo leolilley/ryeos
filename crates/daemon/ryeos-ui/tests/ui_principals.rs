@@ -72,11 +72,7 @@ fn session_context(
         .expect("launch attachment")
         .clone();
     (
-        HandlerContext::new(
-            format!("session:{session_id}"),
-            vec!["ui.read".into()],
-            false,
-        ),
+        ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]),
         attachment,
     )
 }
@@ -229,7 +225,7 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "ff".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
-    let session_id = ctx.fingerprint.strip_prefix("session:").unwrap().to_owned();
+    let session_id = ctx.browser_session_id().unwrap().to_owned();
     let loaded = test_state::with_dispatched_session(
         &state,
         &session_id,
@@ -341,11 +337,7 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
 
     // Another session was granted nothing.
     let (other_ctx, other_attachment) = session_context(&state, &principal);
-    let other_id = other_ctx
-        .fingerprint
-        .strip_prefix("session:")
-        .unwrap()
-        .to_owned();
+    let other_id = other_ctx.browser_session_id().unwrap().to_owned();
     let other = get_ui_state(&state)
         .unwrap()
         .browser_sessions
@@ -364,7 +356,7 @@ async fn config_get_ignores_a_request_field_that_names_a_picture_to_grant() {
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "ee".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
-    let session_id = ctx.fingerprint.strip_prefix("session:").unwrap().to_owned();
+    let session_id = ctx.browser_session_id().unwrap().to_owned();
     let asked = "ab".repeat(32);
     test_state::with_dispatched_session(
         &state,
@@ -398,8 +390,7 @@ async fn ryeos_dimension_exposes_session_user_principal() {
     let (ctx, attachment) = session_context(&state, &principal);
 
     let session_id = ctx
-        .fingerprint
-        .strip_prefix("session:")
+        .browser_session_id()
         .expect("session context")
         .to_owned();
     let dimension = test_state::with_dispatched_session(

@@ -145,9 +145,9 @@ fn validate_surface_open_request(
     Ok(())
 }
 
-/// Extract session_id from the handler context's fingerprint.
+/// The browser session whose cookie admitted the call.
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 /// The context a compiled dispatch runs a service under: the session's
