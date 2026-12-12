@@ -230,15 +230,38 @@ fn a_grant_with_an_invalid_role_name_is_refused_naming_it() {
 }
 
 #[test]
-fn a_condition_and_an_empty_narrowing_are_refused_naming_them() {
+fn a_grant_with_conditions_loads_each_and_a_malformed_one_is_refused_naming_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
-    let body = fx.body().replace(
-        "conditions = []",
-        "conditions = [{ fact = \"local_socket\" }]",
+    let mut content = content_with(GrantScope::Any, None);
+    content.conditions = vec![
+        crate::condition::Condition::LocalSocket {},
+        crate::condition::Condition::OriginSite {
+            site: "site:home".to_owned(),
+        },
+    ];
+    fx.write(&content, &terms(passed_on()));
+    assert_eq!(
+        fx.load().unwrap().unwrap().content.conditions,
+        content.conditions
     );
-    fx.write_body(&body);
-    assert_eq!(fx.refused_field(), "conditions[0]");
+
+    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    for malformed in [
+        "conditions = [{ fact = \"origin_site\", site = \"not a site\" }]",
+        "conditions = [{ fact = \"local_socket\" }, { fact = \"local_socket\" }]",
+        "conditions = [\"local_socket\"]",
+    ] {
+        let body = fx.body().replace("conditions = []", malformed);
+        fx.write_body(&body);
+        let field = fx.refused_field();
+        assert!(field.starts_with("conditions"), "{malformed}: {field}");
+        fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    }
+}
+
+#[test]
+fn an_empty_narrowing_is_refused_naming_it() {
+    let fx = fixture();
 
     fx.write(
         &content_with(GrantScope::Any, Some(vec!["project-one".to_owned()])),

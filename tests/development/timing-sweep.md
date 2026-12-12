@@ -4,7 +4,8 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+
 `process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
@@ -54,6 +55,17 @@ sleep or a sub-second deadline.
 | ryeos-app/src/process.rs:2055 | stand-in launcher `sleep 0.2` then publishes; a hard kill must wait for the record (production settle `WRAPPER_PUBLISH_SETTLE` is 3 s) | fixed | was `sleep 1` (2 s margin to the 3 s settle); now 0.2 s (2.8 s margin) |
 | ryeos-app/src/process.rs:2745 | `Graceful(2 s)` on a target that exits on SIGTERM | fixed | now 30 s; a clean exit returns at once |
 | ryeos-app/src/process.rs:2910 | `Graceful(1 s)` on a target that ignores SIGTERM; expiry and SIGKILL are the point | fixed | now 3 s so the trap marker is written before the grace expires; expiry is still certain, the test takes 3 s |
+| lillux/src/network.rs:518-531 | silent DNS: 600 ms deadline, elapsed < 10 s, 150 ms settle sleep | safe | hardened earlier (X-24b): the query goes out before the deadline, the sleep is a negative check, the bound is 10 s |
+| lillux/src/network.rs:538-569 | cancel after 30 ms; elapsed < 30 s | fixed | was < 2 s; the 30 ms sleep is a lower bound before cancel |
+| lillux/src/network.rs:596-615 | partial progress: 80 ms deadline for connect and read; server wrote 30 bytes at 10 ms | fixed | connect now under 30 s and the stream's deadline narrowed to 80 ms after it exists; the server writes up to 1000 bytes so it cannot finish first; elapsed < 30 s |
+| lillux/src/network.rs:631-653, 668-686 | stream cancel test: accept 30 s, peer timeouts 30 s, settle wait 30 s, elapsed < 30 s, 30 ms cancel sleep | fixed | were 2 s upper bounds |
+| lillux/src/network.rs:700-726 | idle 50 ms on a silent stream; absolute deadline 30 s; elapsed < 30 s; server waits 30 s | fixed | the absolute deadline was 2 s and is 30 s; the elapsed bound is 10 s, well under that deadline, so a broken idle timeout would end on the deadline and fail it; the 50 ms idle is the thing under test and a stall cannot miss it |
+| lillux/src/network.rs:742-771 | server answers after 600 ms under a 4 s absolute deadline; idle override 30 s; elapsed < 10 s | safe | 3.4 s of margin by design, and the timeout read is bounded by the absolute deadline |
+| lillux/src/network.rs:797-804, 813-828 | operation bound 100 ms and 50 ms (cleared); server answers after 300 ms; stream deadline 30 s; elapsed < 5 s | safe | the bound expiring is the point; 4.9 s margin; the cleared bound reads under 30 s |
+| lillux/src/network.rs:843, 1007 | 1 s deadlines on a call that refuses before any I/O | safe | the refusal is immediate and independent of the deadline |
+| lillux/src/network.rs:868-890 | stalled write: accept 30 s, peer write timeout 30 s, settle wait 30 s | fixed | were 2 s |
+| lillux/src/network.rs:914-926 | write prefill deadline 10 s | fixed | was 1 s |
+| lillux/src/network.rs:944-974 | cancel after 30 ms or deadline narrowed to 80 ms after prefill; elapsed < 30 s | fixed | narrowing happens after the stream exists and the prefill is done; the bound was 2 s |
 | ryeos-app/src/engine_cache.rs:559-569, 583-593 | idle threshold 1 ms, sleep 5 ms, then sweep (in-use entry survives; idle entry is evicted) | safe | the sleep is a lower bound past the threshold; a stall only adds idle time, and the in-use entry survives whatever the time |
 | ryeos-app/src/engine_cache.rs:775-791 | four threads race one key; the builder sleeps so the others become waiters; one build expected | fixed | builder sleep 50 ms to 1 s: a thread delayed up to a second still finds the slot building |
 | ryeos-app/src/engine_cache.rs:916-979 | builder fails after a 1 s hold; the waiter must find the building slot | fixed | waits by observation: the builder's closure signals on a channel once it is inside the build, and the waiter starts only after that signal (it was a 10 ms delay after a barrier, which a descheduled builder could miss); the builder's 1 s hold is the window the waiter has to call in |

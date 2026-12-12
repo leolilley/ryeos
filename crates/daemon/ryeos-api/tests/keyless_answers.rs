@@ -180,6 +180,7 @@ async fn an_unsigned_request_to_ingest_ignore_is_refused() {
             state,
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         })
         .await;
     assert!(matches!(result, Err(RouteDispatchError::Unauthorized)));

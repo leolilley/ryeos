@@ -72,10 +72,8 @@ impl GrantCapability {
 }
 
 /// A fact about how a request arrived or how its key is held that a grant
-/// requires. No kind of fact is defined yet, so no grant can carry one and a
-/// grant never requires a fact the node cannot check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GrantCondition {}
+/// requires: the one condition type grants and roles share.
+pub type GrantCondition = crate::condition::Condition;
 
 /// How a grant came to be. Read by the check that judges a passed-on grant
 /// against its issuer's holdings.
@@ -270,7 +268,7 @@ impl GrantContent {
         validate_label(&self.label)?;
         validate_roles(&self.roles)?;
         validate_capabilities(&self.capabilities)?;
-        validate_conditions(self.conditions.len())
+        validate_conditions(&self.conditions)
     }
 }
 
@@ -383,13 +381,19 @@ pub fn validate_resources(resources: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `conditions`: none can be stated yet, so the list must be empty.
-pub fn validate_conditions(count: usize) -> Result<(), GrantFieldError> {
-    if count > 0 {
-        return Err(GrantFieldError::new(
-            "conditions[0]",
-            "names a condition, and this node knows no kind of condition",
-        ));
+/// `conditions`: each names a known fact with known values, and no
+/// condition twice.
+pub fn validate_conditions(conditions: &[GrantCondition]) -> Result<(), GrantFieldError> {
+    for (index, condition) in conditions.iter().enumerate() {
+        condition
+            .validate()
+            .map_err(|problem| GrantFieldError::new(format!("conditions[{index}]"), problem))?;
+        if conditions[..index].contains(condition) {
+            return Err(GrantFieldError::new(
+                format!("conditions[{index}]"),
+                "names a condition twice",
+            ));
+        }
     }
     Ok(())
 }
@@ -446,7 +450,16 @@ pub fn check_body_keys(body: &toml::Table) -> Result<(), GrantFieldError> {
         }
     }
     match body.get("conditions") {
-        Some(toml::Value::Array(conditions)) => validate_conditions(conditions.len())?,
+        Some(toml::Value::Array(conditions)) => {
+            for (index, condition) in conditions.iter().enumerate() {
+                if !condition.is_table() {
+                    return Err(GrantFieldError::new(
+                        format!("conditions[{index}]"),
+                        "must be a table",
+                    ));
+                }
+            }
+        }
         _ => return Err(GrantFieldError::new("conditions", "must be a list")),
     }
     match body.get("issued") {

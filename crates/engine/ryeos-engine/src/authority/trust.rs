@@ -910,6 +910,18 @@ impl TrustStore {
         graph.ownership_of(key.strip_prefix("fp:").unwrap_or(key))
     }
 
+    /// The custody a pinned principal record states for `key` (`fp:<hex>` or
+    /// bare hex), or `None` when no pinned record states one. Stated by the
+    /// key's holder, never proven by the node.
+    pub fn stated_custody(&self, key: &str) -> Option<KeyCustody> {
+        let fp = format!("fp:{}", key.strip_prefix("fp:").unwrap_or(key));
+        self.succession
+            .as_deref()?
+            .principal_records()
+            .iter()
+            .find_map(|pin| pin.record.stated_custody(&fp))
+    }
+
     /// The principal a signature by `key` speaks for when verified: the
     /// principal a pinned record gives it, else its chain root's solo
     /// principal, for an active or retired key; `None` for a key the
