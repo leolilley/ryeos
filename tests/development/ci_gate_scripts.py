@@ -351,8 +351,13 @@ class E2ESelection(unittest.TestCase):
             self.assertEqual(len(filters), 3)
             self.assertEqual(filters[0], "binary(big_e2e)")
             self.assertIn("binary(mid_e2e)", filters[1])
-            ran = [name for f in filters for name in selected if f"binary({name})" in f or (f"(binary(fam) & test(/^(" in f and name in ("a", "b") and name in f)]
+            ran = []
+            for f in filters:
+                ran += [n for n in selected if layout[n] is None and f"binary({n})" in f]
+                for group in re.findall(r"binary\(fam\) & test\(/\^\(([^)]*)\)::/\)", f):
+                    ran += group.split("|")
             self.assertEqual(sorted(set(ran)), selected)
+            self.assertEqual(len(ran), len(selected))
             self.assertEqual(classify_mod.e2e_shard_filters(root, layout, ["small_e2e"], 3).count("none()"), 2)
 
     def test_glob(self):
