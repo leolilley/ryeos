@@ -1519,9 +1519,9 @@ fn collect_node_config_failures(
             continue;
         };
 
-        if !matches!(section, "routes" | "commands") {
+        if !matches!(section, "routes" | "commands" | "roles") {
             failures.push(format!(
-                "{}: bundles may contribute only '.ryeos/node/engine/kinds', '.ryeos/node/routes', or '.ryeos/node/commands'; namespace '.ryeos/node/{}' is node-owned or unsupported",
+                "{}: bundles may contribute only '.ryeos/node/engine/kinds', '.ryeos/node/routes', '.ryeos/node/commands', or '.ryeos/node/roles'; namespace '.ryeos/node/{}' is node-owned or unsupported",
                 rel.display(),
                 section
             ));
@@ -2902,6 +2902,25 @@ dispatch:
         assert!(
             msg.contains("no valid signature line"),
             "expected unsigned node-config rejection, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn node_config_preflight_accepts_a_signed_bundle_role() {
+        let layout = BundleLayout::new("test-bundle");
+        layout.sign_and_write(
+            "node/roles/full.yaml",
+            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+        );
+        let failures = collect_node_config_failures(
+            &layout.ai_dir,
+            &layout.trust_store(),
+            &|_| true,
+            &mut Vec::new(),
+        );
+        assert!(
+            failures.is_empty(),
+            "a signed role is a bundle item: {failures:?}"
         );
     }
 
