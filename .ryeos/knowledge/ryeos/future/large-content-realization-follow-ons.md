@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T04:21:33Z:c6e69e518a4dbd6c22682379ca8844afd6338446969fa694e499c23e27b61851:2CK0VG0xgMo2jvUtPhKHK+QrziAb48PKEGznzisZBOHLGa2kIVgGLrDcQvD2DX9CIJRlc/wJSEinbqOpP1OSDw==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:8abfd7b7d92b72d18eef8384e001da836a2c9a8c522d9c57a63487a3381c2f4d:ZYhz24EuCwVajD0rGxHdyghSvrurOcLc9b2ztuZmFF54HMfJsPHM3b2iAQva1Ia0v7rm859LGfBiap/Oe/h9Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, realization, large-content, storage, inference, training, trace, checkpoint]
 version: "0.2.0"
@@ -29,7 +29,7 @@ The mechanical distinction is storage behavior:
 
 Consumer meaning remains item-authored data. Model weights, token/logit/kernel
 traces, a runtime image, a corpus, an adapter, optimizer state, a checkpoint
-tensor set, and a generation capsule do not create Rust variants merely
+tensor set, and a generation-state capsule do not create Rust variants merely
 because they use the same storage mechanics.
 
 ## Standing decisions
@@ -107,7 +107,7 @@ evidence-bearing external realizations.
 
 Current file, launch, node-budget, and scrub defaults were chosen for the
 fixture worker. Revisit them with retained measurements from a serious remote
-model, trace capture, recorded training, and capsule payloads:
+model, trace capture, recorded training, and generation-state capsule payloads:
 
 - ingest throughput and resumability;
 - scrub duration and corruption detection;
@@ -127,7 +127,7 @@ model-specific exception.
 - a serious remote model or recorded tinygrad training run is activated;
 - retained trace/corpus payloads exercise certification and disclosure policy;
 - a second large-content consumer exposes an overly consumer-shaped contract;
-- generation capsules need multi-gigabyte payload retention;
+- generation-state capsules need multi-gigabyte payload retention;
 - real checkpoint/model churn shows whole-object deduplication is materially
   inadequate; or
 - production measurements invalidate the current import/scrub/budget limits.

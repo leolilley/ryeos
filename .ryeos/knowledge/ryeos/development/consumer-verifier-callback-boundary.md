@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:37d6602c0fe79c34b8903e5c700a6efcffc45cecc961bbce867d0e96a6f90d0a:pAW+6ldHwDycyCpfWzgV+vjqdpCGOVVxNnM879eqAKaHVEaMieIJdPSR0baLoBZjnlggRNcOT+Af5AkDnJogAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:08e4282955d3dfc576070eef0254e6dde65f605b614ce8d94ff3c97c8c4eba90:I1Zwxg53oZl35ulelMYt7XLqFpyvQ9Qe6zI37/aZDjhIvEmNcWxhgm224pbDYzO1sZldCFEUhR/RtqNzSqCqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Consumer verifier callback boundary
 
 The `ryeos-codex-runtime-verifier` crate and `codex-runtime-verifier` binary interpret a finite credential-free diagnostic on
@@ -25,7 +25,7 @@ purpose v6 commits that full invocation as a required nullable field. Nonconsume
 purposes retain null; unsupported consumer lanes acquire no authority.
 
 The inputs callback accepts only the closed scenario selector. The daemon derives
-operation and prerequisite IDs from the sealed purpose, and root, capsule,
+operation and prerequisite IDs from the sealed purpose, and root, admitted launch capsule,
 subject, admitted use and scenario-source commitments from the live admitted
 callback grant. The measurement observation digest comes from the canonical
 inner owner-measurement observation. Later authentication joins qualification
@@ -36,11 +36,11 @@ Bundle generation and original deadlines remain mandatory.
 Author static signed recipe, scenario, policy and node profile before creating
 the actual occurrence and measurement. Launch with those real retained selectors
 without rewriting/reloading static policy afterward. This avoids changing the
-selected Bundle generation to insert per-run IDs. The capsule hash still cannot
-be a prelaunch parameter, because the capsule commits those parameters.
+selected Bundle generation to insert per-run IDs. The admitted launch capsule hash still cannot
+be a prelaunch parameter, because the admitted launch capsule commits those parameters.
 
 The daemon authenticates the resulting coordinate against the born root,
-retained capsule, accepted launch reservation, sealed purpose and current signed
+retained admitted launch capsule, accepted launch reservation, sealed purpose and current signed
 occurrence profile. It rechecks callback expiry/revocation before returning
 inert record inputs. Reservation and contact independently recheck the original
 unstopped launch owner and same-occurrence live prerequisite in their durable
@@ -94,7 +94,7 @@ fails closed. Occurrence expiry stays with the daemon's
 
 The execution projector returns opaque retained attempt and termination
 references. The daemon corroborates their complete typed journal records,
-bounded canonical CAS evidence, exact root/capsule/purpose and signed enclosing
+bounded canonical CAS evidence, exact root/admitted-launch-capsule/purpose and signed enclosing
 process settlement. Historical readback reconstructs the same complete proof;
 it requires no live callback bearer. It is not product-semantic interpretation.
 
@@ -132,7 +132,7 @@ workload contact. Independent operator recovery keeps its distinct admission.
 
 The signed verifier receives the actual Q transcript through protected OBSERVE.
 The daemon joins the retained manifest to Q's exact historical command, request,
-root, capsule, native/local settlement and provider terminal. A read selects only
+root, admitted launch capsule, native/local settlement and provider terminal. A read selects only
 an index in that manifest; it never grants arbitrary CAS access. Each chunk is
 at most 1 MiB and the complete wire transcript is at most 112 MiB. The product
 verifier independently checks chunk and stream digests, canonical bytes and the
@@ -530,7 +530,7 @@ original and expanded paths are at most 4096 bytes. Expansion includes filesyste
 root, refuses depth above 64 directories and more than 1024 unique inspections,
 and finishes before inspecting anything. Explicit empty inventories preserve the
 other products' selected semantics; missing predecessor fields are refused.
-Persistent-session capsule 21 retains the exact inventory independently and checks
+Persistent-session capsule schema 21 retains the exact inventory independently and checks
 its equality with the original compiled contract. No new database table or owner
 is introduced. Existing absolute runtime configuration files cannot contradict
 an absence candidate at the same path or an ancestor/descendant path.

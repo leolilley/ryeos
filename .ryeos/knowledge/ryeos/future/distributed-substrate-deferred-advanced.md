@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:0ff9b0ce643118661928533cf5adcc0257d73ab3637d0f278ba8477f103f8f8d:DcTZC3Qw+8I7LAp27DunP6h1bAdcfXUT8dN4m6aVyRC30xSoGcRV0sVw+Kw2W8DvS4mAK2IophAuD3hG4xKrDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:33f7be57a5009d0c43ea6fb9db72b157e74b5510af3daa35f46c892411e4cfe5:JlbG8YHiQvvp71ObFq/Xmp6zTw/1YKM5yrhWV+BL+lJvsu9GEVUc8Re29O+ZJHwP/1ZpFykGi/iOqaYe+fIACg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: distributed-substrate-deferred-advanced
@@ -40,7 +40,7 @@ landed explicit cross-site worker-placement path. It records:
 
 The cross-horizon ordering is owned by
 `knowledge:ryeos/future/substrate-growth-roadmap`. Distribution starts from
-the exact capsule, effect, evidence, project-authority, and chain-lineage model.
+the exact admitted launch capsule, effect, evidence, project-authority, and chain-lineage model.
 It transports and re-admits those objects and consequences; it does not replace
 them with a looser distributed identity.
 
@@ -110,7 +110,7 @@ The read-only export/profile is owned by
 attestation claim depends on the signer succession and historical-validation
 design owned by `knowledge:ryeos/future/key-lifecycle`.
 
-A future bounded export contains the exact launch capsule, program and project
+A future bounded export contains the exact admitted launch capsule, program and project
 closure, chain history, checkpoints, effects, receipts, artifacts, accounting
 and publication evidence, retained signer evidence, and a signed head-through-
 sequence statement. It explicitly declares excluded secret, vault, host-path,

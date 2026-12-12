@@ -7018,6 +7018,15 @@ pub fn accept_refusal_error(
     }
 }
 
+/// A typed 409 refusal of an approval decision, named by `code`.
+fn approval_refusal(code: &str, error: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: code.to_owned(),
+        status: 409,
+        body: json!({"code": code, "error": error}),
+    }
+}
+
 /// The typed refusal for a decision naming an option set other than the one
 /// the approval recorded when it arrived, or `None` when they agree.
 pub fn approval_option_set_refusal(
@@ -7151,15 +7160,21 @@ async fn resolve_approval(
         .map_err(internal)?
         .into_iter()
         .find(|approval| approval.approval_id == req.approval_id && approval.state == "pending")
-        .ok_or(HandlerError::NotFound)?;
+        .ok_or_else(|| {
+            approval_refusal(
+                "approval_not_pending",
+                "this approval is not pending: it was already decided, expired or never existed on this session; read the approvals again",
+            )
+        })?;
     if session.worker_boot_epoch != Some(approval.worker_boot_epoch) {
         return Err(HandlerError::BadRequest(
             "approval belongs to a stale worker epoch".into(),
         ));
     }
     if approval.request_digest != req.request_digest {
-        return Err(HandlerError::BadRequest(
-            "approval request digest does not match pending authority".into(),
+        return Err(approval_refusal(
+            "approval_request_stale",
+            "the decision is bound to a request other than the one this approval now records; read the approval again and decide on what it records",
         ));
     }
     if let Some(refusal) = approval_option_set_refusal(&approval, &req.option_set_digest) {
@@ -7200,7 +7215,19 @@ async fn resolve_approval(
             &decision_digest,
             &reservation_token,
         )
-        .map_err(internal)?;
+        .map_err(|error| {
+            if error
+                .downcast_ref::<ryeos_app::runtime_db::ApprovalDecisionLostCas>()
+                .is_some()
+            {
+                approval_refusal(
+                    "approval_decision_lost",
+                    "another decision, an expiry or a changed request reached this approval first; read the approvals again",
+                )
+            } else {
+                internal(error)
+            }
+        })?;
     let decision_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
         "schema":"ryeos.hosted_approval_decision_fact.v1",
         "chain_root_id":session.chain_root_id,

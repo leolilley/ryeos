@@ -2024,21 +2024,16 @@ class UnsignedItems(unittest.TestCase):
 
     # path -> owner (and the row that decides it).
     PINNED = {
-        ITEM_ROOT + "/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/effective-non-executable-items.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/enduring-working-environment.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/execution-spans-within-a-thread.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/experience-to-reusable-knowledge.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/generation-state-capsules.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/governed-adaptation-and-memory-evidence.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/nested-execution-ownership-and-evidence.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/per-row-affordance-gating.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/provider-call-effect-records.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/route-composition-reload-context.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/signed-envelope-v2-authenticated-metadata.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/signing-json-config-jsonc.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/source-vs-composed-contracts.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/substrate-growth-roadmap.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/papers/README.md": "Cross-cutting (X-4)",
         ITEM_ROOT + "/knowledge/ryeos/papers/execution-is-an-object.md": "Cross-cutting (X-4)",
         ITEM_ROOT + "/knowledge/ryeos/papers/measurement-not-benchmarking.md": "Cross-cutting (X-4)",
@@ -2254,10 +2249,10 @@ class UnsignedItems(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({"@/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# a\n"})
+        tmp, tracked = self.plant({"@/knowledge/ryeos/future/effective-non-executable-items.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("automated-offline-solve-campaigns.md is pinned as unsigned (Cross-cutting (X-18))" in line for line in found), found)
+        self.assertTrue(any("effective-non-executable-items.md is pinned as unsigned (Cross-cutting (X-18))" in line for line in found), found)
 
 
 class FullCiSubjects(unittest.TestCase):

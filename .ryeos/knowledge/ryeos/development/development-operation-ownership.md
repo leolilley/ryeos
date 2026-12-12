@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:5f69892cab5756b3abc2eafc5d38db69f4ece1d9e34cd92c6b15fbd2aefefbdc:CKGC8jIpPXF4UAYKyjTvpqyPWlAG/auBNdxwk9rtR9Bvc/8fyHmGMCivjeKivuoss3lTrKoYMdFPgflwYu18CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:1d80882f023f801cfb2291a6087ac76035bb46aba04d84ee9fad22f5cd5a0794:NlJaIJt0MgHYz4UackkUPrSeN7v5/QgpruFNO7K+Iswy+M24Z1+sr1l3LdhBXmdYBzbB5B9PNshaCaANWtd0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/development
 tags: [development, tooling, production, qualification]
@@ -308,7 +308,7 @@ driver does not accept `-j1`. The operator approved a target-only change to
 4096 through the existing stopped-node policy application. The rerun passed
 all helpers and nested static compile/run; only six selected products were
 retained. This is not full utility compilation. Exact failed and successful
-thread/capsule/result coordinates are retained in
+thread/admitted-launch-capsule/result coordinates are retained in
 `tests/e2e/authoring-environment/build-support-qualification.json`.
 
 Full fresh utility compilation subsequently passed in a separate execution,
@@ -320,7 +320,7 @@ The ordinary `build-utilities` Tool and independent E2E fixture now use the same
 `utility_production.py` entry boundary and `utilities.py` compiler recipe.
 The E2E's fifth final-runtime input is not a production build dependency.
 Installed execution of the ordinary Tool also passed: 80 retained files,
-92,435,329 bytes, no binding publication. Its own execution/capsule/result
+92,435,329 bytes, no binding publication. Its own execution/admitted-launch-capsule/result
 coordinate is recorded in the evidence index; none of these operations is
 added to a hosted worker's grant. Compiler Stage0 production/transformation
 and the remaining release-artifact families still have the open conversion

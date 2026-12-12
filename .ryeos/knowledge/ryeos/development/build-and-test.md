@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T15:32:38Z:a7bdf2d545453d78e22a91ca23e324e2affeaa8da942963069ab0001278b0201:HIF1H016k5AJu7TLVNQZkOKCeEP7vzCUZoU8T3eUcgvlVBpnVZmld8yz2ejZ/SQLMb+TmVOIj5maslREfALhDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:193a0bd60a8a0503a154edb7a45fc18e23f73873c1caa9969f4d171368bec4fd:8Et6sVgF3Kvi2/guWYrcFWUQyaDmJ21RwOmvG+6r0usfsbZIof1nrHX0E6C19V1b8eKv+HTFpvV0rfX4MCi/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -232,7 +232,7 @@ Add the usual `--app-root`, `--host-class`, `--prefix` and
 ### Clean-cut execution-state upgrades
 
 The installer never silently discards authoritative execution history. If an
-installed release advances an immutable thread/capsule/project-authority
+installed release advances an immutable thread/admitted-launch-capsule/project-authority
 contract, restart can correctly refuse retained history from the predecessor
 epoch. Inspect and apply the explicit offline cutover while the daemon is
 stopped. The command is `ryeos node reset execution-history`; there are no
