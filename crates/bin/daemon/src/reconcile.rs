@@ -5474,62 +5474,41 @@ mod tests {
     }
 
     #[test]
-    fn lineage_recovery_continues_past_a_child_whose_parent_settled() {
+    fn a_child_an_older_node_linked_without_its_event_is_reported_and_not_upgraded() {
         let root = tempfile::tempdir().expect("tempdir");
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
         let store = &state.state_store;
-        for (index, (parent, child)) in [("T-p1", "T-c1"), ("T-p2", "T-c2")].iter().enumerate() {
-            store
-                .create_thread_for_test(&lineage_thread(parent))
-                .unwrap();
-            store.mark_thread_running(parent, None).unwrap();
-            store
-                .reserve_runtime_action_intent(
-                    &format!("{index}").repeat(64),
-                    parent,
-                    ryeos_app::runtime_db::RuntimeActionMode::Detached,
-                    &"b".repeat(64),
-                    child,
-                    None,
-                )
-                .unwrap();
-            store
-                .create_thread_for_test(&lineage_thread(child))
-                .unwrap();
-            store.record_child_link(parent, child, "dispatch").unwrap();
-        }
         store
-            .finalize_thread(
-                "T-p1",
-                &ryeos_app::state_store::FinalizeThreadRecord {
-                    status: "completed".to_string(),
-                    outcome_code: Some("completed".to_string()),
-                    result_json: None,
-                    error_json: None,
-                    artifacts: Vec::new(),
-                    final_cost: None,
-                    managed_envelope: None,
-                    result_project_snapshot_hash: None,
-                    result_workspace_output_capture_hash: None,
-                },
+            .create_thread_for_test(&lineage_thread("T-p"))
+            .unwrap();
+        store.mark_thread_running("T-p", None).unwrap();
+        store
+            .reserve_runtime_action_intent(
+                &"0".repeat(64),
+                "T-p",
+                ryeos_app::runtime_db::RuntimeActionMode::Detached,
+                &"b".repeat(64),
+                "T-c",
+                None,
             )
             .unwrap();
+        store
+            .create_thread_for_test(&lineage_thread("T-c"))
+            .unwrap();
+        store.record_child_link("T-p", "T-c", "dispatch").unwrap();
+        assert!(!store.child_lineage_event_recorded("T-p", "T-c").unwrap());
 
-        for (operation, child) in [("op-1", "T-c1"), ("op-2", "T-c2")] {
-            recover_child_lineage(&state.threads, operation, child);
-        }
+        report_link_only_child(&state, "T-p", "T-c").expect("a report never fails the pass");
 
-        let spawned = |parent: &str| {
-            store
-                .replay_events(parent, Some(parent), None, 64, 1024 * 1024)
-                .unwrap()
-                .events
-                .into_iter()
-                .filter(|event| event.event_type == "child_thread_spawned")
-                .count()
-        };
-        assert_eq!(spawned("T-p1"), 0);
-        assert_eq!(spawned("T-p2"), 1);
+        assert!(
+            !store.child_lineage_event_recorded("T-p", "T-c").unwrap(),
+            "the report does not write the event an older node left out"
+        );
+        assert_eq!(
+            store.child_link_relation("T-c").unwrap().as_deref(),
+            Some("dispatch"),
+            "the link stays as it was"
+        );
     }
 
     #[test]
