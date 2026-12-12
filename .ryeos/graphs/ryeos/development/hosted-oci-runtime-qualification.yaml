@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T00:43:57Z:7ccb14613997a247d2982e7f9653196fa89a64c836b0900e57b37a054bba8482:KCUmEptxFo6AYAGcplKFLQStk2+8/w2LH0etPHu6mZ/7z7N4aIVg0Gz0nbe+x+JSYpoehYBEN8mEC2SGW1lYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T08:28:31Z:68bc105b6e74467493279e5822e29ef5abb60655801268d7126b8a2d1e0b7e85:oNI9En2wTVmMp6BnBCZvRDa6aOBTEAiOidxc3GUEbuqhDPWvVhhSYccv7a9aWQod6ZLzqiycrb0gE5w9wbieCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Validate bounded hard-contained OCI qualification evidence without provisioning a host
@@ -26,7 +26,7 @@ config:
         item_id: tool:ryeos/development/hosted-oci-runtime/verify
         ref_bindings: {}
         params:
-          evidence: "${config.evidence}"
+          evidence: "${inputs.evidence}"
         thread: inline
       assign:
         qualification: "${result}"
