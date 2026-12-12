@@ -3061,12 +3061,6 @@ pub(crate) enum MethodFinalizeOutcome {
     PreservedForShutdown,
 }
 
-impl MethodFinalizeOutcome {
-    pub(crate) fn is_settled(self) -> bool {
-        self != Self::PreservedForShutdown
-    }
-}
-
 pub(crate) fn finalize_method_thread_if_needed(
     state: &AppState,
     thread_id: &str,

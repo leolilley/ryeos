@@ -472,33 +472,6 @@ impl ExecutionGuard {
         ExecutionCleanupOutcome::Failed
     }
 
-    fn finalize_child_link_failure_if_current(
-        &mut self,
-        error: serde_json::Value,
-    ) -> anyhow::Result<crate::dispatch::MethodFinalizeOutcome> {
-        self.revoke_callback_token();
-        self.revoke_thread_auth_token();
-        let thread_id = self
-            .thread_id
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("child-link cleanup has no tracked thread"))?;
-        let launch_owner = self
-            .launch_owner
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("child-link cleanup has no launch owner"))?;
-        let outcome = crate::dispatch::finalize_method_thread_if_needed(
-            &self.state,
-            thread_id,
-            launch_owner,
-            "failed",
-            Some(error),
-        )?;
-        if outcome.is_settled() {
-            self.thread_finalized = true;
-        }
-        Ok(outcome)
-    }
-
     /// Mark thread as finalized (by external code).
     fn mark_finalized(&mut self) {
         self.thread_finalized = true;
