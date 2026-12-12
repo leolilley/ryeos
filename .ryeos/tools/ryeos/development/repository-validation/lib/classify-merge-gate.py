@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T02:48:12Z:40bad053595af2d47207e4344e8e7ade8664e90552af2be8d46a60a87c5b3e43:xE5tJZu4tZqkUD/2qHmAkEAoKekKOR0d1WMTfswbEe3eGOi9JuvGYs5XfBV1O0A6uw198jwhEyOr+f+lhoUeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T02:49:13Z:d12e0168b61e8f9e04fb3b95d72662df82e784fd674165ee4997deddec131856:Brag/QY+h+n/zPl/QJPH37cp2+GEZ1Otyj4mxmGyWn2fpciIOrwiVvzD8A0rQEl7S830RhChRXLdnaaY/5R7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -109,7 +109,7 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 # in a directory so named, is a guard. Its reach is read from the file:
 #   - it reads no file at all: a behaviour test, nothing to place;
 #   - it steps outside its package (`workspace_root(`, `ancestors(`, any `..`
-#     path step or string, or a `.parent()` call), apart from the relative path
+#     path step, or a `.parent()` call), apart from the relative path
 #     of an include_str!/include_bytes! of its own package: it can break on any
 #     Rust change under crates/, so its test binary runs whenever one changes;
 #   - it reads only through CARGO_MANIFEST_DIR or include_str!/include_bytes!
@@ -121,7 +121,7 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 GUARD_STEM = re.compile(r"(?:^|_)guards?$")
 FILE_READS = re.compile(r"read_to_string|read_dir|fs::read|std::fs|File::open|include_str!|include_bytes!|rust_source_text")
 INCLUDE_OWN = re.compile(r"include_(?:str|bytes)!\s*\(\s*\"[^\"]*\"\s*\)")
-WORKSPACE_REACH = re.compile(r"workspace_root\s*\(|\.ancestors\s*\(|\"\.\.|\.parent\s*\(")
+WORKSPACE_REACH = re.compile(r"workspace_root\s*\(|\.ancestors\s*\(|[\"/]\.\.[\"/]|\.parent\s*\(")
 OWN_REACH = re.compile(r"CARGO_MANIFEST_DIR|include_(?:str|bytes)!")
 
 
