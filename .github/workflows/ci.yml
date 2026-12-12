@@ -2216,12 +2216,12 @@ jobs:
           # Only the selected tests: a family binary also holds tests the branch cannot reach.
           E2E_FILTERS: ${{ needs.classify.outputs.e2e_shard_filters }}
         run: |
-          E2E_FILTER=$(printf '%s\n' "$E2E_FILTERS" | jq -r ".[${{ matrix.shard }} - 1] // \"ERROR\"")
-          [[ "$E2E_FILTER" != ERROR && -n "$E2E_FILTER" ]] || { echo "::error::no e2e filterset from the classifier for this shard"; exit 1; }
-          echo "shard ${{ matrix.shard }}/$SHARDS filterset: $E2E_FILTER"
+          shard_set=$(printf '%s\n' "$E2E_FILTERS" | jq -r ".[${{ matrix.shard }} - 1] // \"ERROR\"")
+          [[ "$shard_set" != ERROR && -n "$shard_set" ]] || { echo "::error::no e2e filterset from the classifier for this shard"; exit 1; }
+          echo "shard ${{ matrix.shard }}/$SHARDS filterset: $shard_set"
           ./scripts/gate.sh \
             --nextest-run-archive "$RUNNER_TEMP/e2e-archive/e2e.tar.zst" \
-            -E "$E2E_FILTER" \
+            -E "$shard_set" \
             --no-tests=pass
 
       - name: Upload the daemon stderr files of a failed shard
