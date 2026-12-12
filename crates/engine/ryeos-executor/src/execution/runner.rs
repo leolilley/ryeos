@@ -1847,7 +1847,15 @@ fn settle_candidate_integration_completion(
         CandidateIntegrationWrapperWrote,
     >,
 > {
-    if let Some(refusal) = integration_view_refusal(view) {
+    // Only a candidate integration's view is judged here; another run's
+    // baselined private root is judged by its own check.
+    let integration = authority.is_some_and(|authority| {
+        matches!(
+            &authority.purpose,
+            ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. }
+        )
+    });
+    if integration && let Some(refusal) = integration_view_refusal(view) {
         return Ok(Err(refusal));
     }
     record_candidate_integration_process_completion(state, thread_id, authority, completion).map(Ok)
