@@ -755,3 +755,5 @@ fn append_embedded(
 
 #[cfg(test)]
 mod tests;
+
+// whole-repository change measurement

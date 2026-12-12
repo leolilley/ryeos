@@ -72,3 +72,5 @@ pub fn service_sql_refused() -> bool {
 pub fn subscribe_shutdown() -> Option<tokio::sync::broadcast::Receiver<()>> {
     SHUTDOWN_TX.get().map(|tx| tx.subscribe())
 }
+
+// whole-repository change measurement

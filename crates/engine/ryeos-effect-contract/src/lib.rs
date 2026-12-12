@@ -730,3 +730,5 @@ mod tests {
         assert_eq!(timestamp.len(), "2026-08-11T00:00:00.000Z".len());
     }
 }
+
+// whole-repository change measurement

@@ -59,3 +59,5 @@ mod tests {
         assert!(json.contains("\"rye_state\""));
     }
 }
+
+// whole-repository change measurement

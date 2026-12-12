@@ -651,3 +651,5 @@ pub mod test_support {
         Ok(())
     }
 }
+
+// whole-repository change measurement

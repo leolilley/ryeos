@@ -691,3 +691,5 @@ mod tests {
         assert!(parse_lease_spec(b"", &digest).is_err());
     }
 }
+
+// whole-repository change measurement

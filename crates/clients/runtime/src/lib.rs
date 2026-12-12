@@ -47,3 +47,5 @@ extern crate self as ryeos_client_runtime;
 #[cfg(test)]
 #[path = "../tests/common/sim.rs"]
 mod sim;
+
+// whole-repository change measurement

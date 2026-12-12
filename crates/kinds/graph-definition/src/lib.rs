@@ -1417,3 +1417,5 @@ mod tests {
         }
     }
 }
+
+// whole-repository change measurement

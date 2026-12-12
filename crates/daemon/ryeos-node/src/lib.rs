@@ -335,3 +335,5 @@ impl LifecycleController {
         stop::stop_with_progress(&self.env, opts, Some(observer)).await
     }
 }
+
+// whole-repository change measurement
