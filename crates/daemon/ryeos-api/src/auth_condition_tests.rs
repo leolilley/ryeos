@@ -164,3 +164,16 @@ fn the_node_key_is_found_on_the_volume_by_the_node() {
     );
     assert_eq!(key_custody(&state, &"c".repeat(64)), None);
 }
+
+#[test]
+fn one_signed_request_is_spent_once_across_both_transports() {
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let key = SigningKey::from_bytes(&[125u8; 32]);
+    let fp = grant_requiring(&state, &key, Vec::new());
+    send(&state, Arrival::Network, &key, &fp, "nonce-once").expect("first send");
+    match send(&state, Arrival::LocalSocket, &key, &fp, "nonce-once") {
+        Err(RequestAuthError::Refused(reason)) => assert!(reason.contains("replay"), "{reason}"),
+        other => panic!("the same request on the socket must be a replay, got {other:?}"),
+    }
+}
