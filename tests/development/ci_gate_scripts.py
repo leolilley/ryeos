@@ -40,6 +40,9 @@ def git(root: Path, *args: str) -> None:
     )
 
 
+WORKSPACE_GUARD = "fn r() { let _ = std::fs::read_dir(workspace_root()); }\nfn workspace_root() {}\n"
+
+
 def write(root: Path, name: str, text: str) -> None:
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -893,7 +896,7 @@ class DeltaSince(unittest.TestCase):
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
         "crates/state/ryeos-state/Cargo.toml": '[package]\nname = "ryeos-state"\nversion = "0"\n',
         "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-k\n",
-        **{f"crates/state/ryeos-state/tests/{binary}.rs": "// guard\n" for _, binary in classify_mod.SOURCE_GUARD_TESTS},
+        "crates/state/ryeos-state/tests/principal_owner_guard.rs": WORKSPACE_GUARD,
     }
     BASE_FILES["Cargo.toml"] = (
         '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon", "crates/state/ryeos-state"]\n'
@@ -1072,8 +1075,8 @@ class DeltaSince(unittest.TestCase):
         self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
 
     def test_guard_test_change_regates_a_rust_branch(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: "// guard changed\n"})
+        guard = f"crates/state/ryeos-state/tests/principal_owner_guard.rs"
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: WORKSPACE_GUARD + "// guard changed\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
         self.assertTrue(any("source guard test" in line for line in found), found)
@@ -1084,8 +1087,8 @@ class DeltaSince(unittest.TestCase):
         self.assertTrue(regate, found)
 
     def test_guard_test_change_on_the_branch_regates_when_next_changes_rust(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({guard: "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        guard = f"crates/state/ryeos-state/tests/principal_owner_guard.rs"
+        old = self.scenario({guard: WORKSPACE_GUARD + "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
 
@@ -1475,10 +1478,7 @@ class Readers(unittest.TestCase):
         write(self.root, "crates/far/src/lib.rs", "fn f() {}")
         write(self.root, "crates/bin/daemon/Cargo.toml", '[package]\nname = "ryeosd"\n[dependencies]\napi = { path = "../../api" }\n')
         write(self.root, "bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1")
-        self.map(
-            '[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n'
-            '[[readers.data]]\npaths = ["bundles/.ryeos/node/init/profiles/**"]\nmarkers = ["node/init/profiles"]\n'
-        )
+        self.map('[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n')
 
     def map(self, readers: str):
         write(self.root, classify_mod.E2E_COVERAGE, "[tests]\n" + readers)
@@ -1493,6 +1493,24 @@ class Readers(unittest.TestCase):
     def test_a_changed_profile_selects_every_package_that_reads_it(self):
         self.assertEqual(self.names(["bundles/.ryeos/node/init/profiles/standard.yaml"]), [("node", [])])
 
+    def test_a_test_naming_a_bundle_path_in_a_join_chain_is_found(self):
+        write(self.root, "crates/far/tests/chain.rs", 'fn t() { r.join("bundles").join("core").join(".ryeos"); }')
+        write(self.root, "bundles/core/.ryeos/manifest.yaml", "a: 1")
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [("far", [])])
+
+    def test_a_unit_test_naming_a_bundle_path_is_found_with_no_map_edit(self):
+        write(self.root, "crates/far/src/lib.rs", '#[cfg(test)]\nmod t { fn r() { "../../../bundles/core/.ryeos"; } }')
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [("far", [])])
+
+    def test_a_bundle_relative_path_matches_that_path_in_any_bundle(self):
+        write(self.root, "crates/far/tests/rel.rs", 'const P: &str = ".ryeos/manifest.yaml";')
+        self.assertEqual(self.names(["bundles/other/.ryeos/manifest.yaml"]), [("far", [])])
+        self.assertEqual(self.names(["bundles/other/.ryeos/tools/x.py"]), [])
+
+    def test_a_non_test_source_file_naming_a_path_is_not_a_reader(self):
+        write(self.root, "crates/far/src/lib.rs", 'const P: &str = "bundles/core/.ryeos/manifest.yaml";')
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [])
+
     def test_an_unrelated_change_selects_nothing(self):
         self.assertEqual(self.names(["crates/far/src/lib.rs"]), [])
 
@@ -1505,13 +1523,13 @@ class Readers(unittest.TestCase):
         self.map('[readers]\nfixture_globs = "not a list"\n')
         with self.assertRaises(ValueError):
             classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], [])
-        self.map('[[readers.data]]\npaths = ["x"]\n')
+        self.map('[[readers.data]]\npaths = ["x"]\nmarkers = ["y"]\n')
         with self.assertRaises(ValueError):
             classify_mod.load_readers(self.root)
 
 
 class SourceGuards(unittest.TestCase):
-    """Workspace source guards run on any Rust change under crates/."""
+    """Workspace source guards are found from their source and run on any Rust change under crates/."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1520,34 +1538,71 @@ class SourceGuards(unittest.TestCase):
         write(self.root, "Cargo.toml", '[workspace]\nmembers = ["crates/state/ryeos-state", "crates/other"]\n')
         write(self.root, "crates/state/ryeos-state/Cargo.toml", '[package]\nname = "ryeos-state"\n')
         write(self.root, "crates/other/Cargo.toml", '[package]\nname = "other"\n')
-        for _, binary in classify_mod.SOURCE_GUARD_TESTS:
-            write(self.root, f"crates/state/ryeos-state/tests/{binary}.rs", "a")
+        write(self.root, "crates/state/ryeos-state/tests/principal_owner_guard.rs", WORKSPACE_GUARD)
 
-    def guards(self) -> list[str]:
-        return [a for _, b in classify_mod.SOURCE_GUARD_TESTS for a in ("--test", b)]
+    def guards(self, *names) -> list[str]:
+        return [a for n in names for a in ("--test", n)]
+
+    def add(self, paths, packages=None):
+        return classify_mod.add_source_guards(str(self.root), paths, [] if packages is None else packages)
 
     def test_another_crates_rust_change_adds_the_guards(self):
         packages = [{"package": "other", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], packages)
-        self.assertEqual(out, [packages[0], {"package": "ryeos-state", "manifest": None, "args": self.guards()}])
+        out = self.add(["crates/other/src/lib.rs"], packages)
+        self.assertEqual(out, [packages[0], {"package": "ryeos-state", "manifest": None, "args": self.guards("principal_owner_guard")}])
 
     def test_a_whole_package_run_already_covers_them(self):
         packages = [{"package": "ryeos-state", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/state/ryeos-state/src/lib.rs"], packages)
-        self.assertEqual(out, [{"package": "ryeos-state", "manifest": None, "args": []}])
+        self.assertEqual(self.add(["crates/state/ryeos-state/src/lib.rs"], packages), [{"package": "ryeos-state", "manifest": None, "args": []}])
 
     def test_non_rust_changes_add_nothing(self):
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/Cargo.toml", "docs/a.rs"], [])
-        self.assertEqual(out, [])
+        self.assertEqual(self.add(["crates/other/Cargo.toml", "docs/a.rs"]), [])
 
-    def test_a_missing_guard_is_an_error(self):
-        (self.root / f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs").unlink()
-        with self.assertRaises(RuntimeError):
-            classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], [])
+    def test_a_planted_guard_that_walks_the_workspace_is_found_with_no_list_edit(self):
+        write(self.root, "crates/other/tests/planted_guard.rs", WORKSPACE_GUARD)
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("planted_guard")}, out)
 
-    def test_the_listed_guards_exist_in_this_repository(self):
+    def test_a_guard_in_a_family_runs_as_the_family_binary(self):
+        write(self.root, "crates/other/tests/guards/main.rs", "mod a_guard;\n")
+        write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("guards")}, out)
+
+    def test_a_guard_in_a_directory_without_main_is_an_error(self):
+        write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)
+        with self.assertRaises(classify_mod.GuardReachError) as caught:
+            self.add(["crates/other/src/lib.rs"])
+        self.assertIn("crates/other/tests/guards/a_guard.rs", str(caught.exception))
+
+    def test_a_guard_that_reads_only_its_own_package_or_nothing_adds_nothing(self):
+        write(self.root, "crates/other/tests/own_guard.rs", 'fn r() { include_str!("../src/lib.rs"); }\n')
+        write(self.root, "crates/other/tests/behaviour_guard.rs", "#[test]\nfn t() {}\n")
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertEqual([p["package"] for p in out], ["ryeos-state"])
+
+    def test_a_guard_whose_reach_cannot_be_read_fails_naming_the_file(self):
+        write(self.root, "crates/other/tests/odd_guard.rs", "fn r() { std::fs::read_to_string(some_path()); }\n")
+        with self.assertRaises(classify_mod.GuardReachError) as caught:
+            self.add(["crates/other/src/lib.rs"])
+        self.assertIn("crates/other/tests/odd_guard.rs", str(caught.exception))
+
+    def test_the_guards_of_this_repository_are_all_placed(self):
         repo = Path(__file__).resolve().parents[2]
+        found = classify_mod.discover_guards(repo)
+        self.assertTrue(any(reach == "workspace" for *_, reach in found))
         classify_mod.add_source_guards(str(repo), ["crates/x/src/lib.rs"], [])
+
+    def test_a_new_signing_domain_selects_lillux_source_guards_as_next_needed(self):
+        repo = Path(__file__).resolve().parents[2]
+        out = classify_mod.add_source_guards(str(repo), ["crates/engine/ryeos-engine/src/authority/trust/principal_inception.rs"], [])
+        lillux = [p for p in out if p["package"] == "lillux"]
+        self.assertEqual(lillux, [{"package": "lillux", "manifest": None, "args": ["--test", "source_guards"]}])
+
+    def test_a_changed_core_manifest_selects_the_bundle_crate_that_asserts_its_rows(self):
+        repo = Path(__file__).resolve().parents[2]
+        out = classify_mod.add_reader_packages(str(repo), ["bundles/core/.ryeos/manifest.yaml"], [])
+        self.assertIn("ryeos-bundle", [p["package"] for p in out])
 
 
 class Digest(unittest.TestCase):
