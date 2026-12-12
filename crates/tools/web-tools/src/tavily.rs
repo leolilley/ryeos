@@ -9,7 +9,6 @@
 use std::time::Duration;
 
 use anyhow::{Context, anyhow};
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_NUM_RESULTS: usize = 8;
@@ -96,7 +95,7 @@ fn tavily_api_key() -> anyhow::Result<String> {
 
 fn search_tavily(query: &str, num_results: usize) -> anyhow::Result<Vec<SearchResult>> {
     let api_key = tavily_api_key()?;
-    let client = Client::builder()
+    let client = ryeos_http_egress::blocking_client_builder()
         .timeout(Duration::from_secs(TAVILY_TIMEOUT_SECS))
         .user_agent("Mozilla/5.0 (compatible; RyeOS/1.0; +https://ryeos.dev)")
         .build()
