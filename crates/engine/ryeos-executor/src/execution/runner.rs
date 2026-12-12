@@ -7320,11 +7320,22 @@ pub async fn run_and_wait(
         candidate_integration_completion.is_some()
             || params.provenance.candidate_evaluation_scope().is_some(),
     ) {
+        let named: Vec<String> = failure["paths"]
+            .as_array()
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(|entry| entry["path"].as_str().map(str::to_owned))
+                    .take(8)
+                    .collect()
+            })
+            .unwrap_or_default();
         guard.fail_thread_with_error(outcome_code, failure);
         guard.cleanup();
         anyhow::bail!(
-            "execution {} wrote files its private workspace discards ({outcome_code})",
-            running.thread_id
+            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+            running.thread_id,
+            named.join(", ")
         );
     }
     if !state.state_store.process_attachment_admission_is_open() {

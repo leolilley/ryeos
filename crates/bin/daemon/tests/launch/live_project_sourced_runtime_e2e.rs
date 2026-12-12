@@ -358,8 +358,8 @@ async fn a_sourced_tool_that_writes_into_its_private_root_fails_naming_the_path(
         "the refusal must name the path written: {body:#}"
     );
     assert!(
-        text.contains("bundle-event publication"),
-        "the refusal must name the supported ways: {body:#}"
+        text.contains("sourced_run_discarded_writes"),
+        "the refusal must carry its code: {body:#}"
     );
     assert!(
         !project.path().join("written-by-tool.txt").exists(),
