@@ -339,7 +339,7 @@ class E2ESelection(unittest.TestCase):
         self.assertIn("crash=false", out)
 
     def test_shard_count_steps(self):
-        self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 16, 17, 24, 25, 200)], [1, 1, 2, 2, 4, 4, 8, 8])
+        self.assertEqual([classify_mod.e2e_shard_count(n) for n in (1, 8, 9, 16, 17, 24, 25, 32, 33, 200)], [1, 1, 2, 2, 4, 4, 8, 8, 12, 12])
 
     def test_e2e_shards_are_balanced_by_measured_seconds_and_cover_every_selected_test(self):
         with tempfile.TemporaryDirectory() as tmp:

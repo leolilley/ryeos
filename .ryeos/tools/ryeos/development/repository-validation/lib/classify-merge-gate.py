@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T07:28:30Z:5f647a617d7c9bb4d2a9e4588805af4ad2a63c20499d4d91e9c7f45c239ea68c:pdjS0iX1uSkX8X9slonn5ZybtaG/n9xCaZLE8lwJHOrV0WQMxX2cSvWo458zpbLN7y33QnS/RHVeY2QO27rTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T09:32:10Z:e9cf4e06a1bf29a2ddd07123759b75a42e1c9891b199753791cf93d1827c5ec3:XYSMGDbm6w+7PBC96QvO3mh0XayetitfL55SLnXATHXNz2UMQDsEjKd8rRrsAmMZ9ztmH2m3dmvV9XEeorUXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -530,8 +530,8 @@ E2E_COVERAGE = "crates/bin/daemon/tests/e2e-coverage.toml"
 # there selects all of them.
 E2E_EVERYTHING_PREFIXES = ("src/", "build.rs", "Cargo.toml")
 # Fewest binaries per shard before another shard is worth its setup.
-E2E_SHARD_STEPS = ((8, 1), (16, 2), (24, 4))
-E2E_MAX_SHARDS = 8
+E2E_SHARD_STEPS = ((8, 1), (16, 2), (24, 4), (32, 8))
+E2E_MAX_SHARDS = 12
 DOC_SUFFIXES = (".md", ".txt")
 
 
