@@ -153,13 +153,13 @@ fn capability(index: usize, entry: &serde_yaml::Value) -> Result<RoleCapability,
             .ok_or_else(|| RoleFieldError::new(at("scope"), "is missing"))?,
     )
     .map_err(|problem| RoleFieldError::new(at("scope"), problem))?;
-    if let GrantScope::NamedOwners(owners) = &scope {
-        if owners.is_empty() {
-            return Err(RoleFieldError::new(
-                at("scope.named_owners"),
-                "must name at least one owner",
-            ));
-        }
+    if let GrantScope::NamedOwners(owners) = &scope
+        && owners.is_empty()
+    {
+        return Err(RoleFieldError::new(
+            at("scope.named_owners"),
+            "must name at least one owner",
+        ));
     }
     let conditions = match map.get("conditions") {
         None => Vec::new(),
