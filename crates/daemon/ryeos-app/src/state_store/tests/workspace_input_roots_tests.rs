@@ -275,6 +275,7 @@ fn a_sweep_after_retiring_an_abandoned_intent_deletes_its_input_and_keeps_a_born
         identity.fingerprint().to_string(),
         *identity.verifying_key(),
     );
+    let sweep_trust = head_trust.clone();
     let node = TestStateStore::open(&app_root, signer, Arc::new(head_trust)).expect("store");
     let store = node.store();
     let state_dir = TestStateStore::runtime_state_dir(&app_root);
@@ -310,7 +311,7 @@ fn a_sweep_after_retiring_an_abandoned_intent_deletes_its_input_and_keeps_a_born
     };
     ryeos_state::gc::run_gc_with_additional_roots(
         &state_dir,
-        &ryeos_state::refs::TrustStore::new(),
+        &sweep_trust,
         None,
         &ryeos_state::gc::GcParams::default(),
         &roots,
