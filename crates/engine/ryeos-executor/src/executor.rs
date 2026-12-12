@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use ryeos_engine::canonical_ref::CanonicalRef;
-use ryeos_runtime::authorizer::AuthorizationPolicy;
 use serde_json::Value;
 
 pub use ryeos_app::service_registry::ServiceAvailability;
