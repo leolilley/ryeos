@@ -50,6 +50,8 @@ pub use live_outside::{
     quote_retired_packet_source_parts,
 };
 mod live_close;
+mod owners;
+pub use owners::ServiceOwnerGuard;
 pub use live_close::{ClosedLiveStateStore, LiveStateStoreCloseFailure, StateStoreCensus};
 mod live_native;
 pub use live_native::{
@@ -475,6 +477,9 @@ pub struct StateStore {
     /// has claimed. Held in memory only: a holder cannot outlive this process,
     /// and a restart leaves the row to the startup reconcile.
     workspace_release_tokens: Mutex<workspaces::WorkspaceReleaseTokens>,
+    /// Names of the owners holding a clone of this Store, for the close's
+    /// refusal when one still does.
+    service_owners: Arc<owners::ServiceOwners>,
     external_guest_owner_reports: Mutex<
         std::collections::BTreeMap<
             String,

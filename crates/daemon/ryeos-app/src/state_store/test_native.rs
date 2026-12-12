@@ -138,11 +138,14 @@ const DEEP_STACK_BYTES: usize = 64 * 1024 * 1024;
 fn close_on_deep_stack(
     store: Arc<StateStore>,
     factory: Arc<lillux_sqlite::OriginalNativeFactory>,
+    wait: Option<std::time::Duration>,
 ) -> Result<StateStoreCensus> {
     on_deep_stack("test-store-close", move || {
-        store
-            .close_in_process_census(factory)
-            .map_err(|failure| anyhow!("{failure:#}"))
+        match wait {
+            Some(wait) => store.close_in_process_census_within(factory, wait),
+            None => store.close_in_process_census(factory),
+        }
+        .map_err(|failure| anyhow!("{failure:#}"))
     })?
 }
 
@@ -423,10 +426,16 @@ impl TestStateStore {
     /// owners, in-process handlers and selected invocations. Their durable
     /// rows remain for the next opening's rebuild.
     pub fn close(mut self) -> Result<()> {
-        self.close_inner()
+        self.close_inner(None)
     }
 
-    fn close_inner(&mut self) -> Result<()> {
+    /// [`Self::close`] waiting up to `wait` for holders of a Store clone.
+    #[cfg(test)]
+    pub(crate) fn close_within(mut self, wait: std::time::Duration) -> Result<()> {
+        self.close_inner(Some(wait))
+    }
+
+    fn close_inner(&mut self, wait: Option<std::time::Duration>) -> Result<()> {
         let store = self
             .store
             .take()
@@ -439,7 +448,7 @@ impl TestStateStore {
         // A refused close keeps every native owner inside its failure; the
         // host then reports its arena as leaked when it is released.
         let census = match prepared {
-            Ok(()) => close_on_deep_stack(store, Arc::clone(&factory)),
+            Ok(()) => close_on_deep_stack(store, Arc::clone(&factory), wait),
             Err(error) => {
                 drop(store);
                 Err(error)
