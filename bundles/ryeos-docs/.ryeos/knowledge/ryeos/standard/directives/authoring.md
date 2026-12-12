@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T23:17:01Z:6d169fd0d51e3b9d61c164ae7d95808537ced471f580b09ab3807a78f53aea03:8um45RT3ecFEmPoK4mjtKCTO5OYkHCmxpfM6XMfx/QhVBFTN7kMx9LN3F5TLPq0rizpe9ex8zDvYjAJvxZUrCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T12:07:36Z:67ca5dfbea136f916fc3b105df13466fb49f53eded269e3c617a43269f1e6d16:cuSrGUOLRJjQybsCIgC27QgIAX0TpUdJb1PWzuAq/o0FCw+IC9JlIunKMknwL/yeHb1w1Cxq1MJmo8qASOv3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/directives
 tags: [directive, authoring, frontmatter]
@@ -87,6 +87,14 @@ Instructions for the runtime.
   `unknown_outcome_retry.max_retries` allows. Each such retry is charged the
   full reserved maximum. It is separate from `effects`, which concerns record
   and replay of the answer.
+- `effects` (`live` default, `recorded` or `sealed`): a durable directive's
+  provider calls are recorded and replayed by request body, so its prompt must
+  be stable across runs. A durable directive whose prompt reads the
+  `execution` root (the schedule fire) is refused at launch with
+  `durable_directive_reads_run_scoped_root`, when its prompt is rendered and
+  before the first provider call; it is not refused when it is installed, so a
+  directive that breaks the covenant installs and fails when it runs. `inputs`
+  stay readable and are not checked. The covenants are in `knowledge:ryeos/standard/graphs/authoring`.
 
 What the runtime enforces is its limits and the checks a directive signs;
 prose instructions such as "call the tool once" are advice, and a model may
