@@ -175,6 +175,19 @@ Operator steps:
 
 The route `worker-executions.resolve-approval` now refuses a decision with typed 409 codes: `approval_not_pending` (the approval was already decided, expired or unknown; it was a 404), `approval_request_stale` (the decision names another request digest than the approval records; it was a 400) and `approval_decision_lost` (another decision or an expiry won the reservation first; it was a 500). The only client that reads this route, the timeline, does not match on those statuses.
 
+## Stopped-node services are judged by the operator's grant
+
+`ryeosd run-service` (and `ryeos` falling back to it while the daemon is
+down) is now judged by the same capability check as a call to the running
+daemon, from the local operator's stored grant: the node-signed grant the
+node wrote for the operator's key at its first start. A stopped-node service
+whose capability that grant does not hold is refused with
+`service_cap_denied`, naming the capability; before, a stopped-node call was
+not checked at all. A node whose operator grant file is missing gets it back
+by starting the daemon once (`ryeos start`, then `ryeos stop`), which writes
+it; an operator whose grant was narrowed is given the capability with a new
+grant.
+
 ## Cuts
 
 ### clean-cut

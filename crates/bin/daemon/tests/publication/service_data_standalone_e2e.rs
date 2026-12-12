@@ -47,6 +47,46 @@ async fn standalone_rebuild_runs_on_fresh_state() {
     );
 }
 
+// ── a stopped-node call is judged by the same check as a live one ───────
+
+/// `ryeosd run-service` is judged from the local operator's stored grant. A
+/// node whose operator holds no stored grant refuses a service that requires
+/// a capability, with the check's typed refusal; the same call with the
+/// grant in place is admitted (`standalone_rebuild_runs_on_fresh_state`).
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_service_without_the_operators_grant_is_refused_by_the_check() {
+    let harness = StandaloneHarness::new_initialized()
+        .await
+        .expect("stopped node");
+    let operator =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&harness.app_root)
+            .expect("configured operator");
+    let grant = harness
+        .app_root
+        .join(".ryeos/node/auth/authorized_keys")
+        .join(format!("{}.toml", operator.fingerprint()));
+    assert!(
+        grant.exists(),
+        "the first start writes the operator's grant"
+    );
+    std::fs::remove_file(&grant).expect("remove the operator's grant");
+
+    let out = harness
+        .run_service("service:projection/verify", None)
+        .await
+        .expect("run-service verify");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(!out.status.success(), "admitted with no grant: {combined}");
+    assert!(
+        combined.contains("ryeos.execute.service.projection/verify"),
+        "the refusal names the capability the check required: {combined}"
+    );
+}
+
 /// A minimal published candidate with its own kind namespace.
 fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
     // Build a minimal published candidate with its own kind namespace. Reusing
