@@ -8,7 +8,7 @@
 //! so a changed role changes the holder's next request. A named role that
 //! cannot be read refuses the request with its typed code.
 
-use ryeos_engine::Engine;
+use ryeos_engine::engine::Engine;
 use ryeos_engine::role_source::RoleSourceRefusal;
 
 use crate::grant_body::{GrantContent, GrantScope};
