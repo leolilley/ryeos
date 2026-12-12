@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-11T08:38:05Z:f276834f1ef61357d33d56df28c25a91ef064b5d0d440f667cebb4af454ae0ab:4F7yumBK7tm80QyKIxutzomCFNQ0Qq5aF7zryhE9v+WvfvUd013+mZeCSp1m9hdBroxCVHw7zy0auehEkAMgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:51:33Z:0ec139d0090f675781bcc33569a244f66d17ce0ac340e19bf8a2195c17d1fd22:aHBS2DdBJUR/8dcNVuYL1z0tFhcUAb30oLZgTvR0ZcYDqRvwBJS3xq99A78r/ETr+keyX30C8soIhO5vePGMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: core
 version: 0.5.0
 description: 'Engine foundation: kind schemas, handlers, parsers, services, tools'
@@ -9,6 +9,7 @@ provides_kinds:
 - parser
 - protocol
 - revision
+- role
 - runtime
 - service
 - tool
