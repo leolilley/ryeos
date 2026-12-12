@@ -34,7 +34,7 @@ fn activate(state: &ryeos_app::state::AppState, launch: LaunchContext) -> (Strin
         .browser_sessions
         .consume_launch_token(&token)
         .expect("activate session");
-    let handler = HandlerContext::new(format!("session:{session_id}"), vec![], false);
+    let handler = ryeos_ui::test_support::session_handler_context(&session_id, vec![]);
     (session_id, handler)
 }
 

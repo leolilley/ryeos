@@ -62,6 +62,13 @@ impl Role {
         })
     }
 
+    /// Whether any capability of this role requires a custody fact.
+    pub fn names_custody(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|capability| crate::condition::names_custody(&capability.conditions))
+    }
+
     /// The capabilities the gate reads from this role at scope any, each
     /// with whether the request's facts meet its conditions.
     pub fn gate_scopes<'a>(

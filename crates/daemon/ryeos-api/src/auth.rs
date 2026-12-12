@@ -9,13 +9,15 @@ use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::condition::{
-    ConditionUnmet, CustodyProof, KeyCustody, RequestFacts, judge_all,
+    ConditionUnmet, CustodyProof, KeyCustody, RequestFacts, judge_all, names_custody,
 };
 use ryeos_node_runtime::identity::{
     AuthorizedKeyError, AuthorizedKeyPrincipalClass, GrantExpiry, NodeIdentity,
 };
 use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_node_runtime::remote_delegation::DelegationError;
+use ryeos_node_runtime::role::Role;
+use ryeos_state::principal_id::PrincipalId;
 
 const TIMESTAMP_MAX_AGE_SECS: u64 = 300;
 
@@ -47,6 +49,10 @@ pub struct Principal {
     /// Scopes the forwarding node's own grant holds, when it forwarded this
     /// request. `None` for a request that was not forwarded.
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The identity the key speaks for on this node
+    /// (`TrustStore::owner_for`); `None` only where the node holds no key
+    /// registry to resolve against.
+    pub identity: Option<PrincipalId>,
     /// The verified facts about how the request arrived and how its key is
     /// held.
     pub facts: RequestFacts,
@@ -185,6 +191,9 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and its grant requires a fact the
     /// request does not carry; the holder is told which.
     Condition(ConditionUnmet),
+    /// The caller proved it holds the key, and the key no longer acts for an
+    /// identity on this node (retired, revoked, or its records conflict).
+    Owner(ryeos_engine::trust::OwnerRefusal),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -204,6 +213,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Membership(refusal) => write!(formatter, "{refusal}"),
             Self::Role(refusal) => write!(formatter, "{refusal}"),
             Self::Condition(unmet) => write!(formatter, "{unmet}"),
+            Self::Owner(refusal) => write!(formatter, "{}: {refusal}", refusal.code()),
         }
     }
 }
@@ -814,6 +824,14 @@ pub(crate) fn verify_request_arriving(
 
     // Conditions and named roles are judged after the signature, so only the
     // key's holder learns why either refuses.
+    let identity = identity_of(state, fingerprint)?;
+    let content = &auth_key.grant.content;
+    let roles = content
+        .roles
+        .iter()
+        .map(|name| Role::read_live(&state.engine, name, state.identity.fingerprint()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(RequestAuthError::Role)?;
     let facts = request_facts(
         state,
         arrival,
@@ -823,14 +841,22 @@ pub(crate) fn verify_request_arriving(
             .as_ref()
             .map(|forwarding| forwarding.source_node_fingerprint.as_str()),
         false,
+        names_custody(&content.conditions) || roles.iter().any(Role::names_custody),
     );
-    judge_all(&auth_key.grant.content.conditions, &facts).map_err(RequestAuthError::Condition)?;
-    let gate = ryeos_node_runtime::role_gate::gate_scopes_with_roles(
-        &auth_key.grant.content,
-        &state.engine,
-        state.identity.fingerprint(),
-        &facts,
-    )
+    judge_all(&content.conditions, &facts).map_err(RequestAuthError::Condition)?;
+    let gate = ryeos_node_runtime::role_gate::gate_scopes_from(content, &facts, |name| {
+        roles
+            .iter()
+            .find(|role| role.name == name)
+            .cloned()
+            .ok_or_else(|| {
+                ryeos_node_runtime::role_gate::RoleRefusal::Source(
+                    ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                        name: name.to_owned(),
+                    },
+                )
+            })
+    })
     .map_err(RequestAuthError::Role)?;
     let (member_class, scopes) =
         judge_membership(state, &auth_key.grant, fingerprint, gate.scopes)?;
@@ -850,9 +876,24 @@ pub(crate) fn verify_request_arriving(
         },
         delegated_via: None,
         forwarding_scopes: None,
+        identity,
         facts,
         withheld: gate.withheld,
     })
+}
+
+/// The identity the key `fingerprint` (bare hex) acts for, through the
+/// node's one ownership resolver. A key that no longer acts is refused,
+/// typed; a store with no key registry (built in memory) resolves none.
+fn identity_of(
+    state: &AppState,
+    fingerprint: &str,
+) -> Result<Option<PrincipalId>, RequestAuthError> {
+    match state.engine.trust_store.owner_for(fingerprint) {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(ryeos_engine::trust::OwnerRefusal::Unavailable) => Ok(None),
+        Err(refusal) => Err(RequestAuthError::Owner(refusal)),
+    }
 }
 
 /// The facts of a request this admission verified: each is set only from
@@ -864,6 +905,7 @@ fn request_facts(
     origin_site: Option<&str>,
     forwarded_by: Option<&str>,
     delegation: bool,
+    needs_custody: bool,
 ) -> RequestFacts {
     RequestFacts {
         local_socket: arrival == Arrival::LocalSocket,
@@ -872,7 +914,10 @@ fn request_facts(
         browser_session: false,
         forwarded_by: forwarded_by.map(|node| node.strip_prefix("fp:").unwrap_or(node).to_owned()),
         delegation,
-        custody: key_custody(state, fingerprint),
+        // Worked out only when a condition will judge it.
+        custody: needs_custody
+            .then(|| key_custody(state, fingerprint))
+            .flatten(),
         // Signed requests verify only Ed25519 keys today.
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
     }
@@ -893,8 +938,9 @@ fn key_custody(state: &AppState, fingerprint: &str) -> Option<(KeyCustody, Custo
         .map(|stated| (stated, CustodyProof::StatedByDevice))
 }
 
-/// Whether `fingerprint` is the configured operator's and its key file is
-/// on this node's volume at the path the node's layout names.
+/// Whether `fingerprint` is the configured operator's, by the operator's
+/// public identity, and the operator's key file is present on this node's
+/// volume at the path the node's layout names. No private key is read.
 fn operator_key_on_volume(state: &AppState, fingerprint: &str) -> bool {
     let Ok(operator) = OperatorPublicIdentity::load(&state.config.app_root) else {
         return false;
@@ -904,9 +950,7 @@ fn operator_key_on_volume(state: &AppState, fingerprint: &str) -> bool {
     }
     let path = ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
         .operator_signing_key_path();
-    lillux::crypto::load_signing_key(&path).is_ok_and(|key| {
-        lillux::signature::compute_fingerprint(&key.verifying_key()) == fingerprint
-    })
+    fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_file())
 }
 
 /// The facts of a request whose primary signer is a forwarding node acting
@@ -1037,6 +1081,7 @@ fn verify_delegated(
     }
 
     let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
+    let identity = identity_of(state, delegator_fingerprint)?;
     let facts = request_facts(
         state,
         arrival,
@@ -1044,6 +1089,7 @@ fn verify_delegated(
         Some(forwarding_site_id),
         Some(node_fingerprint),
         true,
+        names_custody(&principal_grant.grant.content.conditions),
     );
     judge_all(&principal_grant.grant.content.conditions, &facts)
         .map_err(RequestAuthError::Condition)?;
@@ -1089,6 +1135,7 @@ fn verify_delegated(
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
         forwarding_scopes: Some(node_key.scopes.clone()),
+        identity,
         facts,
         withheld: Vec::new(),
     })
@@ -3058,12 +3105,16 @@ mod tests {
         assert_eq!(principal.member_class, None);
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
-        // A retired operator signer is judged by membership.
+        // A retired operator signer no longer acts for an identity, so it is
+        // refused, typed, before membership is judged.
         let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
         assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
-        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
-            .expect_err("a retired operator signer is judged by membership");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+        match verify_as(&state, &retired, &fp, "nonce-member-retired") {
+            Err(RequestAuthError::Owner(refusal)) => {
+                assert_eq!(refusal.code(), "owner_key_not_active")
+            }
+            other => panic!("a retired operator signer must be refused typed, got {other:?}"),
+        }
 
         // A key with its own owner, admitted the same way, is judged too.
         let stranger = SigningKey::from_bytes(&[108u8; 32]);

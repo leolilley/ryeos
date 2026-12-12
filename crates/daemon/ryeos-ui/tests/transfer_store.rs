@@ -1170,11 +1170,7 @@ async fn current(
 ) -> anyhow::Result<serde_json::Value> {
     ryeos_ui::handlers::ui_session_current::handle(
         json!(null),
-        ryeos_app::handler_context::HandlerContext::new(
-            format!("session:{}", fixture.session_id),
-            vec![],
-            false,
-        ),
+        ryeos_ui::test_support::session_handler_context(&fixture.session_id, vec![]),
         state.clone(),
     )
     .await

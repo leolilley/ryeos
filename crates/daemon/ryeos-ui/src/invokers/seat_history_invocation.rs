@@ -175,8 +175,7 @@ impl CompiledRouteInvocation for CompiledSeatHistoryInvocation {
         let floor = caller_floor(&ctx.state, ctx.principal.as_ref())?;
         let principal = ctx.principal.ok_or(RouteDispatchError::Unauthorized)?;
         let session_id = principal
-            .id
-            .strip_prefix("session:")
+            .browser_session_id()
             .filter(|id| !id.is_empty())
             .ok_or(RouteDispatchError::Unauthorized)?
             .to_owned();
