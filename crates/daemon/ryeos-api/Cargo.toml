@@ -38,7 +38,7 @@ libc = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["blocking", "json", "rustls-tls"] }
-ryeos-http-egress = { workspace = true }
+ryeos-http-egress = { workspace = true, features = ["blocking"] }
 rmp-serde = { workspace = true }
 ryeos-accounting = { workspace = true }
 ryeos-app = { workspace = true }

@@ -1313,7 +1313,7 @@ fn obtain_archive(
         bail!("managed archive acquisition has insufficient node-private free space");
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = ryeos_http_egress::blocking_client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))

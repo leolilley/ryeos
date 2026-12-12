@@ -248,7 +248,7 @@ fn build_client(
     block_private_networks: bool,
     net: &Network,
 ) -> anyhow::Result<Client> {
-    let mut builder = Client::builder()
+    let mut builder = ryeos_http_egress::blocking_client_builder()
         .timeout(timeout)
         .redirect(Policy::none())
         .user_agent(USER_AGENT);
