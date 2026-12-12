@@ -139,13 +139,14 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
         ("result_digest", "string"),
         ("has_error", "boolean"),
         ("error_size_bytes", "number"),
-        ("error_digest", "string"),
+        ("error_digest", "null"),
         ("artifact_count", "number"),
     ] {
         let value = &payload[field];
         let matches = match kind {
             "boolean" => value.is_boolean(),
             "number" => value.is_number(),
+            "null" => value.is_null(),
             _ => value.is_string(),
         };
         assert!(

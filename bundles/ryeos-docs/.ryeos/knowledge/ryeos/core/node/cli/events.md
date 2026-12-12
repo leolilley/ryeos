@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T14:44:19Z:16e9ac2fb74501761355ce2b7f687880e33df9183ee882bc1ecd8eabe61f0b32:Zd4lIDkZW+4aMIkuBKZQqY+o/oOeuOve+hGWkIT4dMhCHPUgC4aw3Dq3dJxgZFwMx6miNhEQtsgjjWS+Cur+Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T15:45:44Z:16b6ce395b501f41500691598b63cdc9be47e3d5ff3a2d5de4c240fb5fd68b19:LvpNRLGzy4Zxymrp/OAkEj1QS8rw7UIOez/wRFtr8BC3xN4kvXGVN2v8IzID72piNaRXbg586ZA8p4q94/ljDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -48,9 +48,10 @@ thread (`threads.get`, `threads.result`). Payload fields:
 |---|---|---|
 | `outcome_code` | string or null | the run's typed outcome code |
 | `result_present` | boolean | the thread has a result |
-| `result_size_bytes`, `result_digest` | integer, string | size and digest of the result |
+| `result_size_bytes`, `result_digest` | integer, string or null | size and digest of the result; the digest is null when there is none |
 | `has_error` | boolean | the thread has an error |
-| `error_size_bytes`, `error_digest` | integer, string | size and digest of the error |
+| `error_size_bytes`, `error_digest` | integer, string or null | size and digest of the error; the digest is null when there is no error |
+| `process_settlement_witness_digest` | string, may be absent | present on a completed run whose process tree settled cleanly |
 | `error` | object, may be absent | the error itself when it is small; otherwise `error_omitted: true` and `error_preview` |
 | `artifact_count` | integer | artifacts published |
 | `result_project_snapshot_hash`, `result_workspace_output_capture_hash` | string or null | retained result generations |
