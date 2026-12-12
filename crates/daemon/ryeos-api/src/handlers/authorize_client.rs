@@ -42,6 +42,7 @@ pub async fn handle(
         lifetime_secs,
         &policy,
         super::grant_terms::caller_authorized_by(&context),
+        super::grant_terms::caller_passed_on(&state, &context)?,
     )
     .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
     tokio::task::spawn_blocking(move || {

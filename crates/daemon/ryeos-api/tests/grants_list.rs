@@ -48,9 +48,10 @@ fn grant(state: &AppState, subject: &SigningKey, label: &str) {
         &state.config.authorized_keys_dir,
         &bare(subject),
         &encoded(subject),
-        &["ryeos.execute.service.identity/grants/list".to_owned()],
-        label,
-        "operator-test",
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            label,
+            &["ryeos.execute.service.identity/grants/list".to_owned()],
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -65,9 +66,10 @@ fn remote_node_grant(state: &AppState, subject: &SigningKey, label: &str) {
         &state.config.authorized_keys_dir,
         &bare(subject),
         &encoded(subject),
-        &["ryeos.fetch.item.read".to_owned()],
-        label,
-        "operator-test",
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            label,
+            &["ryeos.fetch.item.read".to_owned()],
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -167,7 +169,7 @@ async fn the_operator_lists_every_grant_including_a_revoked_one() {
     assert_eq!(row(&answer, &first)["state"], "current");
     assert_eq!(row(&answer, &first)["label"], "first");
     assert_eq!(row(&answer, &first)["principal_class"], "local_client");
-    assert_eq!(row(&answer, &first)["granted_by"], "operator-test");
+    assert_eq!(row(&answer, &first)["issued"]["kind"], "passed_on");
     assert_eq!(row(&answer, &first)["expires_at"], "2100-01-01T00:00:00Z");
     assert!(row(&answer, &first)["membership_class"].is_null());
     assert_eq!(row(&answer, &second)["state"], "current");
@@ -364,8 +366,8 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
     // The configured operator key still lists every grant, with who granted it.
     let (class, everything) = answer_for(operator_context(&state)).await;
     assert!(class.is_operator());
-    assert_eq!(row(&everything, &member)["granted_by"], "operator-test");
-    assert_eq!(row(&everything, &added)["granted_by"], "operator-test");
+    assert_eq!(row(&everything, &member)["issued"]["kind"], "passed_on");
+    assert_eq!(row(&everything, &added)["issued"]["kind"], "passed_on");
 
     let forwarded = HandlerContext::new_with_authority(
         typed(&added),
@@ -392,7 +394,7 @@ async fn a_key_the_operators_record_adds_and_its_forwarded_remote_get_the_princi
         );
         assert_eq!(answer["page"]["total"], json!(listed.len()), "{who}");
         assert!(
-            !answer.to_string().contains("granted_by"),
+            !answer.to_string().contains("\"issued\""),
             "{who} was shown who granted: {answer}"
         );
     }
@@ -408,7 +410,7 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     let whole = list(&state, member_context(&member), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&whole, &member)["granted_by"], "operator-test");
+    assert_eq!(row(&whole, &member)["issued"]["kind"], "passed_on");
 
     let item: Value = serde_yaml::from_str(SERVICE_ITEM).unwrap();
     let declared = ServiceDisclosure::parse(&item["disclosure"]).unwrap();
@@ -420,7 +422,7 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
     )
     .unwrap();
     let text = shaped.to_string();
-    for withheld in ["granted_by", "public_key", "operator-test"] {
+    for withheld in ["\"issued\"", "public_key", "passed_on"] {
         assert!(!text.contains(withheld), "{withheld} reached: {shaped}");
     }
     let shown = &shaped["rows"][0];
@@ -444,7 +446,7 @@ async fn the_principal_answer_leaves_out_the_granting_authority_and_the_key() {
         declared.bounds(),
     )
     .unwrap();
-    assert_eq!(operator["rows"][0]["granted_by"], "operator-test");
+    assert_eq!(operator["rows"][0]["issued"]["kind"], "passed_on");
 }
 
 #[tokio::test]

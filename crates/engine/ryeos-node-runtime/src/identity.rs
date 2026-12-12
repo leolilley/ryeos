@@ -7,6 +7,10 @@ use lillux::crypto::{
 };
 use serde::{Deserialize, Serialize};
 
+pub use crate::grant_body::{
+    GrantCapability, GrantCondition, GrantContent, GrantFieldError, GrantScope, Issuance,
+    IssueKind, PrincipalId,
+};
 use crate::grant_revocation::MAX_REVOCATION_REASON_BYTES;
 
 /// Load the current node fingerprint through its single canonical key owner.
@@ -288,10 +292,10 @@ pub enum WildcardPolicy {
     AllowBootstrap,
 }
 
-/// Schema of the node-signed grant body. Version 3 added the required
-/// `expires_at` and `authorized_by` fields and renamed the forwarded-principal
-/// class to `remote_principal`.
-pub const AUTHORIZED_KEY_SCHEMA_VERSION: u32 = 3;
+/// Schema of the node-signed grant body. Version 4 names the identity that
+/// holds the grant, its roles, its direct capabilities with their scope, its
+/// conditions and how it was issued; the explicit no-expiry is `none`.
+pub const AUTHORIZED_KEY_SCHEMA_VERSION: u32 = 4;
 
 /// Prefix of every offline-operation scope. An offline operation is
 /// authorized only by a grant that names its exact scope; no wildcard pattern
@@ -425,31 +429,30 @@ pub enum AuthorizedKeyCreateError {
 /// When a grant stops authenticating its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantExpiry {
-    /// The grant never lapses. Only the node's configured operator grant is
-    /// issued this way.
-    Never,
+    /// The grant states that it does not lapse.
+    None,
     /// The grant lapses at this Unix second: from then on it authenticates
     /// nothing.
     At(u64),
 }
 
-const GRANT_NEVER_EXPIRES: &str = "never";
+const GRANT_EXPIRES_NONE: &str = "none";
 
 impl GrantExpiry {
-    /// The exact text a grant body carries: `never` or an RFC 3339 UTC time.
+    /// The exact text a grant body carries: `none` or an RFC 3339 UTC time.
     pub fn to_grant_text(self) -> String {
         match self {
-            Self::Never => GRANT_NEVER_EXPIRES.to_owned(),
+            Self::None => GRANT_EXPIRES_NONE.to_owned(),
             Self::At(secs) => lillux::time::iso8601_from_unix_secs(secs),
         }
     }
 
     pub fn from_grant_text(text: &str) -> Result<Self> {
-        if text == GRANT_NEVER_EXPIRES {
-            return Ok(Self::Never);
+        if text == GRANT_EXPIRES_NONE {
+            return Ok(Self::None);
         }
         let secs = lillux::time::unix_secs_from_iso8601(text).ok_or_else(|| {
-            anyhow::anyhow!("authorized-key expires_at must be `never` or an RFC 3339 UTC time")
+            anyhow::anyhow!("authorized-key expires_at must be `none` or an RFC 3339 UTC time")
         })?;
         if lillux::time::iso8601_from_unix_secs(secs) != text {
             bail!("authorized-key expires_at must be written in canonical UTC form");
@@ -514,29 +517,23 @@ impl AuthorizedBy {
     }
 }
 
-/// The lifetime and provenance every grant is issued with.
+/// The lifetime and provenance every grant is issued with. Every caller
+/// states its expiry and issuer; no constructor picks them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantTerms {
     pub expires_at: GrantExpiry,
     pub authorized_by: AuthorizedBy,
+    pub issued: Issuance,
 }
 
 impl GrantTerms {
-    /// Terms of the configured operator's own grant, the one grant that never
-    /// lapses. Callers: initialization and the offline authorization reset.
-    pub fn operator(authorized_by: AuthorizedBy) -> Self {
-        Self {
-            expires_at: GrantExpiry::Never,
-            authorized_by,
-        }
-    }
-
     /// Fixed far-future terms for fixtures that do not exercise expiry.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests() -> Self {
         Self {
             expires_at: GrantExpiry::At(4_102_444_800),
             authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+            issued: Issuance::passed_on(crate::grant_body::test_identity(), &"9".repeat(64)),
         }
     }
 }
@@ -619,9 +616,25 @@ pub enum AuthorizedKeyError {
          grant; re-issue it with a bounded lifetime"
     )]
     NeverExpiresNotOperator { fingerprint: String },
+    #[error(
+        "authorized-key grant {fingerprint}: {source}; re-issue it: remove the grant file and \
+         authorize the key again"
+    )]
+    GrantFieldInvalid {
+        fingerprint: String,
+        source: GrantFieldError,
+    },
 }
 
 impl AuthorizedKeyError {
+    /// The grant field a [`Self::GrantFieldInvalid`] refusal names.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            Self::GrantFieldInvalid { source, .. } => Some(&source.field),
+            _ => None,
+        }
+    }
+
     /// Stable machine-readable code of the refusal.
     pub fn code(&self) -> &'static str {
         match self {
@@ -631,6 +644,7 @@ impl AuthorizedKeyError {
             Self::StaleClass { .. } => "grant_class_stale",
             Self::StaleConstraints { .. } => "grant_constraints_retired",
             Self::NeverExpiresNotOperator { .. } => "grant_never_expires_not_operator",
+            Self::GrantFieldInvalid { .. } => "grant_field_invalid",
         }
     }
 }
@@ -693,12 +707,15 @@ struct AuthorizedKeyGrantBody<'a> {
     origin_site_id: Option<&'a str>,
     fingerprint: &'a str,
     public_key: String,
-    scopes: &'a [String],
+    identity: &'a PrincipalId,
     label: &'a str,
-    granted_by: &'a str,
+    roles: &'a [String],
+    conditions: &'a [GrantCondition],
     created_at: &'a str,
     expires_at: String,
     // Tables, so they stay last in the serialized body.
+    capabilities: &'a [GrantCapability],
+    issued: &'a Issuance,
     authorized_by: &'a AuthorizedBy,
 }
 
@@ -724,12 +741,31 @@ struct RetainedAuthorizedKeyGrantBody {
     origin_site_id: Option<String>,
     fingerprint: String,
     public_key: String,
-    scopes: Vec<String>,
+    identity: PrincipalId,
     label: String,
-    granted_by: String,
+    roles: Vec<String>,
+    conditions: Vec<GrantCondition>,
     created_at: String,
     expires_at: String,
+    #[serde(default)]
+    capabilities: Vec<GrantCapability>,
+    issued: Issuance,
     authorized_by: AuthorizedBy,
+}
+
+/// The identity the key `key` (bare hex or `fp:<hex>`) acts for on this node,
+/// from the node's ownership resolver: the holder of a grant written for that
+/// key, or the issuer of a grant the key passes on.
+pub fn identity_of_key(trust: &ryeos_engine::trust::TrustStore, key: &str) -> Result<PrincipalId> {
+    trust
+        .owner_for(key)
+        .map(|owner| owner.principal)
+        .map_err(|refusal| {
+            anyhow::anyhow!(
+                "{}: the identity key {key} acts for cannot be resolved on this node",
+                refusal.code()
+            )
+        })
 }
 
 /// One node-signed authorized-key grant after exact descriptor-relative read,
@@ -737,8 +773,8 @@ struct RetainedAuthorizedKeyGrantBody {
 #[derive(Debug, Clone)]
 pub struct VerifiedAuthorizedKeyGrant {
     pub public_key: VerifyingKey,
-    pub scopes: Vec<String>,
-    pub owner: String,
+    /// Who holds the grant and what it gives.
+    pub content: GrantContent,
     pub principal_class: AuthorizedKeyPrincipalClass,
     /// Site to which a remote grant is constrained. For `remote_node`, the
     /// subject key itself authenticates this site when it signs a request. For
@@ -748,10 +784,8 @@ pub struct VerifiedAuthorizedKeyGrant {
     /// Whole-file digest of the exact signed grant bytes used for this view.
     pub source_file_hash: String,
     pub fingerprint: String,
-    /// The granting authority: the principal that granted the key, or the
-    /// admission token it was admitted with. Renewal belongs to this principal
-    /// and the node operator.
-    pub granted_by: String,
+    /// Who issued the grant and under what.
+    pub issued: Issuance,
     pub created_at: String,
     pub expires_at: GrantExpiry,
     pub authorized_by: AuthorizedBy,
@@ -771,11 +805,29 @@ impl VerifiedAuthorizedKeyGrant {
         }
     }
 
-    /// Whether `principal` (`fp:<hex>` or bare hex) is the granting authority
-    /// recorded on this grant.
+    /// Whether the key `principal` (`fp:<hex>` or bare hex) passed this
+    /// grant on. An admission was made for the node, so no key passed it on.
     pub fn was_granted_by(&self, principal: &str) -> bool {
-        let bare = |text: &str| text.strip_prefix("fp:").unwrap_or(text).to_owned();
-        bare(&self.granted_by) == bare(principal)
+        self.issued.was_passed_on_by(principal)
+    }
+
+    /// The capability names the service gate reads: the direct capabilities
+    /// at scope any with no narrowing. A capability of another scope, a
+    /// narrowed one and every capability of a named role are left out, so
+    /// the gate admits less than the grant says and never more.
+    pub fn gate_scopes(&self) -> Vec<String> {
+        self.content.gate_scopes()
+    }
+
+    /// What an admission was made under (`admission:<token>`, the
+    /// self-enrolment evidence, `genesis`), or empty for a passed-on grant.
+    pub fn evidence(&self) -> &str {
+        self.issued.evidence.as_deref().unwrap_or("")
+    }
+
+    /// The grant's display label.
+    pub fn label(&self) -> &str {
+        &self.content.label
     }
 }
 
@@ -920,6 +972,13 @@ fn load_grant_ignoring_revocation(
         }
         .into());
     }
+    let field_refusal = |source: GrantFieldError| AuthorizedKeyError::GrantFieldInvalid {
+        fingerprint: fingerprint.to_owned(),
+        source,
+    };
+    let table: toml::Table = toml::from_str(&body)
+        .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
+    crate::grant_body::check_body_keys(&table).map_err(field_refusal)?;
     let grant: RetainedAuthorizedKeyGrantBody = toml::from_str(&body)
         .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
     if grant.schema_version != AUTHORIZED_KEY_SCHEMA_VERSION {
@@ -981,25 +1040,29 @@ fn load_grant_ignoring_revocation(
             "authorized-key grant public key computes to fingerprint {computed}, not {fingerprint}"
         );
     }
-    for scope in &grant.scopes {
-        if let Err(reason) = ryeos_runtime::authorizer::validate_scope_pattern(scope) {
-            bail!("authorized-key grant contains an invalid scope: {reason}");
-        }
-    }
-    if grant.granted_by.trim().is_empty() || grant.created_at.trim().is_empty() {
+    let content = GrantContent {
+        identity: grant.identity,
+        label: grant.label,
+        roles: grant.roles,
+        capabilities: grant.capabilities,
+        conditions: grant.conditions,
+    };
+    content.validate().map_err(field_refusal)?;
+    grant.issued.validate().map_err(field_refusal)?;
+    if grant.created_at.trim().is_empty() {
         bail!("authorized-key grant audit fields must not be empty");
     }
     grant.authorized_by.validate()?;
-    let expires_at = GrantExpiry::from_grant_text(&grant.expires_at)?;
+    let expires_at = GrantExpiry::from_grant_text(&grant.expires_at)
+        .map_err(|error| field_refusal(GrantFieldError::new("expires_at", format!("{error:#}"))))?;
     Ok(Some(VerifiedAuthorizedKeyGrant {
         public_key,
-        scopes: grant.scopes,
-        owner: grant.label,
+        content,
         principal_class,
         configured_origin_site_id,
         source_file_hash: lillux::sha256_hex(&bytes),
         fingerprint: grant.fingerprint,
-        granted_by: grant.granted_by,
+        issued: grant.issued,
         created_at: grant.created_at,
         expires_at,
         authorized_by: grant.authorized_by,
@@ -1025,9 +1088,7 @@ pub fn write_authorized_key_toml(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::SigningKey,
@@ -1037,9 +1098,7 @@ pub fn write_authorized_key_toml(
         auth_dir,
         fingerprint,
         public_key_b64,
-        scopes,
-        label,
-        granted_by,
+        content,
         created_at,
         terms,
         node_signing_key,
@@ -1058,9 +1117,7 @@ pub fn create_authorized_key_toml(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::SigningKey,
@@ -1068,9 +1125,7 @@ pub fn create_authorized_key_toml(
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
-        scopes,
-        label,
-        granted_by,
+        content,
         created_at,
         terms,
         node_signing_key,
@@ -1092,9 +1147,7 @@ pub fn write_authorized_remote_node_key_toml(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     origin_site_id: &str,
@@ -1104,9 +1157,7 @@ pub fn write_authorized_remote_node_key_toml(
         auth_dir,
         fingerprint,
         public_key_b64,
-        scopes,
-        label,
-        granted_by,
+        content,
         created_at,
         terms,
         node_signing_key,
@@ -1121,9 +1172,7 @@ pub fn create_authorized_key_toml_for_subject(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::SigningKey,
@@ -1138,9 +1187,7 @@ pub fn create_authorized_key_toml_for_subject(
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
-        scopes,
-        label,
-        granted_by,
+        content,
         created_at,
         terms,
         node_signing_key,
@@ -1158,9 +1205,7 @@ fn write_authorized_key_toml_for_subject(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::SigningKey,
@@ -1170,9 +1215,7 @@ fn write_authorized_key_toml_for_subject(
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
-        scopes,
-        label,
-        granted_by,
+        content,
         created_at,
         terms,
         node_signing_key,
@@ -1188,28 +1231,30 @@ fn write_authorized_key_toml_for_subject(
 fn render_authorized_key_toml_for_subject(
     fingerprint: &str,
     public_key_b64: &str,
-    scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_signing_key: &lillux::crypto::SigningKey,
     wildcard: WildcardPolicy,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<String> {
+    let names = content.capability_names();
     // Reject wildcard delegation unless the policy permits it.
-    if wildcard == WildcardPolicy::Reject && scopes.iter().any(|s| s.contains('*')) {
+    if wildcard == WildcardPolicy::Reject && names.iter().any(|s| s.contains('*')) {
         bail!(
             "wildcard scopes rejected. \
              Wildcard delegation is only permitted during operator bootstrap. \
              Specify explicit scopes instead."
         );
     }
-    for scope in scopes {
-        ryeos_runtime::authorizer::validate_scope_pattern(scope)
-            .map_err(|error| anyhow::anyhow!("authorized-key scope is not canonical: {error}"))?;
-    }
-    reject_offline_scope_wildcards(scopes)?;
+    content
+        .validate()
+        .map_err(|error| anyhow::anyhow!("authorized-key grant is not canonical: {error}"))?;
+    terms
+        .issued
+        .validate()
+        .map_err(|error| anyhow::anyhow!("authorized-key grant is not canonical: {error}"))?;
+    reject_offline_scope_wildcards(&names)?;
     if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
         bail!("authorized-key fingerprint must be a lowercase SHA-256 digest: {error}");
     }
@@ -1227,7 +1272,7 @@ fn render_authorized_key_toml_for_subject(
             "authorized-key fingerprint does not match its public key: declared {fingerprint}, computed {computed_fingerprint}"
         );
     }
-    if granted_by.trim().is_empty() || created_at.trim().is_empty() {
+    if created_at.trim().is_empty() {
         bail!("authorized-key audit fields must not be empty");
     }
     terms.authorized_by.validate()?;
@@ -1241,7 +1286,7 @@ fn render_authorized_key_toml_for_subject(
             ("remote_principal", Some(origin_site_id))
         }
     };
-    if terms.expires_at == GrantExpiry::Never
+    if terms.expires_at == GrantExpiry::None
         && !(matches!(subject, AuthorizedKeySubject::LocalClient)
             && wildcard == WildcardPolicy::AllowBootstrap)
     {
@@ -1253,11 +1298,14 @@ fn render_authorized_key_toml_for_subject(
         origin_site_id,
         fingerprint,
         public_key: format!("ed25519:{public_key_b64}"),
-        scopes,
-        label,
-        granted_by,
+        identity: &content.identity,
+        label: &content.label,
+        roles: &content.roles,
+        conditions: &content.conditions,
         created_at,
         expires_at: terms.expires_at.to_grant_text(),
+        capabilities: &content.capabilities,
+        issued: &terms.issued,
         authorized_by: &terms.authorized_by,
     })
     .context("serialize authorized-key grant")?;
@@ -1397,9 +1445,7 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    requested_scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    requested: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
@@ -1454,26 +1500,29 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
             "authorized-key principal class or origin change requires explicit offline semantic-conversion authorization"
         );
     }
-    let existing_scopes = existing
+    let existing_capabilities = existing
         .as_ref()
-        .map(|grant| grant.scopes.as_slice())
+        .map(|grant| grant.content.capabilities.as_slice())
         .unwrap_or(&[]);
-    let mut final_scopes = if merge {
-        existing_scopes.to_vec()
-    } else {
-        requested_scopes.to_vec()
-    };
-    if merge {
-        for scope in requested_scopes {
-            if !final_scopes.contains(scope) {
-                final_scopes.push(scope.clone());
+    let mut final_content = requested.clone();
+    if merge && let Some(existing) = existing.as_ref() {
+        final_content.capabilities = existing.content.capabilities.clone();
+        for capability in &requested.capabilities {
+            if !final_content.capabilities.contains(capability) {
+                final_content.capabilities.push(capability.clone());
+            }
+        }
+        final_content.roles = existing.content.roles.clone();
+        for role in &requested.roles {
+            if !final_content.roles.contains(role) {
+                final_content.roles.push(role.clone());
             }
         }
     }
-    let dropped = existing_scopes
+    let dropped = existing_capabilities
         .iter()
-        .filter(|scope| !final_scopes.contains(scope))
-        .cloned()
+        .filter(|capability| !final_content.capabilities.contains(capability))
+        .map(|capability| capability.name.clone())
         .collect();
     let transition = AuthorizedKeyTransition {
         previous_principal_class: existing.as_ref().map(|grant| grant.principal_class),
@@ -1486,9 +1535,7 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
         public_key_b64,
-        &final_scopes,
-        label,
-        granted_by,
+        &final_content,
         created_at,
         terms,
         node_identity.signing_key(),
@@ -1519,9 +1566,7 @@ pub fn reconcile_authorized_key_toml_scopes(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
-    requested_scopes: &[String],
-    label: &str,
-    granted_by: &str,
+    requested: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
     node_identity: &NodeIdentity,
@@ -1538,9 +1583,7 @@ pub fn reconcile_authorized_key_toml_scopes(
         auth_dir,
         fingerprint,
         public_key_b64,
-        requested_scopes,
-        label,
-        granted_by,
+        requested,
         created_at,
         terms,
         node_identity,
@@ -1591,7 +1634,7 @@ pub fn renew_authorized_key_toml(
     .ok_or_else(|| AuthorizedKeyRenewError::NotFound {
         fingerprint: fingerprint.to_owned(),
     })?;
-    if existing.expires_at == GrantExpiry::Never {
+    if existing.expires_at == GrantExpiry::None {
         return Err(AuthorizedKeyRenewError::NeverExpires.into());
     }
     if !renewer_is_operator && !existing.was_granted_by(renewer) {
@@ -1618,11 +1661,13 @@ pub fn renew_authorized_key_toml(
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
         &public_key_b64,
-        &existing.scopes,
-        &existing.owner,
-        &existing.granted_by,
+        &existing.content,
         &existing.created_at,
-        terms,
+        &GrantTerms {
+            expires_at: terms.expires_at,
+            authorized_by: terms.authorized_by.clone(),
+            issued: existing.issued.clone(),
+        },
         node_identity.signing_key(),
         WildcardPolicy::Reject,
         subject,
@@ -1640,8 +1685,8 @@ pub fn renew_authorized_key_toml(
         previous_expires_at: existing.expires_at,
         expires_at: terms.expires_at,
         principal_class: existing.principal_class,
-        scopes: existing.scopes,
-        label: existing.owner,
+        scopes: existing.content.capability_names(),
+        label: existing.content.label,
     })
 }
 
@@ -1943,6 +1988,10 @@ pub fn inspect_authorized_keys(
 }
 
 #[cfg(test)]
+#[path = "identity_grant_fields_tests.rs"]
+mod grant_fields_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1996,9 +2045,10 @@ mod tests {
                 directory.path(),
                 &fingerprint,
                 &encoded,
-                &["ryeos.offline.*".to_owned()],
-                "client",
-                "test",
+                &crate::grant_body::GrantContent::for_tests(
+                    "client",
+                    &["ryeos.offline.*".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &GrantTerms::for_tests(),
                 node.signing_key(),
@@ -2011,9 +2061,10 @@ mod tests {
             directory.path(),
             &fingerprint,
             &encoded,
-            &["ryeos.offline.node.allow-restart".to_owned()],
-            "client",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "client",
+                &["ryeos.offline.node.allow-restart".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             node.signing_key(),
@@ -2034,9 +2085,10 @@ mod tests {
             directory.path(),
             &fingerprint.to_ascii_uppercase(),
             &encoded,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "client",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "client",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             node.signing_key(),
@@ -2099,9 +2151,7 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &["*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests("test", &["*".to_string()]),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2123,9 +2173,10 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test",
+                &["ryeos.execute.service.*".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2147,9 +2198,7 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &["*".to_string()],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests("test", &["*".to_string()]),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2173,12 +2222,13 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &[
-                "ryeos.execute.service.remote/admin".to_string(),
-                "ryeos.execute.service.bundle/install".to_string(),
-            ],
-            "test",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test",
+                &[
+                    "ryeos.execute.service.remote/admin".to_string(),
+                    "ryeos.execute.service.bundle/install".to_string(),
+                ],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2199,9 +2249,10 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.remote/admin".to_string()],
-            "test-label",
-            "test-granter",
+            &crate::grant_body::GrantContent::for_tests(
+                "test-label",
+                &["ryeos.execute.service.remote/admin".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2217,13 +2268,14 @@ mod tests {
             .filter(|l| !l.starts_with("# ryeos:signed:"))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(body.contains("schema_version = 3"));
+        assert!(body.contains("schema_version = 4"));
         assert!(body.contains("principal_class = \"local_client\""));
         assert!(!body.contains("origin_site_id"));
         assert!(body.contains(&format!("fingerprint = \"{fp}\"")));
         assert!(body.contains("ryeos.execute.service.remote/admin"));
         assert!(body.contains("test-label"));
-        assert!(body.contains("test-granter"));
+        assert!(body.contains("[issued]"));
+        assert!(body.contains("kind = \"passed_on\""));
     }
 
     #[test]
@@ -2304,9 +2356,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "configured operator",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "configured operator",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2355,9 +2408,10 @@ mod tests {
                 dir.path(),
                 &fingerprint,
                 &public_key,
-                &["ryeos.execute.service.remote/run".to_owned()],
-                "configured operator",
-                "test",
+                &crate::grant_body::GrantContent::for_tests(
+                    "configured operator",
+                    &["ryeos.execute.service.remote/run".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &GrantTerms::for_tests(),
                 &node,
@@ -2382,9 +2436,10 @@ mod tests {
             dir.path(),
             &fp,
             &key_b64,
-            &["ryeos.execute.service.remote/admin".to_string()],
-            "operator \"one\"",
-            "bootstrap\\owner",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator \"one\"",
+                &["ryeos.execute.service.remote/admin".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &key,
@@ -2395,7 +2450,7 @@ mod tests {
         let (_, body) = content.split_once('\n').unwrap();
         let parsed: toml::Value = toml::from_str(body).unwrap();
         assert_eq!(parsed["label"].as_str(), Some("operator \"one\""));
-        assert_eq!(parsed["granted_by"].as_str(), Some("bootstrap\\owner"));
+        assert_eq!(parsed["issued"]["kind"].as_str(), Some("passed_on"));
     }
 
     #[test]
@@ -2417,9 +2472,7 @@ mod tests {
                     &directory,
                     &fingerprint,
                     &public_key,
-                    &[scope],
-                    "client",
-                    "test",
+                    &crate::grant_body::GrantContent::for_tests("client", &[scope]),
                     "2026-01-01T00:00:00Z",
                     &GrantTerms::for_tests(),
                     &node,
@@ -2439,12 +2492,12 @@ mod tests {
             .unwrap();
         assert!(
             grant
-                .scopes
+                .gate_scopes()
                 .contains(&"ryeos.execute.service.alpha".to_owned())
         );
         assert!(
             grant
-                .scopes
+                .gate_scopes()
                 .contains(&"ryeos.execute.service.beta".to_owned())
         );
     }
@@ -2461,9 +2514,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "remote node",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "remote node",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             "site:source",
@@ -2476,9 +2530,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.attest.request.forwarded-operator".to_owned()],
-            "changed remote node",
-            "new admission",
+            &crate::grant_body::GrantContent::for_tests(
+                "changed remote node",
+                &["ryeos.attest.request.forwarded-operator".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             "site:different",
@@ -2495,9 +2550,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.identity/authorize-key".to_owned()],
-            "reclassified",
-            "remote caller",
+            &crate::grant_body::GrantContent::for_tests(
+                "reclassified",
+                &["ryeos.execute.service.identity/authorize-key".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             &node_key,
@@ -2523,9 +2579,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.remote/run".to_owned()],
-            "operator",
-            "offline",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator",
+                &["ryeos.execute.service.remote/run".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2540,9 +2597,10 @@ mod tests {
             dir.path(),
             &fingerprint,
             &public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "operator",
-            "offline",
+            &crate::grant_body::GrantContent::for_tests(
+                "operator",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-02T00:00:00Z",
             &GrantTerms::for_tests(),
             &node,
@@ -2603,6 +2661,7 @@ mod tests {
                 &granter_fingerprint(),
                 Some("c".repeat(64)),
             ),
+            issued: Issuance::passed_on(crate::grant_body::test_identity(), &granter_fingerprint()),
         }
     }
 
@@ -2612,9 +2671,10 @@ mod tests {
                 &self.auth_dir,
                 &self.fingerprint,
                 &self.public_key,
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "grantee",
-                &granter_fingerprint(),
+                &crate::grant_body::GrantContent::for_tests(
+                    "grantee",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 terms,
                 self.node.signing_key(),
@@ -2633,7 +2693,11 @@ mod tests {
         }
 
         fn operator_terms(&self) -> GrantTerms {
-            GrantTerms::operator(AuthorizedBy::principal_request(&self.fingerprint, None))
+            GrantTerms {
+                expires_at: GrantExpiry::None,
+                authorized_by: AuthorizedBy::principal_request(&self.fingerprint, None),
+                issued: Issuance::genesis(crate::grant_body::test_identity()),
+            }
         }
 
         fn write_operator_grant(&self) {
@@ -2641,9 +2705,7 @@ mod tests {
                 &self.auth_dir,
                 &self.fingerprint,
                 &self.public_key,
-                &["*".to_owned()],
-                "operator",
-                &self.fingerprint,
+                &crate::grant_body::GrantContent::for_tests("operator", &["*".to_owned()]),
                 "2026-01-01T00:00:00Z",
                 &self.operator_terms(),
                 self.node.signing_key(),
@@ -2697,9 +2759,10 @@ mod tests {
             &fx.auth_dir,
             &fx.fingerprint,
             &fx.public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "grantee",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "grantee",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &never,
             fx.node.signing_key(),
@@ -2714,9 +2777,10 @@ mod tests {
             &fx.auth_dir,
             &fx.fingerprint,
             &fx.public_key,
-            &["ryeos.execute.service.vault/list".to_owned()],
-            "node",
-            "test",
+            &crate::grant_body::GrantContent::for_tests(
+                "node",
+                &["ryeos.execute.service.vault/list".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &never,
             "site:source",
@@ -2731,7 +2795,7 @@ mod tests {
         let grant = load_verified_authorized_key_unjudged(&fx.fingerprint, &fx.auth_dir, &fx.node)
             .unwrap()
             .unwrap();
-        assert_eq!(grant.expires_at, GrantExpiry::Never);
+        assert_eq!(grant.expires_at, GrantExpiry::None);
         assert!(grant.ensure_unexpired(u64::MAX).is_ok());
     }
 
@@ -2747,9 +2811,10 @@ mod tests {
                 &fx.auth_dir,
                 fp,
                 key,
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "shared label",
-                &granter_fingerprint(),
+                &crate::grant_body::GrantContent::for_tests(
+                    "shared label",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
                 &terms_expiring(4_000_000_000),
                 fx.node.signing_key(),
@@ -2762,7 +2827,7 @@ mod tests {
         let second = load_verified_authorized_key_unjudged(&other_fp, &fx.auth_dir, &fx.node)
             .unwrap()
             .unwrap();
-        assert_eq!(first.owner, second.owner);
+        assert_eq!(first.label(), second.label());
         assert_ne!(first.fingerprint, second.fingerprint);
         assert_ne!(first.public_key, second.public_key);
         assert_eq!(
@@ -2789,7 +2854,7 @@ mod tests {
                 typed,
                 AuthorizedKeyError::StaleSchema {
                     seen: 2,
-                    admitted: 3,
+                    admitted: 4,
                     ..
                 }
             ),
@@ -2833,6 +2898,7 @@ mod tests {
             &GrantTerms {
                 expires_at: GrantExpiry::At(5_000),
                 authorized_by: renewer,
+                issued: Issuance::passed_on(crate::grant_body::test_identity(), &"e".repeat(64)),
             },
             &fx.node,
         )
@@ -2842,9 +2908,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(grant.expires_at, GrantExpiry::At(5_000));
-        assert_eq!(grant.granted_by, granter_fingerprint());
+        assert!(grant.was_granted_by(&granter_fingerprint()));
         assert_eq!(grant.created_at, "2026-01-01T00:00:00Z");
-        assert_eq!(grant.scopes, ["ryeos.execute.service.vault/list"]);
+        assert_eq!(grant.gate_scopes(), ["ryeos.execute.service.vault/list"]);
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),
             Some("d".repeat(64).as_str())
@@ -2962,7 +3028,7 @@ mod tests {
 
     #[test]
     fn grant_expiry_text_round_trips_and_refuses_other_spellings() {
-        for expiry in [GrantExpiry::Never, GrantExpiry::At(1_800_000_000)] {
+        for expiry in [GrantExpiry::None, GrantExpiry::At(1_800_000_000)] {
             assert_eq!(
                 GrantExpiry::from_grant_text(&expiry.to_grant_text()).unwrap(),
                 expiry
@@ -2973,7 +3039,8 @@ mod tests {
             "tomorrow",
             "2026-01-01",
             "2026-01-01T00:00:00+13:00",
-            "Never",
+            "never",
+            "None",
         ] {
             assert!(GrantExpiry::from_grant_text(text).is_err(), "{text}");
         }
@@ -3130,11 +3197,15 @@ mod tests {
                 &fx.auth_dir,
                 &fingerprint,
                 &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
-                &["ryeos.execute.service.vault/list".to_owned()],
-                "delegate",
-                granted_by,
+                &crate::grant_body::GrantContent::for_tests(
+                    "delegate",
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 "2026-01-01T00:00:00Z",
-                &terms_expiring(2_000_000_000),
+                &GrantTerms {
+                    issued: Issuance::passed_on(crate::grant_body::test_identity(), granted_by),
+                    ..terms_expiring(2_000_000_000)
+                },
                 fx.node.signing_key(),
             )
             .unwrap();

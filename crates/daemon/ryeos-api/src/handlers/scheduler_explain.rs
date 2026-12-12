@@ -174,7 +174,7 @@ fn authority_expires_at(
             })
             .and_then(|grant| match grant.expires_at {
                 GrantExpiry::At(secs) => Some(secs),
-                GrantExpiry::Never => None,
+                GrantExpiry::None => None,
             }),
         ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. } => None,
     };

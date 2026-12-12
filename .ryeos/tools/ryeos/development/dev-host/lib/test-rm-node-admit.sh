@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T03:23:32Z:e935152d6b61aa16165f944b650b8896e05a748811ea71cef06231a14b637773:RzUOmUNRgs+Go59+DG6LA3dp8urL7FBtZFX4DIi7obeMOdv7XfTzOcJxH+h8pP3RDSuzlNpid8DCWelogIR8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T22:54:10Z:42affb8edb4483a6734bce3ba47c72292c035084fc80dd29bb934ee6ad574140:YyBORWSbunBFLONHhRO9znvfLOOohBqpkMzfq9C0aLL2na/iRA7Cda7DrLLykZbgnUxDPDjl9yNV3fdJJkIaAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -23,7 +23,7 @@ if [[ $1 == admission-token ]]; then
 else
     [[ ${CLAIM_FAILS:-} ]] && exit 1
     fp="$(openssl pkey -in "$RYEOS_CLIENT_KEY" -pubout -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)"
-    printf 'fingerprint = "%s"\ngranted_by = "admission:abc"\n' "$fp" >"$RYEOS_APP_ROOT/.ryeos/node/auth/authorized_keys/$fp.toml"
+    printf 'fingerprint = "%s"\n[issued]\nkind = "admission"\nevidence = "admission:abc"\n' "$fp" >"$RYEOS_APP_ROOT/.ryeos/node/auth/authorized_keys/$fp.toml"
 fi
 F
 chmod 700 "$work/ryeos"

@@ -1080,12 +1080,13 @@ pub fn write_authorized_key_with_scopes(
         &auth_dir,
         &fp,
         &key_b64,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_string())
-            .collect::<Vec<_>>(),
-        "fast-fixture-authorized-key",
-        &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "fast-fixture-authorized-key",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_string())
+                .collect::<Vec<_>>(),
+        ),
         FAST_FIXTURE_TIME,
         // Fixture grants outlive any test run; they exercise nothing about
         // expiry.
@@ -1094,6 +1095,9 @@ pub fn write_authorized_key_with_scopes(
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
                 None,
+            ),
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(
+                &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
             ),
         },
         signer_sk,

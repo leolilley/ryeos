@@ -58,6 +58,7 @@ use super::process_attachment::{
     ReleasedLaunch,
 };
 
+mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -1819,7 +1820,15 @@ fn settle_candidate_integration_completion(
         CandidateIntegrationWrapperWrote,
     >,
 > {
-    if let Some(refusal) = integration_view_refusal(view) {
+    // Only a candidate integration's view is judged here; another run's
+    // baselined private root is judged by its own check.
+    let integration = authority.is_some_and(|authority| {
+        matches!(
+            &authority.purpose,
+            ryeos_app::thread_lifecycle::CandidateOperationPurpose::Integrate { .. }
+        )
+    });
+    if integration && let Some(refusal) = integration_view_refusal(view) {
         return Ok(Err(refusal));
     }
     record_candidate_integration_process_completion(state, thread_id, authority, completion).map(Ok)
@@ -5527,6 +5536,14 @@ pub(crate) fn prepare_process_inputs(
             .ok_or_else(|| anyhow::anyhow!("candidate integration view lost its owner"))?;
         install_integration_view_baseline(root, INTEGRATION_VIEW_BOUNDS)?;
     }
+    // A sourced tool's private root is discarded with the process: inventory
+    // it now so a write there is named when the process tree settles.
+    if live_private_root {
+        let root = lifeline
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?;
+        discarded_writes::install_baseline(root)?;
+    }
     let isolation_immutable_project = if isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly
     {
@@ -7227,6 +7244,30 @@ pub async fn run_and_wait(
         }
     };
 
+    if let Some((outcome_code, failure)) = discarded_writes::scratch_writes_refusal(
+        guard.process_input_dir.as_ref(),
+        completion.status == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+        candidate_integration_completion.is_some()
+            || params.provenance.candidate_evaluation_scope().is_some(),
+    ) {
+        let named: Vec<String> = failure["paths"]
+            .as_array()
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(|entry| entry["path"].as_str().map(str::to_owned))
+                    .take(8)
+                    .collect()
+            })
+            .unwrap_or_default();
+        guard.fail_thread_with_error(outcome_code, failure);
+        guard.cleanup();
+        anyhow::bail!(
+            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+            running.thread_id,
+            named.join(", ")
+        );
+    }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
         release_tree_publication(tree_publication, "waiting shutdown without CAS publication");
@@ -8781,6 +8822,29 @@ async fn dispatch_detached_bg_task(
                     return;
                 }
             };
+            if let Some((outcome_code, failure)) = discarded_writes::scratch_writes_refusal(
+                bg_process_input_dir.as_ref(),
+                completion.status == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+                candidate_integration_completion.is_some()
+                    || bg_candidate_operation_authority.is_some(),
+            ) {
+                tracing::error!(
+                    phase = log_phase,
+                    thread_id = %bg_thread_id,
+                    code = outcome_code,
+                    "refusing successful settlement of a run whose private root writes are discarded"
+                );
+                let _ = fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    outcome_code,
+                    failure,
+                    None,
+                    &launch_owner,
+                );
+                drop(bg_temp_dir.take());
+                return;
+            }
             if !bg_state.state_store.process_attachment_admission_is_open() {
                 let _ = bg_state.state_store.reset_resume_attempts(&bg_thread_id);
                 release_tree_publication(

@@ -192,9 +192,10 @@ impl Fixture {
             &authorized_keys_dir(self.path()),
             &fingerprint(key),
             &encoded,
-            &["*".to_owned()],
-            "local operator",
-            "test",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "local operator",
+                &["*".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &self.node,
@@ -222,9 +223,7 @@ impl Fixture {
             &directory,
             &fp,
             &encoded,
-            &scopes,
-            "remote operator",
-            "test",
+            &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &self.node,
@@ -571,9 +570,7 @@ fn a_remote_node_grant_may_not_sign() {
         &authorized_keys_dir(fx.path()),
         &fp,
         &encoded,
-        &[RESTART_SCOPE.to_owned()],
-        "peer",
-        "test",
+        &ryeos_node_runtime::identity::GrantContent::for_tests("peer", &[RESTART_SCOPE.to_owned()]),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         SITE,
@@ -968,11 +965,15 @@ fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> Stri
         &directory,
         &fp,
         &encoded,
-        &[RESTART_SCOPE.to_owned()],
-        "delegate",
-        granter,
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegate",
+            &[RESTART_SCOPE.to_owned()],
+        ),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(granter),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &fx.node,
         WildcardPolicy::Reject,
         false,
@@ -1530,7 +1531,7 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(kept.scopes, ["*"]);
+    assert_eq!(kept.gate_scopes(), ["*"]);
     assert!(
         !directory
             .parent()
@@ -2157,7 +2158,7 @@ fn authorize_client_operation_reconciles_one_grant() {
     )
     .unwrap()
     .expect("the grant was written");
-    assert_eq!(grant.scopes, scopes);
+    assert_eq!(grant.gate_scopes(), scopes);
     assert_eq!(
         grant.principal_class,
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
@@ -2187,7 +2188,7 @@ fn authorize_client_operation_merges_scopes() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(grant.scopes, [first, second]);
+    assert_eq!(grant.gate_scopes(), [first, second]);
     assert_eq!(fx.ledger().last_sequence, 2);
 }
 

@@ -366,7 +366,10 @@ pub fn check_authenticated_grants(
     }
     for capability in &execution.capabilities {
         if authorizer
-            .authorize(&grant.scopes, &AuthorizationPolicy::require(capability))
+            .authorize(
+                &grant.gate_scopes(),
+                &AuthorizationPolicy::require(capability),
+            )
             .is_err()
         {
             return Err(refused(
@@ -380,7 +383,7 @@ pub fn check_authenticated_grants(
     if let Some(source) = source
         && authorizer
             .authorize(
-                &source.scopes,
+                &source.gate_scopes(),
                 &AuthorizationPolicy::require(FORWARDED_OPERATOR_ATTESTATION_SCOPE),
             )
             .is_err()
@@ -433,11 +436,18 @@ mod tests {
                 &self.auth_dir,
                 &self.principal_fp,
                 &self.principal_key_b64,
-                &scopes,
-                "scheduled principal",
-                &format!("fp:{}", "99".repeat(32)),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "scheduled principal",
+                    &scopes,
+                ),
                 created_at,
-                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &ryeos_node_runtime::identity::GrantTerms {
+                    issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                        "fp:{}",
+                        "99".repeat(32)
+                    )),
+                    ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+                },
                 self.node.signing_key(),
             )
             .unwrap();
@@ -576,15 +586,20 @@ mod tests {
             &fixture.auth_dir,
             &fixture.principal_fp,
             &fixture.principal_key_b64,
-            &[CAPABILITY.to_owned()],
-            "scheduled principal",
-            &format!("fp:{}", "99".repeat(32)),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "scheduled principal",
+                &[CAPABILITY.to_owned()],
+            ),
             "2026-11-13T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: ryeos_node_runtime::identity::GrantExpiry::At(1_000),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &format!("fp:{}", "99".repeat(32)),
                     None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &format!("fp:{}", "99".repeat(32)),
                 ),
             },
             fixture.node.signing_key(),
