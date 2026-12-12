@@ -132,3 +132,41 @@ fn a_hook_child_under_a_settled_or_stopped_or_absent_parent_leaves_nothing() {
         assert_eq!(state.state_store.child_link_relation(child).unwrap(), None);
     }
 }
+
+#[test]
+fn a_child_of_a_parent_with_no_retained_action_intent_is_refused_and_leaves_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    let params = super::ThreadCreateParams {
+        thread_id: "T-orphan".to_string(),
+        chain_root_id: "T-parent".to_string(),
+        kind: "tool".to_string(),
+        item_ref: "tool:test/orphan".to_string(),
+        executor_ref: "native:test".to_string(),
+        launch_mode: "wait".to_string(),
+        current_site_id: "site:test".to_string(),
+        origin_site_id: "site:test".to_string(),
+        upstream_thread_id: Some("T-parent".to_string()),
+        requested_by: None,
+        project_root: None,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        base_project_snapshot_hash: None,
+        usage_subject: None,
+        usage_subject_asserted_by: None,
+        captured_history_policy: None,
+    };
+
+    let refused = state.threads.admit_dispatch_chain_child(&params, false);
+
+    assert!(
+        refused.is_err(),
+        "a child with no intent has no event author"
+    );
+    assert!(state.state_store.get_thread("T-orphan").unwrap().is_none());
+    assert_eq!(
+        state.state_store.child_link_relation("T-orphan").unwrap(),
+        None
+    );
+    assert_eq!(spawned_event_count(&state, "T-parent"), 0);
+}
