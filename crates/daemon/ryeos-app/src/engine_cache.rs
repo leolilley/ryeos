@@ -925,17 +925,17 @@ mod tests {
         });
         let key = dummy_key("waiter-failure-detail");
 
-        // Two threads race on the same key. The builder sleeps so the
-        // second thread reliably becomes a waiter, then the builder
-        // fails with a distinctive message.
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        // Two threads race on the same key. The builder reports once it is
+        // inside the build, and the second thread starts only after that, so
+        // it is a waiter whatever the scheduler does. The builder then holds
+        // the slot for a second and fails with a distinctive message.
+        let (inside, builder_is_inside) = std::sync::mpsc::channel();
 
         let cache_b = cache.clone();
         let key_b = key.clone();
-        let barrier_b = barrier.clone();
         let builder = std::thread::spawn(move || {
-            barrier_b.wait();
             cache_b.get_or_insert_with::<_, BuildWaitError>(key_b, || {
+                inside.send(()).unwrap();
                 std::thread::sleep(Duration::from_secs(1));
                 Err(BuildWaitError {
                     message: "SENTINEL-DETAIL-checkout-snap-not-in-cas".into(),
@@ -945,12 +945,10 @@ mod tests {
 
         let cache_w = cache.clone();
         let key_w = key.clone();
-        let barrier_w = barrier.clone();
         let waiter = std::thread::spawn(move || {
-            barrier_w.wait();
-            // Tiny delay so we hit the Building slot rather than racing
-            // for the build path ourselves.
-            std::thread::sleep(Duration::from_millis(10));
+            builder_is_inside
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the builder never entered the build");
             cache_w.get_or_insert_with::<_, BuildWaitError>(key_w, || {
                 Err(BuildWaitError {
                     message: "waiter-build-should-not-run".into(),
