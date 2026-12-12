@@ -110,12 +110,29 @@ fn route(id: &str, source: Option<&str>) -> CompiledRoute {
 }
 
 async fn serve(route: &CompiledRoute, state: &AppState) -> Result<HeaderMap, RouteDispatchError> {
-    let (request_parts, _) = axum::http::Request::builder()
-        .method("GET")
-        .uri("/x")
-        .body(())
-        .unwrap()
-        .into_parts();
+    let (status, headers) = serve_with(route, state, None).await?;
+    assert_eq!(status, StatusCode::OK);
+    Ok(headers)
+}
+
+async fn serve_if_none_match(
+    route: &CompiledRoute,
+    state: &AppState,
+    etag: &str,
+) -> (StatusCode, HeaderMap) {
+    serve_with(route, state, Some(etag)).await.unwrap()
+}
+
+async fn serve_with(
+    route: &CompiledRoute,
+    state: &AppState,
+    if_none_match: Option<&str>,
+) -> Result<(StatusCode, HeaderMap), RouteDispatchError> {
+    let mut request = axum::http::Request::builder().method("GET").uri("/x");
+    if let Some(etag) = if_none_match {
+        request = request.header(header::IF_NONE_MATCH, etag);
+    }
+    let (request_parts, _) = request.body(()).unwrap().into_parts();
     let response = route
         .response_mode
         .handle(
@@ -134,8 +151,7 @@ async fn serve(route: &CompiledRoute, state: &AppState) -> Result<HeaderMap, Rou
             },
         )
         .await?;
-    assert_eq!(response.status(), StatusCode::OK);
-    Ok(response.headers().clone())
+    Ok((response.status(), response.headers().clone()))
 }
 
 fn csp(headers: &HeaderMap) -> &str {
@@ -197,4 +213,46 @@ async fn a_ui_page_without_the_policy_is_refused_not_served_unframed() {
         matches!(error, RouteDispatchError::Internal(_)),
         "{error:?}"
     );
+}
+
+#[tokio::test]
+async fn a_not_modified_answer_carries_the_whole_current_policy() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let assets = route("ui/assets", Some("main.js"));
+    // The page the browser holds was served when no origin could frame it.
+    state.node_policy = generation(&[]);
+    let first = serve(&assets, &state).await.unwrap();
+    assert!(csp(&first).ends_with("frame-ancestors 'none'"));
+    // The operator then lists an origin; the browser revalidates by ETag.
+    state.node_policy = generation(&["https://app.example.org"]);
+    let revalidated = serve_if_none_match(&assets, &state, "\"main\"").await;
+    assert_eq!(revalidated.0, StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        csp(&revalidated.1),
+        format!("{BASE_CSP}; frame-ancestors https://app.example.org")
+    );
+    assert!(revalidated.1.get(header::X_FRAME_OPTIONS).is_none());
+    // And when it is listed no longer, the 304 says so too.
+    state.node_policy = generation(&[]);
+    let revoked = serve_if_none_match(&assets, &state, "\"main\"").await;
+    assert_eq!(revoked.0, StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        csp(&revoked.1),
+        format!("{BASE_CSP}; frame-ancestors 'none'")
+    );
+    assert_eq!(revoked.1[header::X_FRAME_OPTIONS], "DENY");
+}
+
+#[test]
+fn a_response_with_no_policy_of_its_own_gets_exactly_the_frame_directive() {
+    let mut headers = HeaderMap::new();
+    ryeos_api::routes::response_modes::frame_policy::apply(&mut headers, &policy(&[])).unwrap();
+    assert_eq!(csp(&headers), "frame-ancestors 'none'");
+    let mut headers = HeaderMap::new();
+    ryeos_api::routes::response_modes::frame_policy::apply(
+        &mut headers,
+        &policy(&["https://app.example.org"]),
+    )
+    .unwrap();
+    assert_eq!(csp(&headers), "frame-ancestors https://app.example.org");
 }

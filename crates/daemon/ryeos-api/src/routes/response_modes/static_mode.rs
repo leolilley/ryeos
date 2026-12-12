@@ -10,6 +10,7 @@ use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
+use ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy;
 
 // ── Generic static asset provider trait ────────────────────────────────────
 
@@ -455,6 +456,21 @@ fn harden(headers: &mut axum::http::HeaderMap) {
     );
 }
 
+/// The security headers a `304 Not Modified` carries: a browser that
+/// revalidates a page it holds replaces its stored copy's headers with the ones
+/// the 304 names, so the answer carries the same policy a fresh one would,
+/// including the current frame policy.
+fn not_modified_policy(
+    headers: &mut axum::http::HeaderMap,
+    frame_policy: Option<&UiBrowserSessionPolicy>,
+) -> Result<(), RouteDispatchError> {
+    harden(headers);
+    if let Some(policy) = frame_policy {
+        frame_policy::apply(headers, policy)?;
+    }
+    Ok(())
+}
+
 #[axum::async_trait]
 impl CompiledResponseMode for CompiledStaticMode {
     fn as_any(&self) -> &dyn std::any::Any {
@@ -477,8 +493,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                     && inm.to_str().is_ok_and(|inm| inm == etag)
                 {
                     let mut resp = StatusCode::NOT_MODIFIED.into_response();
-                    resp.headers_mut()
-                        .insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
+                    let headers = resp.headers_mut();
+                    headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
+                    not_modified_policy(headers, frame_policy)?;
                     return Ok(resp);
                 }
                 let mut resp = ranged_response(
@@ -519,8 +536,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                     && inm_str == asset.etag
                 {
                     let mut resp = StatusCode::NOT_MODIFIED.into_response();
-                    resp.headers_mut()
-                        .insert(header::ETAG, asset.etag.parse().unwrap());
+                    let headers = resp.headers_mut();
+                    headers.insert(header::ETAG, asset.etag.parse().unwrap());
+                    not_modified_policy(headers, frame_policy)?;
                     return Ok(resp);
                 }
 
