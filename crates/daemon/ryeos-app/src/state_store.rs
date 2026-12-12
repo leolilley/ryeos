@@ -51,8 +51,8 @@ pub use live_outside::{
 };
 mod live_close;
 mod owners;
-pub use owners::ServiceOwnerGuard;
 pub use live_close::{ClosedLiveStateStore, LiveStateStoreCloseFailure, StateStoreCensus};
+pub use owners::ServiceOwnerGuard;
 mod live_native;
 pub use live_native::{
     LiveAccountingNativeAdmission, LiveSchedulerNativeAdmission,
