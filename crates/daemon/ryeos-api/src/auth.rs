@@ -845,11 +845,17 @@ pub(crate) fn verify_request_arriving(
     );
     judge_all(&content.conditions, &facts).map_err(RequestAuthError::Condition)?;
     let gate = ryeos_node_runtime::role_gate::gate_scopes_from(content, &facts, |name| {
-        Ok(roles
+        roles
             .iter()
             .find(|role| role.name == name)
             .cloned()
-            .expect("every named role was read above"))
+            .ok_or_else(|| {
+                ryeos_node_runtime::role_gate::RoleRefusal::Source(
+                    ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                        name: name.to_owned(),
+                    },
+                )
+            })
     })
     .map_err(RequestAuthError::Role)?;
     let (member_class, scopes) =

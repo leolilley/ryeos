@@ -82,8 +82,9 @@ impl Condition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CustodyProof {
-    /// The node found the key file itself, among the key files its own
-    /// config names.
+    /// The node found the key file present itself, among the key files its
+    /// own config names (its own key, the configured operator's key). It
+    /// checks that the file is there, not what it holds.
     FoundByNode,
     /// The key's holder stated it in its principal record; the node cannot
     /// check it.
@@ -93,7 +94,9 @@ pub enum CustodyProof {
 impl CustodyProof {
     pub fn label(self) -> &'static str {
         match self {
-            Self::FoundByNode => "found by the node",
+            Self::FoundByNode => {
+                "found by the node: a key file the node's own config names is present"
+            }
             Self::StatedByDevice => "stated by the device",
         }
     }
