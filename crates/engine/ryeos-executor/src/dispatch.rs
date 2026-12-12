@@ -116,6 +116,11 @@ pub struct ParentExecutionContext {
     /// params or fields. Absent only on a context rebuilt from a persisted
     /// follow parent, whose child already carries the sealed value.
     pub evaluator_origin_chain: Option<String>,
+    /// The child is a hook's own dispatch: it is linked to its parent and
+    /// no lineage event is authored for it. Set only where a callback names a
+    /// hook dispatch; every other child of a parent holds a retained action
+    /// intent and is refused without one.
+    pub hook_owned: bool,
 }
 
 impl ParentExecutionContext {
@@ -131,7 +136,14 @@ impl ParentExecutionContext {
             accounting_scope: cap.accounting_scope.clone(),
             thread_ceiling: cap.thread_ceiling,
             evaluator_origin_chain: Some(cap.launch_origin_chain()),
+            hook_owned: false,
         }
+    }
+
+    /// This context for a child the callback declares a hook's own dispatch.
+    pub fn with_hook_owned(mut self, hook_owned: bool) -> Self {
+        self.hook_owned = hook_owned;
+        self
     }
 
     /// The origin chain a launch records when no sealed identity already

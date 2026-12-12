@@ -4309,6 +4309,58 @@ impl ThreadLifecycleService {
         )
     }
 
+    /// Admit a child the parent's callback declares a hook's own dispatch: its
+    /// row and its link in one store critical section, after the same check
+    /// that the parent can admit a child, and no lineage event, because no
+    /// caller authors one for a hook. `None` means the parent could not admit
+    /// a child and nothing was written. A parent that does not exist admits
+    /// nothing.
+    pub fn admit_hook_child(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
+            return Ok(None);
+        };
+        let record = self.managed_root_record(
+            child_thread_id,
+            birth.request,
+            birth.project_authority.clone(),
+            birth.launch_metadata,
+        )?;
+        match self.state_store.admit_link_only_child(
+            &parent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            },
+            "dispatch",
+            cancel_on_parent_end,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                ..
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
     /// Admit the child a runtime's `runtime.dispatch_action` callback
     /// reserved when it runs as a member of its parent's chain: its row, its
     /// link and the parent's lineage event, in one store critical section,

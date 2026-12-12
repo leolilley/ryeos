@@ -4,7 +4,7 @@
 use super::*;
 use crate::runtime_db::RuntimeActionMode;
 
-fn thread_record(thread_id: &str) -> NewThreadRecord {
+pub(super) fn thread_record(thread_id: &str) -> NewThreadRecord {
     let hash = "a".repeat(64);
     NewThreadRecord {
         thread_id: thread_id.to_string(),

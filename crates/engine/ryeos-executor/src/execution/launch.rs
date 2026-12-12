@@ -7221,33 +7221,35 @@ async fn build_and_launch_inner(
                         "managed root launch has no sealed project authority"
                     ))
                 })?;
-            // A child the parent's callback reserved holds a retained action
-            // intent; a child with a parent context and none (a hook's own
-            // dispatch) has no caller to author an event and is only linked.
-            let reserved = params
-                .state
-                .state_store
-                .get_runtime_action_intent_by_child(&thread_id)
-                .map_err(BuildAndLaunchError::Internal)?
-                .is_some();
-            match params.parent_execution_context.filter(|_| reserved) {
+            match params.parent_execution_context {
                 // A child of a running parent is born with its link and the
                 // parent's lineage event in one step; a parent that cannot
                 // admit a child leaves nothing written.
                 Some(parent_ctx) => {
-                    let admitted = params
-                        .state
-                        .threads
-                        .admit_dispatch_child(
+                    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+                        request: params.resolved,
+                        project_authority,
+                        initial_events,
+                        launch_metadata: authority.launch_metadata.as_ref(),
+                    };
+                    // A hook's own dispatch, declared by its callback, is born
+                    // with its link and no lineage event; every other child of
+                    // a parent holds a retained action intent and is refused
+                    // without one.
+                    let admission = if parent_ctx.hook_owned {
+                        params.state.threads.admit_hook_child(
+                            &parent_ctx.parent_thread_id,
                             &thread_id,
-                            ryeos_app::thread_lifecycle::ManagedChildBirth {
-                                request: params.resolved,
-                                project_authority,
-                                initial_events,
-                                launch_metadata: authority.launch_metadata.as_ref(),
-                            },
+                            birth,
                             false,
                         )
+                    } else {
+                        params
+                            .state
+                            .threads
+                            .admit_dispatch_child(&thread_id, birth, false)
+                    };
+                    let admitted = admission
                         .inspect_err(|error| {
                             crate::dispatch::settle_child_after_failed_admission(
                                 params.state,
@@ -7290,48 +7292,23 @@ async fn build_and_launch_inner(
                             ))
                         })?
                 }
-                None => {
-                    let created = params
-                        .state
-                        .threads
-                        .create_root_thread_with_events_and_launch_metadata(
+                None => params
+                    .state
+                    .threads
+                    .create_root_thread_with_events_and_launch_metadata(
+                        &thread_id,
+                        params.resolved,
+                        project_authority,
+                        initial_events,
+                        authority.launch_metadata.as_ref(),
+                    )
+                    .map_err(|error| {
+                        map_launch_planning_check_error(
+                            error,
                             &thread_id,
-                            params.resolved,
-                            project_authority,
-                            initial_events,
-                            authority.launch_metadata.as_ref(),
+                            "authoritative thread publication",
                         )
-                        .map_err(|error| {
-                            map_launch_planning_check_error(
-                                error,
-                                &thread_id,
-                                "authoritative thread publication",
-                            )
-                        })?;
-                    if let Some(parent_ctx) = params.parent_execution_context {
-                        let inherited_stop = params
-                            .state
-                            .state_store
-                            .record_child_link(
-                                &parent_ctx.parent_thread_id,
-                                &thread_id,
-                                "dispatch",
-                            )
-                            .map_err(BuildAndLaunchError::Internal)?;
-                        if inherited_stop.is_some() {
-                            super::process_attachment::finalize_requested_stop_if_present(
-                                params.state,
-                                &thread_id,
-                            )
-                            .map_err(BuildAndLaunchError::Internal)?;
-                            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-                                "parent {} was stop-requested before child launch",
-                                parent_ctx.parent_thread_id
-                            )));
-                        }
-                    }
-                    created
-                }
+                    })?,
             }
         }
     };
@@ -10173,6 +10150,7 @@ async fn prepare_follow_child_launch_inner(
         lifecycle_authority: operational_resume.lifecycle_authority,
         runtime_ref: operational_resume.runtime_ref.clone(),
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -12701,6 +12679,7 @@ async fn launch_claimed_follow_child(
                 accounting_scope: p.accounting_scope,
                 thread_ceiling: p.thread_ceiling,
                 evaluator_origin_chain: sealed_origin_chain,
+                hook_owned: false,
             });
     let sealed_root_request = metadata.sealed_root_request.ok_or_else(|| {
         anyhow::anyhow!("follow child: {thread_id} has no sealed root execution request")
@@ -16381,6 +16360,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let parent_limits = parent_limits_from_context(Some(&ctx))
@@ -16471,6 +16451,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling,
             evaluator_origin_chain: None,
+            hook_owned: false,
         }
     }
 
@@ -16668,6 +16649,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         assert!(parent_limits_from_context(Some(&ctx)).unwrap().is_none());
@@ -16683,6 +16665,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let err = parent_limits_from_context(Some(&ctx)).unwrap_err();

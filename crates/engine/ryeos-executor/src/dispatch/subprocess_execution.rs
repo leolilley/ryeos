@@ -1226,6 +1226,10 @@ async fn dispatch_tool_subprocess(
         .parent_execution_context
         .as_ref()
         .map(|parent| parent.parent_thread_id.clone());
+    let parent_hook_owned = request
+        .parent_execution_context
+        .as_ref()
+        .is_some_and(|parent| parent.hook_owned);
     let finalized_direct = crate::execution::runner::finalize_direct_effective_program(
         state,
         &resolved,
@@ -1269,6 +1273,7 @@ async fn dispatch_tool_subprocess(
         // is captured in launch metadata; resume reads it back from there.
         runtime_ref: None,
         parent_thread_id,
+        parent_hook_owned,
         effect_authority: request.effect_authority.clone(),
         finalized_direct: Some(finalized_direct),
         host_access,

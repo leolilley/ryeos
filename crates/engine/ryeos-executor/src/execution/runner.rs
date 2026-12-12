@@ -116,6 +116,9 @@ pub struct ExecutionParams {
     /// tool subprocesses use it to persist operational lineage before spawn so
     /// parent stop/kill cascades cannot miss them.
     pub parent_thread_id: Option<String>,
+    /// The parent's callback declared this child a hook's own dispatch: it is
+    /// linked to its parent and no lineage event is authored for it.
+    pub parent_hook_owned: bool,
     /// Kind-neutral durable-effect authority selected and bounded before this
     /// exact terminal launch was prepared.
     pub effect_authority: Option<ryeos_effect_contract::PreparedEffectDispatchAuthority>,
@@ -6562,6 +6565,7 @@ pub async fn run_and_wait(
         &state,
         &thread_id,
         params.parent_thread_id.as_deref(),
+        params.parent_hook_owned,
         &params.resolved,
         wait_project_authority.clone(),
         ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
@@ -7689,6 +7693,7 @@ pub async fn run_detached(
         &state,
         &thread_id,
         params.parent_thread_id.as_deref(),
+        params.parent_hook_owned,
         &params.resolved,
         bg_project_authority.clone(),
         ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
@@ -10721,6 +10726,7 @@ pub fn execution_params_from_sealed_root_request(
         // The created row already carries any operational parent link. This
         // reconstruction must not try to attach it a second time at launch.
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -12891,6 +12897,7 @@ fn birth_direct_root(
     state: &AppState,
     thread_id: &str,
     parent_thread_id: Option<&str>,
+    hook_owned: bool,
     request: &ryeos_app::thread_lifecycle::ResolvedExecutionRequest,
     project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     initial_events: Vec<ryeos_app::state_store::NewEventRecord>,
@@ -12899,16 +12906,7 @@ fn birth_direct_root(
     ryeos_app::state_store::ThreadDetail,
     Option<ryeos_app::state_store::StopIntent>,
 )> {
-    // A child the parent's callback reserved holds a retained action intent
-    // and is born with its link and the parent's lineage event in one step.
-    // A child with a parent and no reserved action (a hook's own dispatch) has
-    // no caller to author an event and is only linked.
-    let reserved = state
-        .state_store
-        .get_runtime_action_intent_by_child(thread_id)?
-        .is_some();
-    let parent_thread_id_unreserved = parent_thread_id.filter(|_| !reserved);
-    let Some(parent_thread_id) = parent_thread_id.filter(|_| reserved) else {
+    let Some(parent_thread_id) = parent_thread_id else {
         let created = state
             .threads
             .create_root_thread_with_events_and_launch_metadata(
@@ -12918,33 +12916,31 @@ fn birth_direct_root(
                 initial_events,
                 Some(launch_metadata),
             )?;
-        let mut inherited_stop = None;
-        if let Some(parent_thread_id) = parent_thread_id_unreserved {
-            inherited_stop =
-                state
-                    .state_store
-                    .record_child_link(parent_thread_id, thread_id, "dispatch")?;
-        }
-        return Ok((created, inherited_stop));
+        return Ok((created, None));
     };
-    let admitted = state
-        .threads
-        .admit_dispatch_child(
-            thread_id,
-            ryeos_app::thread_lifecycle::ManagedChildBirth {
-                request,
-                project_authority,
-                initial_events,
-                launch_metadata: Some(launch_metadata),
-            },
-            false,
-        )
-        .inspect_err(|error| {
-            crate::dispatch::settle_child_after_failed_admission(state, thread_id, error)
-        })?
-        .ok_or_else(|| {
-            anyhow::anyhow!("parent {parent_thread_id} could not admit a child before tool launch")
-        })?;
+    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+        request,
+        project_authority,
+        initial_events,
+        launch_metadata: Some(launch_metadata),
+    };
+    // A child the parent's callback reserved is born with its link and the
+    // parent's lineage event in one step. A hook's own dispatch, declared by
+    // its callback, is born with its link and no event. Any other child of a
+    // parent is refused: it has no caller to author the event.
+    let admitted = if hook_owned {
+        state
+            .threads
+            .admit_hook_child(parent_thread_id, thread_id, birth, false)
+    } else {
+        state.threads.admit_dispatch_child(thread_id, birth, false)
+    }
+    .inspect_err(|error| {
+        crate::dispatch::settle_child_after_failed_admission(state, thread_id, error)
+    })?
+    .ok_or_else(|| {
+        anyhow::anyhow!("parent {parent_thread_id} could not admit a child before tool launch")
+    })?;
     let created = state
         .threads
         .get_thread(thread_id)?

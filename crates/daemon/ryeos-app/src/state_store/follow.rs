@@ -722,8 +722,33 @@ impl StateStore {
             birth.map(BirthKind::Root),
             relation,
             cancel_on_parent_end,
-            payload,
+            Some(payload),
             birth_refusal,
+        )
+    }
+
+    /// A child declared a hook's own dispatch: its birth and its link in one
+    /// critical section, after the same parent check, and no lineage event,
+    /// because no caller authors one. A parent that cannot admit a child
+    /// leaves nothing written.
+    pub(crate) fn admit_link_only_child(
+        &self,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: ChildBirth<'_>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+    ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(BirthKind::Root(birth)),
+            relation,
+            cancel_on_parent_end,
+            None,
+            None,
         )
     }
 
@@ -744,7 +769,7 @@ impl StateStore {
             Some(BirthKind::ChainMember(thread)),
             relation,
             cancel_on_parent_end,
-            payload,
+            Some(payload),
             None,
         )
     }
@@ -773,7 +798,7 @@ impl StateStore {
         birth: Option<BirthKind<'_>>,
         relation: &str,
         cancel_on_parent_end: bool,
-        payload: Value,
+        payload: Option<Value>,
         birth_refusal: Option<(&str, &str)>,
     ) -> Result<ChildAdmission> {
         if let Some(birth) = &birth
@@ -852,21 +877,29 @@ impl StateStore {
             relation,
             cancel_on_parent_end,
         )?;
-        let lineage = self.append_child_lineage_locked(
-            &g,
-            &permit,
-            chain_root_id,
-            parent_thread_id,
-            child_thread_id,
-            payload,
-            LineageAppendMode::Record,
-        )?;
+        // The parent's event is authored here, in the same hold, unless the
+        // child is declared a hook's own dispatch, which is only linked.
+        let (lineage, persisted) = match payload {
+            Some(payload) => {
+                let appended = self.append_child_lineage_locked(
+                    &g,
+                    &permit,
+                    chain_root_id,
+                    parent_thread_id,
+                    child_thread_id,
+                    payload,
+                    LineageAppendMode::Record,
+                )?;
+                (appended.outcome, appended.persisted)
+            }
+            None => (ChildLineageAppendOutcome::NotAuthored, Vec::new()),
+        };
         Ok(ChildAdmission::Admitted {
             birth,
             member_persisted,
             inherited_stop,
-            lineage: lineage.outcome,
-            persisted: lineage.persisted,
+            lineage,
+            persisted,
         })
     }
 }

@@ -628,6 +628,9 @@ pub enum ChildLineageAppendOutcome {
     Appended,
     AlreadyPresent,
     ParentSettled,
+    /// The child is linked and no lineage event is authored for it (a hook's
+    /// own dispatch).
+    NotAuthored,
 }
 
 pub struct ChildLineageAppend {

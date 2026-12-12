@@ -2268,7 +2268,10 @@ async fn handle_execute(
         initial_facets: Default::default(),
         root_admission: prepared_admission,
         root_dispatch_evidence: prepared_dispatch_evidence,
-        parent_execution_context: Some(parent_execution_context_from_capability(cap)),
+        parent_execution_context: Some(
+            parent_execution_context_from_capability(cap)
+                .with_hook_owned(params.hook_dispatch.is_some()),
+        ),
         effect_authority,
     };
 
@@ -2496,7 +2499,8 @@ async fn handle_execute(
             // Written now, or already written by a launch site: nothing owed.
             Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
                 ryeos_app::state_store::ChildLineageAppendOutcome::Appended
-                | ryeos_app::state_store::ChildLineageAppendOutcome::AlreadyPresent,
+                | ryeos_app::state_store::ChildLineageAppendOutcome::AlreadyPresent
+                | ryeos_app::state_store::ChildLineageAppendOutcome::NotAuthored,
             )) => {}
             // This child holds a retained action intent, so an event is owed;
             // `NotOwed` here means the intent row went missing.
