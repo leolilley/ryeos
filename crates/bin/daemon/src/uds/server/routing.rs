@@ -48,7 +48,7 @@ pub(super) async fn dispatch_dynamic_with_credentials(
             return unknown_method(request.request_id, &request.method);
         }
         return match state.signed_requests() {
-            Some(http) => service_request(request, http).await,
+            Some(service) => service_request(request, service).await,
             None => application_unavailable(request.request_id, &state.lifecycle()),
         };
     }
@@ -308,10 +308,7 @@ fn service_window_at(
 /// query), `headers` (signed-request headers and content type only) and
 /// `body` (base64). It goes to the HTTP listener's own admission and router;
 /// the answer carries the status, the same header allow-list and the body.
-async fn service_request(
-    request: RpcRequest,
-    http: crate::startup::DynamicHttpState,
-) -> RpcResponse {
+async fn service_request(request: RpcRequest, service: super::SignedRequestService) -> RpcResponse {
     use base64::Engine as _;
     let id = request.request_id;
     let refuse = |message: String| RpcResponse::err(id, "service_request_invalid", message);
@@ -345,7 +342,7 @@ async fn service_request(
         Ok(http_request) => http_request,
         Err(error) => return refuse(format!("not a request: {error}")),
     };
-    let response = crate::startup::dispatch_operator_socket(http, http_request).await;
+    let response = service(http_request).await;
     let status = response.status().as_u16();
     let headers: serde_json::Map<String, serde_json::Value> = response
         .headers()

@@ -494,7 +494,13 @@ impl StartupCoordinator {
             identity.clone(),
             startup.clone(),
         ))?;
-        uds.serve_signed_requests_through(http.clone());
+        let signed_requests_http = http.clone();
+        uds.serve_signed_requests_through(Arc::new(move |request| {
+            Box::pin(dispatch_operator_socket(
+                signed_requests_http.clone(),
+                request,
+            ))
+        }));
         Ok(Self {
             identity,
             process_started,
