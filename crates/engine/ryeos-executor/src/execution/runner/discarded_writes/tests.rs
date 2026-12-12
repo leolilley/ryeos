@@ -1,123 +1,84 @@
-use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 
-use ryeos_state::objects::{ProjectFile, ProjectSnapshotPolicy};
+use ryeos_app::temp_dir_guard::TempDirGuard;
 
 use super::*;
 
-fn policy() -> ProjectSnapshotPolicy {
-    ProjectSnapshotPolicy::new(
-        ryeos_state::project_sync::ProjectSyncScope::FullProject,
-        vec![],
-        vec!["cache/".into()],
-        Default::default(),
+fn root_with(
+    files: &[(&str, &[u8])],
+) -> (tempfile::TempDir, std::path::PathBuf, Arc<TempDirGuard>) {
+    let cache = tempfile::tempdir().unwrap();
+    let (path, guard) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+        cache.path(),
+        "T-00000000-0000-0000-0000-000000000008",
     )
-    .unwrap()
-}
-
-fn start_file(bytes: &[u8]) -> ProjectFile {
-    ProjectFile {
-        blob_hash: lillux::sha256_hex(bytes),
-        size: bytes.len() as u64,
-        normalized_mode: ProjectFile::REGULAR_MODE,
-    }
-}
-
-fn project_with(files: &[(&str, &[u8])]) -> (tempfile::TempDir, BTreeMap<String, ProjectFile>) {
-    let dir = tempfile::tempdir().unwrap();
-    let mut baseline = BTreeMap::new();
+    .unwrap();
     for (rel, bytes) in files {
-        let path = dir.path().join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, bytes).unwrap();
-        baseline.insert((*rel).to_owned(), start_file(bytes));
+        let file = path.join(rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
     }
-    (dir, baseline)
-}
-
-fn scan(
-    dir: &tempfile::TempDir,
-    baseline: &BTreeMap<String, ProjectFile>,
-) -> Vec<(String, ChangeKind)> {
-    scan_discarded_writes(dir.path(), baseline, &policy(), &[])
-        .unwrap()
-        .paths()
-        .map(|(path, kind)| (path.to_owned(), kind))
-        .collect()
+    install_baseline(&guard).unwrap();
+    (cache, path, guard)
 }
 
 #[test]
-fn untouched_workspace_has_no_discarded_writes() {
-    let (dir, baseline) = project_with(&[("a.txt", b"one"), ("sub/b.txt", b"two")]);
-    assert!(scan(&dir, &baseline).is_empty());
+fn an_untouched_root_is_not_refused() {
+    let (_cache, _path, guard) = root_with(&[("a.txt", b"one")]);
+    assert!(scratch_writes_refusal(Some(&guard), true, false).is_none());
 }
 
 #[test]
-fn created_changed_and_deleted_paths_all_count() {
-    let (dir, baseline) = project_with(&[
-        ("keep.txt", b"keep"),
-        ("edit.txt", b"old"),
-        ("gone.txt", b"bye"),
-    ]);
-    fs::write(dir.path().join("edit.txt"), b"new").unwrap();
-    fs::remove_file(dir.path().join("gone.txt")).unwrap();
-    fs::create_dir_all(dir.path().join("out")).unwrap();
-    fs::write(dir.path().join("out/report.txt"), b"fresh").unwrap();
+fn created_changed_and_deleted_paths_are_all_named() {
+    let (_cache, dir, guard) =
+        root_with(&[("keep.txt", b"k"), ("edit.txt", b"old"), ("gone.txt", b"g")]);
+    fs::write(dir.join("edit.txt"), b"new").unwrap();
+    fs::remove_file(dir.join("gone.txt")).unwrap();
+    fs::create_dir_all(dir.join("out")).unwrap();
+    fs::write(dir.join("out/report.txt"), b"fresh").unwrap();
+    let (code, payload) = scratch_writes_refusal(Some(&guard), true, false).unwrap();
+    assert_eq!(code, SOURCED_RUN_DISCARDED_WRITES);
     assert_eq!(
-        scan(&dir, &baseline),
-        vec![
-            ("edit.txt".to_owned(), ChangeKind::Changed),
-            ("gone.txt".to_owned(), ChangeKind::Deleted),
-            ("out/report.txt".to_owned(), ChangeKind::Created),
-        ]
+        payload["paths"],
+        json!([
+            {"path": "edit.txt", "change": "changed"},
+            {"path": "gone.txt", "change": "deleted"},
+            {"path": "out/report.txt", "change": "created"},
+        ])
     );
+    assert_eq!(payload["total"], 3);
+    assert_eq!(payload["omitted"], 0);
+    assert_eq!(payload["supported_ways"].as_array().unwrap().len(), 5);
 }
 
 #[test]
-fn same_size_rewrite_is_detected_by_content() {
-    let (dir, baseline) = project_with(&[("edit.txt", b"old")]);
-    fs::write(dir.path().join("edit.txt"), b"new").unwrap();
-    assert_eq!(
-        scan(&dir, &baseline),
-        vec![("edit.txt".to_owned(), ChangeKind::Changed)]
-    );
-}
-
-#[test]
-fn rewriting_a_file_with_its_own_bytes_is_not_a_write() {
-    let (dir, baseline) = project_with(&[("same.txt", b"same")]);
-    fs::write(dir.path().join("same.txt"), b"same").unwrap();
-    assert!(scan(&dir, &baseline).is_empty());
-}
-
-#[test]
-fn ignored_and_shadowed_paths_are_not_counted() {
-    let (dir, baseline) = project_with(&[("a.txt", b"a")]);
-    fs::create_dir_all(dir.path().join("cache")).unwrap();
-    fs::write(dir.path().join("cache/scratch.bin"), b"x").unwrap();
-    fs::create_dir_all(dir.path().join("inputs")).unwrap();
-    fs::write(dir.path().join("inputs/copy.txt"), b"x").unwrap();
-    let writes =
-        scan_discarded_writes(dir.path(), &baseline, &policy(), &["inputs".to_owned()]).unwrap();
-    assert!(writes.is_empty());
-}
-
-#[test]
-fn payload_names_paths_and_caps_the_list() {
-    let (dir, baseline) = project_with(&[]);
+fn the_list_is_capped_and_the_rest_counted() {
+    let (_cache, dir, guard) = root_with(&[("a.txt", b"a")]);
     for index in 0..(MAX_REPORTED_PATHS + 5) {
-        fs::write(dir.path().join(format!("f{index:04}.txt")), b"x").unwrap();
+        fs::write(dir.join(format!("f{index:04}.txt")), b"x").unwrap();
     }
-    let writes = scan_discarded_writes(dir.path(), &baseline, &policy(), &[]).unwrap();
-    let payload = writes.error_payload();
-    assert_eq!(payload["code"], SOURCED_RUN_DISCARDED_WRITES);
+    let (_, payload) = scratch_writes_refusal(Some(&guard), true, false).unwrap();
     assert_eq!(
         payload["paths"].as_array().unwrap().len(),
         MAX_REPORTED_PATHS
     );
     assert_eq!(payload["omitted"], 5);
     assert_eq!(payload["total"], MAX_REPORTED_PATHS + 5);
-    assert_eq!(payload["paths"][0]["path"], "f0000.txt");
-    assert_eq!(payload["paths"][0]["change"], "created");
-    assert_eq!(payload["supported_ways"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn only_a_completed_non_integration_run_with_a_baseline_is_judged() {
+    let (_cache, dir, guard) = root_with(&[("a.txt", b"a")]);
+    fs::write(dir.join("new.txt"), b"x").unwrap();
+    assert!(scratch_writes_refusal(Some(&guard), false, false).is_none());
+    assert!(scratch_writes_refusal(Some(&guard), true, true).is_none());
+    assert!(scratch_writes_refusal(None, true, false).is_none());
+    let cache = tempfile::tempdir().unwrap();
+    let (_path, bare) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
+        cache.path(),
+        "T-00000000-0000-0000-0000-000000000009",
+    )
+    .unwrap();
+    assert!(scratch_writes_refusal(Some(&bare), true, false).is_none());
 }

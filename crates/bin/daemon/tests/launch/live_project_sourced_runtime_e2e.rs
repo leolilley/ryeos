@@ -36,6 +36,17 @@ with open(os.path.join(project, "written-by-tool.txt"), "w") as handle:
 print("done")
 "#;
 
+const QUIET_PYTHON_TOOL: &str = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "livecheck"
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "writes nothing"
+
+print("done")
+"#;
+
 const SUBPROCESS_TOOL: &str = "category: livecheck
 executor_id: \"@subprocess\"
 execution_protocol: \"protocol:ryeos/core/opaque\"
@@ -286,11 +297,17 @@ fn intent_of(thread: &Value) -> Option<&str> {
 async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_records_default() {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
-    plant(project.path(), "py", "py", PYTHON_TOOL, &fixture.user);
+    plant(
+        project.path(),
+        "quiet",
+        "py",
+        QUIET_PYTHON_TOOL,
+        &fixture.user,
+    );
 
     let (status, body) = run(
         &h,
-        "tool:livecheck/py",
+        "tool:livecheck/quiet",
         project.path(),
         ExecutionPolicy::local_live(ExecutionResponse::Wait),
     )
@@ -299,7 +316,7 @@ async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_re
     assert_eq!(
         body.pointer("/thread/status"),
         Some(&json!("completed")),
-        "{body:#}"
+        "a sourced tool that writes nothing completes: {body:#}"
     );
     assert_eq!(
         intent_of(&body),
@@ -311,9 +328,42 @@ async fn a_defaulted_live_request_runs_a_sourced_tool_in_its_private_root_and_re
         Some("sparse_private"),
         "the thread records the root the sourced tool actually got: {body:#}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sourced_tool_that_writes_into_its_private_root_fails_naming_the_path() {
+    let (h, fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), "py", "py", PYTHON_TOOL, &fixture.user);
+
+    let (status, body) = run(
+        &h,
+        "tool:livecheck/py",
+        project.path(),
+        ExecutionPolicy::local_live(ExecutionResponse::Wait),
+    )
+    .await;
+    let text = body.to_string();
+    assert!(
+        text.contains("sourced_run_discarded_writes"),
+        "the run must end with the discarded-writes code ({status}): {body:#}"
+    );
+    assert_ne!(
+        body.pointer("/thread/status"),
+        Some(&json!("completed")),
+        "{body:#}"
+    );
+    assert!(
+        text.contains("written-by-tool.txt"),
+        "the refusal must name the path written: {body:#}"
+    );
+    assert!(
+        text.contains("bundle-event publication"),
+        "the refusal must name the supported ways: {body:#}"
+    );
     assert!(
         !project.path().join("written-by-tool.txt").exists(),
-        "a sourced tool's project writes land in its private root, not the live project"
+        "the write never reaches the live project"
     );
 }
 

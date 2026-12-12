@@ -120,7 +120,7 @@ Operator steps: none
 
 ## Sourced runs that write discarded files
 
-A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming the paths (up to a cap, with a count of the rest) and the five ways to keep a result. A run that wrote nothing, or that only wrote paths the project's ignore rules leave out, is unchanged. Under enforced isolation the writes land in the backend's own layer and are not checked.
+A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. Under enforced isolation the writes land in the isolation backend's own layer and are not detected by this check.
 
 Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
 Operator steps: none

@@ -5555,6 +5555,14 @@ pub(crate) fn prepare_process_inputs(
             .ok_or_else(|| anyhow::anyhow!("candidate integration view lost its owner"))?;
         install_integration_view_baseline(root, INTEGRATION_VIEW_BOUNDS)?;
     }
+    // A sourced tool's private root is discarded with the process: inventory
+    // it now so a write there is named when the process tree settles.
+    if live_private_root {
+        let root = lifeline
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?;
+        discarded_writes::install_baseline(root)?;
+    }
     let isolation_immutable_project = if isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly
     {
@@ -7298,6 +7306,19 @@ pub async fn run_and_wait(
         }
     };
 
+    if let Some((outcome_code, failure)) = discarded_writes::scratch_writes_refusal(
+        guard.process_input_dir.as_ref(),
+        completion.status == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+        candidate_integration_completion.is_some()
+            || params.provenance.candidate_evaluation_scope().is_some(),
+    ) {
+        guard.fail_thread_with_error(outcome_code, failure);
+        guard.cleanup();
+        anyhow::bail!(
+            "execution {} wrote files its private workspace discards ({outcome_code})",
+            running.thread_id
+        );
+    }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
         release_tree_publication(tree_publication, "waiting shutdown without CAS publication");
@@ -7313,31 +7334,6 @@ pub async fn run_and_wait(
         guard.cleanup();
         anyhow::bail!(
             "candidate integration cannot bypass its retained workspace freeze with a callback result"
-        );
-    }
-    if let Some((outcome_code, failure)) = discarded_writes::discarded_run_refusal(
-        &state,
-        discarded_writes::DiscardedRunFacts {
-            thread_id: &running.thread_id,
-            completed: completion.status
-                == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
-            requires_foldback: wait_requires_foldback,
-            records_terminal_generation: wait_records_terminal_generation,
-            callback_sealed: callback_sealed_result.is_some(),
-            workspace_root: guard
-                .temp_dir
-                .as_ref()
-                .and_then(|workspace| workspace.path())
-                .as_deref(),
-            pre_tree_hash: pre_tree_hash.as_deref(),
-            pre_policy_hash: pre_policy_hash.as_deref(),
-        },
-    ) {
-        guard.fail_thread_with_error(outcome_code, failure);
-        guard.cleanup();
-        anyhow::bail!(
-            "execution {} wrote files its discarded workspace would drop ({outcome_code})",
-            running.thread_id
         );
     }
     let mut pending_project_result = None;
@@ -8920,6 +8916,29 @@ async fn dispatch_detached_bg_task(
                     return;
                 }
             };
+            if let Some((outcome_code, failure)) = discarded_writes::scratch_writes_refusal(
+                bg_process_input_dir.as_ref(),
+                completion.status == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+                candidate_integration_completion.is_some()
+                    || bg_candidate_operation_authority.is_some(),
+            ) {
+                tracing::error!(
+                    phase = log_phase,
+                    thread_id = %bg_thread_id,
+                    code = outcome_code,
+                    "refusing successful settlement of a run whose private root writes are discarded"
+                );
+                let _ = fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    outcome_code,
+                    failure,
+                    None,
+                    &launch_owner,
+                );
+                drop(bg_temp_dir.take());
+                return;
+            }
             if !bg_state.state_store.process_attachment_admission_is_open() {
                 let _ = bg_state.state_store.reset_resume_attempts(&bg_thread_id);
                 release_tree_publication(
@@ -9009,44 +9028,6 @@ async fn dispatch_detached_bg_task(
                     "workspace_freeze_failed",
                     &launch_owner,
                 );
-                return;
-            }
-            if let Some((outcome_code, failure)) = discarded_writes::discarded_run_refusal(
-                &bg_state,
-                discarded_writes::DiscardedRunFacts {
-                    thread_id: &bg_thread_id,
-                    completed: completion.status
-                        == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
-                    requires_foldback: bg_requires_foldback,
-                    records_terminal_generation: bg_records_terminal_generation,
-                    callback_sealed: callback_sealed_result.is_some(),
-                    workspace_root: bg_exec_dir_path.as_deref(),
-                    pre_tree_hash: bg_pre_tree_hash.as_deref(),
-                    pre_policy_hash: bg_pre_policy_hash.as_deref(),
-                },
-            ) {
-                tracing::error!(
-                    phase = log_phase,
-                    thread_id = %bg_thread_id,
-                    code = outcome_code,
-                    "refusing successful settlement of a run whose workspace writes are discarded"
-                );
-                if let Err(cleanup_error) = fail_thread_static_owned_with_error(
-                    &bg_state,
-                    &bg_thread_id,
-                    outcome_code,
-                    failure,
-                    None,
-                    &launch_owner,
-                ) {
-                    tracing::error!(
-                        phase = log_phase,
-                        thread_id = %bg_thread_id,
-                        error = %cleanup_error,
-                        "discarded-writes failure cleanup did not settle"
-                    );
-                }
-                drop(bg_temp_dir.take());
                 return;
             }
             let mut pending_project_result = None;

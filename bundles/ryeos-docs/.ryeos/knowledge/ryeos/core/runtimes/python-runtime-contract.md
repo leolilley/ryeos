@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T00:15:24Z:033f9bdc0d4aa1434dc8f1f211ff35d1c421635aab4f5d85c4051f0a933a9141:YEq3KM5zRaf/L4jWnzg4lkynbcAgXAhOI8RmXC4lawu7N1fzwfR58mVFm0EK2834UoSZbE2NPx+sqqGKw3xKDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T01:15:13Z:8bd240982a346e951ea2d5ea4a3ceafa70a8ed18b48eaf749ce4695f11ec538f:JefohH1LXJVUH9ayS8i9bEQhj29j98+voc0W8fDRyOkH01vR6Ee7NSy3QYaMfhxdJiF5EeYfUsE1fvXgtGedCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -70,7 +70,8 @@ the live project (`--live-project`, `project.intent: live`, or a schedule's
 the live project runs from the private view, and a run that completes after
 creating, changing or deleting a file there ends failed with
 `sourced_run_discarded_writes`, naming the paths (up to a cap, with a count of
-the rest). For live project
+the rest). Under enforced isolation the process writes into the isolation
+backend's own layer, so this check does not see those writes. For live project
 access use an `@subprocess` tool without `source_scope`; to run the python tool
 on a project launch it pinned (`--pin-project` or a pinned project policy).
 Relative
