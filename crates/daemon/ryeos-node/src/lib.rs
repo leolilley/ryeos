@@ -225,6 +225,21 @@ impl LocalLifecycleEnv {
         Self::RPC_TIMEOUT
     }
 
+    /// Call `method` on this node's operator socket (the first liveness
+    /// candidate) with the bounded RPC timeout.
+    pub async fn call_operator_socket(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        let socket = self
+            .uds_candidates()
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("the node names no operator socket"))?;
+        control::call(&socket, method, params, self.rpc_timeout()).await
+    }
+
     /// Acquire the Lillux-pinned lifecycle lock guarding concurrent start and
     /// stop operations. The returned `None` is ordinary contention; the lease
     /// is self-clearing on process death.

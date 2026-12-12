@@ -37,6 +37,7 @@ async fn invoke_seat_route(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let verifier = ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
         ui: get_ui_state(&state).unwrap().clone(),
@@ -61,6 +62,7 @@ async fn invoke_seat_route(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let invoker = ryeos_api::routes::invokers::service_invocation::CompiledServiceInvocation {
         service_ref: descriptor.service_ref.into(),
@@ -1973,6 +1975,7 @@ async fn open_history_stream(
             publication: None,
             state: state.as_ref().clone(),
             webhook_dedupe: Arc::new(Default::default()),
+            arrival: Default::default(),
         })
     };
     let auth = ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {

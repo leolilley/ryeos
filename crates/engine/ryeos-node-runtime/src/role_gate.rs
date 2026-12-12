@@ -1,16 +1,20 @@
 //! The service gate's input from a grant's named roles, read live.
 //!
-//! Until the one authority check judges scope, resources and conditions, the
-//! gate reads only capabilities given at scope any with nothing narrowing
-//! them. A grant's direct capabilities give those through
+//! Until the one authority check judges scope and resources, the gate reads
+//! only capabilities given at scope any with nothing narrowing them. A
+//! grant's direct capabilities give those through
 //! [`GrantContent::gate_scopes`]; this module adds the same from each role
 //! the grant names, read from its signed item at this check and never kept,
-//! so a changed role changes the holder's next request. A named role that
-//! cannot be read refuses the request with its typed code.
+//! so a changed role changes the holder's next request. A role capability's
+//! conditions are judged against the request's facts by
+//! [`Condition::judge`](crate::condition::Condition::judge); one that is
+//! unmet is withheld, with the reason kept so a refusal can name it. A named
+//! role that cannot be read refuses the request with its typed code.
 
 use ryeos_engine::engine::Engine;
 use ryeos_engine::role_source::RoleSourceRefusal;
 
+use crate::condition::{ConditionUnmet, RequestFacts, judge_all};
 use crate::grant_body::{GrantContent, GrantScope};
 use crate::role::{Role, RoleFieldError};
 
@@ -58,26 +62,49 @@ impl Role {
         })
     }
 
-    /// The capabilities the gate reads from this role: scope any and no
-    /// conditions.
-    pub fn gate_scopes(&self) -> impl Iterator<Item = &str> {
+    /// The capabilities the gate reads from this role at scope any, each
+    /// with whether the request's facts meet its conditions.
+    pub fn gate_scopes<'a>(
+        &'a self,
+        facts: &'a RequestFacts,
+    ) -> impl Iterator<Item = (&'a str, Result<(), ConditionUnmet>)> + 'a {
         self.capabilities
             .iter()
-            .filter(|capability| {
-                capability.scope == GrantScope::Any && capability.conditions.is_empty()
+            .filter(|capability| capability.scope == GrantScope::Any)
+            .map(move |capability| {
+                (
+                    capability.name.as_str(),
+                    judge_all(&capability.conditions, facts),
+                )
             })
-            .map(|capability| capability.name.as_str())
     }
 }
 
+/// A role capability the gate does not read for this request, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Withheld {
+    pub capability: String,
+    pub role: String,
+    pub unmet: ConditionUnmet,
+}
+
+/// What the gate reads for one request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GateScopes {
+    pub scopes: Vec<String>,
+    pub withheld: Vec<Withheld>,
+}
+
 /// The gate's capabilities for a grant: its direct scope-any capabilities,
-/// then each named role's, read live, without repeats.
+/// then each named role's whose conditions the request meets, read live,
+/// without repeats.
 pub fn gate_scopes_with_roles(
     grant: &GrantContent,
     engine: &Engine,
     node_fingerprint: &str,
-) -> Result<Vec<String>, RoleRefusal> {
-    gate_scopes_from(grant, |name| {
+    facts: &RequestFacts,
+) -> Result<GateScopes, RoleRefusal> {
+    gate_scopes_from(grant, facts, |name| {
         Role::read_live(engine, name, node_fingerprint)
     })
 }
@@ -86,18 +113,33 @@ pub fn gate_scopes_with_roles(
 /// tested without a node.
 pub fn gate_scopes_from(
     grant: &GrantContent,
+    facts: &RequestFacts,
     mut read: impl FnMut(&str) -> Result<Role, RoleRefusal>,
-) -> Result<Vec<String>, RoleRefusal> {
-    let mut scopes = grant.gate_scopes();
+) -> Result<GateScopes, RoleRefusal> {
+    let mut gate = GateScopes {
+        scopes: grant.gate_scopes(),
+        withheld: Vec::new(),
+    };
     for name in &grant.roles {
         let role = read(name)?;
-        for scope in role.gate_scopes() {
-            if !scopes.iter().any(|held| held == scope) {
-                scopes.push(scope.to_owned());
+        for (scope, judged) in role.gate_scopes(facts) {
+            match judged {
+                Ok(()) => {
+                    if !gate.scopes.iter().any(|held| held == scope) {
+                        gate.scopes.push(scope.to_owned());
+                    }
+                }
+                Err(unmet) => gate.withheld.push(Withheld {
+                    capability: scope.to_owned(),
+                    role: name.clone(),
+                    unmet,
+                }),
             }
         }
     }
-    Ok(scopes)
+    gate.withheld
+        .retain(|withheld| !gate.scopes.contains(&withheld.capability));
+    Ok(gate)
 }
 
 #[cfg(test)]

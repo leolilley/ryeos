@@ -54,7 +54,22 @@ struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
     state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
+    /// The HTTP listener's own admission and router, through which
+    /// `service.request` is served.
+    signed_requests: std::sync::OnceLock<SignedRequestService>,
 }
+
+/// Serves one signed service request that arrived on the operator socket
+/// through the HTTP listener's own admission and router. The daemon binary
+/// supplies it at startup.
+pub type SignedRequestService = std::sync::Arc<
+    dyn Fn(
+            axum::extract::Request,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = axum::response::Response> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Request-level UDS publication state. The listener can begin serving with
 /// only lifecycle identity/progress, then publish AppState once callbacks are
@@ -75,8 +90,19 @@ impl DynamicServerState {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
                 state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
+                signed_requests: std::sync::OnceLock::new(),
             }),
         })
+    }
+
+    /// Serve `service.request` on the operator socket through `service`, the
+    /// HTTP listener's own admission and router. Set once, at startup.
+    pub fn serve_signed_requests_through(&self, service: SignedRequestService) {
+        let _ = self.inner.signed_requests.set(service);
+    }
+
+    pub(crate) fn signed_requests(&self) -> Option<SignedRequestService> {
+        self.inner.signed_requests.get().cloned()
     }
 
     pub fn publish_application(
