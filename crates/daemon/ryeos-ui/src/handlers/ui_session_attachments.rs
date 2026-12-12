@@ -561,8 +561,7 @@ impl DetachRequest {
 }
 
 fn session_id(ctx: &HandlerContext) -> Result<String, HandlerError> {
-    ctx.fingerprint
-        .strip_prefix("session:")
+    ctx.browser_session_id()
         .map(str::to_owned)
         .ok_or_else(|| HandlerError::Forbidden("session cookie required".into()))
 }

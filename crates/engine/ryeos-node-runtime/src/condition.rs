@@ -79,10 +79,12 @@ impl Condition {
 }
 
 /// Who vouches for a key's custody fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CustodyProof {
-    /// The node found the key file itself, among the key files its own
-    /// config names.
+    /// The node found the key file present itself, among the key files its
+    /// own config names (its own key, the configured operator's key). It
+    /// checks that the file is there, not what it holds.
     FoundByNode,
     /// The key's holder stated it in its principal record; the node cannot
     /// check it.
@@ -92,7 +94,9 @@ pub enum CustodyProof {
 impl CustodyProof {
     pub fn label(self) -> &'static str {
         match self {
-            Self::FoundByNode => "found by the node",
+            Self::FoundByNode => {
+                "found by the node: a key file the node's own config names is present"
+            }
             Self::StatedByDevice => "stated by the device",
         }
     }
@@ -101,7 +105,7 @@ impl CustodyProof {
 /// The verified facts about how one request arrived and how its key is held.
 /// Each field is set only by the admission step that verified it; a field
 /// left at its default is a fact the request does not carry.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestFacts {
     /// It arrived on the node's operator socket.
     pub local_socket: bool,
@@ -201,6 +205,14 @@ impl Condition {
             },
         }
     }
+}
+
+/// Whether any of `conditions` asks where the key is held, so admission
+/// works out custody only when something will judge it.
+pub fn names_custody(conditions: &[Condition]) -> bool {
+    conditions
+        .iter()
+        .any(|condition| matches!(condition, Condition::Custody { .. }))
 }
 
 /// Judge every condition; the first unmet one refuses.

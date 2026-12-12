@@ -30,9 +30,11 @@ fn authenticated_target_node(
     ctx: &HandlerContext,
     target_site_id: &str,
 ) -> Result<String, HandlerError> {
+    // The target node itself: a verified request from its site that no
+    // node forwarded.
     if !ctx.verified
-        || ctx.authorized_key_class
-            != Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
+        || ctx.facts.forwarded_by.is_some()
+        || ctx.facts.origin_site.as_deref() != Some(target_site_id)
         || ctx.authenticated_origin_site_id.as_deref() != Some(target_site_id)
     {
         return Err(HandlerError::Forbidden(
@@ -806,13 +808,16 @@ mod authority_tests {
 
     #[test]
     fn terminal_delivery_accepts_only_the_exact_remote_node_site() {
-        let admitted = HandlerContext::new_with_authority(
+        // The facts the signed verifier records for a peer node's request:
+        // its site, and no forwarding node.
+        let mut admitted = HandlerContext::new_with_authority(
             "fp:target-node".into(),
             Vec::new(),
             true,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode),
             Some("site:target".into()),
         );
+        admitted.facts.origin_site = Some("site:target".into());
         assert_eq!(
             authenticated_target_node(&admitted, "site:target").unwrap(),
             "fp:target-node"
@@ -822,13 +827,17 @@ mod authority_tests {
             ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
             ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal,
         ] {
-            let rejected = HandlerContext::new_with_authority(
+            let mut rejected = HandlerContext::new_with_authority(
                 "fp:operator".into(),
                 Vec::new(),
                 true,
                 Some(class),
                 Some("site:target".into()),
             );
+            if class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal {
+                rejected.facts.origin_site = Some("site:target".into());
+                rejected.facts.forwarded_by = Some("ab".repeat(32));
+            }
             assert!(authenticated_target_node(&rejected, "site:target").is_err());
         }
         assert!(authenticated_target_node(&admitted, "site:other").is_err());
