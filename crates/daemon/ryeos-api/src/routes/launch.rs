@@ -481,6 +481,7 @@ fn preflight_dispatch_launch_core(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: request.principal_id.to_string(),
         caller_scopes: request.principal_scopes.to_vec(),
+        caller_grant: None,
         engine: std::sync::Arc::clone(request.request_engine),
         plan_ctx,
         requested_call: request.call.cloned(),
@@ -778,6 +779,7 @@ fn spawn_dispatch_launch_inner(
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal_id.clone(),
             caller_scopes: principal_scopes,
+            caller_grant: None,
             engine: request_engine,
             plan_ctx,
             requested_call: call,

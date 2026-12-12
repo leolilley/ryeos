@@ -138,6 +138,7 @@ fn callee_of(term: &str) -> Option<&'static str> {
         "admit_member_launch_inputs(" => "membership_judgement::admit_member_launch_inputs",
         "admit_member_callback_start(" => "membership_judgement::admit_member_callback_start",
         "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
+        "service_gate::judge(" => "service_gate::judge",
         _ => return None,
     })
 }

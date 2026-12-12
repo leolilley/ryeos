@@ -56,9 +56,11 @@ pub struct Principal {
     /// The verified facts about how the request arrived and how its key is
     /// held.
     pub facts: RequestFacts,
-    /// Role capabilities not given for this request because a condition is
-    /// unmet, each with the fact it lacks.
-    pub withheld: Vec<ryeos_node_runtime::role_gate::Withheld>,
+    /// The caller's grant as the one authority check reads it: every direct
+    /// and role capability with its scope and judged conditions. `None`
+    /// where a membership ceiling or a forwarding node narrows the request,
+    /// which the gate then judges by `scopes` alone.
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
 }
 
 /// How a request reached admission. Only the node's operator socket
@@ -844,22 +846,37 @@ pub(crate) fn verify_request_arriving(
         names_custody(&content.conditions) || roles.iter().any(Role::names_custody),
     );
     judge_all(&content.conditions, &facts).map_err(RequestAuthError::Condition)?;
-    let gate = ryeos_node_runtime::role_gate::gate_scopes_from(content, &facts, |name| {
-        roles
-            .iter()
-            .find(|role| role.name == name)
-            .cloned()
-            .ok_or_else(|| {
-                ryeos_node_runtime::role_gate::RoleRefusal::Source(
-                    ryeos_engine::role_source::RoleSourceRefusal::Unknown {
-                        name: name.to_owned(),
-                    },
-                )
-            })
-    })
+    let caller_grant = ryeos_node_runtime::role_gate::caller_grant_from(
+        content,
+        identity.clone(),
+        &facts,
+        |name| {
+            roles
+                .iter()
+                .find(|role| role.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    ryeos_node_runtime::role_gate::RoleRefusal::Source(
+                        ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                            name: name.to_owned(),
+                        },
+                    )
+                })
+        },
+    )
     .map_err(RequestAuthError::Role)?;
-    let (member_class, scopes) =
-        judge_membership(state, &auth_key.grant, fingerprint, gate.scopes)?;
+    let (member_class, scopes) = judge_membership(
+        state,
+        &auth_key.grant,
+        fingerprint,
+        caller_grant.unnarrowed_names(),
+    )?;
+    // Only a key acting on this node in its own right carries its whole
+    // grant to the gate. A member's ceiling and a forwarding node's grant
+    // narrow `scopes`, and the gate then judges those names alone.
+    let caller_grant =
+        (member_class.is_none() && facts.origin_site.is_none() && facts.forwarded_by.is_none())
+            .then_some(caller_grant);
 
     record_request_nonce(fingerprint, nonce)?;
 
@@ -878,7 +895,7 @@ pub(crate) fn verify_request_arriving(
         forwarding_scopes: None,
         identity,
         facts,
-        withheld: gate.withheld,
+        caller_grant,
     })
 }
 
@@ -1137,7 +1154,7 @@ fn verify_delegated(
         forwarding_scopes: Some(node_key.scopes.clone()),
         identity,
         facts,
-        withheld: Vec::new(),
+        caller_grant: None,
     })
 }
 

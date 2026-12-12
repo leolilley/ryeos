@@ -1908,6 +1908,7 @@ async fn try_execute_recorded_service(
     let context = ExecutionContext {
         principal_fingerprint: owner.to_owned(),
         caller_scopes: scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx: PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -2038,6 +2039,7 @@ fn dispatch_pinned_public_worker(
                 let context = ryeos_executor::executor::ExecutionContext {
                     principal_fingerprint: principal.clone(),
                     caller_scopes: scopes.clone(),
+                    caller_grant: None,
                     engine: request_engine,
                     plan_ctx,
                     disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
@@ -4958,6 +4960,7 @@ async fn run_production_tls_candidate(
         let context = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal,
             caller_scopes: scopes,
+            caller_grant: None,
             engine: state.engine.clone(),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,

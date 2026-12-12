@@ -133,6 +133,7 @@ pub async fn handle(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx: plan_ctx.clone(),
         requested_call: None,
