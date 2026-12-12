@@ -148,12 +148,11 @@ fn capability(index: usize, entry: &serde_yaml::Value) -> Result<RoleCapability,
         .to_owned();
     ryeos_runtime::authorizer::validate_scope_pattern(&name)
         .map_err(|problem| RoleFieldError::new(at("name"), problem))?;
-    let scope: GrantScope = serde_yaml::from_value(
+    let scope = scope(
         map.get("scope")
-            .ok_or_else(|| RoleFieldError::new(at("scope"), "is missing"))?
-            .clone(),
+            .ok_or_else(|| RoleFieldError::new(at("scope"), "is missing"))?,
     )
-    .map_err(|error| RoleFieldError::new(at("scope"), format!("is not a scope: {error}")))?;
+    .map_err(|problem| RoleFieldError::new(at("scope"), problem))?;
     if let GrantScope::NamedOwners(owners) = &scope {
         if owners.is_empty() {
             return Err(RoleFieldError::new(
@@ -202,6 +201,24 @@ fn capability(index: usize, entry: &serde_yaml::Value) -> Result<RoleCapability,
         pass_on,
         max_hops,
     })
+}
+
+/// `any`, `own`, or `{named_owners: [<principal id>, ...]}`, the same forms
+/// a grant's capability scope takes.
+fn scope(value: &serde_yaml::Value) -> Result<GrantScope, String> {
+    match value {
+        serde_yaml::Value::String(word) if word == "any" => Ok(GrantScope::Any),
+        serde_yaml::Value::String(word) if word == "own" => Ok(GrantScope::Own),
+        serde_yaml::Value::Mapping(map) if map.len() == 1 => {
+            let owners = map
+                .get("named_owners")
+                .ok_or_else(|| "must be `any`, `own` or `named_owners`".to_owned())?;
+            serde_yaml::from_value(owners.clone())
+                .map(GrantScope::NamedOwners)
+                .map_err(|error| format!("named_owners is not a list of principal ids: {error}"))
+        }
+        _ => Err("must be `any`, `own` or `named_owners`".to_owned()),
+    }
 }
 
 fn limits(value: &serde_yaml::Value) -> Result<BTreeMap<String, u64>, RoleFieldError> {

@@ -11,20 +11,21 @@ use serde::{Deserialize, Serialize};
 
 pub use ryeos_engine::trust::KeyCustody;
 
-/// One fact a capability requires.
+/// One fact a capability requires. A fact with no value is an empty struct
+/// variant so that an unknown field beside it is refused too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Condition {
     /// The request arrived on the node's local socket.
-    LocalSocket,
+    LocalSocket {},
     /// The request came from this origin site (`site:<name>`).
     OriginSite { site: String },
     /// The request came through a browser session.
-    BrowserSession,
+    BrowserSession {},
     /// A named node forwarded the request with its co-signature.
     ForwardedBy { node: String },
     /// The request was made under a delegation.
-    Delegation,
+    Delegation {},
     /// The private half of the key is held in one of these custodies.
     Custody { accepted: Vec<KeyCustody> },
     /// The key is of one of these algorithms, by tag (`ed25519`, `p256`).
@@ -35,11 +36,11 @@ impl Condition {
     /// The fact's name as data writes it.
     pub fn fact(&self) -> &'static str {
         match self {
-            Self::LocalSocket => "local_socket",
+            Self::LocalSocket {} => "local_socket",
             Self::OriginSite { .. } => "origin_site",
-            Self::BrowserSession => "browser_session",
+            Self::BrowserSession {} => "browser_session",
             Self::ForwardedBy { .. } => "forwarded_by",
-            Self::Delegation => "delegation",
+            Self::Delegation {} => "delegation",
             Self::Custody { .. } => "custody",
             Self::Algorithm { .. } => "algorithm",
         }
@@ -72,7 +73,7 @@ impl Condition {
                 }
                 Ok(())
             }
-            Self::LocalSocket | Self::BrowserSession | Self::Delegation => Ok(()),
+            Self::LocalSocket {} | Self::BrowserSession {} | Self::Delegation {} => Ok(()),
         }
     }
 }
