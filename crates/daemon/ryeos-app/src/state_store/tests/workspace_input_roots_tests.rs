@@ -233,6 +233,29 @@ fn the_abandoned_intent_age_defaults_and_clamps() {
     );
 }
 
+fn captured_policy() -> ryeos_state::objects::CapturedThreadHistoryPolicy {
+    use ryeos_state::objects::{
+        CapturedEffectiveTrustClass, CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance,
+        CapturedPolicyProvenance, CapturedThreadHistoryPolicy, ThreadHistoryRetention,
+    };
+    let hash = "a".repeat(64);
+    CapturedThreadHistoryPolicy {
+        retention: ThreadHistoryRetention::TerminalFor { seconds: 60 },
+        canonical_item_ref: "directive:test".to_string(),
+        item_content_hash: hash.clone(),
+        item_signer_fingerprint: Some(hash.clone()),
+        item_trust_class: CapturedItemTrustClass::Trusted,
+        kind_schema_content_hash: hash,
+        resolved_from: CapturedPolicyProvenance::ItemAuthored {
+            composed_path: "history".to_string(),
+            requested_seconds: 60,
+            effective_trust_class: CapturedEffectiveTrustClass::TrustedBundle,
+            minimum_clamp: None,
+            node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
+        },
+    }
+}
+
 fn stored_input_pair(
     cas: &lillux::CasStore,
     owner: &str,
@@ -246,6 +269,7 @@ fn stored_input_pair(
             "directive:test",
             "directive-runtime",
         )
+        .captured_history_policy(Some(captured_policy()))
         .status(ThreadStatus::Completed)
         .created_at("2026-01-01T00:00:00Z".to_string())
         .updated_at("2026-01-01T00:00:00Z".to_string())
@@ -305,8 +329,19 @@ fn a_sweep_after_retiring_an_abandoned_intent_deletes_its_input_and_keeps_a_born
         .unwrap();
     assert_eq!(retired.retired, vec![abandoned_op]);
 
+    // The roots the production path reports. The fixture's born child also
+    // names a placeholder original snapshot that was never stored, so only the
+    // roots this test stored objects for go to the sweep.
+    let reported = store.active_resume_snapshot_roots().unwrap();
+    assert!(reported.contains(&kept.snapshot_hash));
+    assert!(reported.contains(kept.output_capture_hash.as_ref().unwrap()));
+    assert!(!reported.contains(&abandoned.snapshot_hash));
+    assert!(!reported.contains(abandoned.output_capture_hash.as_ref().unwrap()));
     let roots = ryeos_state::gc::AdditionalCasRoots {
-        object_hashes: store.active_resume_snapshot_roots().unwrap(),
+        object_hashes: reported
+            .into_iter()
+            .filter(|hash| path(hash).is_file())
+            .collect(),
         blob_hashes: Vec::new(),
     };
     ryeos_state::gc::run_gc_with_additional_roots(
