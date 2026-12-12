@@ -124,7 +124,11 @@ impl Envelope<'_> {
         if let Some(grant) = &grant {
             // Wildcards never satisfy an offline scope: the exact scope must
             // be named by the grant.
-            if !grant.scopes.iter().any(|scope| *scope == spec.scope()) {
+            if !grant
+                .gate_scopes()
+                .iter()
+                .any(|scope| *scope == spec.scope())
+            {
                 return refuse(
                     RefusalReason::ScopeNotGranted,
                     format!("the grant does not name the scope `{}`", spec.scope()),
@@ -381,7 +385,7 @@ pub fn wildcard_only_grants(app_root: &Path, node: &NodeIdentity) -> Vec<Wildcar
         };
         let reached: Vec<&'static str> = operations()
             .iter()
-            .filter(|spec| matches_only_by_wildcard(&grant.scopes, &spec.scope()))
+            .filter(|spec| matches_only_by_wildcard(&grant.gate_scopes(), &spec.scope()))
             .map(|spec| spec.id)
             .collect();
         if !reached.is_empty() {

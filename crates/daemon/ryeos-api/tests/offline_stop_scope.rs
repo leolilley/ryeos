@@ -99,9 +99,10 @@ impl Rig {
             &directory,
             &fp,
             &encoded,
-            &[RESTART_SCOPE.to_owned()],
-            "remote operator",
-            "test",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "remote operator",
+                &[RESTART_SCOPE.to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms::for_tests(),
             &self.state.identity,

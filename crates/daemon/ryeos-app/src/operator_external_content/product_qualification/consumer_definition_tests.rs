@@ -495,9 +495,10 @@ product_qualification_policy:
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &["ryeos.execute.service.node/status".into()],
-        "fixture operator",
-        "fixture",
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "fixture operator",
+            &["ryeos.execute.service.node/status".into()],
+        ),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),

@@ -173,7 +173,7 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
     )
     .ok()??;
     grant.ensure_unexpired(now).ok()?;
-    Some(grant.scopes)
+    Some(grant.gate_scopes())
 }
 
 /// The membership classes `principal` holds or ever held: the class of every
@@ -343,14 +343,42 @@ fn eligibility(
     })
 }
 
-fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> GrantTerms {
-    GrantTerms {
+/// The node admits an enrolled key under its own identity, recording the
+/// enrolment evidence.
+fn terms(
+    state: &AppState,
+    eligible: &Eligible,
+    ctx: &HandlerContext,
+    now: u64,
+) -> Result<GrantTerms, HandlerError> {
+    Ok(GrantTerms {
         expires_at: GrantExpiry::At(now + eligible.admitted.policy().grant_lifetime_secs),
         authorized_by: AuthorizedBy::principal_request(
             &ctx.fingerprint,
             ctx.signed_request_digest.clone(),
         ),
-    }
+        issued: ryeos_node_runtime::identity::Issuance::admission(
+            super::grant_terms::node_identity(state)?,
+            eligible.evidence.to_granted_by(),
+        ),
+    })
+}
+
+/// The enrolled grant: held by the owner the evidence names, giving the
+/// policy's scopes.
+fn enrolled_content(
+    eligible: &Eligible,
+) -> Result<ryeos_node_runtime::identity::GrantContent, HandlerError> {
+    let holder = eligible
+        .evidence
+        .owner
+        .parse()
+        .map_err(|error| HandlerError::Internal(format!("enrolment owner: {error:#}")))?;
+    Ok(ryeos_node_runtime::identity::GrantContent::direct_any(
+        holder,
+        ENROLLED_LABEL,
+        &eligible.admitted.policy().scopes,
+    ))
 }
 
 fn response(eligible: Eligible, terms: &GrantTerms) -> Result<Value, HandlerError> {
@@ -374,14 +402,12 @@ pub async fn handle(
     admit_attempt(&ctx.fingerprint)?;
     let eligible = eligibility(&state, &ctx, &req)?;
     let now = lillux::time::unix_secs_now();
-    let terms = terms(&eligible, &ctx, now);
+    let terms = terms(&state, &eligible, &ctx, now)?;
     let created = ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &eligible.fingerprint,
         &eligible.public_key_b64,
-        &eligible.admitted.policy().scopes,
-        ENROLLED_LABEL,
-        &eligible.evidence.to_granted_by(),
+        &enrolled_content(&eligible)?,
         &lillux::time::iso8601_from_unix_secs(now),
         &terms,
         state.identity.signing_key(),
@@ -425,7 +451,7 @@ pub async fn handle_renew(
     .ok()
     .flatten()
     .ok_or_else(not_eligible)?;
-    let recorded = EnrolmentEvidence::parse(&existing.granted_by).ok_or_else(not_eligible)?;
+    let recorded = EnrolmentEvidence::parse(existing.evidence()).ok_or_else(not_eligible)?;
     if recorded.owner != eligible.evidence.owner {
         return Err(not_eligible());
     }
@@ -436,14 +462,12 @@ pub async fn handle_renew(
         return Err(not_eligible());
     }
 
-    let terms = terms(&eligible, &ctx, now);
+    let terms = terms(&state, &eligible, &ctx, now)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         &eligible.fingerprint,
         &eligible.public_key_b64,
-        &policy.scopes,
-        ENROLLED_LABEL,
-        &eligible.evidence.to_granted_by(),
+        &enrolled_content(&eligible)?,
         &lillux::time::iso8601_from_unix_secs(now),
         &terms,
         &state.identity,
@@ -770,14 +794,15 @@ mod tests {
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
             &operator_b64,
-            &["*".to_owned()],
-            "operator",
-            &format!("fp:{}", operator.fingerprint()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_owned()]),
             "2026-01-01T00:00:00Z",
-            &GrantTerms::operator(AuthorizedBy::principal_request(
-                operator.fingerprint(),
-                None,
-            )),
+            &GrantTerms {
+                expires_at: GrantExpiry::None,
+                authorized_by: AuthorizedBy::principal_request(operator.fingerprint(), None),
+                issued: ryeos_node_runtime::identity::Issuance::genesis(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                ),
+            },
             state.identity.signing_key(),
             WildcardPolicy::AllowBootstrap,
         )
@@ -934,12 +959,12 @@ mod tests {
         assert_eq!(response["owner"], node.owner.as_str());
 
         let grant = grant_of(&node, &laptop).expect("the grant was written");
-        assert_eq!(grant.scopes, vec![SCOPE.to_owned()]);
+        assert_eq!(grant.gate_scopes(), vec![SCOPE.to_owned()]);
         let GrantExpiry::At(expires) = grant.expires_at else {
             panic!("an enrolled grant expires");
         };
         assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
-        let evidence = EnrolmentEvidence::parse(&grant.granted_by).expect("evidence is recorded");
+        let evidence = EnrolmentEvidence::parse(grant.evidence()).expect("evidence is recorded");
         assert_eq!(evidence.owner, node.owner);
         assert!(evidence.via.contains("\"record\""), "{}", evidence.via);
         assert_eq!(
@@ -1015,7 +1040,7 @@ mod tests {
             &node.state,
             &grant,
             &fingerprint(&laptop),
-            grant.scopes.clone(),
+            grant.gate_scopes(),
         )
         .expect("an enrolled grant is judged");
         assert_eq!(effective, vec![SCOPE.to_owned()]);
@@ -1157,14 +1182,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1199,14 +1223,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1242,7 +1265,8 @@ mod tests {
         let grant = grant_of(&node, &laptop).unwrap();
         assert!(
             !grant
-                .scopes
+                .content
+                .capability_names()
                 .iter()
                 .any(|scope| scope.contains("identity/authorize-key"))
         );
@@ -1416,14 +1440,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&rotated),
             &public_key_text(&rotated)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1518,7 +1541,7 @@ mod tests {
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
             .expect("every scope is within the class ceiling");
-        assert_eq!(grant_of(&node, &laptop).unwrap().scopes, vec![SCOPE]);
+        assert_eq!(grant_of(&node, &laptop).unwrap().gate_scopes(), vec![SCOPE]);
     }
 
     #[tokio::test]
@@ -1536,14 +1559,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
