@@ -12851,7 +12851,7 @@ mod member_recovery_tests {
 /// and no link, and the run is refused. Returns the born thread and a stop the
 /// child inherited from its parent, when it did.
 fn birth_direct_root(
-    state: &crate::state::AppState,
+    state: &AppState,
     thread_id: &str,
     parent_thread_id: Option<&str>,
     request: &ryeos_app::thread_lifecycle::ResolvedExecutionRequest,
