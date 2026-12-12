@@ -1410,6 +1410,10 @@ mod tests {
             });
         assert_eq!(lookalike.browser_session_id(), None);
         assert!(!lookalike.facts.browser_session);
+        let verified = HandlerContext::new("session:abc".into(), vec![], true)
+            .with_request_facts(Default::default());
+        assert_eq!(verified.browser_session_id(), None);
+        assert!(!verified.facts.browser_session);
 
         let grant = MintedSessionGrant {
             session_id: "abc".into(),
@@ -1530,12 +1534,30 @@ mod tests {
 
         let mut with_identity = bare.clone();
         with_identity.identity = Some(format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap());
-        let mut with_fact = bare.clone();
-        with_fact.facts.local_socket = true;
         let mut with_class = bare.clone();
         with_class.authorized_key_class =
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
-        for context in [with_identity, with_fact, with_class] {
+        let mut planted = vec![with_identity, with_class];
+        let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
+            |facts| facts.local_socket = true,
+            |facts| facts.origin_site = Some("site:other".into()),
+            |facts| facts.browser_session = true,
+            |facts| facts.forwarded_by = Some("ab".repeat(32)),
+            |facts| facts.delegation = true,
+            |facts| {
+                facts.custody = Some((
+                    ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+                    ryeos_node_runtime::condition::CustodyProof::FoundByNode,
+                ))
+            },
+            |facts| facts.algorithm = Some("ed25519".into()),
+        ];
+        for plant in facts {
+            let mut context = bare.clone();
+            plant(&mut context.facts);
+            planted.push(context);
+        }
+        for context in planted {
             assert!(
                 context
                     .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
