@@ -293,8 +293,10 @@ fn planted(text: &str) -> Vec<Source> {
 fn each_banned_sink_is_seen_when_planted() {
     for token in BANNED {
         let hits = banned_hits(&format!("fn f() {{\n    let _ = x.{token};\n}}\n"));
-        assert_eq!(hits.len(), 1, "{token} is not seen");
-        assert_eq!(hits[0], (2, *token));
+        // A token that contains another (`set_srcdoc`, `srcdoc`) is seen once
+        // for each, always on the planted line.
+        assert!(hits.contains(&(2, *token)), "{token} is not seen: {hits:?}");
+        assert!(hits.iter().all(|(line, _)| *line == 2), "{hits:?}");
     }
     // A comment about a sink is not a use of it.
     assert!(banned_hits("// innerHTML is never used\n/// postMessage neither\n").is_empty());
