@@ -148,6 +148,7 @@ async fn tail(
             state,
             publication: None,
             webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
+            arrival: Default::default(),
         },
         None,
     )

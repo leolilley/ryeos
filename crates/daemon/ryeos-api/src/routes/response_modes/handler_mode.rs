@@ -506,6 +506,7 @@ impl CompiledHandlerMode {
             state: ctx.state,
             publication: ctx.publication,
             webhook_dedupe: ctx.webhook_dedupe,
+            arrival: crate::auth::RequestArrival::of(&ctx.request_parts.extensions),
         };
 
         // The confined entry point runs exactly the item the anchor check
