@@ -4426,6 +4426,7 @@ impl ThreadLifecycleService {
                 inherited_stop,
                 lineage,
                 persisted,
+                ..
             } => {
                 if let Some(birth) = &birth {
                     self.publish_records(&birth.persisted);
