@@ -1,0 +1,172 @@
+//! An application embedding ryeos reads a run's outcome from the terminal
+//! lifecycle event of its chain. A real run's `thread_completed` event is
+//! read through `events.chain_replay` with the fields the shipped reference
+//! names, and another principal's read of the same chain returns no event.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+use std::time::Duration;
+
+use common::DaemonHarness;
+use common::fast_fixture::write_authorized_key_with_scopes;
+use lillux::crypto::SigningKey;
+use reqwest::StatusCode;
+use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+use serde_json::{Value, json};
+
+const TOOL: &str = "category: eventcheck
+executor_id: \"@subprocess\"
+execution_protocol: \"protocol:ryeos/core/opaque\"
+config:
+  command: /bin/sh
+  args: [\"-c\", \"echo done\"]
+";
+
+/// Q: a key of another principal.
+fn other_principal() -> SigningKey {
+    SigningKey::from_bytes(&[0x73_u8; 32])
+}
+
+async fn execute_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (StatusCode, Value) {
+    let bytes = serde_json::to_vec(&body).expect("encode the request");
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = tokio::time::timeout(Duration::from_secs(60), request.send())
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(Value::Null);
+    (status, value)
+}
+
+fn plant(project: &Path, signer: &SigningKey) {
+    let dir = project.join(".ryeos/tools/eventcheck");
+    std::fs::create_dir_all(&dir).expect("create tools dir");
+    std::fs::write(
+        dir.join("echo.yaml"),
+        lillux::signature::sign_content(TOOL, signer, "#", None),
+    )
+    .expect("write tool");
+}
+
+async fn chain_replay_as(h: &DaemonHarness, key: &SigningKey, chain: &str) -> (StatusCode, Value) {
+    execute_as(
+        h,
+        key,
+        json!({
+            "item_ref": "service:events/chain_replay",
+            "ref_bindings": {},
+            "parameters": {"chain_root_id": chain, "limit": 100},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await
+}
+
+fn events(body: &Value) -> Vec<Value> {
+    body.pointer("/result/events")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_reads_none() {
+    let q = other_principal();
+    let q_plant = q.clone();
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        move |state_path, _user, fixture| {
+            write_authorized_key_with_scopes(
+                state_path,
+                &q_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a daemon with another principal's key");
+    let p1 = h.user_key.clone().expect("fast fixture operator key");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant(project.path(), &fixture.user);
+
+    let (status, body) = execute_as(
+        &h,
+        &p1,
+        json!({
+            "item_ref": "tool:eventcheck/echo",
+            "ref_bindings": {},
+            "project_path": project.path().to_str().expect("utf-8 path"),
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::local_live(ExecutionResponse::Wait),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "launch: {body:#}");
+    let thread = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .expect("the launch names its thread")
+        .to_owned();
+    let chain = body
+        .pointer("/thread/chain_root_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| thread.clone());
+
+    let (status, own) = chain_replay_as(&h, &p1, &chain).await;
+    assert_eq!(status, StatusCode::OK, "the owner reads its chain: {own:#}");
+    let own_events = events(&own);
+    let terminal = own_events
+        .iter()
+        .find(|event| event["event_type"] == "thread_completed")
+        .unwrap_or_else(|| panic!("the chain has no thread_completed event: {own:#}"));
+    let payload = &terminal["payload"];
+    for (field, kind) in [
+        ("result_present", "boolean"),
+        ("result_size_bytes", "number"),
+        ("result_digest", "string"),
+        ("has_error", "boolean"),
+        ("error_size_bytes", "number"),
+        ("error_digest", "string"),
+        ("artifact_count", "number"),
+    ] {
+        let value = &payload[field];
+        let matches = match kind {
+            "boolean" => value.is_boolean(),
+            "number" => value.is_number(),
+            _ => value.is_string(),
+        };
+        assert!(
+            matches,
+            "terminal payload field `{field}` is not a {kind}: {payload}"
+        );
+    }
+    assert_eq!(payload["has_error"], json!(false), "{payload}");
+    let seqs: Vec<i64> = own_events
+        .iter()
+        .map(|event| event["chain_seq"].as_i64().expect("chain_seq"))
+        .collect();
+    assert!(
+        seqs.windows(2).all(|pair| pair[0] < pair[1]),
+        "events are in chain_seq order: {seqs:?}"
+    );
+
+    let (status, other) = chain_replay_as(&h, &q, &chain).await;
+    let seen = events(&other);
+    assert!(
+        seen.is_empty(),
+        "another principal must read none of the chain's events ({status}): {other:#}"
+    );
+}

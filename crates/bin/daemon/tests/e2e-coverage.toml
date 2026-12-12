@@ -535,6 +535,11 @@ authority = true
 covers = ["lillux", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter"]
 paths = ["crates/engine/ryeos-engine/src/execution_workspace.rs"]
 
+[tests.outcome_events_e2e]
+covers = []
+paths = ["bundles/core/.ryeos/services/events/chain_replay.yaml", "crates/daemon/ryeos-app/src/event_store_service.rs", "crates/daemon/ryeos-app/src/state_store/thread_finalize.rs"]
+authority = true
+
 [tests.pinned_advance_head_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-node-runtime", "ryeos-project-capture", "ryeos-runtime", "ryeos-state", "ryeos-vault"]
 paths = ["crates/state/ryeos-state/src/project_materialization.rs"]
