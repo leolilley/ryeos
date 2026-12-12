@@ -32,11 +32,17 @@ pub struct BrowserLaunchMode {
 pub struct CompiledBrowserLaunchMode {
     invoker: Arc<dyn CompiledRouteInvocation>,
     source_config_template: serde_json::Value,
+    /// The route declares `response.frame_policy`.
+    frame_policy: bool,
 }
 
 impl ResponseMode for BrowserLaunchMode {
     fn key(&self) -> &'static str {
         "browser_launch"
+    }
+
+    fn carries_frame_policy(&self) -> bool {
+        true
     }
 
     fn compile(
@@ -96,6 +102,7 @@ impl ResponseMode for BrowserLaunchMode {
         Ok(Arc::new(CompiledBrowserLaunchMode {
             invoker,
             source_config_template: raw.response.source_config.clone(),
+            frame_policy: raw.response.frame_policy,
         }))
     }
 }
@@ -111,7 +118,11 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<axum::response::Response, RouteDispatchError> {
-        let frame_policy = frame_policy::current(&ctx.state)?.clone();
+        let frame_policy = if self.frame_policy {
+            Some(frame_policy::current(&ctx.state)?.clone())
+        } else {
+            None
+        };
         let input = if !self.source_config_template.is_null() {
             interpolation::interpolate_path(&self.source_config_template, &ctx.captures)?
         } else {
@@ -148,7 +159,9 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         };
 
         let mut response = launch_response(&value)?;
-        frame_policy::apply(response.headers_mut(), &frame_policy)?;
+        if let Some(policy) = &frame_policy {
+            frame_policy::apply(response.headers_mut(), policy)?;
+        }
         attach_recorded_thread_header(&mut response, thread_id.as_deref())?;
         Ok(response)
     }

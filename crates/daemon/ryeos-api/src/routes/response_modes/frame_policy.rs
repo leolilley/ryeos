@@ -11,14 +11,6 @@ use ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSes
 
 use crate::route_error::RouteDispatchError;
 
-/// The id prefix of the routes the UI bundle serves its pages under.
-const UI_ROUTE_ID_PREFIX: &str = "ui/";
-
-/// Whether the route with this id serves a page of the UI.
-pub fn is_ui_route(route_id: &str) -> bool {
-    route_id.starts_with(UI_ROUTE_ID_PREFIX)
-}
-
 /// The frame policy of the current policy generation.
 pub fn current(state: &AppState) -> Result<&UiBrowserSessionPolicy, RouteDispatchError> {
     state

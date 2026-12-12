@@ -260,6 +260,7 @@ async fn recorded_route_http_response_exposes_the_persisted_thread_identity() {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {
@@ -333,6 +334,7 @@ async fn failed_recorded_route_http_response_exposes_the_failed_thread_identity(
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {

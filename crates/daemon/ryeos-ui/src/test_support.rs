@@ -1185,6 +1185,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {

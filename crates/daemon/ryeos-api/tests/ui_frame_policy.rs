@@ -74,8 +74,12 @@ fn generation(frame_ancestors: &[&str]) -> Arc<NodePolicySnapshot> {
     )]))
 }
 
-fn route(id: &str, source: Option<&str>) -> CompiledRoute {
+/// A static route; `declared` says whether it declares `response.frame_policy`.
+fn route(id: &str, source: Option<&str>, declared: bool) -> CompiledRoute {
     let mut response = json!({"mode": "static", "status": 200, "content_type": "text/html"});
+    if declared {
+        response["frame_policy"] = json!(true);
+    }
     match source {
         Some(path) => {
             response["source"] = json!("assets");
@@ -162,7 +166,10 @@ fn csp(headers: &HeaderMap) -> &str {
 async fn an_empty_list_forbids_framing_on_the_index_and_on_an_asset() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     state.node_policy = generation(&[]);
-    for route in [route("ui/index", None), route("ui/assets", Some("main.js"))] {
+    for route in [
+        route("ui/index", None, true),
+        route("ui/assets", Some("main.js"), true),
+    ] {
         let headers = serve(&route, &state).await.unwrap();
         assert_eq!(csp(&headers), format!("{BASE_CSP}; frame-ancestors 'none'"));
         assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
@@ -173,7 +180,10 @@ async fn an_empty_list_forbids_framing_on_the_index_and_on_an_asset() {
 async fn a_listed_origin_may_frame_and_sends_no_frame_options() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     state.node_policy = generation(&["https://app.example.org"]);
-    for route in [route("ui/index", None), route("ui/assets", Some("main.js"))] {
+    for route in [
+        route("ui/index", None, true),
+        route("ui/assets", Some("main.js"), true),
+    ] {
         let headers = serve(&route, &state).await.unwrap();
         assert_eq!(
             csp(&headers),
@@ -186,7 +196,7 @@ async fn a_listed_origin_may_frame_and_sends_no_frame_options() {
 #[tokio::test]
 async fn a_new_policy_generation_changes_the_next_response_without_a_restart() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let index = route("ui/index", None);
+    let index = route("ui/index", None, true);
     state.node_policy = generation(&[]);
     assert!(csp(&serve(&index, &state).await.unwrap()).ends_with("frame-ancestors 'none'"));
     state.node_policy = generation(&["https://a.example.org", "https://b.example.org"]);
@@ -199,7 +209,9 @@ async fn a_new_policy_generation_changes_the_next_response_without_a_restart() {
 async fn a_route_outside_the_ui_keeps_its_own_policy() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     state.node_policy = generation(&[]);
-    let headers = serve(&route("public/page", None), &state).await.unwrap();
+    let headers = serve(&route("public/page", None, false), &state)
+        .await
+        .unwrap();
     assert_eq!(csp(&headers), BASE_CSP);
     assert!(headers.get(header::X_FRAME_OPTIONS).is_none());
 }
@@ -208,7 +220,9 @@ async fn a_route_outside_the_ui_keeps_its_own_policy() {
 async fn a_ui_page_without_the_policy_is_refused_not_served_unframed() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     state.node_policy = Arc::new(NodePolicySnapshot::from_test_records(Vec::new()));
-    let error = serve(&route("ui/index", None), &state).await.unwrap_err();
+    let error = serve(&route("ui/index", None, true), &state)
+        .await
+        .unwrap_err();
     assert!(
         matches!(error, RouteDispatchError::Internal(_)),
         "{error:?}"
@@ -218,7 +232,7 @@ async fn a_ui_page_without_the_policy_is_refused_not_served_unframed() {
 #[tokio::test]
 async fn a_not_modified_answer_carries_the_whole_current_policy() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let assets = route("ui/assets", Some("main.js"));
+    let assets = route("ui/assets", Some("main.js"), true);
     // The page the browser holds was served when no origin could frame it.
     state.node_policy = generation(&[]);
     let first = serve(&assets, &state).await.unwrap();
@@ -255,4 +269,47 @@ fn a_response_with_no_policy_of_its_own_gets_exactly_the_frame_directive() {
     )
     .unwrap();
     assert_eq!(csp(&headers), "frame-ancestors https://app.example.org");
+}
+
+#[tokio::test]
+async fn the_route_declares_the_policy_not_its_id() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    state.node_policy = generation(&[]);
+    // An id under `ui/` that does not declare it is not a UI page.
+    let headers = serve(&route("ui/other", None, false), &state)
+        .await
+        .unwrap();
+    assert_eq!(csp(&headers), BASE_CSP);
+    // An id elsewhere that declares it is.
+    let headers = serve(&route("pages/home", None, true), &state)
+        .await
+        .unwrap();
+    assert!(csp(&headers).ends_with("frame-ancestors 'none'"));
+}
+
+/// The signed routes of the UI bundle: its static pages and its launch
+/// redirect declare the frame policy, and nothing else does.
+#[test]
+fn the_shipped_ui_routes_declare_the_policy_on_the_pages_only() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/ryeos-ui/.ryeos/node/routes/ui");
+    let mut declared = Vec::new();
+    let mut walk = vec![dir.clone()];
+    while let Some(directory) = walk.pop() {
+        for entry in std::fs::read_dir(&directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let route: serde_json::Value =
+                serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text)).unwrap();
+            if route["response"]["frame_policy"] == json!(true) {
+                declared.push(route["id"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    declared.sort();
+    assert_eq!(declared, ["ui/assets", "ui/index", "ui/launch"]);
 }

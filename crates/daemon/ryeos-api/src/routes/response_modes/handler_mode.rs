@@ -1166,6 +1166,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest::default(),

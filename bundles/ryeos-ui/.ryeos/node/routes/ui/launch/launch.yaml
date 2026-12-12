@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-19T05:40:59Z:c7c513cfc02bb7d4262d9288dd6e9c6b6e171d45edff25294635dcc2cf72db32:1soJYtHfa+XPQAidTrDOPFyQ0B2J0CuhlvHuzVFUPzNKWMRdjyVwwuVvGN2dtopbbcZ8NyNngYCyJTPwslCIBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T09:32:46Z:84a5afdaa1495cb29d309bb8fddb39ff478d0d91ffac6f91c1821ce697a1b240:G7T/7/HbKLLXyKDAhsw8d4H0tedGgCUSSF6zYDOQ6PpMWtLeBGFlE8BPsiIRkwCOBOsx8xiiKoH7ZMgvrvIzDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/launch
 path: /ui/launch/{token}
 methods:
@@ -10,6 +10,7 @@ limits:
   concurrent_max: 64
 response:
   mode: browser_launch
+  frame_policy: true
   source: "service:ui/launch"
   source_config:
     token: "${path.token}"

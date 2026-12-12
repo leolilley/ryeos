@@ -79,6 +79,11 @@ pub struct RawResponseSpec {
     pub content_type: Option<String>,
     #[serde(default)]
     pub body_b64: Option<String>,
+    /// The response is a page of the UI and carries the frame policy of the
+    /// signed `ui_browser_sessions` node policy. Only the static and
+    /// browser-launch modes accept it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame_policy: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

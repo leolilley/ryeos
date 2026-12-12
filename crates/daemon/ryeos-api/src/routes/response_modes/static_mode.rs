@@ -82,6 +82,9 @@ pub struct CompiledStaticMode {
     status: StatusCode,
     content_type: Option<HeaderValue>,
     source: CompiledStaticSource,
+    /// The route declares `response.frame_policy`: its pages carry the frame
+    /// policy of the current `ui_browser_sessions` policy.
+    frame_policy: bool,
 }
 
 /// Security headers applied to all embedded asset responses.
@@ -269,6 +272,10 @@ impl ResponseMode for StaticMode {
         true
     }
 
+    fn carries_frame_policy(&self) -> bool {
+        true
+    }
+
     fn compile(
         &self,
         raw: &RawRouteSpec,
@@ -402,6 +409,7 @@ impl ResponseMode for StaticMode {
             status,
             content_type,
             source,
+            frame_policy: raw.response.frame_policy,
         }))
     }
 }
@@ -479,10 +487,10 @@ impl CompiledResponseMode for CompiledStaticMode {
 
     async fn handle(
         &self,
-        compiled: &CompiledRoute,
+        _compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
-        let frame_policy = if frame_policy::is_ui_route(&compiled.id) {
+        let frame_policy = if self.frame_policy {
             Some(frame_policy::current(&ctx.state)?)
         } else {
             None
@@ -650,6 +658,7 @@ mod tests {
                 status,
                 content_type: content_type.map(|s| s.to_string()),
                 body_b64: body_b64.map(|s| s.to_string()),
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -683,6 +692,7 @@ mod tests {
                 status,
                 content_type: content_type.map(|s| s.to_string()),
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
