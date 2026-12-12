@@ -72,10 +72,8 @@ impl GrantCapability {
 }
 
 /// A fact about how a request arrived or how its key is held that a grant
-/// requires. No kind of fact is defined yet, so no grant can carry one and a
-/// grant never requires a fact the node cannot check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GrantCondition {}
+/// requires: the one condition type grants and roles share.
+pub type GrantCondition = crate::condition::Condition;
 
 /// How a grant came to be. Read by the check that judges a passed-on grant
 /// against its issuer's holdings.
@@ -383,12 +381,13 @@ pub fn validate_resources(resources: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `conditions`: none can be stated yet, so the list must be empty.
+/// `conditions`: no check produces the facts a condition names yet, so a
+/// grant must name none.
 pub fn validate_conditions(count: usize) -> Result<(), GrantFieldError> {
     if count > 0 {
         return Err(GrantFieldError::new(
             "conditions[0]",
-            "names a condition, and this node knows no kind of condition",
+            "names a condition, and no check on this node produces the facts conditions name yet",
         ));
     }
     Ok(())
