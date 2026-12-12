@@ -1582,6 +1582,9 @@ async fn admit_execution_with_publication(
         .require_verified()
         .map_err(|_| RouteDispatchError::Unauthorized)?;
     let execution_origin_site_id = principal.execution_origin(state.threads.site_id());
+    // Narrowing to the caller's own scopes changes nothing they hold, so the
+    // grant behind those scopes still stands beside them at the gate.
+    let caller_grant = principal.caller_grant.clone();
     let principal = principal
         .narrowed_for_execution(
             principal.scopes.clone(),
@@ -2164,6 +2167,7 @@ async fn admit_execution_with_publication(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: caller_principal_id.clone(),
         caller_scopes: caller_scopes.clone(),
+        caller_grant: caller_grant.clone(),
         // Per-request engine: for PushedHead this is the
         // per-snapshot overlay engine (built against the caller's
         // materialised project + trust overlay). For LiveFs
@@ -2257,6 +2261,7 @@ async fn admit_execution_with_publication(
         let preflight_exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: exec_ctx.principal_fingerprint.clone(),
             caller_scopes: exec_ctx.caller_scopes.clone(),
+            caller_grant: exec_ctx.caller_grant.clone(),
             engine: exec_ctx.engine.clone(),
             plan_ctx: exec_ctx.plan_ctx.clone(),
             requested_call: exec_ctx.requested_call.clone(),

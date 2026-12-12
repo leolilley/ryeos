@@ -116,6 +116,9 @@ pub struct ExecutionParams {
     /// tool subprocesses use it to persist operational lineage before spawn so
     /// parent stop/kill cascades cannot miss them.
     pub parent_thread_id: Option<String>,
+    /// The parent's callback declared this child a hook's own dispatch: it is
+    /// linked to its parent and no lineage event is authored for it.
+    pub parent_hook_owned: bool,
     /// Kind-neutral durable-effect authority selected and bounded before this
     /// exact terminal launch was prepared.
     pub effect_authority: Option<ryeos_effect_contract::PreparedEffectDispatchAuthority>,
@@ -471,33 +474,6 @@ impl ExecutionGuard {
             }
         }
         ExecutionCleanupOutcome::Failed
-    }
-
-    fn finalize_child_link_failure_if_current(
-        &mut self,
-        error: serde_json::Value,
-    ) -> anyhow::Result<crate::dispatch::MethodFinalizeOutcome> {
-        self.revoke_callback_token();
-        self.revoke_thread_auth_token();
-        let thread_id = self
-            .thread_id
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("child-link cleanup has no tracked thread"))?;
-        let launch_owner = self
-            .launch_owner
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("child-link cleanup has no launch owner"))?;
-        let outcome = crate::dispatch::finalize_method_thread_if_needed(
-            &self.state,
-            thread_id,
-            launch_owner,
-            "failed",
-            Some(error),
-        )?;
-        if outcome.is_settled() {
-            self.thread_finalized = true;
-        }
-        Ok(outcome)
     }
 
     /// Mark thread as finalized (by external code).
@@ -2650,6 +2626,14 @@ pub(crate) fn prepare_managed_dispatch_effect(
         .project_authority
         .workspace_outputs()
         .context("managed durable action requires admitted retained products")?;
+    // The retained products are this path's whole effect; a head advance or a
+    // live-project write is a write beyond it, refused with the same code.
+    refuse_declared_writes(
+        &resolved.item_ref,
+        &capsule.project_authority,
+        &capsule.effective_caps,
+        true,
+    )?;
     let (subject_ref, launch_authority_digest, caller_authority_digest) =
         dispatch_subject_components_from_capsule(capsule)?;
     if subject_ref != resolved.item_ref {
@@ -2714,20 +2698,76 @@ pub(crate) fn prepare_managed_dispatch_effect(
     }
 }
 
+/// Typed refusal for a recorded or sealed dispatch whose callee declares a
+/// write its result envelope does not carry.
+const DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT: &str = "durable_node_callee_writes_beyond_result";
+
+/// A replay serves the stored result and executes nothing, so a recorded
+/// callee's result must be its entire effect. Refuse a callee whose admitted
+/// capsule declares any other write: workspace outputs, a project generation
+/// published as the new head, or the authority to write the live project.
+/// The callee's effect-class ceiling is checked earlier, at preflight. Writes
+/// a capsule does not declare are outside what the node can know.
+fn refuse_callee_writes_beyond_result(
+    subject_ref: &str,
+    project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    effective_caps: &[String],
+) -> Result<()> {
+    refuse_declared_writes(subject_ref, project_authority, effective_caps, false)
+}
+
+/// The writes a recorded dispatch's callee declares beyond its result. The
+/// managed durable path retains declared products as its entire effect, so it
+/// asks with `allow_retained_products`; every other write is refused on both
+/// paths.
+fn refuse_declared_writes(
+    subject_ref: &str,
+    project_authority: &ryeos_state::objects::ExecutionProjectAuthority,
+    effective_caps: &[String],
+    allow_retained_products: bool,
+) -> Result<()> {
+    use ryeos_state::objects::{
+        ExecutionProjectAuthority, PinnedProjectRealization, PinnedTerminalPublication,
+    };
+    let declared_write =
+        if !allow_retained_products && project_authority.workspace_outputs().is_some() {
+            Some("workspace outputs")
+        } else if matches!(
+            project_authority,
+            ExecutionProjectAuthority::PinnedGeneration {
+                realization: PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead { .. },
+                },
+                ..
+            }
+        ) {
+            Some("a project generation published as the new head")
+        } else if effective_caps
+            .iter()
+            .any(|cap| cap == ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY)
+        {
+            Some("live project writes")
+        } else {
+            None
+        };
+    if let Some(write) = declared_write {
+        anyhow::bail!(
+            "{DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT}: a recorded node's result must be its entire effect; this callee declares {write} (`{subject_ref}`); use a live step for it"
+        );
+    }
+    Ok(())
+}
+
 fn admitted_subject_from_capsule(
     resolved: &ResolvedExecutionRequest,
     capsule: &ryeos_state::objects::AdmittedLaunchCapsule,
     ceiling: ryeos_effect_contract::EffectClass,
 ) -> Result<ryeos_effect_contract::AdmittedDispatchSubject> {
-    // Current effect answers replay values, not workspace mutations. Returning
-    // a recorded builder answer without restoring its outputs would falsely
-    // report work as complete. Immutable selected-product consumers have no
-    // writable output partition and retain ordinary recorded semantics.
-    if capsule.project_authority.workspace_outputs().is_some() {
-        anyhow::bail!(
-            "recorded or sealed execution with workspace outputs requires an admitted replayable output contract; use live producer steps"
-        );
-    }
+    refuse_callee_writes_beyond_result(
+        &resolved.item_ref,
+        &capsule.project_authority,
+        &capsule.effective_caps,
+    )?;
     let (capsule_subject_ref, launch_authority_digest, caller_authority_digest) =
         dispatch_subject_components_from_capsule(capsule)?;
     if capsule_subject_ref != resolved.item_ref {
@@ -6585,21 +6625,22 @@ pub async fn run_and_wait(
     } else {
         None
     };
-    let created = state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &thread_id,
-            &params.resolved,
-            wait_project_authority.clone(),
-            ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
-            Some(&wait_launch_metadata),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("persist admitted waiting root before runtime preparation: {error:#}")
-        })
-        .inspect_err(|_e| {
-            guard.cleanup();
-        })?;
+    let (created, inherited_stop) = birth_direct_root(
+        &state,
+        &thread_id,
+        params.parent_thread_id.as_deref(),
+        params.parent_hook_owned,
+        &params.resolved,
+        wait_project_authority.clone(),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        &wait_launch_metadata,
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("persist admitted waiting root before runtime preparation: {error:#}")
+    })
+    .inspect_err(|_e| {
+        guard.cleanup();
+    })?;
     guard.track_thread(&created.thread_id);
     drop(wait_cas_guard);
     // The row and its capsule are durable, so realization roots are
@@ -6610,57 +6651,14 @@ pub async fn run_and_wait(
             anyhow::anyhow!("publish direct external realization roots: {error:#}")
         })?;
     }
-    if let Some(parent_thread_id) = params.parent_thread_id.as_deref() {
-        let linked = state
-            .state_store
-            .record_child_link(parent_thread_id, &created.thread_id, "dispatch")
-            .and_then(|inherited_stop| {
-                // A parent stopped during admission cannot author the
-                // lineage event; the child is stopped below instead.
-                if inherited_stop.is_none() {
-                    state
-                        .threads
-                        .require_dispatch_child_lineage(&created.thread_id)?;
-                }
-                Ok(inherited_stop)
-            });
-        let inherited_stop = match linked {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = guard
-                    .finalize_child_link_failure_if_current(
-                    json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    }),
-                )
-                    .map_err(|cleanup_error| {
-                        anyhow::anyhow!(
-                            "record waiting child lineage for {parent_thread_id} failed: {error}; conditional cleanup also failed: {cleanup_error:#}"
-                        )
-                    })?;
-                if !cleanup.is_settled() {
-                    tracing::warn!(
-                        thread_id = %created.thread_id,
-                        parent_thread_id,
-                        "waiting child-link cleanup refused because another launch owner advanced the row"
-                    );
-                }
-                guard.cleanup();
-                return Err(anyhow::anyhow!(
-                    "record waiting child lineage for {parent_thread_id}: {error}"
-                ));
-            }
-        };
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(
-                &state,
-                &created.thread_id,
-            )?;
-            guard.mark_finalized();
-            guard.cleanup();
-            anyhow::bail!("parent {parent_thread_id} was stop-requested before tool launch");
-        }
+    if inherited_stop.is_some() {
+        super::process_attachment::finalize_requested_stop_if_present(&state, &created.thread_id)?;
+        guard.mark_finalized();
+        guard.cleanup();
+        anyhow::bail!(
+            "parent {} was stop-requested before tool launch",
+            params.parent_thread_id.as_deref().unwrap_or_default()
+        );
     }
     if matches!(
         prepared_plan.execution_plan().endpoint_requirement,
@@ -7755,21 +7753,22 @@ pub async fn run_detached(
         &mut prepared_plan,
         protocol,
     )?;
-    let created = state
-        .threads
-        .create_root_thread_with_events_and_launch_metadata(
-            &thread_id,
-            &params.resolved,
-            bg_project_authority.clone(),
-            ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
-            Some(&bg_launch_metadata),
-        )
-        .map_err(|error| {
-            anyhow::anyhow!("persist admitted detached root before runtime preparation: {error:#}")
-        })
-        .inspect_err(|_e| {
-            guard.cleanup();
-        })?;
+    let (created, inherited_stop) = birth_direct_root(
+        &state,
+        &thread_id,
+        params.parent_thread_id.as_deref(),
+        params.parent_hook_owned,
+        &params.resolved,
+        bg_project_authority.clone(),
+        ryeos_app::state_store::NewEventRecord::thread_facet_set_events(&params.initial_facets),
+        &bg_launch_metadata,
+    )
+    .map_err(|error| {
+        anyhow::anyhow!("persist admitted detached root before runtime preparation: {error:#}")
+    })
+    .inspect_err(|_e| {
+        guard.cleanup();
+    })?;
     guard.track_thread(&created.thread_id);
     drop(bg_cas_guard);
     // Row and capsule are durable: realization roots are capsule-reachable,
@@ -7779,57 +7778,14 @@ pub async fn run_detached(
             anyhow::anyhow!("publish direct external realization roots: {error:#}")
         })?;
     }
-    if let Some(parent_thread_id) = params.parent_thread_id.as_deref() {
-        let linked = state
-            .state_store
-            .record_child_link(parent_thread_id, &created.thread_id, "dispatch")
-            .and_then(|inherited_stop| {
-                // A parent stopped during admission cannot author the
-                // lineage event; the child is stopped below instead.
-                if inherited_stop.is_none() {
-                    state
-                        .threads
-                        .require_dispatch_child_lineage(&created.thread_id)?;
-                }
-                Ok(inherited_stop)
-            });
-        let inherited_stop = match linked {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = guard
-                    .finalize_child_link_failure_if_current(
-                    json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    }),
-                )
-                    .map_err(|cleanup_error| {
-                        anyhow::anyhow!(
-                            "record detached child lineage for {parent_thread_id} failed: {error}; conditional cleanup also failed: {cleanup_error:#}"
-                        )
-                    })?;
-                if !cleanup.is_settled() {
-                    tracing::warn!(
-                        thread_id = %created.thread_id,
-                        parent_thread_id,
-                        "detached child-link cleanup refused because another launch owner advanced the row"
-                    );
-                }
-                guard.cleanup();
-                return Err(anyhow::anyhow!(
-                    "record detached child lineage for {parent_thread_id}: {error}"
-                ));
-            }
-        };
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(
-                &state,
-                &created.thread_id,
-            )?;
-            guard.mark_finalized();
-            guard.cleanup();
-            anyhow::bail!("parent {parent_thread_id} was stop-requested before tool launch");
-        }
+    if inherited_stop.is_some() {
+        super::process_attachment::finalize_requested_stop_if_present(&state, &created.thread_id)?;
+        guard.mark_finalized();
+        guard.cleanup();
+        anyhow::bail!(
+            "parent {} was stop-requested before tool launch",
+            params.parent_thread_id.as_deref().unwrap_or_default()
+        );
     }
     if matches!(
         prepared_plan.execution_plan().endpoint_requirement,
@@ -10834,6 +10790,7 @@ pub fn execution_params_from_sealed_root_request(
         // The created row already carries any operational parent link. This
         // reconstruction must not try to attach it a second time at launch.
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -11849,6 +11806,173 @@ mod tests {
     use super::*;
     use ryeos_app::launch_metadata::OriginalPushedHeadRef;
     use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal};
+
+    #[test]
+    fn a_recorded_dispatch_to_a_callee_declaring_writes_beyond_its_result_is_refused() {
+        use ryeos_state::objects::{
+            EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
+            PinnedTerminalPublication,
+        };
+        let pinned = |realization| {
+            ExecutionProjectAuthority::pinned(
+                "test-project".to_owned(),
+                Some(PathBuf::from("/tmp/test-project")),
+                "a".repeat(64),
+                realization,
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        let read_only = pinned(PinnedProjectRealization::ReadOnly);
+        let execute = vec!["ryeos.execute.tool.test/audit".to_owned()];
+
+        // A callee whose result is its entire effect is admitted.
+        refuse_callee_writes_beyond_result("tool:test/audit", &read_only, &execute).unwrap();
+        refuse_callee_writes_beyond_result(
+            "tool:test/audit",
+            &pinned(PinnedProjectRealization::Cow {
+                terminal_publication: PinnedTerminalPublication::Discard,
+            }),
+            &execute,
+        )
+        .unwrap();
+        refuse_callee_writes_beyond_result(
+            "tool:test/audit",
+            &ExecutionProjectAuthority::PROJECTLESS,
+            &execute,
+        )
+        .unwrap();
+
+        // A callee that retains workspace outputs declares a write beyond its
+        // result on the direct path.
+        let bounds = ryeos_state::external_content::products::ProductBounds {
+            maximum_entries: 8,
+            maximum_depth: 4,
+            maximum_file_bytes: 1_024,
+            maximum_total_bytes: 4_096,
+        };
+        let mut partition = ryeos_state::objects::WorkspaceOutputPartition {
+            schema: ryeos_state::objects::WORKSPACE_OUTPUT_PARTITION_SCHEMA.to_owned(),
+            recipe_binding: "product_recipe".to_owned(),
+            recipe_ref: "config:test/products".to_owned(),
+            recipe_raw_content_digest: "1".repeat(64),
+            declarations_hash: "2".repeat(64),
+            project_snapshot_policy_hash: "3".repeat(64),
+            roots: vec![ryeos_state::objects::WorkspaceOutputRoot {
+                name: "runtime".to_owned(),
+                path: "products/runtime".to_owned(),
+                storage: ryeos_state::external_content::products::ProductStorage::LargeContent,
+                declared_bounds: bounds.clone(),
+                effective_bounds: bounds,
+            }],
+            products: Vec::new(),
+            partition_identity: String::new(),
+            capture_policy_digest: "4".repeat(64),
+        };
+        partition.partition_identity = partition.derived_partition_identity().unwrap();
+        let output_bearing = pinned(PinnedProjectRealization::Cow {
+            terminal_publication: PinnedTerminalPublication::RetainResult,
+        })
+        .condition_initial_workspace_outputs(partition)
+        .unwrap();
+        assert!(output_bearing.workspace_outputs().is_some());
+
+        for (authority, caps, expected) in [
+            (output_bearing, execute.clone(), "workspace outputs"),
+            (
+                pinned(PinnedProjectRealization::Cow {
+                    terminal_publication: PinnedTerminalPublication::AdvanceHead {
+                        head_ref: "main".to_owned(),
+                        expected_hash: "b".repeat(64),
+                    },
+                }),
+                execute.clone(),
+                "new head",
+            ),
+            (
+                read_only.clone(),
+                vec![ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY.to_owned()],
+                "live project writes",
+            ),
+        ] {
+            let error = refuse_callee_writes_beyond_result("tool:test/audit", &authority, &caps)
+                .expect_err("a callee writing beyond its result must be refused");
+            let message = error.to_string();
+            assert!(
+                message.starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+                "{message}"
+            );
+            assert!(
+                message.contains("a recorded node's result must be its entire effect"),
+                "{message}"
+            );
+            assert!(message.contains(expected), "{message}");
+            assert!(message.contains("`tool:test/audit`"), "{message}");
+        }
+    }
+
+    /// The managed durable path retains declared products as its whole effect,
+    /// so it admits them, but a head advance or a live-project write is still a
+    /// write beyond the result and is refused with the same code.
+    #[test]
+    fn a_managed_durable_callee_may_not_advance_the_head_or_write_the_live_project() {
+        use ryeos_state::objects::{
+            EnvironmentAuthority, ExecutionProjectAuthority, PinnedProjectRealization,
+            PinnedTerminalPublication,
+        };
+        let pinned = |terminal_publication| {
+            ExecutionProjectAuthority::pinned(
+                "test-project".to_owned(),
+                Some(PathBuf::from("/tmp/test-project")),
+                "a".repeat(64),
+                PinnedProjectRealization::Cow {
+                    terminal_publication,
+                },
+                EnvironmentAuthority::None,
+                Vec::new(),
+            )
+            .unwrap()
+        };
+        let execute = vec!["ryeos.execute.tool.test/audit".to_owned()];
+        refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::RetainResult),
+            &execute,
+            true,
+        )
+        .unwrap();
+        let advance = refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::AdvanceHead {
+                head_ref: "main".to_owned(),
+                expected_hash: "b".repeat(64),
+            }),
+            &execute,
+            true,
+        )
+        .expect_err("a managed callee advancing the head is refused");
+        assert!(
+            advance
+                .to_string()
+                .starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+            "{advance}"
+        );
+        assert!(advance.to_string().contains("new head"), "{advance}");
+        let live = refuse_declared_writes(
+            "tool:test/audit",
+            &pinned(PinnedTerminalPublication::RetainResult),
+            &[ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY.to_owned()],
+            true,
+        )
+        .expect_err("a managed callee with live-project write authority is refused");
+        assert!(
+            live.to_string()
+                .starts_with(DURABLE_NODE_CALLEE_WRITES_BEYOND_RESULT),
+            "{live}"
+        );
+        assert!(live.to_string().contains("live project writes"), "{live}");
+    }
 
     fn timed_out_completion() -> ExecutionCompletion {
         ExecutionCompletion {
@@ -12993,6 +13117,66 @@ mod member_recovery_tests {
                 .is_empty()
         );
     }
+}
+
+/// Birth a direct tool run as a chain root. A run that has a parent is
+/// admitted under it: its row, its link and the parent's lineage event are
+/// written in one step, so a parent that cannot admit a child leaves no row
+/// and no link, and the run is refused. Returns the born thread and a stop the
+/// child inherited from its parent, when it did.
+fn birth_direct_root(
+    state: &AppState,
+    thread_id: &str,
+    parent_thread_id: Option<&str>,
+    hook_owned: bool,
+    request: &ryeos_app::thread_lifecycle::ResolvedExecutionRequest,
+    project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+    initial_events: Vec<ryeos_app::state_store::NewEventRecord>,
+    launch_metadata: &ryeos_app::launch_metadata::RuntimeLaunchMetadata,
+) -> Result<(
+    ryeos_app::state_store::ThreadDetail,
+    Option<ryeos_app::state_store::StopIntent>,
+)> {
+    let Some(parent_thread_id) = parent_thread_id else {
+        let created = state
+            .threads
+            .create_root_thread_with_events_and_launch_metadata(
+                thread_id,
+                request,
+                project_authority,
+                initial_events,
+                Some(launch_metadata),
+            )?;
+        return Ok((created, None));
+    };
+    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+        request,
+        project_authority,
+        initial_events,
+        launch_metadata: Some(launch_metadata),
+    };
+    // A child the parent's callback reserved is born with its link and the
+    // parent's lineage event in one step. A hook's own dispatch, declared by
+    // its callback, is born with its link and no event. Any other child of a
+    // parent is refused: it has no caller to author the event.
+    let admitted = if hook_owned {
+        state
+            .threads
+            .admit_hook_child(parent_thread_id, thread_id, birth, false)
+    } else {
+        state.threads.admit_dispatch_child(thread_id, birth, false)
+    }
+    .inspect_err(|error| {
+        crate::dispatch::settle_child_after_failed_admission(state, thread_id, error)
+    })?
+    .ok_or_else(|| {
+        anyhow::anyhow!("parent {parent_thread_id} could not admit a child before tool launch")
+    })?;
+    let created = state
+        .threads
+        .get_thread(thread_id)?
+        .ok_or_else(|| anyhow::anyhow!("admitted child {thread_id} is missing after its birth"))?;
+    Ok((created, admitted.inherited_stop))
 }
 
 #[cfg(test)]

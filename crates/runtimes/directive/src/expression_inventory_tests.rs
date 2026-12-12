@@ -149,11 +149,11 @@ fn installable_directive_expression_fields_compile_through_live_loaders() {
             .composed
             .derived_string("body")
             .unwrap_or_else(|| panic!("resolved directive {item_ref} has no derived body"));
-        compile_stimulus(body)
-            .unwrap_or_else(|error| panic!("compile body expressions for {item_ref}: {error:#}"));
-
         let header = crate::bootstrap::parse_effective_header(&resolved.composed)
             .unwrap_or_else(|error| panic!("load effective header for {item_ref}: {error:#}"));
+        compile_stimulus(body, header.effects.records_provider_calls())
+            .unwrap_or_else(|error| panic!("compile body expressions for {item_ref}: {error:#}"));
+
         let hook_sources = ryeos_runtime::HookSources {
             authored: header.hooks.unwrap_or_default(),
             ..ryeos_runtime::HookSources::default()

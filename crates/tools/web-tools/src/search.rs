@@ -106,7 +106,7 @@ fn search_web_auto(query: &str, num_results: usize) -> anyhow::Result<(String, V
 }
 
 fn http_client(timeout_secs: u64) -> anyhow::Result<Client> {
-    Client::builder()
+    ryeos_http_egress::blocking_client_builder()
         .timeout(Duration::from_secs(timeout_secs))
         .user_agent("Mozilla/5.0 (compatible; RyeOS/1.0; +https://ryeos.dev)")
         .build()

@@ -305,7 +305,9 @@ async fn a_retired_operator_signer_is_refused_as_not_the_operator() {
     let controller = Controller::start().await;
     let (status, body) = controller.call_as(&retired_operator_key()).await;
     assert!(
-        is_not_operator_refusal(status, &body),
-        "a retired Operator signer is not the operator: {status} {body:#}"
+        status == reqwest::StatusCode::FORBIDDEN
+            && body["error_code"] == "owner_key_not_active"
+            && !body.to_string().contains("next_cursor"),
+        "a retired Operator signer is refused by its identity before any operator check: {status} {body:#}"
     );
 }

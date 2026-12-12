@@ -21,7 +21,7 @@ async fn invoke_seat_route(
         CompiledRouteInvocation, RouteInvocationContext, RouteInvocationResult,
     };
     let mut headers = axum::http::HeaderMap::new();
-    let session_id = context.fingerprint.strip_prefix("session:").unwrap();
+    let session_id = context.browser_session_id().unwrap();
     headers.insert("cookie", format!("ryeos_session={session_id}").parse()?);
     let mut invocation = RouteInvocationContext {
         route_id: descriptor.service_ref.into(),

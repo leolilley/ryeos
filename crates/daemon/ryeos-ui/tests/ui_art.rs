@@ -184,7 +184,7 @@ async fn serve_with(
     state: &AppState,
     method: Method,
     headers: HeaderMap,
-    principal: &str,
+    session_id: &str,
     key: &str,
 ) -> Result<Response, RouteDispatchError> {
     mode.as_any()
@@ -194,7 +194,7 @@ async fn serve_with(
             method,
             headers,
             key: key.to_owned(),
-            principal_id: principal.to_owned(),
+            browser_session_id: Some(session_id.to_owned()),
             engine: state.engine.clone(),
         })
         .await
@@ -206,15 +206,7 @@ async fn serve(
     session_id: &str,
     key: &str,
 ) -> Result<Response, RouteDispatchError> {
-    serve_with(
-        mode,
-        state,
-        Method::GET,
-        HeaderMap::new(),
-        &format!("session:{session_id}"),
-        key,
-    )
-    .await
+    serve_with(mode, state, Method::GET, HeaderMap::new(), session_id, key).await
 }
 
 async fn body_of(response: Response) -> Vec<u8> {
@@ -271,7 +263,7 @@ async fn a_hash_the_sessions_binding_names_is_served_with_the_signed_headers() {
         &state,
         Method::GET,
         revalidate,
-        &format!("session:{session}"),
+        &session,
         &sha,
     )
     .await
@@ -399,7 +391,7 @@ async fn only_get_is_answered_and_other_methods_are_a_405() {
             &state,
             method,
             HeaderMap::new(),
-            &format!("session:{session}"),
+            &session,
             &sha,
         )
         .await

@@ -55,11 +55,7 @@ fn mint_launch_session(
         .expect("launch attachment")
         .clone();
     (
-        HandlerContext::new(
-            format!("session:{session_id}"),
-            vec!["ui.read".into()],
-            false,
-        ),
+        ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]),
         attachment,
     )
 }
@@ -131,8 +127,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
     assert_eq!(effective["canonical_ref"], "surface:ryeos/ui/base");
 
     let session_id = ctx
-        .fingerprint
-        .strip_prefix("session:")
+        .browser_session_id()
         .expect("session context")
         .to_owned();
     let dimension = test_state::with_dispatched_session(
@@ -181,7 +176,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
 async fn ryeos_admin_lists_reject_unknown_session_ids() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
-    let ctx = HandlerContext::new("session:missing".into(), vec!["ui.read".into()], false);
+    let ctx = ryeos_ui::test_support::session_handler_context("missing", vec!["ui.read".into()]);
 
     // A session principal is not a key: the core thread list reads it no
     // thread, whatever the session.

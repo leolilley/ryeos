@@ -97,7 +97,7 @@ pub fn canonical_cap(kind: &str, ref_path: &str, verb: &str) -> String {
 /// Used by `Authorizer::check_single` to match granted capabilities
 /// against policy requirements. Supports wildcards in any position.
 #[derive(Debug, Clone)]
-enum RequiredPattern {
+pub(crate) enum RequiredPattern {
     /// `ryeos.*` — matches any verb, kind, subject.
     AllRye,
     /// `ryeos.<verb>.*` — matches any kind and subject for a specific verb.
@@ -115,7 +115,7 @@ enum RequiredPattern {
 }
 
 impl RequiredPattern {
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         if s == "*" {
             return RequiredPattern::Other(s.to_string());
         }
@@ -150,7 +150,7 @@ impl RequiredPattern {
     }
 
     /// Check if a granted capability string satisfies this pattern.
-    fn matches(&self, granted: &str) -> bool {
+    pub(crate) fn matches(&self, granted: &str) -> bool {
         // Fast path: global wildcard always matches.
         if granted == "*" {
             return true;

@@ -2660,6 +2660,7 @@ async fn run_release_graph(
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: context.fingerprint.clone(),
             caller_scopes: context.scopes.clone(),
+            caller_grant: None,
             engine: Arc::clone(&state.engine),
             plan_ctx,
             requested_call: None,
