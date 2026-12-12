@@ -98,7 +98,7 @@ async fn the_operator_lists_every_grant_and_a_second_key_only_its_own() -> Resul
         .unwrap_or_else(|| panic!("the operator does not see the planted grant: {all}"));
     assert_eq!(planted_row["state"], "current", "{planted_row}");
     assert_eq!(planted_row["label"], "fast-fixture-authorized-key");
-    assert!(planted_row["granted_by"].is_string(), "{planted_row}");
+    assert!(planted_row["issued"]["kind"].is_string(), "{planted_row}");
     let fingerprints: Vec<&str> = rows
         .iter()
         .filter_map(|row| row["fingerprint"].as_str())
@@ -119,7 +119,7 @@ async fn the_operator_lists_every_grant_and_a_second_key_only_its_own() -> Resul
         "the total counts its own rows: {own}"
     );
     let text = own.to_string();
-    for withheld in ["granted_by", "public_key"] {
+    for withheld in ["\"issued\"", "public_key"] {
         assert!(
             !text.contains(withheld),
             "{withheld} reached a principal: {own}"
@@ -175,14 +175,19 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
         &base64::engine::general_purpose::STANDARD.encode(subject.as_bytes()),
-        &[LIST_CAP.to_owned()],
-        LABEL_SECRET,
-        &node,
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            LABEL_SECRET,
+            &[LIST_CAP.to_owned()],
+        ),
         common::fast_fixture::FAST_FIXTURE_TIME,
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &node, None,
+            ),
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                ryeos_node_runtime::grant_body::test_identity(),
+                &node,
             ),
         },
         &fixture.node,

@@ -24,6 +24,7 @@ fn write_operator_authorized(
     entry_path: &Path,
     operator_key: &lillux::crypto::VerifyingKey,
     node_signing_key: &lillux::crypto::SigningKey,
+    trust_store: &TrustStore,
 ) -> Result<()> {
     let fp = ryeos_engine::trust::compute_fingerprint(operator_key);
     let key_b64 = base64::engine::Engine::encode(
@@ -35,20 +36,29 @@ fn write_operator_authorized(
         .parent()
         .ok_or_else(|| anyhow::anyhow!("authorized-key path has no parent directory"))?;
     let now = lillux::time::iso8601_now();
+    let holder = ryeos_node_runtime::identity::identity_of_key(trust_store, &fp)?;
+    let node = ryeos_node_runtime::identity::identity_of_key(
+        trust_store,
+        &ryeos_engine::trust::compute_fingerprint(&node_signing_key.verifying_key()),
+    )?;
 
     let _path = ryeos_node_runtime::identity::write_authorized_key_toml(
         auth_dir,
         &fp,
         &key_b64,
-        &["*".to_string()],
-        "operator",
-        &fp,
-        &now,
-        // Initialization has no signed request: the operator who runs it is
-        // the principal that asks for their own grant, which never lapses.
-        &ryeos_node_runtime::identity::GrantTerms::operator(
-            ryeos_node_runtime::identity::AuthorizedBy::principal_request(&fp, None),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            holder,
+            "operator",
+            &["*".to_string()],
         ),
+        &now,
+        // Initialization has no signed request: the holder of the first grant
+        // asks for it, the node admits it, and it states no expiry.
+        &ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(&fp, None),
+            issued: ryeos_node_runtime::identity::Issuance::genesis(node),
+        },
         node_signing_key,
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )?;
@@ -292,6 +302,7 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
             &user_auth_entry,
             &operator.verifying_key,
             node_identity.signing_key(),
+            &trust_store,
         )?;
     }
 

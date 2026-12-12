@@ -28,7 +28,6 @@ pub const REQUEST_PREDATES_NODE_START: &str = "request_predates_node_start";
 pub struct Principal {
     pub fingerprint: String,
     pub scopes: Vec<String>,
-    pub owner: String,
     pub principal_class: AuthorizedKeyPrincipalClass,
     pub authenticated_site_id: Option<String>,
     pub grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority,
@@ -110,7 +109,6 @@ static REPLAY_GUARD: LazyLock<Mutex<ReplayGuard>> =
 pub(crate) struct AuthorizedKey {
     public_key: VerifyingKey,
     scopes: Vec<String>,
-    owner: String,
     principal_class: AuthorizedKeyPrincipalClass,
     configured_origin_site_id: Option<String>,
     source_file_hash: String,
@@ -182,8 +180,7 @@ fn load_authorized_key_unjudged(
     .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
     Ok(AuthorizedKey {
         public_key: grant.public_key,
-        scopes: grant.scopes.clone(),
-        owner: grant.owner.clone(),
+        scopes: grant.gate_scopes(),
         principal_class: grant.principal_class,
         configured_origin_site_id: grant.configured_origin_site_id.clone(),
         source_file_hash: grant.source_file_hash.clone(),
@@ -638,7 +635,7 @@ pub(crate) fn verify_request(
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
-    if auth_key.grant.expires_at == GrantExpiry::Never {
+    if auth_key.grant.expires_at == GrantExpiry::None {
         let configured_operator = OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| format!("load configured operator identity: {error:#}"))?;
         if configured_operator.fingerprint() != fingerprint {
@@ -755,7 +752,6 @@ pub(crate) fn verify_request(
         fingerprint: fingerprint.to_string(),
         scopes,
         member_class,
-        owner: auth_key.owner,
         principal_class: auth_key.principal_class,
         authenticated_site_id,
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -916,7 +912,6 @@ fn verify_delegated(
         fingerprint: delegator_fingerprint.to_owned(),
         scopes,
         member_class,
-        owner: principal_grant.owner,
         principal_class: AuthorizedKeyPrincipalClass::RemotePrincipal,
         authenticated_site_id: Some(forwarding_site_id.to_owned()),
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -1013,7 +1008,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
 
         let toml_body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nscopes = [\"*\"]\nlabel = \"evil\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"evil\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"*\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
 
         let signed = lillux::signature::sign_content_at(
@@ -1090,9 +1085,7 @@ mod tests {
             &auth_dir,
             &client_fp,
             &client_key_b64,
-            &scopes,
-            "test-round-trip",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests("test-round-trip", &scopes),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &node_signer,
@@ -1111,7 +1104,7 @@ mod tests {
             "loaded public key fingerprint must match"
         );
         assert_eq!(loaded.scopes, scopes, "loaded scopes must match");
-        assert_eq!(loaded.owner, "test-round-trip");
+        assert_eq!(loaded.grant.label(), "test-round-trip");
 
         // Defense in depth: loaded scopes must actually satisfy a real
         // handler's required cap when fed to the authorizer.
@@ -1139,9 +1132,10 @@ mod tests {
             &auth_dir,
             &client_fp,
             &key_b64,
-            &["ryeos.execute.graph.arc/noop".to_string()],
-            "remote",
-            "admission:test",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "remote",
+                &["ryeos.execute.graph.arc/noop".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             "site:origin",
@@ -1175,7 +1169,7 @@ mod tests {
 
         for origin_line in ["", "origin_site_id = \"source\"\n"] {
             let body = format!(
-                "schema_version = 3\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.remote/run\"]\nlabel = \"remote operator\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+                "schema_version = 4\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"remote operator\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.remote/run\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
             );
             let signed = lillux::signature::sign_content_at(
                 &body,
@@ -1245,7 +1239,7 @@ mod tests {
         // Hand-craft a TOML with short-form scopes that bypass the
         // canonical writer (which would reject them at write time).
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"bundle.install\", \"remote.admin\"]\nlabel = \"old-short-form\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"old-short-form\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"bundle.install\"\nscope = \"any\"\n[[capabilities]]\nname = \"remote.admin\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
@@ -1289,7 +1283,7 @@ mod tests {
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"ok\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"ok\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.vault/list\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
@@ -1331,9 +1325,10 @@ mod tests {
             &auth_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "victim",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "victim",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &node_signer,
@@ -1560,9 +1555,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "test-client",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-client",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.identity.signing_key(),
@@ -1598,9 +1594,7 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            scopes,
-            "test-remote-principal",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests("test-remote-principal", scopes),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &state.identity,
@@ -1625,9 +1619,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "test-forwarding-node",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-forwarding-node",
+                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             site_id,
@@ -2196,15 +2191,20 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "lapsed-client",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "lapsed-client",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &"a".repeat(64),
                     None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &"a".repeat(64),
                 ),
             },
             state.identity.signing_key(),
@@ -2698,14 +2698,18 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &scopes
-                .iter()
-                .map(|scope| (*scope).to_owned())
-                .collect::<Vec<_>>(),
-            "member-test",
-            granted_by,
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "member-test",
+                &scopes
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             state.identity.signing_key(),
         )
         .unwrap();
@@ -3065,11 +3069,15 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "token-admitted-peer",
-            &granted_by,
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "token-admitted-peer",
+                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
+            ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::for_tests(&granted_by),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             "site:peer",
             state.identity.signing_key(),
         )
@@ -3097,8 +3105,14 @@ mod tests {
             grant.principal_class,
             AuthorizedKeyPrincipalClass::RemotePrincipal
         );
-        grant.granted_by = retain_claimed_token(&state, "token-principal", 2, None, "");
-        let scopes = grant.scopes.clone();
+        grant.issued = ryeos_node_runtime::identity::Issuance::for_tests(&retain_claimed_token(
+            &state,
+            "token-principal",
+            2,
+            None,
+            "",
+        ));
+        let scopes = grant.gate_scopes();
         let error = judge_membership(&state, &grant, &fp, scopes)
             .expect_err("a classless remote_principal token grant is refused");
         assert_eq!(membership_code(&error), Some("membership_class_unknown"));

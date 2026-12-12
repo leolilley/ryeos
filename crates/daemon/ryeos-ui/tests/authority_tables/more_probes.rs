@@ -86,7 +86,7 @@ pub fn per_shape(
     let (judged, reported) = match &grant {
         Ok(Some(grant)) => (
             judgement(
-                membership::judge_membership(state, grant, bare, grant.scopes.clone())
+                membership::judge_membership(state, grant, bare, grant.gate_scopes())
                     .map(|(class, _)| class),
             ),
             if membership::member_class_and_ceiling(state, grant).is_some() {

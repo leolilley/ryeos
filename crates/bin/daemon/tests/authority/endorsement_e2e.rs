@@ -523,12 +523,13 @@ fn authorize_local_client(
             .join("node/auth/authorized_keys"),
         &compute_fingerprint(&key.verifying_key()),
         &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "endorsement-e2e-local",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "endorsement-e2e-local",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.node,

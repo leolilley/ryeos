@@ -139,7 +139,7 @@ fn judged_by_membership(
     grant: &VerifiedAuthorizedKeyGrant,
     fingerprint: &str,
 ) -> bool {
-    grant.granted_by.starts_with("admission:")
+    grant.evidence().starts_with("admission:")
         && grant.principal_class != AuthorizedKeyPrincipalClass::RemoteNode
         && !crate::operator_authority::is_operator_key(
             &state.config.app_root,
@@ -168,7 +168,7 @@ pub fn member_class_and_ceiling(
     }
     let class_id = ryeos_node_runtime::admission_token::retained_membership_class(
         &state.config.app_root,
-        &grant.granted_by,
+        grant.evidence(),
         &state.identity,
     )
     .ok()?;
@@ -204,7 +204,7 @@ fn member_class_and_scopes(
     };
     let class_id = ryeos_node_runtime::admission_token::retained_membership_class(
         &state.config.app_root,
-        &grant.granted_by,
+        grant.evidence(),
         &state.identity,
     )
     .map_err(unknown)?;
@@ -372,7 +372,7 @@ pub fn admit_member_launch(
         }
         return Ok(None);
     }
-    let (class, effective) = member_class_and_scopes(state, &grant, &grant.scopes)?;
+    let (class, effective) = member_class_and_scopes(state, &grant, &grant.gate_scopes())?;
     let authorizer = ryeos_runtime::authorizer::Authorizer::new();
     if let Some(capability) = sealed_capabilities.iter().find(|capability| {
         authorizer
