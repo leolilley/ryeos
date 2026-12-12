@@ -2139,7 +2139,10 @@ mod tests {
         for id in ["a", "b", "d", "e"] {
             let at = find(id);
             let distance = ((at[0] - centre[0]).powi(2) + (at[1] - centre[1]).powi(2)).sqrt();
-            assert!((distance - radius).abs() < 0.5, "{id} is {distance} from the centre");
+            assert!(
+                (distance - radius).abs() < 0.5,
+                "{id} is {distance} from the centre"
+            );
         }
     }
 
