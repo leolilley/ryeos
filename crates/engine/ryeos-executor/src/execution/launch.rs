@@ -7221,7 +7221,16 @@ async fn build_and_launch_inner(
                         "managed root launch has no sealed project authority"
                     ))
                 })?;
-            match params.parent_execution_context {
+            // A child the parent's callback reserved holds a retained action
+            // intent; a child with a parent context and none (a hook's own
+            // dispatch) has no caller to author an event and is only linked.
+            let reserved = params
+                .state
+                .state_store
+                .get_runtime_action_intent_by_child(&thread_id)
+                .map_err(BuildAndLaunchError::Internal)?
+                .is_some();
+            match params.parent_execution_context.filter(|_| reserved) {
                 // A child of a running parent is born with its link and the
                 // parent's lineage event in one step; a parent that cannot
                 // admit a child leaves nothing written.
@@ -7281,23 +7290,48 @@ async fn build_and_launch_inner(
                             ))
                         })?
                 }
-                None => params
-                    .state
-                    .threads
-                    .create_root_thread_with_events_and_launch_metadata(
-                        &thread_id,
-                        params.resolved,
-                        project_authority,
-                        initial_events,
-                        authority.launch_metadata.as_ref(),
-                    )
-                    .map_err(|error| {
-                        map_launch_planning_check_error(
-                            error,
+                None => {
+                    let created = params
+                        .state
+                        .threads
+                        .create_root_thread_with_events_and_launch_metadata(
                             &thread_id,
-                            "authoritative thread publication",
+                            params.resolved,
+                            project_authority,
+                            initial_events,
+                            authority.launch_metadata.as_ref(),
                         )
-                    })?,
+                        .map_err(|error| {
+                            map_launch_planning_check_error(
+                                error,
+                                &thread_id,
+                                "authoritative thread publication",
+                            )
+                        })?;
+                    if let Some(parent_ctx) = params.parent_execution_context {
+                        let inherited_stop = params
+                            .state
+                            .state_store
+                            .record_child_link(
+                                &parent_ctx.parent_thread_id,
+                                &thread_id,
+                                "dispatch",
+                            )
+                            .map_err(BuildAndLaunchError::Internal)?;
+                        if inherited_stop.is_some() {
+                            super::process_attachment::finalize_requested_stop_if_present(
+                                params.state,
+                                &thread_id,
+                            )
+                            .map_err(BuildAndLaunchError::Internal)?;
+                            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "parent {} was stop-requested before child launch",
+                                parent_ctx.parent_thread_id
+                            )));
+                        }
+                    }
+                    created
+                }
             }
         }
     };
