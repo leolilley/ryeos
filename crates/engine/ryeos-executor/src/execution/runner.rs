@@ -12899,7 +12899,16 @@ fn birth_direct_root(
     ryeos_app::state_store::ThreadDetail,
     Option<ryeos_app::state_store::StopIntent>,
 )> {
-    let Some(parent_thread_id) = parent_thread_id else {
+    // A child the parent's callback reserved holds a retained action intent
+    // and is born with its link and the parent's lineage event in one step.
+    // A child with a parent and no reserved action (a hook's own dispatch) has
+    // no caller to author an event and is only linked.
+    let reserved = state
+        .state_store
+        .get_runtime_action_intent_by_child(thread_id)?
+        .is_some();
+    let parent_thread_id_unreserved = parent_thread_id.filter(|_| !reserved);
+    let Some(parent_thread_id) = parent_thread_id.filter(|_| reserved) else {
         let created = state
             .threads
             .create_root_thread_with_events_and_launch_metadata(
@@ -12909,7 +12918,14 @@ fn birth_direct_root(
                 initial_events,
                 Some(launch_metadata),
             )?;
-        return Ok((created, None));
+        let mut inherited_stop = None;
+        if let Some(parent_thread_id) = parent_thread_id_unreserved {
+            inherited_stop =
+                state
+                    .state_store
+                    .record_child_link(parent_thread_id, thread_id, "dispatch")?;
+        }
+        return Ok((created, inherited_stop));
     };
     let admitted = state
         .threads
