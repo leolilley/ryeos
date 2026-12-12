@@ -30,8 +30,9 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
         let method_str = ctx.method.as_str();
 
-        let principal = crate::auth::verify_request(
+        let principal = crate::auth::verify_request_arriving(
             &ctx.state,
+            ctx.arrival,
             method_str,
             &ctx.uri,
             &ctx.headers,

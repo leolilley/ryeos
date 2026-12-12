@@ -130,6 +130,7 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
             state: ctx.state,
             publication: ctx.publication,
             webhook_dedupe: ctx.webhook_dedupe,
+            arrival: crate::auth::Arrival::of(&ctx.request_parts.extensions),
         };
 
         let result = crate::routes::invocation::invoke_checked(

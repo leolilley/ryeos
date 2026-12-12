@@ -279,6 +279,16 @@ async fn application_dispatch(State(state): State<DynamicHttpState>, request: Re
     response
 }
 
+/// Serve a signed service request that arrived on the operator socket: the
+/// same admission and router as the HTTP listener, with the arrival recorded.
+pub(crate) async fn dispatch_operator_socket(
+    state: DynamicHttpState,
+    mut request: Request,
+) -> Response {
+    ryeos_api::operator_socket::mark_arrival(&mut request);
+    application_dispatch(State(state), request).await
+}
+
 fn unavailable_response(lifecycle: &LifecycleResponse) -> Response {
     let failed = lifecycle.status == LifecycleWireState::Failed;
     let retry_after_ms = if failed {
@@ -484,6 +494,7 @@ impl StartupCoordinator {
             identity.clone(),
             startup.clone(),
         ))?;
+        uds.serve_signed_requests_through(http.clone());
         Ok(Self {
             identity,
             process_started,

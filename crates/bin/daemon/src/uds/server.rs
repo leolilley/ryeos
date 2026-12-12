@@ -54,6 +54,9 @@ struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
     state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
+    /// The HTTP listener's state, through which `service.request` reaches
+    /// the same admission and router.
+    signed_requests: std::sync::OnceLock<crate::startup::DynamicHttpState>,
 }
 
 /// Request-level UDS publication state. The listener can begin serving with
@@ -75,8 +78,19 @@ impl DynamicServerState {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
                 state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
+                signed_requests: std::sync::OnceLock::new(),
             }),
         })
+    }
+
+    /// Serve `service.request` on the operator socket through `http`, the
+    /// HTTP listener's own state. Set once, at startup.
+    pub(crate) fn serve_signed_requests_through(&self, http: crate::startup::DynamicHttpState) {
+        let _ = self.inner.signed_requests.set(http);
+    }
+
+    pub(crate) fn signed_requests(&self) -> Option<crate::startup::DynamicHttpState> {
+        self.inner.signed_requests.get().cloned()
     }
 
     pub fn publish_application(

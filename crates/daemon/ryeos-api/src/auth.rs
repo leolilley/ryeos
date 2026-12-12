@@ -61,8 +61,15 @@ pub struct Principal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Arrival {
     Network,
-    #[cfg_attr(not(test), allow(dead_code))]
     LocalSocket,
+}
+
+impl Arrival {
+    /// The arrival a request's extensions record; none recorded is
+    /// [`Arrival::Network`].
+    pub(crate) fn of(extensions: &axum::http::Extensions) -> Self {
+        extensions.get::<Self>().copied().unwrap_or(Self::Network)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -572,6 +579,8 @@ pub(crate) fn verify_self_certified_request(
     })
 }
 
+/// [`verify_request_arriving`] for a request from the network.
+#[cfg(test)]
 pub(crate) fn verify_request(
     state: &AppState,
     method: &str,
