@@ -47,6 +47,8 @@ pub use ryeos_state::queries::{ThreadListFilter, ThreadSort};
 mod direct_execution;
 #[cfg(test)]
 mod dispatch_child_lineage_tests;
+#[cfg(test)]
+mod dispatch_child_settle_tests;
 mod fenced_retirement;
 pub mod managed_runtime_identity;
 mod sealed_request;

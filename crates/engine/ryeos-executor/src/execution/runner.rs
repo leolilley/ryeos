@@ -12922,7 +12922,10 @@ fn birth_direct_root(
                 launch_metadata: Some(launch_metadata),
             },
             false,
-        )?
+        )
+        .inspect_err(|error| {
+            crate::dispatch::settle_child_after_failed_admission(state, thread_id, error)
+        })?
         .ok_or_else(|| {
             anyhow::anyhow!("parent {parent_thread_id} could not admit a child before tool launch")
         })?;

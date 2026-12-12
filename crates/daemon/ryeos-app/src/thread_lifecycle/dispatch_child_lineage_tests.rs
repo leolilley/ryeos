@@ -679,7 +679,7 @@ fn assert_nothing_written(state: &crate::state::AppState, child: &str) {
     );
 }
 
-fn running_parent(state: &crate::state::AppState, parent: &str) {
+pub(super) fn running_parent(state: &crate::state::AppState, parent: &str) {
     state
         .state_store
         .create_thread_for_test(&thread_record(parent))
@@ -884,7 +884,7 @@ fn a_later_thread_replay_is_refused_and_the_reservation_records_it() {
 }
 
 /// Admit `child` as a member of `parent`'s own chain, as a method child is.
-fn admit_member(
+pub(super) fn admit_member(
     state: &crate::state::AppState,
     parent: &str,
     child: &str,

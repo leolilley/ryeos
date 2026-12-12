@@ -2356,6 +2356,7 @@ pub(crate) async fn dispatch_method(
         state
             .threads
             .admit_dispatch_chain_child(&child, false)
+            .inspect_err(|error| settle_child_after_failed_admission(state, &thread_id, error))
             .and_then(|admitted| {
                 admitted
                     .ok_or_else(|| {
@@ -3139,6 +3140,38 @@ pub(crate) fn finalize_child_link_failure_if_current(
     state
         .threads
         .finalize_created_unattached_if_current(&params)
+}
+
+/// An admission that failed after its birth committed leaves a created,
+/// never-launched child; settle it failed, and only while it is still exactly
+/// that. A refusal before the birth leaves no row, so there is nothing to do.
+pub(crate) fn settle_child_after_failed_admission(
+    state: &AppState,
+    thread_id: &str,
+    error: &anyhow::Error,
+) {
+    match state.threads.get_thread(thread_id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(read_error) => {
+            tracing::error!(thread_id, error = %read_error, "could not read a child after its admission failed");
+            return;
+        }
+    }
+    if let Err(cleanup_error) = finalize_child_link_failure_if_current(
+        state,
+        thread_id,
+        json!({
+            "code": "child_link_failed",
+            "reason": format!("{error:#}"),
+        }),
+    ) {
+        tracing::error!(
+            thread_id,
+            error = %cleanup_error,
+            "failed to settle a child after its admission failed"
+        );
+    }
 }
 
 /// Map a `MethodCallError` from the runtime to a `DispatchError`.
