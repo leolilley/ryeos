@@ -3099,12 +3099,16 @@ mod tests {
         assert_eq!(principal.member_class, None);
         assert_eq!(principal.scopes, MEMBER_SCOPES);
 
-        // A retired operator signer is judged by membership.
+        // A retired operator signer no longer acts for an identity, so it is
+        // refused, typed, before membership is judged.
         let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
         assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
-        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
-            .expect_err("a retired operator signer is judged by membership");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
+        match verify_as(&state, &retired, &fp, "nonce-member-retired") {
+            Err(RequestAuthError::Owner(refusal)) => {
+                assert_eq!(refusal.code(), "owner_key_not_active")
+            }
+            other => panic!("a retired operator signer must be refused typed, got {other:?}"),
+        }
 
         // A key with its own owner, admitted the same way, is judged too.
         let stranger = SigningKey::from_bytes(&[108u8; 32]);
