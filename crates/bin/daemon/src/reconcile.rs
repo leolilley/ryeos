@@ -4069,13 +4069,6 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                 // reconciliation to restart an obsolete parent action.
                 continue;
             }
-            None if intent.birth_refusal.is_some() => {
-                // A stored refusal stands, as it does for an authenticated
-                // replay: the reservation is kept, its child never born. A
-                // parent that could not admit the child wrote nothing, and
-                // birthing it here would leave it without its lineage event.
-                continue;
-            }
             None => {
                 let (Some(authority), Some(capsule_hash), Some(metadata), Some(initial_events)) = (
                     intent.child_project_authority.as_ref(),
