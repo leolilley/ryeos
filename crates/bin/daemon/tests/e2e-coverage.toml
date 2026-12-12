@@ -29,28 +29,17 @@
 # Tables are sorted by test name; lists are sorted.
 
 
-# [readers]: changes whose readers live in other crates. A change to a shared
-# test fixture (`fixture_globs`: a crate's test_support) selects every workspace
-# package that depends on the crate owning it. A change to shipped data
-# (`[[readers.data]] paths`) selects every package with a Rust file naming one
-# of its `markers`; the readers are found by search on each run, so a reader
-# must name a marker path literally (one string, as "node/init/profiles"), never
-# build it from parts, or the search cannot find it. Every marker must name at
-# least one reader today (--check-e2e-coverage).
+# [readers]: a change to a shared test fixture (`fixture_globs`: a crate's
+# test_support) selects every workspace package that depends on the crate
+# owning it. The readers of shipped data and the workspace source guards are
+# not listed here: the classifier finds them from their source (a test that
+# names a path under bundles/ or .ryeos/; a guard test that reads the
+# workspace) on each run.
 [readers]
 fixture_globs = [
     "crates/**/src/test_support.rs",
     "crates/**/src/test_support/**",
 ]
-
-# The init profiles, and the policy sections every profile is checked against:
-# a change to either selects the profiles' readers.
-[[readers.data]]
-paths = [
-    "bundles/.ryeos/node/init/profiles/**",
-    "crates/engine/ryeos-node-runtime/src/node_policy/sections/**",
-]
-markers = ["node/init/profiles"]
 
 
 # [authority]: the operator-authority and trust-store surface. A change that
