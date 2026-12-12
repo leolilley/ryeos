@@ -11,8 +11,10 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use ryeos_engine::engine::Engine;
-use ryeos_node_runtime::condition::{RequestFacts, judge_all};
+use ryeos_node_runtime::condition::{RequestFacts, judge_all, key_custody, names_custody};
 use ryeos_node_runtime::identity::NodeIdentity;
+use ryeos_node_runtime::role::Role;
+use ryeos_node_runtime::role_gate::RoleRefusal;
 use ryeos_runtime::grant_check::CallerGrant;
 
 /// The caller a stopped-node service runs as: the operator's grant as the
@@ -36,11 +38,15 @@ impl StoppedNodeCaller {
 /// The local operator `operator_fingerprint` (bare hex) as the gate judges
 /// it, from its stored grant under `authorized_keys_dir`.
 ///
-/// No signed request arrives, so the call carries no arrival fact: only the
-/// key's algorithm. A grant condition this call does not meet refuses it; a
-/// role condition it does not meet leaves that role's entries unmet, as at
-/// the live gate.
+/// No signed request arrives, so the call carries no arrival fact. It carries
+/// the key's algorithm and, when the grant or a role it names has a custody
+/// condition, where the operator's key is held, worked out by the same rule
+/// as at the live gate (the node finds the operator's key file on its volume
+/// under `app_root`; no private key is read). A grant condition this call
+/// does not meet refuses it; a role condition it does not meet leaves that
+/// role's entries unmet, as at the live gate.
 pub(crate) fn operator_caller(
+    app_root: &Path,
     authorized_keys_dir: &Path,
     engine: &Engine,
     node: &NodeIdentity,
@@ -63,20 +69,49 @@ pub(crate) fn operator_caller(
             refusal.code()
         ),
     };
+    let refused = |refusal: RoleRefusal| anyhow::anyhow!("{}: {refusal}", refusal.code());
+    let roles = stored
+        .content
+        .roles
+        .iter()
+        .map(|name| Role::read_live(engine, name, node.fingerprint()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(refused)?;
+    let needs_custody =
+        names_custody(&stored.content.conditions) || roles.iter().any(Role::names_custody);
     let facts = RequestFacts {
+        custody: needs_custody
+            .then(|| {
+                key_custody(
+                    app_root,
+                    node.fingerprint(),
+                    &engine.trust_store,
+                    operator_fingerprint,
+                )
+            })
+            .flatten(),
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
         ..RequestFacts::default()
     };
     judge_all(&stored.content.conditions, &facts)
         .map_err(|unmet| anyhow::anyhow!("{}: {unmet}", unmet.code()))?;
-    let grant = ryeos_node_runtime::role_gate::caller_grant_with_roles(
+    let grant = ryeos_node_runtime::role_gate::caller_grant_from(
         &stored.content,
-        engine,
-        node.fingerprint(),
         identity,
         &facts,
+        |name| {
+            roles
+                .iter()
+                .find(|role| role.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    RoleRefusal::Source(ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                        name: name.to_owned(),
+                    })
+                })
+        },
     )
-    .map_err(|refusal| anyhow::anyhow!("{}: {refusal}", refusal.code()))?;
+    .map_err(refused)?;
     Ok(StoppedNodeCaller {
         scopes: grant.unnarrowed_names(),
         grant: Some(grant),

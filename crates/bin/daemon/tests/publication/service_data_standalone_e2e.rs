@@ -87,6 +87,54 @@ async fn standalone_service_without_the_operators_grant_is_refused_by_the_check(
     );
 }
 
+/// An operator whose stored grant names the shipped full role, whose `*`
+/// entry requires the key to be held in a file, is admitted on a stopped
+/// node: custody is worked out as at the live gate, and the node finds the
+/// operator's key file on its own volume.
+#[tokio::test(flavor = "multi_thread")]
+async fn standalone_service_under_the_full_role_is_admitted_by_custody() {
+    use base64::Engine as _;
+    let harness = StandaloneHarness::new_initialized()
+        .await
+        .expect("stopped node");
+    let operator =
+        ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&harness.app_root)
+            .expect("configured operator");
+    let mut content =
+        ryeos_node_runtime::identity::GrantContent::for_tests("operator-full-role", &[]);
+    content.capabilities.clear();
+    content.roles = vec!["full".to_owned()];
+    let node_fp = lillux::signature::compute_fingerprint(&harness.fixture.node.verifying_key());
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &harness.app_root.join(".ryeos/node/auth/authorized_keys"),
+        operator.fingerprint(),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                &node_fp, None,
+            ),
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&node_fp),
+        },
+        &harness.fixture.node,
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .expect("write the operator's grant naming the full role");
+
+    let out = harness
+        .run_service("service:projection/rebuild", None)
+        .await
+        .expect("run-service rebuild");
+    assert!(
+        out.status.success(),
+        "the full role's operator was refused: stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+}
+
 /// A minimal published candidate with its own kind namespace.
 fn write_testbundle_source(harness: &StandaloneHarness) -> tempfile::TempDir {
     // Build a minimal published candidate with its own kind namespace. Reusing

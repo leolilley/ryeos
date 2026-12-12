@@ -9307,6 +9307,7 @@ async fn run_service_standalone(
     let standalone_principal = standalone_operator.principal_id();
     // The gate judges the operator's stored grant here as it does live.
     let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
         &config.authorized_keys_dir,
         &engine,
         &identity,
