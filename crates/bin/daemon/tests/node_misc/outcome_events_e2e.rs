@@ -165,6 +165,11 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
     );
 
     let (status, other) = chain_replay_as(&h, &q, &chain).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "another principal's read is answered, with no events: {other:#}"
+    );
     let seen = events(&other);
     assert!(
         seen.is_empty(),

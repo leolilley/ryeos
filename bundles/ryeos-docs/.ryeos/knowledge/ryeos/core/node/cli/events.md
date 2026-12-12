@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T15:45:44Z:16b6ce395b501f41500691598b63cdc9be47e3d5ff3a2d5de4c240fb5fd68b19:LvpNRLGzy4Zxymrp/OAkEj1QS8rw7UIOez/wRFtr8BC3xN4kvXGVN2v8IzID72piNaRXbg586ZA8p4q94/ljDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T17:19:00Z:eb22c2a3c9d0ef0dc2af0536ec784c8c1f161ee26f285d4aea6999b05fc78b58:hQTpFXHWIVwkQEbO67p8gw6lMkzoNKuoqtCU7dKCWoQNdEw6go67gDtD0s0kr3M7Cz4ul1msk9sfEh9XXVYtDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -40,7 +40,11 @@ the latest event is the thread's total; a later event never lowers a field.
 ### Outcome
 
 One terminal event ends a thread: `thread_completed`, `thread_failed`,
-`thread_cancelled`, `thread_killed`, `thread_timed_out` or `thread_continued`.
+`thread_cancelled`, `thread_killed` or `thread_timed_out`. `thread_continued` is
+not the end of the run: the run goes on in a successor thread of the same
+chain, and its outcome is that successor's terminal event. The `thread_continued`
+payload names no successor; read the chain's later events in `chain_seq` order
+(or list the chain's threads with `threads.chain`).
 The event is a bounded lifecycle fact; the full result and error stay on the
 thread (`threads.get`, `threads.result`). Payload fields:
 
@@ -79,4 +83,6 @@ require.
 Replay pages are ordered by `chain_seq`. Pass the last `chain_seq` you read as
 `after_chain_seq` to get the events after it; `next_cursor` is set when more
 remain. Open `threads.tail` first, then catch up with `events.chain_replay`
-from the last `chain_seq` you hold, so no event falls between the two.
+from the last `chain_seq` you hold, so no event falls between the two. An event
+can then arrive on both: key events by `event_id` (or drop one whose `chain_seq`
+you already hold) so a usage or outcome is counted once.
