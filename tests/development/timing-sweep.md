@@ -4,7 +4,8 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+
 `process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
@@ -65,3 +66,9 @@ sleep or a sub-second deadline.
 | lillux/src/network.rs:868-890 | stalled write: accept 30 s, peer write timeout 30 s, settle wait 30 s | fixed | were 2 s |
 | lillux/src/network.rs:914-926 | write prefill deadline 10 s | fixed | was 1 s |
 | lillux/src/network.rs:944-974 | cancel after 30 ms or deadline narrowed to 80 ms after prefill; elapsed < 30 s | fixed | narrowing happens after the stream exists and the prefill is done; the bound was 2 s |
+| ryeos-app/src/engine_cache.rs:559-569, 583-593 | idle threshold 1 ms, sleep 5 ms, then sweep (in-use entry survives; idle entry is evicted) | safe | the sleep is a lower bound past the threshold; a stall only adds idle time, and the in-use entry survives whatever the time |
+| ryeos-app/src/engine_cache.rs:775-791 | four threads race one key; the builder sleeps so the others become waiters; one build expected | fixed | builder sleep 50 ms to 1 s: a thread delayed up to a second still finds the slot building |
+| ryeos-app/src/engine_cache.rs:916-979 | builder fails after a 1 s hold; the waiter must find the building slot | fixed | waits by observation: the builder's closure signals on a channel once it is inside the build, and the waiter starts only after that signal (it was a 10 ms delay after a barrier, which a descheduled builder could miss); the builder's 1 s hold is the window the waiter has to call in |
+| ryeos-app/src/callback_token.rs:2446-2451, 2498-2503, 2733-2734, 2760-2761 | a token minted with a zero lifetime, then a 10 ms sleep | safe | a zero lifetime is expired at mint; the sleep is a lower bound |
+| lillux-sqlite/src/lib.rs:5176 | a reader probe child holds a transaction, 20 s fallback sleep | safe | a fallback if the supervising parent dies; the parent kills it earlier |
+| lillux-sqlite/src/lib.rs:5215-5226, 6435-6445, 6718-6730 | 10 ms and 20 ms polls for a child's ready file or exit, 10 s deadline | safe | observation waits bounded at 10 s |

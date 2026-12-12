@@ -3993,31 +3993,29 @@ fn awaited_action_parent_is_open(
         && matches!(current.status.as_str(), "created" | "running"))
 }
 
-/// Re-run the lineage append for a dispatched child that may have been born
-/// before a crash. A child born before a crash may lack its lineage event. The
-/// parent has usually settled by now, which is the normal recovery case, so a
-/// settled parent or a failed append is logged and the caller's pass continues.
-fn recover_child_lineage(
-    threads: &ryeos_app::thread_lifecycle::ThreadLifecycleService,
-    operation_id: &str,
+/// Report a dispatched child that has a link to its first caller and no
+/// `child_thread_spawned` event, as an older node wrote it. Nothing is written:
+/// a child born now has both or neither.
+fn report_link_only_child(
+    state: &AppState,
+    parent_thread_id: &str,
     child_thread_id: &str,
-) {
-    match threads.record_dispatch_child_lineage(child_thread_id) {
-        Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-        )) => tracing::warn!(
-            operation_id,
+) -> Result<()> {
+    if state
+        .state_store
+        .child_link_relation(child_thread_id)?
+        .is_some()
+        && !state
+            .state_store
+            .child_lineage_event_recorded(parent_thread_id, child_thread_id)?
+    {
+        tracing::warn!(
+            parent_thread_id,
             child_thread_id,
-            "parent settled before the dispatched child's lineage event was recovered"
-        ),
-        Ok(_) => {}
-        Err(error) => tracing::warn!(
-            operation_id,
-            child_thread_id,
-            error = %error,
-            "failed to recover the dispatched child's lineage event"
-        ),
+            "dispatched child has a link and no lineage event; left as an older node wrote it"
+        );
     }
+    Ok(())
 }
 
 fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
@@ -4060,6 +4058,7 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
             // its parent root remains fenced by the same durable intent.
             continue;
         }
+        let mut born_inherited_stop = None;
         let child = match state.state_store.get_thread(&intent.child_thread_id)? {
             Some(child) => child,
             None if intent.mode == ryeos_app::runtime_db::RuntimeActionMode::AwaitedRoot => {
@@ -4169,15 +4168,33 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                         }
                         Err(error) => return Err(error),
                     };
+                // The row, its link and the first caller's lineage event are
+                // one admission. A caller that cannot admit a child writes
+                // nothing and the same hold stores the refusal on the
+                // reservation, so no later pass births it.
+                let Some(admitted) = state.threads.admit_dispatch_child(
+                    &intent.child_thread_id,
+                    ryeos_app::thread_lifecycle::ManagedChildBirth {
+                        request: &execution.resolved,
+                        project_authority: authority.clone(),
+                        initial_events: initial_events.clone(),
+                        launch_metadata: Some(metadata),
+                    },
+                    false,
+                )?
+                else {
+                    continue;
+                };
+                born_inherited_stop = admitted.inherited_stop;
                 state
-                    .threads
-                    .create_root_thread_with_events_and_launch_metadata(
-                        &intent.child_thread_id,
-                        &execution.resolved,
-                        authority.clone(),
-                        initial_events.clone(),
-                        Some(metadata),
-                    )?
+                    .state_store
+                    .get_thread(&intent.child_thread_id)?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "admitted detached child {} is missing after its birth",
+                            intent.child_thread_id
+                        )
+                    })?
             }
         };
         if child.project_authority.as_ref() != intent.child_project_authority.as_ref() {
@@ -4197,17 +4214,17 @@ fn repair_root_runtime_action_links(state: &AppState) -> Result<()> {
                 child.thread_id
             );
         }
-        let inherited_stop = state.state_store.record_child_link(
-            &intent.first_caller_thread_id,
-            &intent.child_thread_id,
-            "dispatch",
-        )?;
-        recover_child_lineage(
-            &state.threads,
-            &intent.operation_id,
-            &intent.child_thread_id,
-        );
-        if inherited_stop.is_some() {
+        // A child born here or by a running node has its link and its
+        // lineage event. One written by an older node may have only the
+        // link; it is reported and left as it is.
+        if born_inherited_stop.is_none() {
+            report_link_only_child(
+                state,
+                &intent.first_caller_thread_id,
+                &intent.child_thread_id,
+            )?;
+        }
+        if born_inherited_stop.is_some() {
             continue;
         }
         let unlaunched = child.status == ryeos_state::objects::ThreadStatus::Created.as_str()
@@ -5457,62 +5474,41 @@ mod tests {
     }
 
     #[test]
-    fn lineage_recovery_continues_past_a_child_whose_parent_settled() {
+    fn a_child_an_older_node_linked_without_its_event_is_reported_and_not_upgraded() {
         let root = tempfile::tempdir().expect("tempdir");
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
         let store = &state.state_store;
-        for (index, (parent, child)) in [("T-p1", "T-c1"), ("T-p2", "T-c2")].iter().enumerate() {
-            store
-                .create_thread_for_test(&lineage_thread(parent))
-                .unwrap();
-            store.mark_thread_running(parent, None).unwrap();
-            store
-                .reserve_runtime_action_intent(
-                    &format!("{index}").repeat(64),
-                    parent,
-                    ryeos_app::runtime_db::RuntimeActionMode::Detached,
-                    &"b".repeat(64),
-                    child,
-                    None,
-                )
-                .unwrap();
-            store
-                .create_thread_for_test(&lineage_thread(child))
-                .unwrap();
-            store.record_child_link(parent, child, "dispatch").unwrap();
-        }
         store
-            .finalize_thread(
-                "T-p1",
-                &ryeos_app::state_store::FinalizeThreadRecord {
-                    status: "completed".to_string(),
-                    outcome_code: Some("completed".to_string()),
-                    result_json: None,
-                    error_json: None,
-                    artifacts: Vec::new(),
-                    final_cost: None,
-                    managed_envelope: None,
-                    result_project_snapshot_hash: None,
-                    result_workspace_output_capture_hash: None,
-                },
+            .create_thread_for_test(&lineage_thread("T-p"))
+            .unwrap();
+        store.mark_thread_running("T-p", None).unwrap();
+        store
+            .reserve_runtime_action_intent(
+                &"0".repeat(64),
+                "T-p",
+                ryeos_app::runtime_db::RuntimeActionMode::Detached,
+                &"b".repeat(64),
+                "T-c",
+                None,
             )
             .unwrap();
+        store
+            .create_thread_for_test(&lineage_thread("T-c"))
+            .unwrap();
+        store.record_child_link("T-p", "T-c", "dispatch").unwrap();
+        assert!(!store.child_lineage_event_recorded("T-p", "T-c").unwrap());
 
-        for (operation, child) in [("op-1", "T-c1"), ("op-2", "T-c2")] {
-            recover_child_lineage(&state.threads, operation, child);
-        }
+        report_link_only_child(&state, "T-p", "T-c").expect("a report never fails the pass");
 
-        let spawned = |parent: &str| {
-            store
-                .replay_events(parent, Some(parent), None, 64, 1024 * 1024)
-                .unwrap()
-                .events
-                .into_iter()
-                .filter(|event| event.event_type == "child_thread_spawned")
-                .count()
-        };
-        assert_eq!(spawned("T-p1"), 0);
-        assert_eq!(spawned("T-p2"), 1);
+        assert!(
+            !store.child_lineage_event_recorded("T-p", "T-c").unwrap(),
+            "the report does not write the event an older node left out"
+        );
+        assert_eq!(
+            store.child_link_relation("T-c").unwrap().as_deref(),
+            Some("dispatch"),
+            "the link stays as it was"
+        );
     }
 
     #[test]

@@ -177,43 +177,9 @@ pub(crate) async fn spawn_detached_child(
                 "detach: child {child_thread_id} exists but its workspace operation is not released"
             );
         }
-        let inherited_stop = state.state_store.record_child_link_with_cancel_flag(
-            &parent_thread_id,
-            &child_thread_id,
-            "dispatch",
-            workload.is_some(),
-        )?;
-        // The child exists, so an earlier drive may have crashed between
-        // its link and its lineage event. A settled parent is the normal
-        // case on a late retry and must not turn the repair into a failure.
-        match state
-            .threads
-            .record_dispatch_child_lineage(&child_thread_id)
-        {
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-            )) => tracing::warn!(
-                parent_thread_id,
-                child_thread_id,
-                "parent settled before the detached child's lineage event was repaired"
-            ),
-            Ok(_) => {}
-            Err(error) => tracing::warn!(
-                parent_thread_id,
-                child_thread_id,
-                error = %error,
-                "failed to repair the detached child's lineage event"
-            ),
-        }
-        if inherited_stop.is_some() {
-            crate::execution::process_attachment::finalize_requested_stop_if_present(
-                state,
-                &child_thread_id,
-            )?;
-            anyhow::bail!(
-                "detach: parent {parent_thread_id} was stop-requested during child admission"
-            );
-        }
+        // The child was born with its link and the parent's lineage event,
+        // and a stop its parent had requested was inherited then; a retry
+        // writes nothing.
         let queued = if child.status == "created" {
             if let Some(window) = persisted_launch_window.as_ref() {
                 let admitted = state.state_store.launch_window_enqueue(

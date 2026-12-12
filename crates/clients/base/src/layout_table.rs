@@ -608,6 +608,11 @@ pub struct FieldTable {
     pub rank_spacing: f32,
     pub group_right_gutter: f32,
     pub group_header_height: f32,
+    /// The ring a radial group places its items on, at least: the distance
+    /// from the centre item to every other item.
+    pub radial_radius: f32,
+    /// The width a radial group reserves for one item when its ring grows.
+    pub radial_node_width: f32,
     pub transcript_rows: u32,
     pub key_figure_cells: usize,
 }
@@ -1026,6 +1031,8 @@ pub const LAYOUT: LayoutTable = LayoutTable {
             rank_spacing: 210.0,
             group_right_gutter: 300.0,
             group_header_height: 26.0,
+            radial_radius: 220.0,
+            radial_node_width: 136.0,
             transcript_rows: 16,
             key_figure_cells: 5,
         },
