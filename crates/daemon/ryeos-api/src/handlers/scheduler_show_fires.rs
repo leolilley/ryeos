@@ -46,6 +46,7 @@ pub async fn handle(
         .ok_or(HandlerError::NotFound)?;
 
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
     )?;
 

@@ -38,6 +38,7 @@ pub async fn handle(
         return Err(HandlerError::NotFound);
     };
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::thread_owner(
             &state,
             &view.thread.chain_root_id,

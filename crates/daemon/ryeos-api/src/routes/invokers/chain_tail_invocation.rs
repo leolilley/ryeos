@@ -63,7 +63,10 @@ impl ThreadOwners {
                 &detail.chain_root_id,
                 &detail.thread_id,
             )
-            .is_ok_and(|owner| self.caller.is_owner(owner.as_ref())),
+            .is_ok_and(|owner| {
+                self.caller
+                    .is_owner(&self.state.engine.trust_store, owner.as_ref())
+            }),
             _ => false,
         };
         self.seen.insert(thread_id.to_owned(), owned);
@@ -110,9 +113,7 @@ impl CompiledChainTailInvocation {
             .principal
             .as_ref()
             .ok_or(RouteDispatchError::Unauthorized)?;
-        let caller = principal
-            .handler_context()
-            .with_key_identity(&ctx.state.engine.trust_store);
+        let caller = principal.handler_context();
         let root_detail = ctx
             .state
             .state_store
@@ -125,7 +126,7 @@ impl CompiledChainTailInvocation {
             &root_detail.thread_id,
         )
         .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
-        if !caller.is_owner(root_owner.as_ref()) {
+        if !caller.is_owner(&ctx.state.engine.trust_store, root_owner.as_ref()) {
             return Err(RouteDispatchError::NotFound);
         }
         let mut owners = ThreadOwners {

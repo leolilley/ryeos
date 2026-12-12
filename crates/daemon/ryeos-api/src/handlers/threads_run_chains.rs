@@ -56,7 +56,7 @@ pub async fn handle(
     let run = state
         .state_store
         .run_chains(&req.thread_id, max_chains, |owner| {
-            ctx.require_owner(owner).is_ok()
+            ctx.require_owner(&state.engine.trust_store, owner).is_ok()
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;

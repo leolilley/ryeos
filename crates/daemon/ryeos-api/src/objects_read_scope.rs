@@ -264,7 +264,7 @@ fn resolve_thread_result(
         .ok_or_else(|| not_in_scope(&format!("thread {thread_id} is not readable")))?;
     let owner =
         ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)?;
-    if !ctx.is_owner(owner.as_ref()) {
+    if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
         return Err(not_in_scope(&format!("thread {thread_id} is not readable")));
     }
     let mut objects = Vec::new();
@@ -366,7 +366,7 @@ fn resolve_placement(
         .map_err(internal)?
     {
         let owner = ryeos_app::record_owner::key_owner(state, &session.owner_principal);
-        if !ctx.is_owner(owner.as_ref()) {
+        if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
             return Err(refuse());
         }
         let mut objects = vec![session.admitted_capsule_hash.clone()];
@@ -662,7 +662,7 @@ impl ThreadRecordGate {
         hash: &str,
         object: &Value,
     ) -> Result<(), HandlerError> {
-        self.admit_with(ctx, hash, object, |thread_id| {
+        self.admit_with(&state.engine.trust_store, ctx, hash, object, |thread_id| {
             owner_of_thread(state, thread_id)
         })
     }
@@ -676,11 +676,14 @@ impl ThreadRecordGate {
         ctx: &HandlerContext,
         answer: &Value,
     ) -> Result<(), HandlerError> {
-        self.admit_entries_with(ctx, answer, |thread_id| owner_of_thread(state, thread_id))
+        self.admit_entries_with(&state.engine.trust_store, ctx, answer, |thread_id| {
+            owner_of_thread(state, thread_id)
+        })
     }
 
     fn admit_entries_with(
         &mut self,
+        trust: &ryeos_engine::trust::TrustStore,
         ctx: &HandlerContext,
         answer: &Value,
         mut owner_of: impl FnMut(&str) -> Result<Option<PrincipalId>, HandlerError>,
@@ -700,13 +703,14 @@ impl ThreadRecordGate {
             ) else {
                 continue;
             };
-            self.admit_with(ctx, hash, value, &mut owner_of)?;
+            self.admit_with(trust, ctx, hash, value, &mut owner_of)?;
         }
         Ok(())
     }
 
     fn admit_with(
         &mut self,
+        trust: &ryeos_engine::trust::TrustStore,
         ctx: &HandlerContext,
         hash: &str,
         object: &Value,
@@ -724,7 +728,7 @@ impl ThreadRecordGate {
             Some(thread_id) => match self.owned.get(thread_id) {
                 Some(owned) => *owned,
                 None => {
-                    let owned = ctx.is_owner(owner_of(thread_id)?.as_ref());
+                    let owned = ctx.is_owner(trust, owner_of(thread_id)?.as_ref());
                     self.owned.insert(thread_id.to_owned(), owned);
                     owned
                 }
@@ -873,11 +877,18 @@ mod tests {
         let hash = "ab".repeat(32);
 
         // Owned and clean: served.
-        gate.admit_with(&me, &hash, &event("T-1", "fine"), owner_is_me)
-            .unwrap();
+        gate.admit_with(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &me,
+            &hash,
+            &event("T-1", "fine"),
+            owner_is_me,
+        )
+        .unwrap();
         // Owned but carrying a secret: refused whole, naming nothing.
         let HandlerError::Structured { code, body, .. } = gate
             .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &me,
                 &hash,
                 &event("T-1", &format!("k {SECRET}")),
@@ -891,7 +902,13 @@ mod tests {
         assert!(!body.to_string().contains(SECRET));
         // Another caller's thread: not readable, secret or not.
         let HandlerError::Structured { code, .. } = gate
-            .admit_with(&me, &hash, &event("T-9", "fine"), owner_is_other)
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &hash,
+                &event("T-9", "fine"),
+                owner_is_other,
+            )
             .unwrap_err()
         else {
             panic!("expected a typed refusal");
@@ -899,6 +916,7 @@ mod tests {
         assert_eq!(code, OBJECT_NOT_IN_SCOPE);
         // An object that is not a thread record is not this gate's concern.
         gate.admit_with(
+            &ryeos_engine::trust::TrustStore::empty(),
             &me,
             &hash,
             &serde_json::json!({"kind": "project_snapshot", "note": SECRET}),
@@ -921,7 +939,13 @@ mod tests {
         )
         .with_identity(Some(pid('a')));
         ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
-            .admit_with(&other_key, &hash, &record, |_| Ok(Some(pid('a'))))
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &other_key,
+                &hash,
+                &record,
+                |_| Ok(Some(pid('a'))),
+            )
             .unwrap();
         // A key that acts for no identity owns nothing, even the record whose
         // owner field would once have named it.
@@ -929,13 +953,25 @@ mod tests {
             HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None);
         assert!(
             ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
-                .admit_with(&no_identity, &hash, &record, |_| Ok(Some(pid('a'))))
+                .admit_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &no_identity,
+                    &hash,
+                    &record,
+                    |_| Ok(Some(pid('a')))
+                )
                 .is_err()
         );
         // A record owned by no identity is readable by no caller.
         assert!(
             ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
-                .admit_with(&caller('a'), &hash, &record, |_| Ok(None))
+                .admit_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &caller('a'),
+                    &hash,
+                    &record,
+                    |_| Ok(None)
+                )
                 .is_err()
         );
     }
@@ -963,15 +999,26 @@ mod tests {
         let entry = |value: Value| serde_json::json!({"hash": "01".repeat(32), "kind": "object", "value": value});
 
         fresh()
-            .admit_entries_with(&me, &answer(entry(event("T-1", "also fine"))), owners)
+            .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &answer(entry(event("T-1", "also fine"))),
+                owners,
+            )
             .unwrap();
         assert!(
             fresh()
-                .admit_entries_with(&me, &answer(entry(event("T-2", "fine"))), owners)
+                .admit_entries_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &me,
+                    &answer(entry(event("T-2", "fine"))),
+                    owners
+                )
                 .is_err()
         );
         let HandlerError::Structured { code, .. } = fresh()
             .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &me,
                 &answer(entry(event("T-1", &format!("k {SECRET}")))),
                 owners,
@@ -983,7 +1030,12 @@ mod tests {
         assert_eq!(code, "secret_floor_withheld");
         let mut operator = ThreadRecordGate::operator();
         operator
-            .admit_entries_with(&me, &answer(entry(event("T-2", SECRET))), owners)
+            .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &answer(entry(event("T-2", SECRET))),
+                owners,
+            )
             .unwrap();
     }
 
@@ -992,6 +1044,7 @@ mod tests {
         const SECRET: &str = "sk-live-0123456789";
         let mut gate = ThreadRecordGate::operator();
         gate.admit_with(
+            &ryeos_engine::trust::TrustStore::empty(),
             &caller('f'),
             &"cd".repeat(32),
             &event("T-9", &format!("k {SECRET}")),
@@ -1019,13 +1072,20 @@ mod tests {
         // Another principal's thread, clean: the placement's admission is
         // enough, so it passes.
         under_placement()
-            .admit_with(&peer, &hash, &event("T-other", "fine"), never_asked)
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &peer,
+                &hash,
+                &event("T-other", "fine"),
+                never_asked,
+            )
             .unwrap();
 
         // The same record carrying a node secret is refused whole, and the
         // refusal names nothing.
         let HandlerError::Structured { code, body, .. } = under_placement()
             .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &peer,
                 &hash,
                 &event("T-other", &format!("echo {SECRET}")),
@@ -1041,6 +1101,7 @@ mod tests {
         // The operator receives the secret-bearing record unchanged.
         ThreadRecordGate::operator()
             .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &caller('f'),
                 &hash,
                 &event("T-other", &format!("echo {SECRET}")),

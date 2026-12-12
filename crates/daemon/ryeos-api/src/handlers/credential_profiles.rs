@@ -201,6 +201,7 @@ async fn get(
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
     )?;
     if profile.owner_principal != owner {
@@ -254,6 +255,7 @@ async fn confirm(
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
     )?;
     let generation = state
@@ -298,6 +300,7 @@ async fn abandon_login(
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
     )?;
     let authority_revision = state
@@ -338,6 +341,7 @@ async fn revoke(
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &initial_profile.owner_principal).as_ref(),
     )?;
     let mut placement_thread_ids = state
@@ -372,6 +376,7 @@ async fn revoke(
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
     )?;
     let generation = if matches!(profile.state.as_str(), "revoking" | "revoked") {
@@ -578,6 +583,7 @@ async fn delete(
         }));
     };
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
     )?;
     if profile.lock_owner.is_some() {

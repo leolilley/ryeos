@@ -34,6 +34,7 @@ pub async fn handle(
     match parent {
         Some(detail) => {
             ctx.require_owner(
+                &state.engine.trust_store,
                 ryeos_app::record_owner::thread_owner(
                     &state,
                     &detail.chain_root_id,

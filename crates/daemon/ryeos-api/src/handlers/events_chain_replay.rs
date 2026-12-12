@@ -49,6 +49,7 @@ pub async fn handle(
     let status = match root {
         Some(detail) => {
             ctx.require_owner(
+                &state.engine.trust_store,
                 ryeos_app::record_owner::thread_owner(
                     &state,
                     &detail.chain_root_id,
@@ -78,7 +79,7 @@ pub async fn handle(
                 )
                 .ok()
             })
-            .is_some_and(|owner| ctx.is_owner(owner.as_ref()))
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
 
@@ -119,6 +120,7 @@ pub async fn handle(
                         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
                     let owned = match thread {
                         Some(detail) => ctx.is_owner(
+                            &state.engine.trust_store,
                             ryeos_app::record_owner::thread_owner(
                                 &state,
                                 &detail.chain_root_id,

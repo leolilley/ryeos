@@ -51,6 +51,7 @@ pub(crate) fn load_owned_command(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)?
             .as_ref(),
     )?;

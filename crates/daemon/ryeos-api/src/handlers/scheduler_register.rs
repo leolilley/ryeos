@@ -172,6 +172,7 @@ pub async fn handle(
     // the caller becomes the owner.
     if let Some(ref existing) = existing_spec {
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::key_owner(&state, existing.execution.principal_id()).as_ref(),
         )
         .map_err(|e| -> anyhow::Error { e.into() })?;

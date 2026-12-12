@@ -558,22 +558,6 @@ impl HandlerContext {
         self
     }
 
-    /// Fill in the identity the caller's key acts for on this node, from
-    /// `trust` (the node registry store), when admission recorded none: a
-    /// browser session, a callback or another path that carries the acting
-    /// key but did not resolve its identity. A verified key that acts for no
-    /// identity (retired, revoked, no registry) is left with none and so
-    /// owns nothing. An identity admission recorded is never replaced.
-    pub fn with_key_identity(mut self, trust: &ryeos_engine::trust::TrustStore) -> Self {
-        if self.identity.is_none() && self.verified && !self.fingerprint.is_empty() {
-            self.identity = trust
-                .owner_for(&self.fingerprint)
-                .ok()
-                .map(|owner| owner.principal);
-        }
-        self
-    }
-
     /// Record the caller's grant as admission read it.
     pub fn with_caller_grant(
         mut self,
@@ -991,11 +975,41 @@ impl HandlerContext {
         }
     }
 
+    /// The identity this caller acts for in an owner check: the one
+    /// admission stated (the signed verifier records it), else the one the
+    /// caller's verified key acts for in `trust` (the node registry store) at
+    /// this check. Every path that carries the acting key (a browser session,
+    /// a local socket call, a callback, a sealed request rebuilt for a
+    /// schedule or continuation) is judged by the same rule. A key that acts
+    /// for no identity (retired, revoked, no registry) gives none.
+    pub fn acting_identity(
+        &self,
+        trust: &ryeos_engine::trust::TrustStore,
+    ) -> Option<ryeos_state::principal_id::PrincipalId> {
+        if !self.verified {
+            return None;
+        }
+        if let Some(identity) = &self.identity {
+            return Some(identity.clone());
+        }
+        if self.fingerprint.is_empty() {
+            return None;
+        }
+        trust
+            .owner_for(&self.fingerprint)
+            .ok()
+            .map(|owner| owner.principal)
+    }
+
     /// Returns true when the caller is verified and acts for `owner`, the
     /// identity that owns a stored record (`crate::record_owner`). A caller
     /// with no identity owns nothing, and a record with no owner is nobody's.
-    pub fn is_owner(&self, owner: Option<&ryeos_state::principal_id::PrincipalId>) -> bool {
-        self.verified && ryeos_runtime::grant_check::is_own(self.identity.as_ref(), owner)
+    pub fn is_owner(
+        &self,
+        trust: &ryeos_engine::trust::TrustStore,
+        owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> bool {
+        ryeos_runtime::grant_check::is_own(self.acting_identity(trust).as_ref(), owner)
     }
 
     /// Returns `Ok(())` when the caller is verified and acts for `owner`.
@@ -1004,9 +1018,10 @@ impl HandlerContext {
     /// leaking resource existence to non-owners.
     pub fn require_owner(
         &self,
+        trust: &ryeos_engine::trust::TrustStore,
         owner: Option<&ryeos_state::principal_id::PrincipalId>,
     ) -> Result<(), HandlerError> {
-        if self.is_owner(owner) {
+        if self.is_owner(trust, owner) {
             Ok(())
         } else {
             Err(HandlerError::NotFound)
@@ -1445,21 +1460,44 @@ mod tests {
         let first_key = HandlerContext::new(key(), vec![], true).with_identity(Some(owner.clone()));
         let second_key = HandlerContext::new(format!("fp:{}", "b".repeat(64)), vec![], true)
             .with_identity(Some(owner.clone()));
-        assert!(first_key.is_owner(Some(&owner)));
-        assert!(second_key.require_owner(Some(&owner)).is_ok());
+        assert!(first_key.is_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner)));
+        assert!(
+            second_key
+                .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner))
+                .is_ok()
+        );
 
         let other = HandlerContext::new(key(), vec![], true).with_identity(Some(identity('c')));
         assert!(matches!(
-            other.require_owner(Some(&owner)),
+            other.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner)),
             Err(HandlerError::NotFound)
         ));
         let no_identity = HandlerContext::new(key(), vec![], true);
-        assert!(!no_identity.is_owner(Some(&owner)));
+        assert!(!no_identity.is_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner)));
         let unverified =
             HandlerContext::new(key(), vec![], false).with_identity(Some(owner.clone()));
-        assert!(!unverified.is_owner(Some(&owner)));
-        assert!(!first_key.is_owner(None));
-        assert!(!no_identity.is_owner(None));
+        assert!(!unverified.is_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner)));
+        assert!(!first_key.is_owner(&ryeos_engine::trust::TrustStore::empty(), None));
+        assert!(!no_identity.is_owner(&ryeos_engine::trust::TrustStore::empty(), None));
+    }
+
+    /// A caller whose path stated no identity (a browser session, a local
+    /// socket call, a callback, a rebuilt sealed request) is judged by the
+    /// identity its verified key acts for at the check: one rule for every
+    /// path. A stated identity is used as stated.
+    #[test]
+    fn a_key_caller_without_a_stated_identity_owns_by_its_keys_identity() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        let owner = trust.owner_for(&key()).unwrap().principal;
+        let caller = HandlerContext::new(key(), vec![], true);
+        assert_eq!(caller.acting_identity(&trust), Some(owner.clone()));
+        assert!(caller.is_owner(&trust, Some(&owner)));
+        let other = HandlerContext::new(format!("fp:{}", "b".repeat(64)), vec![], true);
+        assert!(!other.is_owner(&trust, Some(&owner)));
+        let unverified = HandlerContext::new(key(), vec![], false);
+        assert!(!unverified.is_owner(&trust, Some(&owner)));
+        let stated = HandlerContext::new(key(), vec![], true).with_identity(Some(identity('c')));
+        assert!(!stated.is_owner(&trust, Some(&owner)));
     }
 
     #[test]

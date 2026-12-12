@@ -92,6 +92,7 @@ pub async fn handle(
 
     // Ownership check: callers can only cancel their own threads.
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
             .as_ref(),
     )?;

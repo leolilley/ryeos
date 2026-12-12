@@ -248,7 +248,7 @@ fn the_timeline_page_holds_only_the_threads_the_reader_owns_and_the_operator_see
                 )
                 .ok()
             })
-            .is_some_and(|owner| ctx.is_owner(owner.as_ref()))
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
     let mine = timeline_threads(&state, Some(&filter));
@@ -282,7 +282,7 @@ fn a_readers_usage_totals_count_only_the_threads_they_own() {
                 )
                 .ok()
             })
-            .is_some_and(|owner| ctx.is_owner(owner.as_ref()))
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
     let mine = chain_usage_for(&state, "T-root", Some(&filter)).unwrap();

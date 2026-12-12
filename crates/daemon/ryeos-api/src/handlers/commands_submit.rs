@@ -47,6 +47,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
             .as_ref(),
     )?;
@@ -175,7 +176,7 @@ mod tests {
         let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
             .with_identity(Some(pid('b')));
         let err = ctx
-            .require_owner(Some(&pid('a')))
+            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
             .expect_err("non-owner must be rejected");
         assert!(
             matches!(err, HandlerError::NotFound),
@@ -187,7 +188,10 @@ mod tests {
     fn require_owner_allows_matching_owner() {
         let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
             .with_identity(Some(pid('a')));
-        assert!(ctx.require_owner(Some(&pid('a'))).is_ok());
+        assert!(
+            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -196,6 +200,9 @@ mod tests {
         // cryptographically verified (fail-closed).
         let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), false)
             .with_identity(Some(pid('a')));
-        assert!(ctx.require_owner(Some(&pid('a'))).is_err());
+        assert!(
+            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
+                .is_err()
+        );
     }
 }

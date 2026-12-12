@@ -931,7 +931,6 @@ pub fn local_operator_context(
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
-    .with_key_identity(&state.engine.trust_store)
 }
 
 /// Directory name of the per-state bundle root that holds fixture items a

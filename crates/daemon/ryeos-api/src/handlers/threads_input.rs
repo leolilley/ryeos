@@ -789,6 +789,7 @@ pub async fn handle(
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::thread_owner(
                 &state,
                 &detail.chain_root_id,

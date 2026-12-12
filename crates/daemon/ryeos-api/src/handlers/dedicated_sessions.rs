@@ -187,6 +187,7 @@ fn owned_session(
         ));
     }
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
     )?;
     Ok(session)
@@ -217,6 +218,7 @@ fn owned_session_placement(
         return Err(HandlerError::NotFound);
     }
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
     )?;
     Ok(session)
@@ -254,6 +256,7 @@ async fn status(
             ));
         }
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::key_owner(&state, &session.owner_principal).as_ref(),
         )?;
     }
@@ -263,6 +266,7 @@ async fn status(
         .map_err(internal)?;
     if let Some((_job, operation)) = &handoff {
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::key_owner(&state, &operation.owner_principal).as_ref(),
         )?;
     }
@@ -4550,6 +4554,7 @@ async fn resume_committed_handoff_locked(
         .map_err(internal)?
     {
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
         )?;
         if let Some(terminal) =
@@ -4668,6 +4673,7 @@ async fn resume_committed_handoff_locked(
         ));
     }
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
     )?;
     if let Some(terminal) =

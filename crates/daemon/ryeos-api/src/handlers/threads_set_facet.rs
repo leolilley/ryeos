@@ -41,6 +41,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
+        &state.engine.trust_store,
         ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
             .as_ref(),
     )?;
@@ -140,11 +141,15 @@ mod tests {
         let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
             .with_identity(Some(identity('b')));
         let error = ctx
-            .require_owner(Some(&owner_id))
+            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
             .expect_err("non-owner must be refused");
         assert!(matches!(error, HandlerError::NotFound), "got {error:?}");
         let owner = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
             .with_identity(Some(owner_id.clone()));
-        assert!(owner.require_owner(Some(&owner_id)).is_ok());
+        assert!(
+            owner
+                .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
+                .is_ok()
+        );
     }
 }

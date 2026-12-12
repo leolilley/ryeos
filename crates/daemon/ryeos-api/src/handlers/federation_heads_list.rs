@@ -64,6 +64,7 @@ pub async fn handle(
                 return Err(internal("authoritative chain placement escaped its root"));
             }
             ctx.require_owner(
+                &state.engine.trust_store,
                 ryeos_app::record_owner::thread_owner(
                     &state,
                     &thread.chain_root_id,

@@ -85,6 +85,7 @@ pub async fn handle(
         // visible
     } else {
         ctx.require_owner(
+            &state.engine.trust_store,
             ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
         )?;
     }

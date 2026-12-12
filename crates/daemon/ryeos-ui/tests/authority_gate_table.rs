@@ -304,11 +304,11 @@ fn probe_shape(
         ),
         (
             PROBED_HERE[3],
-            handler_cell(context.require_owner(owner.as_ref().ok())),
+            handler_cell(context.require_owner(&state.engine.trust_store, owner.as_ref().ok())),
         ),
         (
             PROBED_HERE[4],
-            bool_cell(context.is_owner(owner.as_ref().ok())),
+            bool_cell(context.is_owner(&state.engine.trust_store, owner.as_ref().ok())),
         ),
         (PROBED_HERE[5], speaks),
         (
