@@ -312,7 +312,18 @@ pub fn seed_pending_turn_fixture_with_schema(
     early_progress: bool,
     schema: Value,
 ) -> PendingTurnFixture {
-    let owner = "fp:test-operator";
+    seed_pending_turn_fixture_owned_by(state, root, early_progress, schema, "fp:test-operator")
+}
+
+/// As [`seed_pending_turn_fixture_with_schema`], with the session and its
+/// credential profile owned by `owner`.
+pub fn seed_pending_turn_fixture_owned_by(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    early_progress: bool,
+    schema: Value,
+    owner: &str,
+) -> PendingTurnFixture {
     let (capsule_hash, protocol_profile_hash, protocol_schema_hashes) =
         store_structured_session_capsule_with_schema(state, schema);
     let launch_owner = format!("claim-{root}");
