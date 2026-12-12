@@ -23,8 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 const PRODUCT_WORDS: [&str; 5] = ["codex", "claude", "anthropic", "openai", "ple"];
 
