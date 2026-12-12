@@ -263,11 +263,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
             &state,
             &invocation_context_for_session(
                 &session,
-                crate::seat_auth::operator_seat_holds(
-                    &state,
-                    session.operator_seat,
-                    &session.principal_id,
-                )?,
+                crate::seat_auth::operator_seat_holds(&state, &session.principal_id)?,
             ),
             &attachment.compiled_binding.binding.principal_id,
             binding_surface,
@@ -307,11 +303,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
     };
     let invocation_ctx = invocation_context_for_session(
         &session,
-        crate::seat_auth::operator_seat_holds(
-            &state,
-            session.operator_seat,
-            &session.principal_id,
-        )?,
+        crate::seat_auth::operator_seat_holds(&state, &session.principal_id)?,
     );
     let prepared = prepare_item_ref(
         &invocation_ctx,

@@ -201,9 +201,6 @@ struct CompiledUiDispatchContext {
     /// Whether this dispatch runs a source that a project-authored view or
     /// Surface declared. Set by dispatch from the retained compiled binding.
     project_authored_source: bool,
-    /// The session's operator-seat field, copied from the session the
-    /// dispatch owner resolved; `NotOperatorSeat` outside a session.
-    operator_seat: crate::browser_session::OperatorSeat,
 }
 
 pub async fn with_compiled_ui_attachment<F>(
@@ -220,7 +217,6 @@ where
                 browser_session_id: None,
                 producer: None,
                 project_authored_source: false,
-                operator_seat: crate::browser_session::OperatorSeat::NotOperatorSeat,
             },
             future,
         )
@@ -244,7 +240,6 @@ where
                 browser_session_id: None,
                 producer: None,
                 project_authored_source: true,
-                operator_seat: crate::browser_session::OperatorSeat::NotOperatorSeat,
             },
             future,
         )
@@ -260,32 +255,20 @@ pub(crate) fn compiled_ui_source_is_project_authored() -> bool {
 }
 
 /// Whether a seat counts as the configured local operator's for this call:
-/// it was minted as the operator's own seat, and its principal is the
-/// configured operator key now. Being an active operator signer is not
-/// enough, so a seat opened before the operator was reconfigured stops
-/// holding at its next call.
+/// its principal is the configured operator key now. The seat's standing
+/// comes from its key alone. Being an active operator signer is not enough,
+/// so a seat opened before the operator was reconfigured stops holding at its
+/// next call.
 pub(crate) fn operator_seat_holds(
     state: &AppState,
-    seat: crate::browser_session::OperatorSeat,
     principal_id: &str,
 ) -> Result<bool, HandlerError> {
-    if seat != crate::browser_session::OperatorSeat::LocalOperatorSeat {
-        return Ok(false);
-    }
     let operator =
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| {
                 HandlerError::Internal(format!("load configured local operator: {error:#}"))
             })?;
     Ok(operator.is_key(principal_id))
-}
-
-/// The operator-seat field of the session the current compiled dispatch was
-/// resolved in; `NotOperatorSeat` outside a session-scoped dispatch.
-fn compiled_ui_operator_seat() -> crate::browser_session::OperatorSeat {
-    COMPILED_UI_DISPATCH
-        .try_with(|context| context.operator_seat)
-        .unwrap_or_default()
 }
 
 pub fn compiled_ui_attachment() -> Option<std::sync::Arc<AdmittedBindingAttachment>> {
@@ -330,7 +313,6 @@ where
                 browser_session_id: Some(session.session_id.clone()),
                 producer,
                 project_authored_source,
-                operator_seat: session.operator_seat,
             },
             future,
         )
@@ -518,16 +500,10 @@ pub fn require_local_operator_seat(
                 .map(|_| ())
                 .map_err(|_| refusal())
         }
-        // A browser seat is the operator's only when it was minted as the
-        // operator's own seat and its principal is the operator key now: the
-        // same predicate the dispatch context uses. A hosted-lane seat minted
-        // by the operator's key is not one.
+        // A browser seat is the operator's when its principal is the
+        // operator key now: the same predicate the dispatch context uses.
         SeatCaller::Attachment(attachment) => {
-            if operator_seat_holds(
-                state,
-                compiled_ui_operator_seat(),
-                &attachment.compiled_binding.binding.principal_id,
-            )? {
+            if operator_seat_holds(state, &attachment.compiled_binding.binding.principal_id)? {
                 Ok(())
             } else {
                 Err(refusal())
@@ -645,27 +621,11 @@ mod tests {
         .expect("fixture owns compiled binding")
         .binding
         .principal_id = operator_principal.clone();
-        let operator_seat = SeatCaller::Attachment(operator_attachment.clone());
-        // Its principal alone is not enough: a seat with no operator-seat
-        // field (a hosted-lane seat minted by the operator's key) is refused.
-        let hosted = require_local_operator_seat(&operator_seat, &operator_ctx, &state)
-            .expect_err("a seat without the operator-seat field is refused");
-        assert!(
-            matches!(hosted, HandlerError::Structured { ref code, .. } if code == "local_operator_required")
-        );
-        // The operator's own seat (the field set on its session) passes.
-        COMPILED_UI_DISPATCH
-            .sync_scope(
-                CompiledUiDispatchContext {
-                    attachment: operator_attachment,
-                    browser_session_id: Some("operator-seat".into()),
-                    producer: None,
-                    project_authored_source: false,
-                    operator_seat: crate::browser_session::OperatorSeat::LocalOperatorSeat,
-                },
-                || require_local_operator_seat(&operator_seat, &operator_ctx, &state),
-            )
-            .expect("the configured operator's own seat passes");
+        let operator_seat = SeatCaller::Attachment(operator_attachment);
+        // A seat whose principal is the configured operator key passes: its
+        // standing comes from its key, whatever lane minted it.
+        require_local_operator_seat(&operator_seat, &operator_ctx, &state)
+            .expect("a seat of the configured operator key passes");
 
         // A signed caller that is not the configured local operator is refused.
         let stranger =
