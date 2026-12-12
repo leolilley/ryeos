@@ -268,7 +268,7 @@ impl GrantContent {
         validate_label(&self.label)?;
         validate_roles(&self.roles)?;
         validate_capabilities(&self.capabilities)?;
-        validate_conditions(self.conditions.len())
+        validate_conditions(&self.conditions)
     }
 }
 
@@ -381,14 +381,19 @@ pub fn validate_resources(resources: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `conditions`: no check produces the facts a condition names yet, so a
-/// grant must name none.
-pub fn validate_conditions(count: usize) -> Result<(), GrantFieldError> {
-    if count > 0 {
-        return Err(GrantFieldError::new(
-            "conditions[0]",
-            "names a condition, and no check on this node produces the facts conditions name yet",
-        ));
+/// `conditions`: each names a known fact with known values, and no
+/// condition twice.
+pub fn validate_conditions(conditions: &[GrantCondition]) -> Result<(), GrantFieldError> {
+    for (index, condition) in conditions.iter().enumerate() {
+        condition
+            .validate()
+            .map_err(|problem| GrantFieldError::new(format!("conditions[{index}]"), problem))?;
+        if conditions[..index].contains(condition) {
+            return Err(GrantFieldError::new(
+                format!("conditions[{index}]"),
+                "names a condition twice",
+            ));
+        }
     }
     Ok(())
 }
@@ -445,7 +450,16 @@ pub fn check_body_keys(body: &toml::Table) -> Result<(), GrantFieldError> {
         }
     }
     match body.get("conditions") {
-        Some(toml::Value::Array(conditions)) => validate_conditions(conditions.len())?,
+        Some(toml::Value::Array(conditions)) => {
+            for (index, condition) in conditions.iter().enumerate() {
+                if !condition.is_table() {
+                    return Err(GrantFieldError::new(
+                        format!("conditions[{index}]"),
+                        "must be a table",
+                    ));
+                }
+            }
+        }
         _ => return Err(GrantFieldError::new("conditions", "must be a list")),
     }
     match body.get("issued") {

@@ -8,6 +8,9 @@ use anyhow::{Result, bail};
 use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
+use ryeos_node_runtime::condition::{
+    ConditionUnmet, CustodyProof, KeyCustody, RequestFacts, judge_all,
+};
 use ryeos_node_runtime::identity::{
     AuthorizedKeyError, AuthorizedKeyPrincipalClass, GrantExpiry, NodeIdentity,
 };
@@ -44,6 +47,22 @@ pub struct Principal {
     /// Scopes the forwarding node's own grant holds, when it forwarded this
     /// request. `None` for a request that was not forwarded.
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The verified facts about how the request arrived and how its key is
+    /// held.
+    pub facts: RequestFacts,
+    /// Role capabilities not given for this request because a condition is
+    /// unmet, each with the fact it lacks.
+    pub withheld: Vec<ryeos_node_runtime::role_gate::Withheld>,
+}
+
+/// How a request reached admission. Only the node's operator socket
+/// transport sets [`Arrival::LocalSocket`]; every other caller, the HTTP
+/// listener and in-process calls included, is [`Arrival::Network`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Network,
+    #[cfg_attr(not(test), allow(dead_code))]
+    LocalSocket,
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +154,9 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and a role its grant names cannot
     /// be read; the holder is entitled to be told which role and why.
     Role(ryeos_node_runtime::role_gate::RoleRefusal),
+    /// The caller proved it holds the key, and its grant requires a fact the
+    /// request does not carry; the holder is told which.
+    Condition(ConditionUnmet),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -153,6 +175,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Delegation(error) => write!(formatter, "{error}"),
             Self::Membership(refusal) => write!(formatter, "{refusal}"),
             Self::Role(refusal) => write!(formatter, "{refusal}"),
+            Self::Condition(unmet) => write!(formatter, "{unmet}"),
         }
     }
 }
@@ -556,6 +579,18 @@ pub(crate) fn verify_request(
     headers: &axum::http::HeaderMap,
     body: &[u8],
 ) -> Result<Principal, RequestAuthError> {
+    verify_request_arriving(state, Arrival::Network, method, uri, headers, body)
+}
+
+/// [`verify_request`] for a request that arrived as `arrival` says.
+pub(crate) fn verify_request_arriving(
+    state: &AppState,
+    arrival: Arrival,
+    method: &str,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<Principal, RequestAuthError> {
     let key_id = headers
         .get("x-ryeos-key-id")
         .and_then(|v| v.to_str().ok())
@@ -664,6 +699,7 @@ pub(crate) fn verify_request(
         AuthorizedKeyPrincipalClass::RemoteNode if delegation_header.is_some() => {
             return verify_delegated(
                 state,
+                arrival,
                 &DelegatedRequest {
                     method,
                     canonical_path: &canon,
@@ -746,16 +782,28 @@ pub(crate) fn verify_request(
         }
     };
 
-    // The gate reads the grant's named roles as they are now, after the
-    // signature, so only the key's holder learns why a role is refused.
-    let gate_scopes = ryeos_node_runtime::role_gate::gate_scopes_with_roles(
+    // Conditions and named roles are judged after the signature, so only the
+    // key's holder learns why either refuses.
+    let facts = request_facts(
+        state,
+        arrival,
+        fingerprint,
+        authenticated_site_id.as_deref(),
+        forwarding_authority
+            .as_ref()
+            .map(|forwarding| forwarding.source_node_fingerprint.as_str()),
+        false,
+    );
+    judge_all(&auth_key.grant.content.conditions, &facts).map_err(RequestAuthError::Condition)?;
+    let gate = ryeos_node_runtime::role_gate::gate_scopes_with_roles(
         &auth_key.grant.content,
         &state.engine,
         state.identity.fingerprint(),
+        &facts,
     )
     .map_err(RequestAuthError::Role)?;
     let (member_class, scopes) =
-        judge_membership(state, &auth_key.grant, fingerprint, gate_scopes)?;
+        judge_membership(state, &auth_key.grant, fingerprint, gate.scopes)?;
 
     record_request_nonce(fingerprint, nonce)?;
 
@@ -772,6 +820,62 @@ pub(crate) fn verify_request(
         },
         delegated_via: None,
         forwarding_scopes: None,
+        facts,
+        withheld: gate.withheld,
+    })
+}
+
+/// The facts of a request this admission verified: each is set only from
+/// what was checked above it, never from what the request says of itself.
+fn request_facts(
+    state: &AppState,
+    arrival: Arrival,
+    fingerprint: &str,
+    origin_site: Option<&str>,
+    forwarded_by: Option<&str>,
+    delegation: bool,
+) -> RequestFacts {
+    RequestFacts {
+        local_socket: arrival == Arrival::LocalSocket,
+        origin_site: origin_site.map(str::to_owned),
+        // A browser session is admitted by its own path, never here.
+        browser_session: false,
+        forwarded_by: forwarded_by.map(|node| node.strip_prefix("fp:").unwrap_or(node).to_owned()),
+        delegation,
+        custody: key_custody(state, fingerprint),
+        // Signed requests verify only Ed25519 keys today.
+        algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+    }
+}
+
+/// Where the key `fingerprint` (bare hex) is held. The node finds it itself
+/// only among the key files its own config names: its node key, and the
+/// configured operator's key file. Any other custody is what the key's
+/// principal record states, labelled as stated by the device.
+fn key_custody(state: &AppState, fingerprint: &str) -> Option<(KeyCustody, CustodyProof)> {
+    if fingerprint == state.identity.fingerprint() || operator_key_on_volume(state, fingerprint) {
+        return Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode));
+    }
+    state
+        .engine
+        .trust_store
+        .stated_custody(fingerprint)
+        .map(|stated| (stated, CustodyProof::StatedByDevice))
+}
+
+/// Whether `fingerprint` is the configured operator's and its key file is
+/// on this node's volume at the path the node's layout names.
+fn operator_key_on_volume(state: &AppState, fingerprint: &str) -> bool {
+    let Ok(operator) = OperatorPublicIdentity::load(&state.config.app_root) else {
+        return false;
+    };
+    if operator.fingerprint() != fingerprint {
+        return false;
+    }
+    let path = ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
+        .operator_signing_key_path();
+    lillux::crypto::load_signing_key(&path).is_ok_and(|key| {
+        lillux::signature::compute_fingerprint(&key.verifying_key()) == fingerprint
     })
 }
 
@@ -800,6 +904,7 @@ struct DelegatedRequest<'a> {
 /// both its grant and its delegation allow.
 fn verify_delegated(
     state: &AppState,
+    arrival: Arrival,
     request: &DelegatedRequest<'_>,
     node_key: &AuthorizedKey,
 ) -> Result<Principal, RequestAuthError> {
@@ -901,6 +1006,17 @@ fn verify_delegated(
         return Err(refuse(DelegationError::Revoked { digest }));
     }
 
+    let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
+    let facts = request_facts(
+        state,
+        arrival,
+        delegator_fingerprint,
+        Some(forwarding_site_id),
+        Some(node_fingerprint),
+        true,
+    );
+    judge_all(&principal_grant.grant.content.conditions, &facts)
+        .map_err(RequestAuthError::Condition)?;
     let scopes = delegation_lib::intersect_scopes(&principal_grant.scopes, &signed.body.scopes);
     let (member_class, scopes) =
         judge_membership(state, &principal_grant.grant, delegator_fingerprint, scopes)?;
@@ -943,6 +1059,8 @@ fn verify_delegated(
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
         forwarding_scopes: Some(node_key.scopes.clone()),
+        facts,
+        withheld: Vec::new(),
     })
 }
 
@@ -951,6 +1069,10 @@ fn verify_delegated(
 // All auth now happens per-route inside the dispatcher's auth_invoker chain.
 // verify_request() is still used by CompiledRyeosSignedVerifier.
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "auth_condition_tests.rs"]
+mod condition_tests;
 
 #[cfg(test)]
 mod tests {
