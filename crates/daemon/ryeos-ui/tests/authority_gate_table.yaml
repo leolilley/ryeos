@@ -567,6 +567,14 @@ probes:
   differs: true
   why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
   changes_with: AR-4c
+- callee: service_gate::judge
+  probe: none
+  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate; no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
+  today: {}
+  after: {}
+  differs: false
+  why: ''
+  changes_with: ''
 sites:
 - file: bundles/core/.ryeos/node/routes/admission-claim.yaml
   function: admission/claim
@@ -2430,9 +2438,9 @@ sites:
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified
-  term: .authorize(
+  term: service_gate::judge(
   calls: 1
-  callee: Authorizer::authorize
+  callee: service_gate::judge
   changes_with: ''
 - file: crates/engine/ryeos-node-runtime/src/node_policy/sections/self_enrolment.rs
   function: check_scopes

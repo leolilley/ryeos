@@ -505,6 +505,7 @@ mod tests {
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 

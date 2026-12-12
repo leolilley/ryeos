@@ -139,13 +139,21 @@ pub enum DispatchError {
     /// Service capability denied — the caller lacks the scope required
     /// by the service handler's declared capabilities.
     #[error(
-        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}'"
+        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}' ({reason_code}: {reason})"
     )]
     ServiceCapDenied {
         service_ref: String,
         required: String,
         caller_scopes: Vec<String>,
+        /// The authority check's typed reason (`capability_missing`,
+        /// `scope_outside`, `resource_outside`, `condition_unmet`).
+        reason_code: &'static str,
+        reason: String,
     },
+    /// The node could not tell whether the caller's grant allows the service:
+    /// a cause of the node's own, never a missing or unmet piece of the grant.
+    #[error("service '{service_ref}': authority unavailable: {cause}")]
+    AuthorityUnavailable { service_ref: String, cause: String },
     /// The service handler itself refused the call as forbidden, for the
     /// reason it gives. The caller held the service's declared capabilities
     /// (that check is `ServiceCapDenied`); this is the handler's own rule.
@@ -681,9 +689,9 @@ impl DispatchError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
-            Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::ProcessCreationBusy { .. }
+            | Self::ShuttingDown
+            | Self::AuthorityUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::HookDispatchIntegrity { .. }
             | Self::RecordingIntegrity { .. }
             | Self::RuntimeActionOutcomeUnknown { .. }
@@ -743,6 +751,7 @@ impl DispatchError {
             Self::ProjectSource(_) => "project_source",
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",
+            Self::AuthorityUnavailable { .. } => "authority_unavailable",
             Self::ServiceRefused { .. } => "service_refused",
             Self::ServiceUnavailable { .. } => "service_unavailable",
             Self::ServiceNotInstalled { .. } => "service_not_installed",
