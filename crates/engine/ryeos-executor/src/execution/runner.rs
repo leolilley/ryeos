@@ -58,6 +58,7 @@ use super::process_attachment::{
     ReleasedLaunch,
 };
 
+mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -7314,6 +7315,31 @@ pub async fn run_and_wait(
             "candidate integration cannot bypass its retained workspace freeze with a callback result"
         );
     }
+    if let Some((outcome_code, failure)) = discarded_writes::discarded_run_refusal(
+        &state,
+        discarded_writes::DiscardedRunFacts {
+            thread_id: &running.thread_id,
+            completed: completion.status
+                == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+            requires_foldback: wait_requires_foldback,
+            records_terminal_generation: wait_records_terminal_generation,
+            callback_sealed: callback_sealed_result.is_some(),
+            workspace_root: guard
+                .temp_dir
+                .as_ref()
+                .and_then(|workspace| workspace.path())
+                .as_deref(),
+            pre_tree_hash: pre_tree_hash.as_deref(),
+            pre_policy_hash: pre_policy_hash.as_deref(),
+        },
+    ) {
+        guard.fail_thread_with_error(outcome_code, failure);
+        guard.cleanup();
+        anyhow::bail!(
+            "execution {} wrote files its discarded workspace would drop ({outcome_code})",
+            running.thread_id
+        );
+    }
     let mut pending_project_result = None;
     let result_generation = if let Some(snapshot) = callback_sealed_result.as_ref() {
         if !wait_requires_foldback {
@@ -8983,6 +9009,44 @@ async fn dispatch_detached_bg_task(
                     "workspace_freeze_failed",
                     &launch_owner,
                 );
+                return;
+            }
+            if let Some((outcome_code, failure)) = discarded_writes::discarded_run_refusal(
+                &bg_state,
+                discarded_writes::DiscardedRunFacts {
+                    thread_id: &bg_thread_id,
+                    completed: completion.status
+                        == ryeos_engine::contracts::ThreadTerminalStatus::Completed,
+                    requires_foldback: bg_requires_foldback,
+                    records_terminal_generation: bg_records_terminal_generation,
+                    callback_sealed: callback_sealed_result.is_some(),
+                    workspace_root: bg_exec_dir_path.as_deref(),
+                    pre_tree_hash: bg_pre_tree_hash.as_deref(),
+                    pre_policy_hash: bg_pre_policy_hash.as_deref(),
+                },
+            ) {
+                tracing::error!(
+                    phase = log_phase,
+                    thread_id = %bg_thread_id,
+                    code = outcome_code,
+                    "refusing successful settlement of a run whose workspace writes are discarded"
+                );
+                if let Err(cleanup_error) = fail_thread_static_owned_with_error(
+                    &bg_state,
+                    &bg_thread_id,
+                    outcome_code,
+                    failure,
+                    None,
+                    &launch_owner,
+                ) {
+                    tracing::error!(
+                        phase = log_phase,
+                        thread_id = %bg_thread_id,
+                        error = %cleanup_error,
+                        "discarded-writes failure cleanup did not settle"
+                    );
+                }
+                drop(bg_temp_dir.take());
                 return;
             }
             let mut pending_project_result = None;
