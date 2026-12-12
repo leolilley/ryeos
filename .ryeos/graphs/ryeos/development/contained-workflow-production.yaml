@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-17T01:47:05Z:47c257468824f979a29d2d3300f0dc466dd740aff829be9c0489cf2cea08fde5:ky5nMS6ZPf0b0pE0L/s/nwgjo3hIoDzDdRhazm46crLbdZTBXEbiJEQh6Y34QE4mSg6e+MsVkAq9QtvCH0RdDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T08:28:31Z:2353fb8d75f0908f85f2f02bb57f3b1b99f7169bc88247311eb127f2adec548e:Ex+ewRaAQOer1j7ZCqttmWAXtwfp3b7IAe0UtAKMSJNsIGUWeRFaJt1M92WWgb2VjfG+mEw1o6Z4VLYZMajWCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Record exact contained-workflow image, host-hook, and signed-profile products
@@ -26,7 +26,7 @@ config:
         item_id: tool:ryeos/development/hosted-oci-runtime/validate-products
         ref_bindings: {}
         params:
-          evidence: "${config.evidence}"
+          evidence: "${inputs.evidence}"
         thread: inline
       assign:
         products: "${result}"
