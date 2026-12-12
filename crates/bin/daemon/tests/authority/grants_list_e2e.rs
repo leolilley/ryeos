@@ -98,7 +98,7 @@ async fn the_operator_lists_every_grant_and_a_second_key_only_its_own() -> Resul
         .unwrap_or_else(|| panic!("the operator does not see the planted grant: {all}"));
     assert_eq!(planted_row["state"], "current", "{planted_row}");
     assert_eq!(planted_row["label"], "fast-fixture-authorized-key");
-    assert!(planted_row["granted_by"].is_string(), "{planted_row}");
+    assert!(planted_row["issued"]["kind"].is_string(), "{planted_row}");
     let fingerprints: Vec<&str> = rows
         .iter()
         .filter_map(|row| row["fingerprint"].as_str())
@@ -119,7 +119,7 @@ async fn the_operator_lists_every_grant_and_a_second_key_only_its_own() -> Resul
         "the total counts its own rows: {own}"
     );
     let text = own.to_string();
-    for withheld in ["granted_by", "public_key"] {
+    for withheld in ["\"issued\"", "public_key"] {
         assert!(
             !text.contains(withheld),
             "{withheld} reached a principal: {own}"
