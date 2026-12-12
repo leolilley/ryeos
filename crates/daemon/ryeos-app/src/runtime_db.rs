@@ -8657,6 +8657,13 @@ pub struct DedicatedSessionApprovalHistory {
     pub delivery_settled_at_ms: Option<i64>,
 }
 
+/// The refusal of a second or stale decision: the reservation's compare and
+/// set found the approval no longer pending for this request, epoch and
+/// expiry. Callers type it by downcasting.
+#[derive(Debug, thiserror::Error)]
+#[error("approval resolution lost its digest/epoch/single-use CAS")]
+pub struct ApprovalDecisionLostCas;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DedicatedSessionApprovalRecord {
@@ -14690,7 +14697,7 @@ impl RuntimeDb {
                 ],
             )?;
             if changed != 1 {
-                bail!("approval resolution lost its digest/epoch/single-use CAS");
+                return Err(ApprovalDecisionLostCas.into());
             }
             Ok(())
         })

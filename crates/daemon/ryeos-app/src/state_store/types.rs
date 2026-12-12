@@ -635,6 +635,36 @@ pub struct ChildLineageAppend {
     pub persisted: Vec<PersistedEventRecord>,
 }
 
+/// The birth a child admission performs. Absent when the child's row already
+/// exists (a re-drive of an earlier admission).
+pub struct ChildBirth<'a> {
+    pub thread: &'a NewThreadRecord,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// Result of [`StateStore::admit_child_with_lineage`].
+#[derive(Debug)]
+pub(crate) enum ChildAdmission {
+    /// The parent could not admit a child (gone, not running, stop-requested,
+    /// or admission closed). Nothing was written: no child row, no link, no
+    /// event.
+    ParentSettled,
+    /// The child (born here when a birth was given), its link and the
+    /// parent's lineage event were written in one critical section.
+    Admitted {
+        /// The child's birth, when this admission performed it.
+        birth: Option<CreatedThreadPublication>,
+        /// A stop the child inherited when it was linked.
+        inherited_stop: Option<StopIntent>,
+        /// The parent's lineage event: `Appended`, or `AlreadyPresent` on a
+        /// re-drive.
+        lineage: ChildLineageAppendOutcome,
+        /// The lineage event this call appended, to publish.
+        persisted: Vec<PersistedEventRecord>,
+    },
+}
+
 /// Result of the atomic pre-launch cleanup transition used after child-lineage
 /// admission fails. The store only finalizes when the row is still `created`,
 /// has no attached process identity, and has no launch claim. Callers therefore

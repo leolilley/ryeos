@@ -11,8 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 /// (file, production lines naming the event, what those lines are). A BUILDER
 /// constructs a `thread_created` event and so must stamp an owner: a ROOT

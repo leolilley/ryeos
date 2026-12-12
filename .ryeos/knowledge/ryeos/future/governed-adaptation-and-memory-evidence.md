@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-11T23:08:57Z:b4d2cfb1bb110ab7826a87a5bb38f5bbdb1c9f5569b6c8a6251b3b48dbe4abb0:1tJx7RKw2mYNCz1hFSXSKtLEaayjhftGHD39SfWcyBPsSYgUWqbymCuTekl2/6K9ecfwQioC695ScbAhp9+nAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/future
 name: governed-adaptation-and-memory-evidence
@@ -12,7 +13,7 @@ status: discussion
 
 Discussion recorded: 2026-09-07, following a user-supplied shared conversation about frozen models, local inference, identity, caching and machine memory. Unsigned discussion note, not implementation authorization or empirical results.
 
-Read alongside [the enduring environment synthesis](enduring-working-environment.md) and [experience to reusable knowledge](experience-to-reusable-knowledge.md). This note owns the evidence distinctions and proposed experiment; it does not replace the existing inference, capsule or training owners.
+Read alongside [the enduring environment synthesis](enduring-working-environment.md) and [experience to reusable knowledge](experience-to-reusable-knowledge.md). This note owns the evidence distinctions and proposed experiment; it does not replace the existing inference, generation-state capsule or training owners.
 
 ## What the shared conversation adds
 
@@ -34,7 +35,7 @@ Do not inherit its early claims that a key proves personal experience, hash ance
 | Was context supplied? | Exact admitted/rendered input and observation evidence | That the model relied on it |
 | Did retained state affect behavior? | Controlled intervention with confounds addressed | General competence or improvement |
 | Did the system learn usefully? | Durable adaptation plus held-out benefit under a named procedure | Universal intelligence or safety |
-| Did computation continue equivalently? | Matching capsule/profile and qualified interrupted-versus-uninterrupted tests | Knowledge acquisition or semantic correctness |
+| Did computation continue equivalently? | Matching generation-state capsule/profile and qualified interrupted-versus-uninterrupted tests | Knowledge acquisition or semantic correctness |
 
 These are separate claims, not one ladder where accumulating signatures eventually proves meaning.
 
@@ -75,19 +76,19 @@ The inspected [sealed local inference design](sealed-local-inference.md) explici
 Keep four mechanisms distinct:
 
 - Provider-effect replay: return the recorded outcome at its exact admitted coordinate, without fresh model contact.
-- Generation capsule reuse: restore provider-compatible computational state, recorded or separately qualified.
+- Generation-state capsule reuse: restore provider-compatible computational state, recorded or separately qualified.
 - Knowledge retrieval: select artifacts as context for a new execution.
 - Adaptive update: change weights, an adapter, learned memory, retrieval policy or other behavior-bearing state for later processing.
 
 The [provider-record owner](provider-call-effect-records.md) explicitly forbids semantic and cross-coordinate reuse. Equal-looking prompts do not justify transferring results across changed authority, route, profile or realization. New evidence or a correction can require a new request; replay answers what was previously recorded, not what is true now.
 
-The [capsule owner](generation-state-capsules.md) already distinguishes recorded continuation from byte-equivalent qualified continuation. Do not add a parallel InferenceCheckpoint schema because the discussion proposes that name. Generation forks are also not identity succession or permission to run two writers in one custody lineage.
+The [generation-state capsule owner](generation-state-capsules.md) already distinguishes recorded continuation from byte-equivalent qualified continuation. Do not add a parallel InferenceCheckpoint schema because the discussion proposes that name. Generation forks are also not identity succession or permission to run two writers in one custody lineage.
 
 ## Opaque state is an information channel
 
 A checkpoint, adapter or neural memory can retain private information or adversarial influence that is absent from a textual summary. Restoring it must not restore expired capabilities or silently revive withdrawn context.
 
-After a policy or evidence correction, identify all known behavior-bearing derivatives: rendered prompts, retrieval indexes, capsules, adapters and model generations. Changing a ref does not cleanse an already-loaded tensor.
+After a policy or evidence correction, identify all known behavior-bearing derivatives: rendered prompts, retrieval indexes, generation-state capsules, adapters and model generations. Changing a ref does not cleanse an already-loaded tensor.
 
 The provider owns compatibility and state interpretation; generic storage owns closure, identity, scope and retention. On an incident, possible dispositions include refusing restore, reduced-authority execution, or fresh reconstruction from eligible artifacts. Which is valid must be explicit; none guarantees semantic unlearning.
 
@@ -139,7 +140,7 @@ Test an acquired strategy on held-out instances, with before/after and no-update
 
 Only if the task demonstrates value, use the existing corpus/training/promotion design to test an adapter or learned-state candidate. Separate replay, retrieval and parameter-update effects through matched ablations. Record regressions and resource cost as well as the target benefit.
 
-Exact inference-continuation tests belong to the capsule qualification suite; they are complementary experiments, not prerequisites for functional memory.
+Exact inference-continuation tests belong to the generation-state capsule qualification suite; they are complementary experiments, not prerequisites for functional memory.
 
 ## External anchoring: optional claim strengthening
 

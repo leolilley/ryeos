@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T09:39:03Z:acf5eecd43f91a1dd7b5dfab145152558282d48e06290ad0d89b8ffac21721f9:c7n9g4NqGigFL4Tpb3GWWqH1/T7csV9Dl8tLvrvvU+4bycdySSX+Jb2Cj+hI4eyFP8p6Y71MLqqfbNPuIesYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:430e7aea8900ba10423637126253303e848e85de7534cacb4dfacdf1fd9d41ee:sFw56qVtebQ7E+Fc5Zewca6nFolgsBXOK7Ad1uE1QsiTnxW8y2oDDZpk/smcHOU5SeD/CGJ3J5e9Nzd7QFvmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development
@@ -53,7 +53,7 @@ eligibility. Unchanged subject bytes alone do not require a rebuild.
 ### Two signed static-input profiles, disposable-node proof — 2026-09-30
 
 The A and B source profiles have now each produced a captured product and an
-authority-issued qualification on separate disposable nodes. Both capsules
+authority-issued qualification on separate disposable nodes. Both admitted launch capsules
 name the same signed verifier source-content digest
 `0a58066032b2bbb6a9e24536be0ea7f30c64d11f48493dc40d9125f5296efc5f`.
 Their signed policy definition digests differ: A
@@ -78,7 +78,7 @@ verifier run or its qualification was reused.
 | A, 11 files / 9,989,612 bytes | `e16652fd10ff718182fe2b09fd8a4c913fc8c994baacf833e3e6a29a69750ebf` | `604a16cd72af3c6d6aecfea3e95dae015217929da723bc9c039137e6beace785` | `889f29f22efb6a907bf60d61f2d00131bfa685cb0f49b1bbec667eebf0ee31c3` |
 | B, 12 files / 9,990,972 bytes | `2d949d2079ffa86459ccba2960b73332893aa9adebb0fb65b1f9e4d0576b5ff1` | `8eff4fe35af8654236e5965cd28e93c5695d06ef68c811cc97ed0fc08bf8c26c` | `adbba4cdd6f6b91abe6ecd75e6375e2be82c37b4781bc96bbc9703c30c2689c4` |
 
-Each capsule binds a fresh completed protected verifier thread, exact pinned
+Each admitted launch capsule binds a fresh completed protected verifier thread, exact pinned
 project snapshot, and `trusted_process_group_absent` settlement. Each reports
 `compiler_execution_proven: false`: this is an independent checksum-closure
 qualification, not native compiler execution or bundle release. The B run
@@ -141,7 +141,7 @@ The retained platform capsule claims `development_platform_abi_v1`, whereas
 current release consumers require `development_platform_profile_v2`;
 Cargo-vendor changes from policy v1 to v2 even though its claim names remain;
 static inputs change from a v1 claim to the current profile v2 claim. Those
-four old capsules are not a current four-slot release input set. Re-admit and
+four old admitted launch capsules are not a current four-slot release input set. Re-admit and
 requalify affected exact retained products under current signed authority;
 unchanged product bytes alone are not a reason to rebuild them.
 
@@ -773,10 +773,10 @@ referenced by bounded relationship indexes. The decoder verifies table
 canonicality and reconstructs and validates the original full recipe before
 evidence or policy checks. Limits and logical witness format remain unchanged;
 no expanded-fact compatibility fallback is added. Focused state, Graph-launch,
-managed-capsule JSON-wire/current-decoder, coupled release, and API regression
+managed launch-capsule JSON-wire/current-decoder, coupled release, and API regression
 checks pass. The API test
 uses the checked-in Core-capture template and a boundary-sized manifest value;
-it is a source regression, not live acceptance. The capsule regression does
+it is a source regression, not live acceptance. The admitted launch capsule regression does
 not exercise a CAS write/reload or runtime-DB restart; those remain separate
 recovery acceptance. Runtime-fact budget errors now report the canonical
 encoded byte count and the unchanged 16,384-byte ceiling; a focused state test
@@ -1575,7 +1575,7 @@ as an ordinary root selection immediately before the existing child admission.
 The workload wire has no product-selection field: a model or bridge cannot
 name witness hashes, omit the retained selection, or substitute another
 target. Selectors for a disabled or undeclared child surface fail launch
-preparation instead of becoming inert capsule data.
+preparation instead of becoming inert admitted launch capsule data.
 
 Native CLI ingress remains a separate explicit environment selection and
 qualification lane under the same restricted invocation authority. Source
@@ -2144,13 +2144,13 @@ temporary input edit and restore the tree before terminal capture. A
 attest that project bytes were immutable during execution.
 
 The qualification bridge accepts only projectless or exact
-`PinnedGeneration + ReadOnly` authority and resolves the capsule's exact
+`PinnedGeneration + ReadOnly` authority and resolves the admitted launch capsule's exact
 snapshot through a retained RyeOS materialization lease. Do not broaden this
 to COW, infer read-only from a pinned snapshot hash, or retry a failed
-qualification against the same capsule. Preserve the exact product and its
+qualification against the same admitted launch capsule. Preserve the exact product and its
 existing pinned consumer/bootstrap bindings; rerun the verifier read-only
 against the same immutable snapshot (or against a separately captured COW
-result if that result is intentionally the subject), verify the new capsule's
+result if that result is intentionally the subject), verify the new admitted launch capsule's
 realization, then qualify.
 
 The authenticated `/execute` policy model and executor already support
@@ -2161,7 +2161,7 @@ project path as identity but sends the exact snapshot hash and read-only
 realization through normal `/execute` admission. It rejects projectless use,
 repeated snapshot selectors, conflicting pin selectors, and `--state-root`.
 Use a newly admitted verifier capsule and inspect its recorded authority before qualification; do
-not reuse a COW capsule. Keep default live worker execution and existing COW
+not reuse a COW admitted launch capsule. Keep default live worker execution and existing COW
 semantics unchanged. This source-control selector is not itself a qualification
 or authority bypass.
 
@@ -2188,7 +2188,7 @@ counts are intentionally unavailable. It preserves project HEADs unless
 `--include-project-heads` is separately selected, as well as node identity,
 trust, configuration, installed bundles, vault, and operational state. Never
 delete the SQLite file directly or add an implicit migration to make startup
-accept it. A successful reset invalidates prior thread IDs/capsules as live
+accept it. A successful reset invalidates prior thread IDs/admitted launch capsules as live
 proof coordinates; capture a new clean source snapshot and re-admit any proof
 that must continue.
 
@@ -2219,7 +2219,7 @@ composition. All 43 active bindings for the exact subject manifest are
 unprivileged host user again failed at relationship resolution with the error
 above, before the verifier ran. By contrast, an ordinary `execute` with the
 pinned snapshot returned the expected probe claims; that is execution
-evidence only, not a qualification capsule or publication.
+evidence only, not a qualification admitted launch capsule or publication.
 
 Run this qualification through the protected pinned read-only launch using the
 exact existing project snapshot and its signed project-owned relationship.

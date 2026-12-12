@@ -11,6 +11,8 @@
 //! - `build_test_state_with_bundles()`: full engine with workspace
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
+pub mod dedicated_session_fixtures;
+
 use std::sync::Arc;
 
 use ryeos_app::state::AppState;

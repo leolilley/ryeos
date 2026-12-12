@@ -36,5 +36,15 @@ lillux-sqlite = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-tracing = { workspace = true, features = ["test-harness"] }
 
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/principal_owner_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "principal_owner_guard"
+path = "tests/principal_owner_guard.rs"
+
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/project_head_key_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "project_head_key_guard"
+path = "tests/project_head_key_guard.rs"
+
 [lints]
 workspace = true

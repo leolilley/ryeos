@@ -4167,16 +4167,14 @@ impl ThreadLifecycleService {
         )
     }
 
-    /// Managed-launch root creation with its durable resume identity prepared
-    /// before the authoritative root commit is published.
-    pub fn create_root_thread_with_events_and_launch_metadata(
+    /// The record of a managed root, checked against its sealed admission.
+    fn managed_root_record(
         &self,
         thread_id: &str,
         request: &ResolvedExecutionRequest,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
-        initial_events: Vec<NewEventRecord>,
         launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
-    ) -> Result<ThreadDetail> {
+    ) -> Result<NewThreadRecord> {
         validate_kind(&request.kind, self.kind_profiles())?;
         validate_thread_id_format(thread_id)?;
         let admission = request.root_admission.as_ref().ok_or_else(|| {
@@ -4188,7 +4186,7 @@ impl ThreadLifecycleService {
             bail!("managed root project authority does not exactly match its sealed admission");
         }
         let project_authority = admission.project_authority().clone();
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: request.kind.clone(),
@@ -4211,7 +4209,21 @@ impl ThreadLifecycleService {
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
             owner: None,
-        };
+        })
+    }
+
+    /// Managed-launch root creation with its durable resume identity prepared
+    /// before the authoritative root commit is published.
+    pub fn create_root_thread_with_events_and_launch_metadata(
+        &self,
+        thread_id: &str,
+        request: &ResolvedExecutionRequest,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+        initial_events: Vec<NewEventRecord>,
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+    ) -> Result<ThreadDetail> {
+        let thread_record =
+            self.managed_root_record(thread_id, request, project_authority, launch_metadata)?;
         let publication = self
             .state_store
             .create_root_thread_with_events_and_launch_metadata(
@@ -4221,6 +4233,136 @@ impl ThreadLifecycleService {
             )?;
         self.publish_records(&publication.persisted);
         Ok(publication.successor)
+    }
+
+    /// Admit one cross-chain child of a running parent: its managed-root birth
+    /// (when `birth` is given; absent on a re-drive whose row exists), its link
+    /// and the parent's signed lineage event, in one store critical section.
+    /// `None` means the parent could not admit a child and nothing was written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_child_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+    ) -> Result<Option<AdmittedChild>> {
+        self.admit_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            None,
+        )
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback reserved:
+    /// its birth, its link and the lineage event, all under the operation's
+    /// first caller read from the retained action intent, with the payload
+    /// [`Self::record_dispatch_child_lineage`] writes. `None` means the first
+    /// caller could not admit a child: nothing was written, and the
+    /// reservation records [`PARENT_CANNOT_ADMIT_CHILD`] in the same store
+    /// hold, so it is never born. A replay from a later thread of the chain
+    /// meets this refusal: that thread exists only once the first caller has
+    /// continued.
+    pub fn admit_dispatch_child(
+        &self,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(child_thread_id)?
+            .ok_or_else(|| {
+                anyhow!("dispatched child {child_thread_id} has no retained action intent")
+            })?;
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        // A child born here has no earlier link, so its relation is the one
+        // this admission records.
+        let mut payload = json!({
+            "child_thread_id": child_thread_id,
+            "item_id": birth.request.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        self.admit_with_lineage(
+            &intent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(birth),
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+            Some((intent.operation_id.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<Option<AdmittedChild>> {
+        let record = match &birth {
+            Some(birth) => Some(self.managed_root_record(
+                child_thread_id,
+                birth.request,
+                birth.project_authority.clone(),
+                birth.launch_metadata,
+            )?),
+            None => None,
+        };
+        let store_birth = match (birth, record.as_ref()) {
+            (Some(birth), Some(thread)) => Some(crate::state_store::ChildBirth {
+                thread,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            }),
+            _ => None,
+        };
+        match self.state_store.admit_child_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            store_birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            birth_refusal,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                persisted,
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
     }
 
     /// Create a chain successor for `source_thread_id` with a pre-minted id and
@@ -10292,3 +10434,25 @@ mod signer_case_tests {
         assert!(error.contains("64 lowercase hex"), "{error}");
     }
 }
+
+/// The managed-root birth a child admission performs.
+pub struct ManagedChildBirth<'a> {
+    pub request: &'a ResolvedExecutionRequest,
+    pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// A child admitted with its lineage.
+#[derive(Debug)]
+pub struct AdmittedChild {
+    /// A stop the child inherited when it was linked.
+    pub inherited_stop: Option<crate::state_store::StopIntent>,
+    /// `Appended`, or `AlreadyPresent` on a re-drive.
+    pub lineage: ChildLineageAppendOutcome,
+}
+
+/// The birth refusal a detached reservation records when its parent could no
+/// longer admit the child (gone, not running, stop-requested, or admission
+/// closed). Nothing was written, and the reservation is never born.
+pub const PARENT_CANNOT_ADMIT_CHILD: &str = "parent_cannot_admit_child";
