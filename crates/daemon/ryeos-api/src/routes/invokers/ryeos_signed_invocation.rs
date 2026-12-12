@@ -77,6 +77,16 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                         thread_id: None,
                     }
                 }
+                crate::auth::RequestAuthError::Role(refusal) => RouteDispatchError::Structured {
+                    code: refusal.code().to_owned(),
+                    status: 403,
+                    body: serde_json::json!({
+                        "error": refusal.to_string(),
+                        "error_code": refusal.code(),
+                        "role": refusal.role(),
+                    }),
+                    thread_id: None,
+                },
                 crate::auth::RequestAuthError::Refused(_) => RouteDispatchError::Unauthorized,
             }
         })?;
