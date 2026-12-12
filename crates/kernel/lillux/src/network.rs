@@ -727,7 +727,8 @@ mod tests {
             stream.read(&mut [0; 1]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
-        assert!(start.elapsed() < Duration::from_secs(30));
+        // Well under the 30 s absolute deadline, so only the idle timeout can end it.
+        assert!(start.elapsed() < Duration::from_secs(10));
         assert!(stream.socket.is_none(), "idle timeout retained its socket");
         assert_eq!(
             stream.write(b"must-not-resume").unwrap_err().kind(),
