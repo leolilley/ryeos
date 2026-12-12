@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T21:40:56Z:501b7eed71201c329e8f72a7ffdf5641d4f19f1418f109b9cf2f1ccc672cb680:sNG1h691REViL5eW2s7MSxipaM8IbrPQhuh0H4OQQNK/C7pMirxuawH1yJ8CUvKFWNvDAp4n/L7kmKeDPCx2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T00:15:24Z:033f9bdc0d4aa1434dc8f1f211ff35d1c421635aab4f5d85c4051f0a933a9141:YEq3KM5zRaf/L4jWnzg4lkynbcAgXAhOI8RmXC4lawu7N1fzwfR58mVFm0EK2834UoSZbE2NPx+sqqGKw3xKDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -67,17 +67,19 @@ pinned launch gets its generation instead). A request that explicitly demands
 the live project (`--live-project`, `project.intent: live`, or a schedule's
 `live_direct` policy) is refused for such a tool with
 `live_project_unavailable_to_sourced_runtime`; a request that only defaulted to
-the live project runs from the private view and its project writes are
-discarded. For live project
+the live project runs from the private view, and a run that completes after
+creating, changing or deleting a file there ends failed with
+`sourced_run_discarded_writes`, naming the paths (up to a cap, with a count of
+the rest). For live project
 access use an `@subprocess` tool without `source_scope`; to run the python tool
 on a project launch it pinned (`--pin-project` or a pinned project policy).
 Relative
 file reads/writes are relative to that view; the path is not resolution or
 publication authority. Writes to an ephemeral workspace are discarded when
 the process ends and never fold back into the live project. Durable results
-must use retained project authority, the structured return value, or a daemon-owned publication callback
-such as item authoring, vault, or bundle-event publication. RyeOS does not yet
-offer a generic opaque-byte artifact ingest callback.
+use one of five ways: the structured return value, retained or pinned project
+authority, the item-authoring callback, the vault, or bundle-event
+publication. There is no generic opaque-byte artifact ingest callback.
 
 ## Signing an owned source unit
 
