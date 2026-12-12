@@ -265,6 +265,31 @@ async fn drain(mut stream: RouteEventStream) -> (Vec<Value>, bool) {
     }
 }
 
+/// Like `drain`, for a stream whose events are published after the drain
+/// starts: it waits up to thirty seconds for the first frame or the end, and
+/// is quiet-bounded only after that, so a stalled runner cannot let the quiet
+/// window pass before the publisher has run.
+async fn drain_after_first(mut stream: RouteEventStream) -> (Vec<Value>, bool) {
+    let mut frames = Vec::new();
+    loop {
+        let wait = if frames.is_empty() {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_millis(400)
+        };
+        match tokio::time::timeout(wait, stream.events.next()).await {
+            Ok(Some(Ok(envelope))) => frames.push(json!({
+                "id": envelope.id,
+                "name": envelope.event_type,
+                "data": envelope.payload,
+            })),
+            Ok(Some(Err(never))) => match never {},
+            Ok(None) => return (frames, true),
+            Err(_quiet) => return (frames, false),
+        }
+    }
+}
+
 fn refusal_text(error: &RouteDispatchError) -> String {
     match error {
         RouteDispatchError::Forbidden(text) => text.clone(),
@@ -579,8 +604,7 @@ async fn session_hints_keep_only_what_the_entry_names() {
         .await
         .expect("the session stream opens");
     // Subscribed after the first publish, so replay is not used; publish more.
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     bus.publish(
         &session_id,
         "thread.hint",
@@ -631,8 +655,7 @@ async fn an_item_hint_reaches_the_seat_with_the_fields_the_shipped_entry_names()
     let stream = open(&state, &session_id, "session.yaml", &session_id)
         .await
         .expect("the session stream opens");
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     let hint = json!({
         "item_ref": "view:acme/a",
         "digest": "ab".repeat(32),
@@ -661,8 +684,7 @@ async fn an_oversize_session_event_ends_the_session_stream_with_a_refusal() {
     let stream = open(&state, &session_id, "session.yaml", &session_id)
         .await
         .expect("opens");
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     bus.publish(
         &session_id,
         "thread.hint",

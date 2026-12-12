@@ -4,7 +4,7 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-ui/tests/ui_stream_policy.rs` and `ui_launch.rs`, `crates/daemon/ryeos-app/src/state_store/tests/workspace_release_tests.rs` and `crates/daemon/ryeos-app/src/execution_history_reset.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
 `process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
@@ -65,3 +65,11 @@ sleep or a sub-second deadline.
 | lillux/src/network.rs:868-890 | stalled write: accept 30 s, peer write timeout 30 s, settle wait 30 s | fixed | were 2 s |
 | lillux/src/network.rs:914-926 | write prefill deadline 10 s | fixed | was 1 s |
 | lillux/src/network.rs:944-974 | cancel after 30 ms or deadline narrowed to 80 ms after prefill; elapsed < 30 s | fixed | narrowing happens after the stream exists and the prefill is done; the bound was 2 s |
+| ryeos-app/src/execution_history_reset.rs:3620-6064 | the tests module | safe | its only time is a 60 s lock timeout (line 3754); the sleeps at 2203-3150 are production retry and drain code |
+| ryeos-ui/tests/ui_launch.rs:115-141 | 1 ms token lifetimes then a 5 ms or 10 ms sleep | safe | lower bounds on an expiry |
+| ryeos-ui/tests/ui_stream_policy.rs:252-268, 376, 443, 519 | `drain`: frames until the stream is quiet for 400 ms or ends | safe | used where every event is published before or while the drain is already receiving; the stream was opened before the publishes |
+| ryeos-ui/tests/ui_stream_policy.rs:583, 635, 665 (now removed) | drain task spawned, 100 ms sleep, then the publishes; `drain`'s first wait was the same 400 ms | fixed | a stall over 300 ms between spawn and publish returned an empty drain; these tests use `drain_after_first`, which waits up to 30 s for the first frame or the end and applies the 400 ms quiet window only after it; the sleeps are gone |
+| ryeos-ui/tests/ui_stream_policy.rs:715-735 | standing interval 50 ms; `next_frame` waits 5 s | safe | observation wait bounded at 5 s; the 50 ms interval is the thing under test and only shortens the wait |
+| ryeos-ui/tests/ui_stream_policy.rs:808, 827 | `advance_clock_for_test` by two hours | safe | a test clock; no wall time |
+| ryeos-app/src/state_store/tests/workspace_release_tests.rs:29-38 | wait for the workspace state, 10 s of 20 ms polls | safe | observation wait bounded at 10 s |
+| ryeos-app/src/state_store/tests/workspace_release_tests.rs:69, 115 | 300 ms sleep, then nothing may have been released | safe | negative checks; a stall only gives a wrongly early release less time to show |
