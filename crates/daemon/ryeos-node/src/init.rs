@@ -5881,7 +5881,7 @@ mod tests {
             ) && rendered.contains("--confirm")
                 && rendered.contains("`ui_browser_sessions`")
                 && rendered.contains("schema 5")
-                && rendered.contains("schema 6"),
+                && rendered.contains("schema 7"),
             "{rendered}"
         );
 
