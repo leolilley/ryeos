@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T07:28:30Z:5f647a617d7c9bb4d2a9e4588805af4ad2a63c20499d4d91e9c7f45c239ea68c:pdjS0iX1uSkX8X9slonn5ZybtaG/n9xCaZLE8lwJHOrV0WQMxX2cSvWo458zpbLN7y33QnS/RHVeY2QO27rTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T10:38:28Z:5f647a617d7c9bb4d2a9e4588805af4ad2a63c20499d4d91e9c7f45c239ea68c:pdjS0iX1uSkX8X9slonn5ZybtaG/n9xCaZLE8lwJHOrV0WQMxX2cSvWo458zpbLN7y33QnS/RHVeY2QO27rTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
