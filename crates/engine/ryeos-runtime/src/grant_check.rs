@@ -70,6 +70,36 @@ pub enum Judged {
         wanted: String,
         found: String,
     },
+    /// The entry was passed on and its issuer no longer holds it: the link
+    /// that broke and the capability.
+    IssuerBroken {
+        cause: IssuerBreak,
+        link: Option<String>,
+        capability: String,
+    },
+}
+
+/// How a passed-on capability's chain broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssuerBreak {
+    /// The issuer holds no live grant.
+    Missing,
+    /// The chain returns to an identity already on it.
+    Cycle,
+    /// The issuer no longer holds the capability at a covering scope.
+    NotHolding,
+}
+
+impl IssuerBreak {
+    /// The refusal's stable code.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Missing => "issuer_missing",
+            Self::Cycle => "issuer_cycle",
+            Self::NotHolding => "issuer_not_holding",
+        }
+    }
 }
 
 /// Where an entry of a caller's grant comes from.
@@ -237,6 +267,11 @@ pub enum GrantRefusalReason {
         wanted: String,
         found: String,
     },
+    /// The matching entry was passed on and its issuer no longer holds it.
+    IssuerBroken {
+        cause: IssuerBreak,
+        link: Option<String>,
+    },
 }
 
 /// The grant does not allow what the service requires.
@@ -270,6 +305,7 @@ impl Refusal {
                 GrantRefusalReason::ScopeOutside { .. } => "scope_outside",
                 GrantRefusalReason::ResourceOutside { .. } => "resource_outside",
                 GrantRefusalReason::ConditionUnmet { .. } => "condition_unmet",
+                GrantRefusalReason::IssuerBroken { cause, .. } => cause.code(),
             },
             Self::Machine(_) => "authority_unavailable",
         }
@@ -295,6 +331,16 @@ fn grant_message(refusal: &GrantRefusal) -> String {
             wanted,
             found,
         } => format!("unauthorized: {need} requires {fact} {wanted}; the request carried {found}"),
+        GrantRefusalReason::IssuerBroken { cause, link } => match link {
+            Some(link) => format!(
+                "unauthorized: {need} was passed on and {link} no longer holds it ({})",
+                cause.code()
+            ),
+            None => format!(
+                "unauthorized: {need} was passed on and its chain is broken ({})",
+                cause.code()
+            ),
+        },
     }
 }
 
@@ -433,17 +479,25 @@ fn judge_entry(
     entry: &GrantEntry,
     target: &Target,
 ) -> Result<(), EntryRefusal> {
-    if let Judged::Unmet {
-        fact,
-        wanted,
-        found,
-    } = &entry.conditions
-    {
-        return Err(EntryRefusal::Grant(GrantRefusalReason::ConditionUnmet {
-            fact: fact.clone(),
-            wanted: wanted.clone(),
-            found: found.clone(),
-        }));
+    match &entry.conditions {
+        Judged::Met => {}
+        Judged::Unmet {
+            fact,
+            wanted,
+            found,
+        } => {
+            return Err(EntryRefusal::Grant(GrantRefusalReason::ConditionUnmet {
+                fact: fact.clone(),
+                wanted: wanted.clone(),
+                found: found.clone(),
+            }));
+        }
+        Judged::IssuerBroken { cause, link, .. } => {
+            return Err(EntryRefusal::Grant(GrantRefusalReason::IssuerBroken {
+                cause: *cause,
+                link: link.clone(),
+            }));
+        }
     }
     if let Some(resources) = &entry.resources {
         let inside = target

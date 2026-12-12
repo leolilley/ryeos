@@ -196,3 +196,21 @@ fn an_entry_that_may_not_be_passed_on_is_not_held_for_passing() {
     no_pass.pass_on = false;
     assert!(!issuer_holds(&a, &[no_pass], &holding(READ, Scope::Any)));
 }
+
+#[test]
+fn judging_one_presented_grant_reads_only_that_grant_and_its_issuers() {
+    let (a, b) = (id('1'), id('2'));
+    let presented = passed_on(&b, &a, vec![holding(READ, Scope::Any)]);
+    // B also holds an admission grant on another key; it is not read.
+    let mut source = Grants(vec![
+        admission(&a, vec![holding(READ, Scope::Any)]),
+        admission(&b, vec![holding("other", Scope::Any)]),
+    ]);
+    let (live, dead) = judge_grant(&presented, &mut source).unwrap();
+    assert_eq!((live.len(), dead.len()), (1, 0));
+    assert_eq!(live[0].capability, READ);
+    source.0[0].holdings.clear();
+    let (live, dead) = judge_grant(&presented, &mut source).unwrap();
+    assert!(live.is_empty());
+    assert_eq!(dead.len(), 1);
+}

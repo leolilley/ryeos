@@ -192,6 +192,36 @@ pub fn live_holdings(
     walk(identity, source, &mut path)
 }
 
+/// Judge the one grant a request presents: its holdings, with a passed-on
+/// grant's holdings judged live against its issuer through the chain. The
+/// holder's other grants are not read; a chain that returns to the holder is
+/// a cycle.
+pub fn judge_grant(
+    grant: &HeldGrant,
+    source: &mut dyn IssuerGrants,
+) -> Result<(Vec<Holding>, Vec<(Holding, IssuerRefusal)>), IssuerRefusal> {
+    struct One<'a> {
+        grant: &'a HeldGrant,
+        rest: &'a mut dyn IssuerGrants,
+    }
+    impl IssuerGrants for One<'_> {
+        fn grants_of(&mut self, identity: &PrincipalId) -> Result<Vec<HeldGrant>, String> {
+            if *identity == self.grant.holder {
+                return Ok(vec![self.grant.clone()]);
+            }
+            self.rest.grants_of(identity)
+        }
+    }
+    let holder = grant.holder.clone();
+    live_holdings(
+        &holder,
+        &mut One {
+            grant,
+            rest: source,
+        },
+    )
+}
+
 fn walk(
     identity: &PrincipalId,
     source: &mut dyn IssuerGrants,
@@ -259,6 +289,45 @@ fn walk(
     }
     path.remove(identity);
     Ok((live, dead))
+}
+
+impl IssuerRefusal {
+    /// The refusal as the check reads it on an entry: which break, and the
+    /// link that broke.
+    pub fn broken(&self, capability: &str) -> Option<ryeos_runtime::grant_check::Judged> {
+        use ryeos_runtime::grant_check::{IssuerBreak, Judged};
+        let (cause, link) = match self {
+            Self::Missing { issuer } => (IssuerBreak::Missing, Some(issuer.to_string())),
+            Self::Cycle { issuer } => (IssuerBreak::Cycle, Some(issuer.to_string())),
+            Self::NotHolding { link, .. } => (IssuerBreak::NotHolding, Some(link.to_string())),
+            Self::Store(_) => return None,
+        };
+        Some(Judged::IssuerBroken {
+            cause,
+            link,
+            capability: capability.to_owned(),
+        })
+    }
+}
+
+/// Mark each entry of the presented grant whose holding is not live: the
+/// check then refuses it naming the broken link. An entry stays in the list;
+/// nothing is dropped.
+pub fn mark_broken(
+    entries: &mut [ryeos_runtime::grant_check::GrantEntry],
+    dead: &[(Holding, IssuerRefusal)],
+) {
+    for entry in entries {
+        for (holding, refusal) in dead {
+            if entry.capability == holding.capability
+                && entry.scope == holding.scope
+                && entry.resources == holding.resources
+                && let Some(judged) = refusal.broken(&entry.capability)
+            {
+                entry.conditions = judged;
+            }
+        }
+    }
 }
 
 #[cfg(test)]

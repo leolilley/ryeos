@@ -865,6 +865,7 @@ pub(crate) fn verify_request_arriving(
         },
     )
     .map_err(RequestAuthError::Role)?;
+    let caller_grant = judge_issuer_chain(state, &auth_key.grant, caller_grant)?;
     let (member_class, scopes) = judge_membership(
         state,
         &auth_key.grant,
@@ -897,6 +898,65 @@ pub(crate) fn verify_request_arriving(
         facts,
         caller_grant,
     })
+}
+
+/// A grant passed on holds only what its issuer still holds: judge the
+/// presented grant's entries against the issuer chain now, and mark each
+/// entry whose link broke so the check refuses it naming the link. A grant
+/// that stands on its own is returned as it is.
+fn judge_issuer_chain(
+    state: &AppState,
+    grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
+    mut caller_grant: ryeos_runtime::grant_check::CallerGrant,
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RequestAuthError> {
+    use ryeos_node_runtime::grant_body::IssueKind;
+    use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
+    use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
+    if grant.issued.kind != IssueKind::PassedOn {
+        return Ok(caller_grant);
+    }
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let read_role = |name: &str| {
+        ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
+            .map_err(|refusal| refusal.to_string())
+    };
+    let presented = held_grant(grant, read_role).map_err(RequestAuthError::Refused)?;
+    let mut source = DirectoryIssuerGrants::new(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        |key| {
+            state
+                .engine
+                .trust_store
+                .owner_for(key)
+                .ok()
+                .map(|owner| owner.principal)
+        },
+        read_role,
+    )
+    .map_err(RequestAuthError::Refused)?;
+    match judge_grant(&presented, &mut source) {
+        Ok((_, dead)) => mark_broken(&mut caller_grant.entries, &dead),
+        Err(refusal @ (IssuerRefusal::Store(_))) => {
+            return Err(RequestAuthError::Refused(format!(
+                "{}: {refusal:?}",
+                refusal.code()
+            )));
+        }
+        Err(refusal) => {
+            // The chain itself is broken or cyclic: every entry the grant
+            // passed on is marked with that cause.
+            let dead: Vec<_> = presented
+                .holdings
+                .iter()
+                .cloned()
+                .map(|holding| (holding, refusal.clone()))
+                .collect();
+            mark_broken(&mut caller_grant.entries, &dead);
+        }
+    }
+    Ok(caller_grant)
 }
 
 /// The identity the key `fingerprint` (bare hex) acts for, through the

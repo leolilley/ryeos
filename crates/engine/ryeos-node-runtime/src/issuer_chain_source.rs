@@ -73,6 +73,44 @@ fn direct(content: &GrantContent, capability: &GrantCapability) -> Holding {
     }
 }
 
+/// The holdings of one verified grant as data: its direct capabilities and
+/// every capability of every role it names, read live through `read_role`.
+pub fn held_grant(
+    grant: &VerifiedAuthorizedKeyGrant,
+    mut read_role: impl FnMut(&str) -> Result<Role, SourceFailure>,
+) -> Result<HeldGrant, SourceFailure> {
+    let mut holdings: Vec<Holding> = grant
+        .content
+        .capabilities
+        .iter()
+        .map(|capability| direct(&grant.content, capability))
+        .collect();
+    for name in &grant.content.roles {
+        let role = read_role(name)?;
+        holdings.extend(role.capabilities.iter().map(|capability| {
+            let mut conditions = grant.content.conditions.clone();
+            for condition in &capability.conditions {
+                if !conditions.contains(condition) {
+                    conditions.push(condition.clone());
+                }
+            }
+            Holding {
+                capability: capability.name.clone(),
+                scope: capability.scope.for_check(),
+                resources: None,
+                conditions,
+                pass_on: capability.pass_on,
+                max_hops: capability.max_hops,
+            }
+        }));
+    }
+    Ok(HeldGrant {
+        holder: grant.content.identity.clone(),
+        issued: grant.issued.clone(),
+        holdings,
+    })
+}
+
 impl IssuerGrants for DirectoryIssuerGrants<'_> {
     fn grants_of(&mut self, identity: &PrincipalId) -> Result<Vec<HeldGrant>, String> {
         let mut held = Vec::new();
@@ -83,36 +121,7 @@ impl IssuerGrants for DirectoryIssuerGrants<'_> {
             if (self.identity_of_key)(&grant.fingerprint).as_ref() != Some(identity) {
                 continue;
             }
-            let mut holdings: Vec<Holding> = grant
-                .content
-                .capabilities
-                .iter()
-                .map(|capability| direct(&grant.content, capability))
-                .collect();
-            for name in &grant.content.roles {
-                let role = (self.read_role)(name)?;
-                holdings.extend(role.capabilities.iter().map(|capability| {
-                    let mut conditions = grant.content.conditions.clone();
-                    for condition in &capability.conditions {
-                        if !conditions.contains(condition) {
-                            conditions.push(condition.clone());
-                        }
-                    }
-                    Holding {
-                        capability: capability.name.clone(),
-                        scope: capability.scope.for_check(),
-                        resources: None,
-                        conditions,
-                        pass_on: capability.pass_on,
-                        max_hops: capability.max_hops,
-                    }
-                }));
-            }
-            held.push(HeldGrant {
-                holder: identity.clone(),
-                issued: grant.issued.clone(),
-                holdings,
-            });
+            held.push(held_grant(grant, &mut self.read_role)?);
         }
         Ok(held)
     }
