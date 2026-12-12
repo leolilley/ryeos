@@ -203,6 +203,14 @@ impl Condition {
     }
 }
 
+/// Whether any of `conditions` asks where the key is held, so admission
+/// works out custody only when something will judge it.
+pub fn names_custody(conditions: &[Condition]) -> bool {
+    conditions
+        .iter()
+        .any(|condition| matches!(condition, Condition::Custody { .. }))
+}
+
 /// Judge every condition; the first unmet one refuses.
 pub fn judge_all(conditions: &[Condition], facts: &RequestFacts) -> Result<(), ConditionUnmet> {
     conditions
