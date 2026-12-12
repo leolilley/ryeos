@@ -10,7 +10,7 @@ use crate::node_upgrade::{Observed, StoredRecordFinding};
 const GRANT_CURE: &str = "with the node stopped, run `ryeos node reset authorization --confirm`, then admit every other key again (`ryeos authorize-client`, or a new admission token)";
 const TOKEN_CURE: &str = "remove the file and mint the token again with `ryeos admission-token`";
 
-/// Reader 9: every grant file in the node's authorized-keys directory whose
+/// Reader 11: every grant file in the node's authorized-keys directory whose
 /// `schema_version` is not the one this build reads.
 pub(crate) fn detect_stale_grants(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let directory = ryeos_node_runtime::config::Config::stored_authorized_keys_dir(app_root)
@@ -24,9 +24,9 @@ pub(crate) fn detect_stale_grants(app_root: &Path) -> Observed<Vec<StoredRecordF
     )
 }
 
-/// Reader 10: every unclaimed admission token (`<hash>.toml`) whose `version`
+/// Reader 12: every unclaimed admission token (`<hash>.toml`) whose `version`
 /// is not the one this build reads. Claimed tokens (`.claimed`) are not read:
-/// the grants they gave are reader 9's.
+/// the grants they gave are reader 11's.
 pub(crate) fn detect_stale_admission_tokens(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     detect_versions(
         &ryeos_node_runtime::admission_token::admission_tokens_dir(app_root),

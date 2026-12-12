@@ -150,7 +150,7 @@ pub struct StoredRecordFinding {
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
     /// `provider config charge cap`, `key link`, `registry pin`,
-    /// `authorized-key grant` or `admission token`.
+    /// `remote pin`, `authorized-key grant` or `admission token`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -2320,9 +2320,10 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
 /// the calibration platform evidence (4), the accounting ledger's header (5),
 /// the operator-authored provider configs' tariff and charge-cap documents
-/// (6), the files left in the removed key links directory (7) and the
-/// registry pin records' node fingerprints (8), the grant files (9) and the
-/// unclaimed admission tokens (10), in `node_upgrade_grants`.
+/// (6), the files left in the removed key links directory (7), the
+/// registry pin records' node fingerprints (8), the stored remote pins'
+/// vault fingerprints (10), and, in `node_upgrade_grants`, the grant files
+/// (11) and the unclaimed admission tokens (12).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
@@ -2330,6 +2331,7 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
     found.extend(detect_registry_pin_fingerprints(app_root)?);
+    found.extend(remote_pins::detect_remote_pins(app_root)?);
     found.extend(crate::node_upgrade_grants::detect_stale_grants(app_root)?);
     found.extend(crate::node_upgrade_grants::detect_stale_admission_tokens(
         app_root,
@@ -3826,6 +3828,8 @@ pub async fn run_node_upgrade_command(
     }
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
+
+mod remote_pins;
 
 #[cfg(test)]
 mod tests {
