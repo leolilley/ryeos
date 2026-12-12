@@ -537,12 +537,8 @@ pub fn answer(
             .map_err(internal)?
             .ok_or(HandlerError::NotFound)?;
         ctx.require_owner(
-            ryeos_app::record_owner::thread_owner(
-                &state,
-                &detail.chain_root_id,
-                &detail.thread_id,
-            )?
-            .as_ref(),
+            ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, &detail.thread_id)?
+                .as_ref(),
         )?;
         let no_binding = || {
             typed_refusal(
