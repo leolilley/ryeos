@@ -121,3 +121,32 @@ fn a_capability_given_twice_is_refused() {
     let yaml = "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.trust/list\n    scope: own\nexpiry_required: true\n";
     assert_eq!(read("r", yaml).unwrap_err().field, "capabilities[1].name");
 }
+
+#[test]
+fn a_listed_role_holds_only_what_it_lists_and_a_wildcard_role_holds_the_wildcard() {
+    let listed = read(
+        "listed",
+        "capabilities:\n  - name: ryeos.execute.service.trust/list\n    scope: any\n  - name: ryeos.execute.service.vault/list\n    scope: any\nexpiry_required: false\n",
+    )
+    .unwrap();
+    let names: Vec<&str> = listed
+        .capabilities
+        .iter()
+        .map(|capability| capability.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "ryeos.execute.service.trust/list",
+            "ryeos.execute.service.vault/list"
+        ]
+    );
+
+    let wildcard = read(
+        "wild",
+        "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+    )
+    .unwrap();
+    assert_eq!(wildcard.capabilities.len(), 1);
+    assert_eq!(wildcard.capabilities[0].name, "*");
+}

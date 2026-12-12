@@ -1,0 +1,12 @@
+# ryeos:signed:2026-12-12T09:01:10Z:9d213f0ea1e2d0a2a2d09840cb3c0ce5c6a72e6eebda4a1c3a68860806cb5915:Xnj2eUJ+521tPsrl+wlJSvCV7ptIsyIZUZynQUwQAC7IvgUZ31TsxyDR4CFFK66jnkIt+CwQ4pmE8koaRpyfAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# The full role: every capability at scope any, including one a bundle
+# installed later adds. An owner may replace the wildcard with a list.
+# The wildcard needs a key not held in a browser's non-extractable store;
+# a key with no stated custody is refused under it.
+capabilities:
+  - name: "*"
+    scope: any
+    conditions:
+      - fact: custody
+        accepted: [file, hardware_store, node_volume_file]
+expiry_required: false

@@ -213,6 +213,16 @@ pub struct HandlerContext {
     /// caller input.
     #[serde(skip)]
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The identity the caller's key acts for, resolved at admission through
+    /// the node's ownership resolver. Local dispatch context only: never
+    /// serialized and never caller input.
+    #[serde(skip)]
+    pub identity: Option<ryeos_state::principal_id::PrincipalId>,
+    /// The verified facts about how the request arrived and how its key is
+    /// held, from admission. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub facts: ryeos_node_runtime::condition::RequestFacts,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -291,6 +301,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -320,6 +332,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -350,6 +364,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -381,18 +397,29 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
     /// Record the live browser session grant that authenticated this call.
     pub fn with_minted_session_grant(mut self, grant: Option<MintedSessionGrant>) -> Self {
         self.minted_session_grant = grant;
+        self.facts.browser_session = self.minted_session_grant.is_some();
         self
     }
 
     /// The live browser session grant behind this call, if any.
     pub fn minted_session_grant(&self) -> Option<&MintedSessionGrant> {
         self.minted_session_grant.as_ref()
+    }
+
+    /// The browser session whose cookie admitted this call. Only the session
+    /// verifier sets it, so the principal string is never read for it.
+    pub fn browser_session_id(&self) -> Option<&str> {
+        self.minted_session_grant
+            .as_ref()
+            .map(|grant| grant.session_id.as_str())
     }
 
     /// Attach the reader of the browser seat whose compiled binding made this
@@ -509,6 +536,26 @@ impl HandlerContext {
     /// Record the scopes the forwarding node's own grant holds.
     pub fn with_forwarding_scopes(mut self, scopes: Option<Vec<String>>) -> Self {
         self.forwarding_scopes = scopes;
+        self
+    }
+
+    /// Record the identity admission resolved for the caller's key.
+    pub fn with_identity(
+        mut self,
+        identity: Option<ryeos_state::principal_id::PrincipalId>,
+    ) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    /// Record the facts admission verified for the request.
+    pub fn with_request_facts(
+        mut self,
+        facts: ryeos_node_runtime::condition::RequestFacts,
+    ) -> Self {
+        self.facts = facts;
+        // A browser session is admitted by the session verifier alone.
+        self.facts.browser_session = self.minted_session_grant.is_some();
         self
     }
 
@@ -812,26 +859,8 @@ impl HandlerContext {
         if actual_scopes != expected_scopes {
             anyhow::bail!("handler scopes differ from sealed execution scopes");
         }
-        if (!self.verified)
-            && (self.authorized_key_class.is_some()
-                || self.authenticated_origin_site_id.is_some()
-                || self.authenticated_grant_authority.is_some())
-        {
+        if !self.verified && self.carries_verified_authority() {
             anyhow::bail!("unverified handler context carries authenticated execution authority");
-        }
-        match self.authorized_key_class {
-            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
-                if self.authenticated_origin_site_id.is_some() =>
-            {
-                anyhow::bail!("local-client handler context carries a remote origin");
-            }
-            Some(
-                ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-                | ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal,
-            ) if self.authenticated_origin_site_id.is_none() => {
-                anyhow::bail!("remote handler context has no authenticated origin");
-            }
-            _ => {}
         }
         if let Some(origin) = self.authenticated_origin_site_id.as_deref() {
             ryeos_node_runtime::identity::validate_canonical_site_id(origin)?;
@@ -840,6 +869,21 @@ impl HandlerContext {
             anyhow::bail!("handler origin differs from sealed execution origin");
         }
         Ok(())
+    }
+
+    /// Whether the context holds anything only a verified key earns: a key
+    /// class, an origin, a grant authority, an identity, or a request fact
+    /// other than the browser session its own minted grant states.
+    fn carries_verified_authority(&self) -> bool {
+        let unverified_facts = ryeos_node_runtime::condition::RequestFacts {
+            browser_session: self.minted_session_grant.is_some(),
+            ..Default::default()
+        };
+        self.authorized_key_class.is_some()
+            || self.authenticated_origin_site_id.is_some()
+            || self.authenticated_grant_authority.is_some()
+            || self.identity.is_some()
+            || self.facts != unverified_facts
     }
 
     /// Narrow only the capability vector while preserving the exact
@@ -1366,6 +1410,31 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_session_comes_from_the_minted_grant_alone() {
+        let lookalike = HandlerContext::new("session:abc".into(), vec![], false)
+            .with_request_facts(ryeos_node_runtime::condition::RequestFacts {
+                browser_session: true,
+                ..Default::default()
+            });
+        assert_eq!(lookalike.browser_session_id(), None);
+        assert!(!lookalike.facts.browser_session);
+        let verified = HandlerContext::new("session:abc".into(), vec![], true)
+            .with_request_facts(Default::default());
+        assert_eq!(verified.browser_session_id(), None);
+        assert!(!verified.facts.browser_session);
+
+        let grant = MintedSessionGrant {
+            session_id: "abc".into(),
+            granted_caps: vec![],
+        };
+        let session = HandlerContext::new("anything".into(), vec![], false)
+            .with_minted_session_grant(Some(grant))
+            .with_request_facts(Default::default());
+        assert_eq!(session.browser_session_id(), Some("abc"));
+        assert!(session.facts.browser_session);
+    }
+
+    #[test]
     fn a_session_or_unverified_principal_reads_no_thread() {
         for ctx in [
             HandlerContext::new("session:abc".into(), vec![], true),
@@ -1449,6 +1518,60 @@ mod tests {
             None,
             "the service's own root never crosses, its origin does"
         );
+    }
+
+    #[test]
+    fn an_unverified_context_carries_no_authority() {
+        let bare = HandlerContext::new("fp:caller".into(), vec!["cap".into()], false);
+        assert!(
+            bare.validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                .is_ok()
+        );
+
+        let session = HandlerContext::new("session:abc".into(), vec![], false)
+            .with_minted_session_grant(Some(MintedSessionGrant {
+                session_id: "abc".into(),
+                granted_caps: vec![],
+            }));
+        assert!(session.facts.browser_session);
+        assert!(
+            session
+                .validate_execution_authority("session:abc", &[], "site:a", "site:a")
+                .is_ok()
+        );
+
+        let mut with_identity = bare.clone();
+        with_identity.identity = Some(format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap());
+        let mut with_class = bare.clone();
+        with_class.authorized_key_class =
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
+        let mut planted = vec![with_identity, with_class];
+        let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
+            |facts| facts.local_socket = true,
+            |facts| facts.origin_site = Some("site:other".into()),
+            |facts| facts.browser_session = true,
+            |facts| facts.forwarded_by = Some("ab".repeat(32)),
+            |facts| facts.delegation = true,
+            |facts| {
+                facts.custody = Some((
+                    ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+                    ryeos_node_runtime::condition::CustodyProof::FoundByNode,
+                ))
+            },
+            |facts| facts.algorithm = Some("ed25519".into()),
+        ];
+        for plant in facts {
+            let mut context = bare.clone();
+            plant(&mut context.facts);
+            planted.push(context);
+        }
+        for context in planted {
+            assert!(
+                context
+                    .validate_execution_authority("fp:caller", &["cap".into()], "site:a", "site:a")
+                    .is_err()
+            );
+        }
     }
 
     #[test]

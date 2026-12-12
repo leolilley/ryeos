@@ -82,10 +82,9 @@ fn reach_target_handoff_crash_boundary(
 }
 
 fn authenticated_remote_node_site(ctx: &HandlerContext) -> Result<&str, HandlerError> {
-    if !ctx.verified
-        || ctx.authorized_key_class
-            != Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
-    {
+    // The source node itself: a verified request from an origin site that
+    // no node forwarded.
+    if !ctx.verified || ctx.facts.origin_site.is_none() || ctx.facts.forwarded_by.is_some() {
         return Err(HandlerError::Forbidden(
             "authenticated source-node authority required".into(),
         ));
@@ -5138,13 +5137,20 @@ mod authority_tests {
         fingerprint: &str,
         site_id: Option<&str>,
     ) -> HandlerContext {
-        HandlerContext::new_with_authority(
+        // The facts the signed verifier records for each class: a remote
+        // principal's request is forwarded by a node, a peer node's is not.
+        let mut context = HandlerContext::new_with_authority(
             fingerprint.to_owned(),
             Vec::new(),
             true,
             Some(class),
             site_id.map(str::to_owned),
-        )
+        );
+        context.facts.origin_site = site_id.map(str::to_owned);
+        if class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal {
+            context.facts.forwarded_by = Some("ab".repeat(32));
+        }
+        context
     }
 
     #[test]
