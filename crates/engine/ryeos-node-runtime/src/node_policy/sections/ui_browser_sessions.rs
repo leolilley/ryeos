@@ -923,13 +923,13 @@ mod tests {
             .parse(&context(), &body)
             .err()
             .unwrap();
-        assert!(format!("{error:#}").contains("schema 6"), "{error:#}");
+        assert!(format!("{error:#}").contains("schema 7"), "{error:#}");
         let stale = error
             .downcast_ref::<crate::node_policy::generation::SectionSchemaStale>()
             .expect("the refusal is typed");
         assert_eq!(
             (stale.section.as_str(), stale.stored, stale.required),
-            (SECTION_NAME, 5, 6)
+            (SECTION_NAME, 5, 7)
         );
     }
 
