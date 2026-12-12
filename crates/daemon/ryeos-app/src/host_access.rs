@@ -20,6 +20,7 @@
 use ryeos_engine::isolation::{
     IsolationHostDirect, IsolationHostDirectContainment, IsolationHostDirectGrant, IsolationRuntime,
 };
+use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 pub use ryeos_node_runtime::node_policy::sections::host_access::{
     HostAccessContainment, HostAccessOrigin, HostAccessRefusal, HostAccessSubject,
     NodeHostAccessPolicy,
@@ -133,7 +134,9 @@ pub fn admit(
         ));
     }
     if let Some(context) = caller.handler_context
-        && (!context.verified || context.authenticated_origin_site_id.is_some())
+        && (!context.verified
+            || context.authorized_key_class != Some(AuthorizedKeyPrincipalClass::LocalClient)
+            || context.authenticated_origin_site_id.is_some())
     {
         return Err(HostAccessRefusal::new(
             HostAccessRefusal::PRINCIPAL_REFUSED,
@@ -299,7 +302,6 @@ pub fn requires_scope(admitted: Option<&AdmittedHostAccess>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
     use ryeos_node_runtime::node_policy::sections::host_access::{
         HostAccessGrant, HostAccessRuntimePin,
     };
@@ -496,7 +498,7 @@ mod tests {
                 vec!["*".into()],
                 true,
                 Some(AuthorizedKeyPrincipalClass::RemoteNode),
-                Some("site:peer".into()),
+                None,
             ),
         ] {
             let refusal = refused(admit(

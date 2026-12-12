@@ -177,7 +177,9 @@ pub fn require_local_configured_operator(
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
-    if context.authenticated_origin_site_id.is_some() {
+    if context.authorized_key_class != Some(AuthorizedKeyPrincipalClass::LocalClient)
+        || context.authenticated_origin_site_id.is_some()
+    {
         return Err(not_operator(
             "local_operator_required",
             "action requires a local_client configured operator",
@@ -251,23 +253,20 @@ pub fn require_admitted_operator(
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
-    if context.authenticated_origin_site_id.is_none() {
-        // No origin: the request came to this node directly, and the key
-        // alone decides.
-        let fingerprint = canonical_key_fingerprint(&context.fingerprint)?;
-        require_operator_key(
-            state,
-            &context.fingerprint,
-            "action requires the configured operator key or an active operator signer",
-        )?;
-        return Ok(fingerprint);
-    }
-    // An origin-bound caller. The class is still read here: a context rebuilt
-    // from a retained operator authority or a sealed schedule carries only the
-    // class, not the forwarding facts that tell a forwarded principal from a
-    // peer node.
-    match context.authorized_key_class {
-        Some(AuthorizedKeyPrincipalClass::RemotePrincipal) => {
+    match (
+        context.authorized_key_class,
+        context.authenticated_origin_site_id.as_deref(),
+    ) {
+        (Some(AuthorizedKeyPrincipalClass::LocalClient), None) => {
+            let fingerprint = canonical_key_fingerprint(&context.fingerprint)?;
+            require_operator_key(
+                state,
+                &context.fingerprint,
+                "action requires the configured operator key or an active operator signer",
+            )?;
+            Ok(fingerprint)
+        }
+        (Some(AuthorizedKeyPrincipalClass::RemotePrincipal), Some(_)) => {
             let fingerprint = remote_principal_fingerprint(context)?;
             require_operator_key(
                 state,
@@ -276,9 +275,13 @@ pub fn require_admitted_operator(
             )?;
             Ok(fingerprint)
         }
-        Some(AuthorizedKeyPrincipalClass::RemoteNode) => Err(not_operator(
+        (Some(AuthorizedKeyPrincipalClass::RemoteNode), _) => Err(not_operator(
             "operator_rejects_remote_node",
             "operator actions reject remote_node grants",
+        )),
+        (Some(AuthorizedKeyPrincipalClass::RemotePrincipal), None) => Err(not_operator(
+            "operator_origin_proof_missing",
+            "remote_principal request has no authenticated source-node forwarding proof",
         )),
         _ => Err(not_operator(
             "operator_class_required",
@@ -297,6 +300,10 @@ pub fn require_admitted_operator_or_this_node(
 ) -> anyhow::Result<()> {
     let is_this_node = context.require_verified().is_ok()
         && context.authenticated_origin_site_id.is_none()
+        && matches!(
+            context.authorized_key_class,
+            None | Some(AuthorizedKeyPrincipalClass::LocalClient)
+        )
         && (context.fingerprint == state.identity.principal_id()
             || context.fingerprint == state.identity.fingerprint());
     if is_this_node {
