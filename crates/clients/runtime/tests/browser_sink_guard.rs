@@ -70,7 +70,6 @@ const UNREVIEWED_SINKS: &[&str] = &[
     "window.open(",
     "location.replace(",
     "location().replace(",
-    ".open_with_url_and_target",
     ".writeln(",
     ".document().write(",
 ];
@@ -353,6 +352,12 @@ fn a_new_href_src_or_location_assignment_is_seen_when_planted() {
             "{token} is not seen: {problems:?}"
         );
     }
+    // `open_with_url` also matches the `_and_target` spelling, so a second
+    // window open in either form is a new site.
+    let problems = sink_mismatches(&planted(
+        "l.assign(&a);\nw.open_with_url(u);\nw.open_with_url_and_target(u, t);\ns.replace_state_with_url(a);\nh.set_hash(x);\n",
+    ));
+    assert_eq!(problems.len(), 1, "{problems:?}");
     // A second `.assign(` beside the reviewed one is a new site.
     let problems = sink_mismatches(&planted(
         "l.assign(&a);\nw.open_with_url(u);\ns.replace_state_with_url(a);\nh.set_hash(x);\nm.assign(&b);\n",
@@ -383,7 +388,6 @@ fn attribute_writes_and_other_ways_to_move_or_open_are_seen_when_planted() {
         "window.open(u);",
         "window.location.replace(u);",
         "w.location().replace(&u);",
-        "w.open_with_url_and_target(u, t);",
         "d.writeln(&a);",
         "w.document().write(&a);",
     ] {
