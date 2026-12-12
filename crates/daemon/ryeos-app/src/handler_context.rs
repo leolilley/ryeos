@@ -397,12 +397,21 @@ impl HandlerContext {
     /// Record the live browser session grant that authenticated this call.
     pub fn with_minted_session_grant(mut self, grant: Option<MintedSessionGrant>) -> Self {
         self.minted_session_grant = grant;
+        self.facts.browser_session = self.minted_session_grant.is_some();
         self
     }
 
     /// The live browser session grant behind this call, if any.
     pub fn minted_session_grant(&self) -> Option<&MintedSessionGrant> {
         self.minted_session_grant.as_ref()
+    }
+
+    /// The browser session whose cookie admitted this call. Only the session
+    /// verifier sets it, so the principal string is never read for it.
+    pub fn browser_session_id(&self) -> Option<&str> {
+        self.minted_session_grant
+            .as_ref()
+            .map(|grant| grant.session_id.as_str())
     }
 
     /// Attach the reader of the browser seat whose compiled binding made this
@@ -537,6 +546,8 @@ impl HandlerContext {
         facts: ryeos_node_runtime::condition::RequestFacts,
     ) -> Self {
         self.facts = facts;
+        // A browser session is admitted by the session verifier alone.
+        self.facts.browser_session = self.minted_session_grant.is_some();
         self
     }
 
@@ -1391,6 +1402,27 @@ mod tests {
             let ctx = HandlerContext::new(fingerprint, vec![], true);
             assert_eq!(ctx.thread_reader(), None, "{}", ctx.fingerprint);
         }
+    }
+
+    #[test]
+    fn a_browser_session_comes_from_the_minted_grant_alone() {
+        let lookalike = HandlerContext::new("session:abc".into(), vec![], false)
+            .with_request_facts(ryeos_node_runtime::condition::RequestFacts {
+                browser_session: true,
+                ..Default::default()
+            });
+        assert_eq!(lookalike.browser_session_id(), None);
+        assert!(!lookalike.facts.browser_session);
+
+        let grant = MintedSessionGrant {
+            session_id: "abc".into(),
+            granted_caps: vec![],
+        };
+        let session = HandlerContext::new("anything".into(), vec![], false)
+            .with_minted_session_grant(Some(grant))
+            .with_request_facts(Default::default());
+        assert_eq!(session.browser_session_id(), Some("abc"));
+        assert!(session.facts.browser_session);
     }
 
     #[test]

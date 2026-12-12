@@ -82,6 +82,14 @@ pub(crate) const IDENTITY_METADATA_KEY: &str = "identity";
 pub(crate) const REQUEST_FACTS_METADATA_KEY: &str = "request_facts";
 
 impl RoutePrincipal {
+    /// The browser session whose cookie admitted this principal. Only the
+    /// session verifier sets it, so the principal string is never read for it.
+    pub fn browser_session_id(&self) -> Option<&str> {
+        self.minted_session_grant
+            .as_ref()
+            .map(|grant| grant.session_id.as_str())
+    }
+
     /// Convenience constructor with empty scopes + metadata.
     pub fn anonymous(id: String, verifier_key: &'static str) -> Self {
         Self {
