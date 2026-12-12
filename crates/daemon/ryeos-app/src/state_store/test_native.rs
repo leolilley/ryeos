@@ -435,6 +435,54 @@ impl TestStateStore {
         self.close_inner(Some(wait))
     }
 
+    /// Close while a holder still has a clone and require the close to be
+    /// refused within `wait`; return the refusal's text. Then run `release`,
+    /// which lets every holder go, retry the retained close and record its
+    /// census, so the host is released as for any other test.
+    #[cfg(test)]
+    pub(crate) fn refused_then_released_close(
+        mut self,
+        wait: std::time::Duration,
+        release: impl FnOnce() + Send,
+    ) -> Result<String> {
+        let store = self
+            .store
+            .take()
+            .context("test StateStore already closed")?;
+        let factory = self
+            .factory
+            .take()
+            .context("test StateStore factory alias absent")?;
+        end_process_registries(&store)?;
+        let close_factory = Arc::clone(&factory);
+        let (refusal, census) = on_deep_stack("test-store-refused-close", move || {
+            let failure = match store.close_live_within(Arc::clone(&close_factory), wait) {
+                Ok(_) => anyhow::bail!("the close was not refused while a holder remained"),
+                Err(failure) => failure,
+            };
+            let refusal = failure.to_string();
+            release();
+            let closed = failure
+                .retry()
+                .map_err(|failure| anyhow!("retry after release refused: {failure:#}"))?;
+            let census = closed
+                .into_census(close_factory)
+                .map_err(|failure| anyhow!("{failure:#}"))?;
+            Ok::<_, anyhow::Error>((refusal, census))
+        })??;
+        drop(factory);
+        with_shared_host_release(|host| {
+            let StateStoreCensus {
+                terminals,
+                leases,
+                lease_retirements,
+                prior_refusal: _,
+            } = census;
+            record_census(host, terminals, leases, lease_retirements);
+        });
+        Ok(refusal)
+    }
+
     fn close_inner(&mut self, wait: Option<std::time::Duration>) -> Result<()> {
         let store = self
             .store
