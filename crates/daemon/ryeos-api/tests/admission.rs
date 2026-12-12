@@ -165,7 +165,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
     assert!(grant.contains("request_digest = \""));
     assert!(grant.contains(&format!("origin_site_id = \"{}\"", state.threads.site_id())));
     assert!(grant.contains(&format!(
-        "granted_by = \"admission:{}\"",
+        "evidence = \"admission:{}\"",
         &lillux::cas::sha256_hex(token.as_bytes())[..12]
     )));
 
