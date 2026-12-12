@@ -683,7 +683,7 @@ sites:
   callee: membership_judgement::judge_membership
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/auth.rs
-  function: verify_request
+  function: verify_request_arriving
   term: judge_membership(
   calls: 1
   callee: membership_judgement::judge_membership

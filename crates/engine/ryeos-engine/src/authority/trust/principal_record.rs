@@ -527,6 +527,9 @@ pub struct VerifiedPrincipalRecord {
     inception_digest: String,
     digests: Vec<String>,
     keys: Vec<(String, PrincipalKeyState)>,
+    /// Where each key's private half is held, as its inception or add-key
+    /// act states it.
+    custody: Vec<(String, KeyCustody)>,
     vouched: HashMap<String, HashSet<Sha256Digest>>,
     events: Vec<(u64, PrincipalEventKind, String)>,
 }
@@ -570,6 +573,16 @@ impl VerifiedPrincipalRecord {
             .iter()
             .find(|(key, _)| key == fp)
             .map(|(_, state)| *state)
+    }
+
+    /// The custody the record states for `fp` (`fp:<hex>`): the root's from
+    /// its inception, any other key's from its add-key act. Stated by the
+    /// key's holder; the record proves who stated it, not that it is so.
+    pub fn stated_custody(&self, fp: &str) -> Option<KeyCustody> {
+        self.custody
+            .iter()
+            .find(|(key, _)| key == fp)
+            .map(|(_, custody)| *custody)
     }
 
     /// Every key and its state, in the order the keys were added (the root
@@ -754,6 +767,12 @@ impl PrincipalRecord {
             }
         }
 
+        let mut custody: Vec<(String, KeyCustody)> = inception
+            .body
+            .custody
+            .map(|stated| (root_fp.clone(), stated))
+            .into_iter()
+            .collect();
         let mut keys: Vec<(String, PrincipalKeyState)> = vec![(root_fp, PrincipalKeyState::Active)];
         let mut digests: Vec<String> = Vec::with_capacity(self.events.len());
         let mut vouched: HashMap<String, HashSet<Sha256Digest>> = HashMap::new();
@@ -843,6 +862,9 @@ impl PrincipalRecord {
                         return Err(R::KeyAlreadyPresent { seq });
                     }
                     keys.push((body.subject.clone(), PrincipalKeyState::Active));
+                    if let Some(stated) = body.custody {
+                        custody.push((body.subject.clone(), stated));
+                    }
                 }
                 PrincipalEventKind::RetireKey | PrincipalEventKind::RevokeKey => {
                     // A retire applies to an active key; a revoke to an
@@ -892,6 +914,7 @@ impl PrincipalRecord {
             inception_digest,
             digests,
             keys,
+            custody,
             vouched,
             events: summary,
         })

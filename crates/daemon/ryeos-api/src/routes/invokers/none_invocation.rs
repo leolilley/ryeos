@@ -230,6 +230,7 @@ mod tests {
             state,
             publication: None,
             webhook_dedupe: Arc::new(crate::routes::webhook_dedupe::WebhookDedupeStore::new()),
+            arrival: Default::default(),
         };
         let result = compiled.invoke(ctx).await.unwrap();
         match result {
