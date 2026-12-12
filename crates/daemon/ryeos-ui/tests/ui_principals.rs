@@ -440,13 +440,15 @@ async fn launch_mint_refuses_a_remote_node_key_whatever_its_scopes() {
         user_principal_id: Some(principal.clone()),
         scopes: None,
     };
-    let context = HandlerContext::new_with_authority(
+    let mut context = HandlerContext::new_with_authority(
         principal,
         vec!["*".into()],
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode),
         Some("site:peer".into()),
     );
+    // The facts the signed verifier records for a peer node's request.
+    context.facts.origin_site = Some("site:peer".into());
 
     let err = ryeos_ui::handlers::ui_launch_mint::handle(req, context, Arc::new(state))
         .await
