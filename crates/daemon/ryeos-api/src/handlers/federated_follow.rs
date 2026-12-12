@@ -30,9 +30,11 @@ fn authenticated_target_node(
     ctx: &HandlerContext,
     target_site_id: &str,
 ) -> Result<String, HandlerError> {
+    // The target node itself: a verified request from its site that no
+    // node forwarded.
     if !ctx.verified
-        || ctx.authorized_key_class
-            != Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
+        || ctx.facts.forwarded_by.is_some()
+        || ctx.facts.origin_site.as_deref() != Some(target_site_id)
         || ctx.authenticated_origin_site_id.as_deref() != Some(target_site_id)
     {
         return Err(HandlerError::Forbidden(
