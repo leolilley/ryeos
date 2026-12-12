@@ -85,6 +85,7 @@ fn route(id: &str, source: Option<&str>) -> CompiledRoute {
     }
     let raw: ryeos_engine::route_raw::RawRouteSpec = serde_json::from_value(json!({
         "id": id, "path": "/x", "methods": ["GET"], "auth": "none",
+        "limits": {"body_bytes_max": 0},
         "response": response, "request": {"body": "none"},
     }))
     .unwrap();
