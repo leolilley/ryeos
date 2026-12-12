@@ -45,3 +45,5 @@ pub(crate) fn test_file_id(device: u64, inode: u64) -> lillux::PinnedRegularFile
     serde_json::from_value(serde_json::json!({"filesystem": {"device": device}, "inode": inode}))
         .unwrap()
 }
+
+// whole-repository change measurement

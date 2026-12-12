@@ -69,3 +69,5 @@ pub use retirement::{
     SchedulerRetirementStoppedSource, decode_scheduler_retirement_record,
     encode_scheduler_retirement_record,
 };
+
+// whole-repository change measurement

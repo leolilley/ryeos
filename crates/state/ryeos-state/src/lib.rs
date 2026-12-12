@@ -173,3 +173,5 @@ pub use state_db::{
     ChainRetirement, ChainRetirementReport, FencedRetirementReplay, RetirementEvidenceRef,
 };
 pub use sync::ImportAttribution;
+
+// whole-repository change measurement

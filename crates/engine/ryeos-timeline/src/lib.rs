@@ -540,3 +540,5 @@ impl Timeline {
             })
     }
 }
+
+// whole-repository change measurement

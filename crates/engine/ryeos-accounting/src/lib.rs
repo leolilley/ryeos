@@ -68,3 +68,5 @@ pub use unit::{
     MAX_UNIT_ECHO_BYTES, RefusalAt, ensure_single_unit, require_same_unit, validate_unit,
 };
 pub use usage_status::{InvalidUsageStatus, UsageStatus};
+
+// whole-repository change measurement
