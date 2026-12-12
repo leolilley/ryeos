@@ -301,6 +301,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -330,6 +332,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -360,6 +364,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
@@ -391,6 +397,8 @@ impl HandlerContext {
             minted_session_grant: None,
             service_limits: crate::service_registry::ServiceLimits::default(),
             seat_reader: None,
+            identity: None,
+            facts: Default::default(),
         }
     }
 
