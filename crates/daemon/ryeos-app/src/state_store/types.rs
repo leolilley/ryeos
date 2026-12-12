@@ -628,6 +628,9 @@ pub enum ChildLineageAppendOutcome {
     Appended,
     AlreadyPresent,
     ParentSettled,
+    /// The child is linked and no lineage event is authored for it (a hook's
+    /// own dispatch).
+    NotAuthored,
 }
 
 pub struct ChildLineageAppend {
@@ -653,8 +656,12 @@ pub(crate) enum ChildAdmission {
     /// The child (born here when a birth was given), its link and the
     /// parent's lineage event were written in one critical section.
     Admitted {
-        /// The child's birth, when this admission performed it.
+        /// The child's birth, when this admission performed it as a chain
+        /// root.
         birth: Option<CreatedThreadPublication>,
+        /// The events of the child's birth when it was born as a member of
+        /// the parent's chain, to publish.
+        member_persisted: Vec<PersistedEventRecord>,
         /// A stop the child inherited when it was linked.
         inherited_stop: Option<StopIntent>,
         /// The parent's lineage event: `Appended`, or `AlreadyPresent` on a
