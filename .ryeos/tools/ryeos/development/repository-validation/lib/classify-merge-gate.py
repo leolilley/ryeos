@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T02:49:13Z:d12e0168b61e8f9e04fb3b95d72662df82e784fd674165ee4997deddec131856:Brag/QY+h+n/zPl/QJPH37cp2+GEZ1Otyj4mxmGyWn2fpciIOrwiVvzD8A0rQEl7S830RhChRXLdnaaY/5R7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:45:48Z:6c9a696a4a31e3f3f548574e11ef1ba08ff7ef4956bf96f80c73c7823367342c:P1b5tCUezTF3DziVF4C1OumMfKauZ02bwUKkObPYQ3YcORux+R5r3zWD9ETbP4Hmx5cpqb9k1B/crnASN5XSBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -17,7 +17,8 @@ Any doubt yields `full`: an unknown path, a missing merge base, an empty diff,
 a git failure, an unexpected exception. The script never exits non-zero for
 those, so a classification fault cannot fail the run or skip the full gate.
 
-It also prints `test_packages=<json>`: the cargo packages whose tests the
+It also prints `test_legs=<json>` (the same packages cut into the jobs
+that run them side by side) and `test_packages=<json>`: the cargo packages whose tests the
 merge gate must run for this branch (see `touched_packages`), plus the
 workspace source guards whenever any Rust file under crates/ changed (see
 `add_source_guards`). A fault yields
@@ -1295,6 +1296,23 @@ def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     return "ui-only", paths, "every changed path is in the UI set", bundles_changed, why
 
 
+def test_legs(packages: list[dict] | None) -> str:
+    """The changed-crates job's legs, as JSON: each leg is a job that runs its entries.
+
+    The packages with no narrowing arguments, and any other workspace's
+    packages, share one leg; each package that carries its own arguments (the
+    daemon's tests, the guard binaries added for a Rust change) is a leg of its
+    own, so the guards run beside the rest, not after it. An unreadable
+    selection is one leg that says ERROR, which fails the job.
+    """
+    if packages is None:
+        return json.dumps([{"name": "ERROR", "packages": "ERROR"}], separators=(",", ":"))
+    shared = [p for p in packages if p["manifest"] is not None or not p["args"]]
+    legs = [{"name": "crates", "packages": shared}] if shared else []
+    legs += [{"name": p["package"], "packages": [p]} for p in packages if p["manifest"] is None and p["args"]]
+    return json.dumps(legs or [{"name": "none", "packages": []}], separators=(",", ":"))
+
+
 def selection(
     root: str, base_ref: str, paths: list[str], mode: str, rule: str, reason: str, base: str | None = None
 ) -> dict:
@@ -1383,6 +1401,7 @@ def selection(
         "packages": packages,
         "guard_only": guard_only,
         "test_packages": test_packages,
+        "test_legs": test_legs(packages),
         "test_sharded": test_sharded,
         "sharding_reason": sharding_reason,
         "e2e_names": e2e_names,
@@ -1770,6 +1789,7 @@ def main() -> None:
     e2e_reason, process_scope_suites = sel["e2e_reason"], sel["process_scope_suites"]
     suite_values, suite_reasons = sel["suite_values"], sel["suite_reasons"]
     print(f"test_packages={test_packages}")
+    print(f"test_legs={sel['test_legs']}")
     print(f"test_sharded={test_sharded}")
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")

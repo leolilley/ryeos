@@ -1461,6 +1461,26 @@ class BundleBins(unittest.TestCase):
                 self.assertIn("could not decide", why)
 
 
+class TestLegs(unittest.TestCase):
+    """The changed-crates job is cut into legs so the guard binaries run beside the rest."""
+
+    def test_plain_packages_share_a_leg_and_each_narrowed_package_has_its_own(self):
+        packages = [
+            {"package": "a", "manifest": None, "args": []},
+            {"package": "b", "manifest": None, "args": ["--test", "x_guard"]},
+            {"package": "c", "manifest": "rune/Cargo.toml", "args": []},
+            {"package": "d", "manifest": None, "args": ["--lib"]},
+        ]
+        legs = json.loads(classify_mod.test_legs(packages))
+        self.assertEqual([leg["name"] for leg in legs], ["crates", "b", "d"])
+        self.assertEqual([p["package"] for p in legs[0]["packages"]], ["a", "c"])
+        self.assertEqual(sum((leg["packages"] for leg in legs), []), [packages[0], packages[2], packages[1], packages[3]])
+
+    def test_nothing_selected_is_one_empty_leg_and_a_fault_is_one_error_leg(self):
+        self.assertEqual(json.loads(classify_mod.test_legs([])), [{"name": "none", "packages": []}])
+        self.assertEqual(json.loads(classify_mod.test_legs(None)), [{"name": "ERROR", "packages": "ERROR"}])
+
+
 class Readers(unittest.TestCase):
     """A merge gate selects the readers of a changed shared fixture or shipped data."""
 

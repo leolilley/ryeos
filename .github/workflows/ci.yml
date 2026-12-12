@@ -181,6 +181,8 @@ jobs:
       # JSON list of the packages whose tests the touched-tests job runs. An unset or
       # unreadable value is ERROR, which fails that job; it is never read as "none".
       test_packages: ${{ steps.classify.outputs.test_packages || 'ERROR' }}
+      # The same packages cut into jobs that run side by side: [{name, packages}].
+      test_legs: ${{ steps.classify.outputs.test_legs || '[{"name":"ERROR","packages":"ERROR"}]' }}
       # `true` when the selected packages' measured test seconds exceed the budget in the
       # coverage map's [merge_gate] table: a merge gate then runs the workspace archive and
       # its shards instead of the changed-crates job. Unset (a fault) shards.
@@ -239,7 +241,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -1828,18 +1830,22 @@ jobs:
   # features as the shards, on next's restored bundle state, because many crates' tests need
   # populated bundle binaries.
   touched-tests:
-    name: Changed crates' tests
+    name: Changed crates' tests ${{ matrix.leg.name }}
     needs: [reuse, classify]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(needs.classify.outputs.test_legs) }}
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 120
     if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.test_packages != '[]' && needs.classify.outputs.test_sharded != 'true') }}
     steps:
       - name: Require a readable package list
         env:
-          PACKAGES: ${{ needs.classify.outputs.test_packages }}
+          PACKAGES: ${{ toJSON(matrix.leg.packages) }}
         run: |
-          if [[ "$PACKAGES" == ERROR ]]; then
+          if [[ "$PACKAGES" == '"ERROR"' || "$PACKAGES" == ERROR ]]; then
             echo "::error::The classifier could not decide which crates' tests to run; refusing to treat that as none."
             exit 1
           fi
@@ -1896,7 +1902,7 @@ jobs:
       # no host libraries, so it needs the statically linked guest executables the workspace
       # test archive job builds. Build them only when that crate is among the selected packages.
       - name: Build the static guest executables
-        if: ${{ contains(needs.classify.outputs.test_packages, '"ryeos-synthetic-external-lifecycle-adapter"') }}
+        if: ${{ contains(toJSON(matrix.leg.packages), '"ryeos-synthetic-external-lifecycle-adapter"') }}
         run: |
           RUSTFLAGS='-C target-feature=+crt-static' cargo build \
             --target x86_64-unknown-linux-gnu \
@@ -1907,7 +1913,7 @@ jobs:
 
       - name: Run the changed crates' tests
         env:
-          PACKAGES: ${{ needs.classify.outputs.test_packages }}
+          PACKAGES: ${{ toJSON(matrix.leg.packages) }}
           RUST_MIN_STACK: 8388608
         run: |
           set -uo pipefail
