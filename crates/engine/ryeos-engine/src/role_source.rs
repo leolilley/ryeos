@@ -86,10 +86,14 @@ impl Engine {
         };
         let reference = CanonicalRef::parse(&format!("{ROLE_KIND}:{name}"))
             .map_err(|error| unreadable(error.to_string()))?;
-        let roots = self.resolution_roots(
-            None,
-            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
-        );
+        // Roles live in the node's own space as well as in bundles, so the
+        // node-config root is added the way launch-config lookup adds it.
+        let roots = self
+            .launch_config_roots(&self.resolution_roots(
+                None,
+                LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+            ))
+            .map_err(|error| unreadable(error.to_string()))?;
         let resolved = match crate::item_resolution::resolve_item_full(&roots, schema, &reference) {
             Ok(resolved) => resolved,
             Err(crate::error::EngineError::ItemNotFound { .. }) => {
