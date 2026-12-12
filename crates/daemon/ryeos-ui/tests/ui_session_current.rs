@@ -225,7 +225,7 @@ fn current_call(
     session_id: &str,
     state: &Arc<ryeos_app::state::AppState>,
 ) -> impl std::future::Future<Output = anyhow::Result<serde_json::Value>> {
-    let ctx = ryeos_ui::test_support::session_handler_context(&session_id, vec![]);
+    let ctx = ryeos_ui::test_support::session_handler_context(session_id, vec![]);
     (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         ctx,
