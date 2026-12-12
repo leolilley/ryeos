@@ -12,6 +12,7 @@ use std::sync::Arc;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::IntoResponse;
 
+use super::frame_policy;
 use crate::route_error::{RouteConfigError, RouteDispatchError};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
@@ -110,6 +111,7 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<axum::response::Response, RouteDispatchError> {
+        let frame_policy = frame_policy::current(&ctx.state)?.clone();
         let input = if !self.source_config_template.is_null() {
             interpolation::interpolate_path(&self.source_config_template, &ctx.captures)?
         } else {
@@ -146,6 +148,7 @@ impl CompiledResponseMode for CompiledBrowserLaunchMode {
         };
 
         let mut response = launch_response(&value)?;
+        frame_policy::apply(response.headers_mut(), &frame_policy)?;
         attach_recorded_thread_header(&mut response, thread_id.as_deref())?;
         Ok(response)
     }

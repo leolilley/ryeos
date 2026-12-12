@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T15:33:51Z:53a379f9896a7de1f96f3b13eb05625cca3c591a03c555f2fdc08c0186a6f006:zLBg6dd3HPICQoOkuNvwsPl6r1QwQ9u32Qdvwo1fXVhJtY8x3sHnzburvXvlojn3WJSaA5RiCu5MQrzhhlrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T03:52:57Z:d8392a4c708dad6a4fa0880294d89f05e6d8ac783bf6a257d0fb64d7f48bf114:W2HyWVws7C0y35iL4WsrhiJ590rSQhckyUEPgZRKaQ9qA6NSg7lZCBfAHjh+R9c2Cw5bkGj3N0zfGTp3/OV2CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -375,7 +375,7 @@ from the operator's machine). The session is always minted by a principal that
 holds a key; a human without a key on the node machine has no other login.
 
 What a session may do is bounded by the node's signed `ui_browser_sessions`
-policy (schema 6), never by the cookie flags alone:
+policy (schema 7), never by the cookie flags alone:
 
 - **Authority ceiling.** `session_scopes` is the most any browser session on
   this node may hold. The session's grant is the minter's scopes intersected
@@ -394,6 +394,13 @@ policy (schema 6), never by the cookie flags alone:
   grant one session beyond those its bindings name. A full set refuses the
   grant (the row then reads `picture_state: unavailable`); there is no code
   default.
+- **Framing.** `frame_ancestors` lists the origins (`scheme://host[:port]`, no
+  path, no wildcard) allowed to put the UI in a frame. Every page the node
+  serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) carries
+  `Content-Security-Policy: frame-ancestors` with that list, or
+  `frame-ancestors 'none'` plus `X-Frame-Options: DENY` when it is empty. The
+  field is required: a policy without it is refused, naming the field. The
+  picture route keeps its own policy.
 - **End.** A session ends itself with `POST /ui/api/session/end`
   (`ui.session.end`); the response clears the cookie.
 - **List and revoke.** The configured local operator lists live sessions with
@@ -404,6 +411,7 @@ policy (schema 6), never by the cookie flags alone:
   or launch tokens.
 
 Sessions live in daemon memory; a restart ends them all. A node whose policy
-generation still carries `ui_browser_sessions` at schema 5 or older refuses to
-start until the section is re-issued at schema 6, which adds `max_art_grants`:
-the most picture hashes one session's grant set may hold.
+generation still carries `ui_browser_sessions` at schema 6 or older refuses to
+start until the section is re-issued at schema 7, which adds `frame_ancestors`
+(schema 6 added `max_art_grants`: the most picture hashes one session's grant
+set may hold).

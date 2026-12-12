@@ -4,6 +4,7 @@ use std::sync::Arc;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use super::frame_policy;
 use crate::route_error::{RouteConfigError, RouteDispatchError};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
@@ -462,9 +463,14 @@ impl CompiledResponseMode for CompiledStaticMode {
 
     async fn handle(
         &self,
-        _compiled: &CompiledRoute,
+        compiled: &CompiledRoute,
         ctx: RouteDispatchContext,
     ) -> Result<Response, RouteDispatchError> {
+        let frame_policy = if frame_policy::is_ui_route(&compiled.id) {
+            Some(frame_policy::current(&ctx.state)?)
+        } else {
+            None
+        };
         match &self.source {
             CompiledStaticSource::Inline { body, etag } => {
                 if let Some(inm) = ctx.request_parts.headers.get(header::IF_NONE_MATCH)
@@ -489,6 +495,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                 headers.insert(header::ETAG, HeaderValue::from_str(etag).expect("hex etag"));
                 headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
                 harden(headers);
+                if let Some(policy) = frame_policy {
+                    frame_policy::apply(headers, policy)?;
+                }
                 Ok(resp)
             }
             CompiledStaticSource::EmbeddedAsset {
@@ -546,6 +555,9 @@ impl CompiledResponseMode for CompiledStaticMode {
                 headers.insert(header::ETAG, etag.parse().unwrap());
                 headers.insert(header::CACHE_CONTROL, cache_control.parse().unwrap());
                 harden(headers);
+                if let Some(policy) = frame_policy {
+                    frame_policy::apply(headers, policy)?;
+                }
                 Ok(resp)
             }
         }

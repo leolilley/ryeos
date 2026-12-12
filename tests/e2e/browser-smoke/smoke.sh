@@ -130,4 +130,37 @@ export RYEOS_SMOKE_PICTURE_BLOBS="$ui_ai/pictures/blobs"
 
 ryeos_term_info "driving the browser client"
 timeout "$BROWSER_TIMEOUT" node "$script_dir/smoke.mjs" "$LAUNCH_URL" "$SHOTS"
+# Another origin framing the UI: refused while the node lists no framer, shown
+# once the operator lists it in the signed ui_browser_sessions policy. The
+# policy is applied offline, so the node stops and starts around it.
+NODE_ORIGIN="${LAUNCH_URL%%/ui/launch/*}"
+FRAMER_ORIGIN="http://frame.example"
+ryeos_term_info "checking that another origin cannot frame the UI"
+timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" blocked "$FRAMER_ORIGIN"
+
+timeout 60 ryeos stop
+policy_source="$WORK_ROOT/ui_browser_sessions.yaml"
+python3 -I - "$RYEOS_APP_ROOT/.ryeos/node/policies/ui_browser_sessions.yaml" "$policy_source" "$FRAMER_ORIGIN" <<'PY'
+import re, sys
+source, target, origin = sys.argv[1:4]
+text = open(source).read()
+body = "".join(line for line in text.splitlines(keepends=True) if not line.startswith("#"))
+body, count = re.subn(r"(?m)^frame_ancestors: \[\]$", "frame_ancestors:\n- " + origin, body)
+if count != 1:
+    sys.exit("the installed ui_browser_sessions policy has no `frame_ancestors: []` line")
+open(target, "w").write(body)
+PY
+timeout 60 ryeos node policy-apply ui_browser_sessions "$policy_source"
+timeout 60 ryeos start
+deadline=$((SECONDS + READY_TIMEOUT))
+until timeout 5 ryeos node status --json 2>/dev/null | grep -Fq '"Running"'; do
+  if (( SECONDS >= deadline )); then
+    ryeos_term_fail "node did not become ready again in ${READY_TIMEOUT}s"
+    exit 1
+  fi
+  sleep 1
+done
+ryeos_term_info "checking that a listed origin can frame the UI"
+timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" framed "$FRAMER_ORIGIN"
+
 ryeos_term_note "browser smoke passed"

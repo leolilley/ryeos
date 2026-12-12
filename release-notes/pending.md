@@ -167,6 +167,14 @@ Operator steps:
 
 The route `worker-executions.resolve-approval` now refuses a decision with typed 409 codes: `approval_not_pending` (the approval was already decided, expired or unknown; it was a 404), `approval_request_stale` (the decision names another request digest than the approval records; it was a 400) and `approval_decision_lost` (another decision or an expiry won the reservation first; it was a 500). The only client that reads this route, the timeline, does not match on those statuses.
 
+## The UI's pages refuse to be framed
+
+The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.
+
+Detector: `ryeos node doctor` (the `ui_browser_sessions` check) and the daemon's policy load, which refuse the section at schema 6.
+Operator steps:
+- Re-run `ryeos init` for the profile, or edit the installed `ui_browser_sessions` section to schema 7 with `frame_ancestors: []` (or the origins that may frame the UI) and re-sign it.
+
 ## Cuts
 
 ### clean-cut

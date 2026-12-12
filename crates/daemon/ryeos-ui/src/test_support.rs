@@ -680,7 +680,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 6,
+                        schema: 7,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -703,6 +703,7 @@ fn test_node_policy(
                             max_replay_frame_bytes: 4194304,
                         },
                         public_origin,
+                        frame_ancestors: Vec::new(),
                     },
                 ),
                 seat_reads,

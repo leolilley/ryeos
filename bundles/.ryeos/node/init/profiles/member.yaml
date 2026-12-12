@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:52:40Z:7a96dcf79e577373a7314408d8861cf5b8cb73b292ea16311739e87352624034:S3V3NIuPBdxHm3ZJ4qeoIOGyGNdgok5NSjFYf83nfJrs5iZTepRaCNZbmisBgGzB1uG2x+lAA1LvC8WCRn0NAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:52:57Z:563452582952a56885c82b2e04aa85c57e48ace8ad339a9b99e110d71103cafb:Aja4/pGUbcY7SC3S2k69YAF4J7huylc+pyIBfrvTzyPBQ9o77+/WOcGak6hbYzhpN51crk2HJYSbwjGfY9o1DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -565,7 +565,7 @@ policies:
     schema: 1
     names: []
   ui_browser_sessions:
-    schema: 6
+    schema: 7
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -605,6 +605,7 @@ policies:
       kind: seat_session
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
+    frame_ancestors: []
   ui_inspection:
     schema: 1
     max_event_limit: 500

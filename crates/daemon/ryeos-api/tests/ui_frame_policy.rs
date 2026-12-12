@@ -1,0 +1,199 @@
+//! The frame policy on the pages the node serves for the UI: read from the
+//! signed `ui_browser_sessions` policy of the generation the request is served
+//! under, on every UI page, and on no other route.
+
+use ryeos_api::test_support as test_state;
+
+use std::sync::Arc;
+
+use axum::http::{HeaderMap, StatusCode, header};
+use ryeos_api::route_error::RouteDispatchError;
+use ryeos_api::routes::compile::{
+    CompiledLimits, CompiledRoute, ResponseMode, RouteDispatchContext,
+};
+use ryeos_api::routes::invocation::RoutePrincipal;
+use ryeos_api::routes::response_modes::static_mode::{
+    StaticAsset, StaticAssetProvider, StaticMode,
+};
+use ryeos_app::state::AppState;
+use ryeos_node_runtime::node_policy::NodePolicySnapshot;
+use ryeos_node_runtime::node_policy::sections::ui_browser_sessions::{
+    SeatPolicy, SharedPresentationPolicyLimits, UiBrowserSessionPolicy,
+};
+use serde_json::json;
+
+/// The directives every static page carries; the frame policy only appends.
+const BASE_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:";
+
+struct Assets;
+
+impl StaticAssetProvider for Assets {
+    fn get(&self, path: &str) -> Option<StaticAsset> {
+        (path.trim_start_matches('/') == "main.js").then(|| StaticAsset {
+            bytes: std::borrow::Cow::Borrowed(b"// main"),
+            content_type: "application/javascript; charset=utf-8",
+            content_encoding: None,
+            etag: "\"main\"".to_owned(),
+            cache_control: "no-cache",
+        })
+    }
+}
+
+fn policy(frame_ancestors: &[&str]) -> UiBrowserSessionPolicy {
+    UiBrowserSessionPolicy {
+        schema: 7,
+        session_ttl_secs: 28800,
+        session_idle_secs: 3600,
+        launch_token_ttl_secs: 60,
+        session_scopes: vec!["*".to_owned()],
+        max_session_bootstrap_bytes: 4194304,
+        max_live_binding_attachments_per_session: 16,
+        max_presentations_per_session: 16,
+        max_surface_instances_per_presentation: 16,
+        max_art_grants: 256,
+        shared_presentation: SharedPresentationPolicyLimits {
+            max_declaration_bytes: 65536,
+            max_dialogs: 16,
+            max_initial_surfaces: 16,
+            max_label_bytes: 128,
+            max_mount_id_bytes: 64,
+        },
+        seat: SeatPolicy {
+            kind: "seat_session".to_owned(),
+            max_replay_frame_events: 64,
+            max_replay_frame_bytes: 4194304,
+        },
+        public_origin: None,
+        frame_ancestors: frame_ancestors.iter().map(|o| (*o).to_owned()).collect(),
+    }
+}
+
+fn generation(frame_ancestors: &[&str]) -> Arc<NodePolicySnapshot> {
+    Arc::new(NodePolicySnapshot::from_test_records(vec![Arc::new(
+        policy(frame_ancestors),
+    )]))
+}
+
+fn route(id: &str, source: Option<&str>) -> CompiledRoute {
+    let mut response = json!({"mode": "static", "status": 200, "content_type": "text/html"});
+    match source {
+        Some(path) => {
+            response["source"] = json!("assets");
+            response["source_config"] = json!({ "path": path });
+        }
+        None => response["body_b64"] = json!("aGVsbG8="),
+    }
+    let raw: ryeos_engine::route_raw::RawRouteSpec = serde_json::from_value(json!({
+        "id": id, "path": "/x", "methods": ["GET"], "auth": "none",
+        "response": response, "request": {"body": "none"},
+    }))
+    .unwrap();
+    let mut mode = StaticMode::default();
+    mode.register_provider("assets", Arc::new(Assets));
+    let response_mode = mode.compile(&raw).unwrap();
+    CompiledRoute {
+        id: id.to_owned(),
+        source_file: "test/route.yaml".into(),
+        path_pattern: "/x".to_owned(),
+        methods: vec![axum::http::Method::GET],
+        auth_invoker: ryeos_api::routes::invokers::compile_auth_invoker("none", None, id).unwrap(),
+        limits: CompiledLimits {
+            body_bytes_max: 0,
+            timeout_ms: 5000,
+            concurrent_max: 1,
+        },
+        response_mode,
+        raw_response: raw,
+        semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
+    }
+}
+
+async fn serve(route: &CompiledRoute, state: &AppState) -> Result<HeaderMap, RouteDispatchError> {
+    let (request_parts, _) = axum::http::Request::builder()
+        .method("GET")
+        .uri("/x")
+        .body(())
+        .unwrap()
+        .into_parts();
+    let response = route
+        .response_mode
+        .handle(
+            route,
+            RouteDispatchContext {
+                captures: Default::default(),
+                request_parts,
+                body_raw: Vec::new(),
+                principal: RoutePrincipal::anonymous("anonymous".to_owned(), "none"),
+                state: state.clone(),
+                launch_timings: None,
+                publication: None,
+                webhook_dedupe: Arc::new(
+                    ryeos_api::routes::webhook_dedupe::WebhookDedupeStore::new(),
+                ),
+            },
+        )
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    Ok(response.headers().clone())
+}
+
+fn csp(headers: &HeaderMap) -> &str {
+    headers["content-security-policy"].to_str().unwrap()
+}
+
+#[tokio::test]
+async fn an_empty_list_forbids_framing_on_the_index_and_on_an_asset() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    state.node_policy = generation(&[]);
+    for route in [route("ui/index", None), route("ui/assets", Some("main.js"))] {
+        let headers = serve(&route, &state).await.unwrap();
+        assert_eq!(csp(&headers), format!("{BASE_CSP}; frame-ancestors 'none'"));
+        assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+    }
+}
+
+#[tokio::test]
+async fn a_listed_origin_may_frame_and_sends_no_frame_options() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    state.node_policy = generation(&["https://app.example.org"]);
+    for route in [route("ui/index", None), route("ui/assets", Some("main.js"))] {
+        let headers = serve(&route, &state).await.unwrap();
+        assert_eq!(
+            csp(&headers),
+            format!("{BASE_CSP}; frame-ancestors https://app.example.org")
+        );
+        assert!(headers.get(header::X_FRAME_OPTIONS).is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_new_policy_generation_changes_the_next_response_without_a_restart() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let index = route("ui/index", None);
+    state.node_policy = generation(&[]);
+    assert!(csp(&serve(&index, &state).await.unwrap()).ends_with("frame-ancestors 'none'"));
+    state.node_policy = generation(&["https://a.example.org", "https://b.example.org"]);
+    let headers = serve(&index, &state).await.unwrap();
+    assert!(csp(&headers).ends_with("frame-ancestors https://a.example.org https://b.example.org"));
+    assert!(headers.get(header::X_FRAME_OPTIONS).is_none());
+}
+
+#[tokio::test]
+async fn a_route_outside_the_ui_keeps_its_own_policy() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    state.node_policy = generation(&[]);
+    let headers = serve(&route("public/page", None), &state).await.unwrap();
+    assert_eq!(csp(&headers), BASE_CSP);
+    assert!(headers.get(header::X_FRAME_OPTIONS).is_none());
+}
+
+#[tokio::test]
+async fn a_ui_page_without_the_policy_is_refused_not_served_unframed() {
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    state.node_policy = Arc::new(NodePolicySnapshot::from_test_records(Vec::new()));
+    let error = serve(&route("ui/index", None), &state).await.unwrap_err();
+    assert!(
+        matches!(error, RouteDispatchError::Internal(_)),
+        "{error:?}"
+    );
+}

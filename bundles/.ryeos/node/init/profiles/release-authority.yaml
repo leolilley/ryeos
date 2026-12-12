@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:52:40Z:81e425d058ae3f84cc10537d2d230a85b6529b722e68717b4c487f280c2fe3c2:2mh+AmFSu6qn58vfjFGqwLao3KsSXTNrzVDPrknkALKLqlFvCbrNdOah7y58iNcbHsTcxmQ9DuIC9HcU8byIBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:52:57Z:6bb2c38432f88191ed1dec25bca995a3f49786f0b716b40fac3a78f72bb1e636:qc5qq9fMqhBseueA1HoLf0Opqnfh3t9Bmmdi2mDdEq+mXyLzOtLu1K2n+Wv7ykG3P76aTvNq01N9U23YJvURAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-release
@@ -588,7 +588,7 @@ policies:
     schema: 1
     names: []
   ui_browser_sessions:
-    schema: 6
+    schema: 7
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -635,6 +635,7 @@ policies:
       kind: seat_session
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
+    frame_ancestors: []
   ui_inspection:
     schema: 1
     max_event_limit: 500
