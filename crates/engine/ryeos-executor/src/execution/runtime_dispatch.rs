@@ -1869,29 +1869,6 @@ async fn handle_execute(
             )?,
         };
         if state.threads.get_thread(&child_thread_id)?.is_some() {
-            // The child outlived an earlier drive that may have crashed between
-            // linking it and recording its lineage event. The append is
-            // idempotent; a settled parent or a failed append must not fail
-            // the recovery of the child's result.
-            match state
-                .threads
-                .record_dispatch_child_lineage(&child_thread_id)
-            {
-                Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                    ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-                )) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    "parent settled before the retained child's lineage event was recovered"
-                ),
-                Ok(_) => {}
-                Err(error) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    error = %error,
-                    "failed to recover the retained child's lineage event"
-                ),
-            }
             if prepared_workspace_operation.is_some() {
                 let retained = state
                     .state_store
@@ -2498,10 +2475,9 @@ async fn handle_execute(
         }
     }
     // The daemon owns the parent's `child_thread_spawned` lineage event: a
-    // runtime may not append one. Launch sites record it as the child is
-    // linked; this is the one place that holds the retained action intent for
-    // every inline child, so a child born by a path with no launch-site record
-    // (a method or in-process service child) still gets its edge. The append
+    // runtime may not append one. Every other child is born with its edge; an
+    // in-process service child is linked at birth without it, so this is the
+    // one place that writes it, from the retained action intent. The append
     // is idempotent and never fails the caller's result. A failed write is
     // only a warning here: a reader that needs the edge (qualification,
     // collecting a child's result) must fail closed when the edge is missing

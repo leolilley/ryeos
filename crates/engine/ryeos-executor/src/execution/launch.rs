@@ -7210,32 +7210,96 @@ async fn build_and_launch_inner(
                     "authoritative thread publication",
                 )
             })?,
-        None => params
-            .state
-            .threads
-            .create_root_thread_with_events_and_launch_metadata(
-                &thread_id,
-                params.resolved,
-                authority
-                    .launch_metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.resume_context.as_ref())
-                    .map(|resume| resume.project_authority.clone())
-                    .ok_or_else(|| {
-                        BuildAndLaunchError::Internal(anyhow::anyhow!(
-                            "managed root launch has no sealed project authority"
-                        ))
+        None => {
+            let project_authority = authority
+                .launch_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.resume_context.as_ref())
+                .map(|resume| resume.project_authority.clone())
+                .ok_or_else(|| {
+                    BuildAndLaunchError::Internal(anyhow::anyhow!(
+                        "managed root launch has no sealed project authority"
+                    ))
+                })?;
+            match params.parent_execution_context {
+                // A child of a running parent is born with its link and the
+                // parent's lineage event in one step; a parent that cannot
+                // admit a child leaves nothing written.
+                Some(parent_ctx) => {
+                    let admitted = params
+                        .state
+                        .threads
+                        .admit_dispatch_child(
+                            &thread_id,
+                            ryeos_app::thread_lifecycle::ManagedChildBirth {
+                                request: params.resolved,
+                                project_authority,
+                                initial_events,
+                                launch_metadata: authority.launch_metadata.as_ref(),
+                            },
+                            false,
+                        )
+                        .inspect_err(|error| {
+                            crate::dispatch::settle_child_after_failed_admission(
+                                params.state,
+                                &thread_id,
+                                error,
+                            )
+                        })
+                        .map_err(|error| {
+                            map_launch_planning_check_error(
+                                error,
+                                &thread_id,
+                                "authoritative thread publication",
+                            )
+                        })?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "parent {} could not admit a child before launch",
+                                parent_ctx.parent_thread_id
+                            ))
+                        })?;
+                    if admitted.inherited_stop.is_some() {
+                        super::process_attachment::finalize_requested_stop_if_present(
+                            params.state,
+                            &thread_id,
+                        )
+                        .map_err(BuildAndLaunchError::Internal)?;
+                        return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
+                            "parent {} was stop-requested before child launch",
+                            parent_ctx.parent_thread_id
+                        )));
+                    }
+                    params
+                        .state
+                        .threads
+                        .get_thread(&thread_id)
+                        .map_err(BuildAndLaunchError::Internal)?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "admitted child {thread_id} is missing after its birth"
+                            ))
+                        })?
+                }
+                None => params
+                    .state
+                    .threads
+                    .create_root_thread_with_events_and_launch_metadata(
+                        &thread_id,
+                        params.resolved,
+                        project_authority,
+                        initial_events,
+                        authority.launch_metadata.as_ref(),
+                    )
+                    .map_err(|error| {
+                        map_launch_planning_check_error(
+                            error,
+                            &thread_id,
+                            "authoritative thread publication",
+                        )
                     })?,
-                initial_events,
-                authority.launch_metadata.as_ref(),
-            )
-            .map_err(|error| {
-                map_launch_planning_check_error(
-                    error,
-                    &thread_id,
-                    "authoritative thread publication",
-                )
-            })?,
+            }
+        }
     };
     drop(row_publication_timer);
     Ok::<_, BuildAndLaunchError>((Some((thread, authority, _launch_claim)), None))
@@ -7550,43 +7614,9 @@ async fn run_claimed_thread_row_inner(
             "managed recovery requires reconciliation to retire the prior process attachment"
         )));
     }
-    // Lineage and borrower admission precede all workspace input contact.
-    // Record operational lineage the instant we commit to launching a child, so a
-    // cancel/kill of the parent can cascade to it. Only a launch carrying a parent
-    // execution context is a child — inline-dispatched and follow children both
-    // flow through here; a fresh root launch and a continuation successor carry no
-    // parent context and are (correctly) not linked. This is fail-closed: the
-    // store atomically inherits an already-durable parent stop onto the child.
-    if let Some(parent_ctx) = parent_execution_context {
-        let inherited_stop = state.state_store.record_child_link(
-            &parent_ctx.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        )?;
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(state, &thread_id)?;
-            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before child launch",
-                parent_ctx.parent_thread_id
-            )));
-        }
-        // This path also relaunches a child after a restart, when its parent
-        // has normally settled; a settled parent only means there is no
-        // event left to author, so it is logged and the launch proceeds.
-        if let ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-        ) = state
-            .threads
-            .record_dispatch_child_lineage(&thread_id)
-            .map_err(BuildAndLaunchError::Internal)?
-        {
-            tracing::warn!(
-                parent_thread_id = %parent_ctx.parent_thread_id,
-                thread_id = %thread_id,
-                "parent settled before the child's lineage event was recorded"
-            );
-        }
-    }
+    // Lineage and borrower admission precede all workspace input contact. A
+    // child of a parent was born with its link and the parent's lineage
+    // event, so a launch or relaunch writes neither.
 
     // A local machine-continuation successor continues its predecessor's work
     // under a fresh thread id and carries no parent execution context, so the

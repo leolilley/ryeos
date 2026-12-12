@@ -749,6 +749,21 @@ impl StateStore {
         )
     }
 
+    /// Whether the parent's `child_thread_spawned` event for this child is
+    /// recorded. A link without it is a child an older node wrote.
+    pub fn child_lineage_event_recorded(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+    ) -> Result<bool> {
+        let g = self.lock()?;
+        queries::thread_spawn_event_edge_exists(
+            g.state_db.projection(),
+            parent_thread_id,
+            child_thread_id,
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn admit_child_core(
         &self,
