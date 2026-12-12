@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T17:19:00Z:eb22c2a3c9d0ef0dc2af0536ec784c8c1f161ee26f285d4aea6999b05fc78b58:hQTpFXHWIVwkQEbO67p8gw6lMkzoNKuoqtCU7dKCWoQNdEw6go67gDtD0s0kr3M7Cz4ul1msk9sfEh9XXVYtDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T17:49:51Z:00791f0953e2623129265a06342e4f3063c20ed723ec93fe674e779fbed7049f:0UGd/CxQ+qexMdKV1jYaYxBcKpJwg2gMmCQiyAWtwPpXHTklcM/0NQV7GUaImEYKGAlNENVb1TBcY+dPsGFnAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -72,6 +72,9 @@ caller's own threads) by default, and `any` for a caller whose grant says so.
 | `events.replay` | catch-up for one thread | `ryeos.execute.service.events/replay` |
 | `threads.usage.window` | totals for `last_hour`, `today` or `last_7d` | `ryeos.execute.service.threads/usage/window` |
 | `threads.usage.summary` | rows by namespace, subject, provider, model | `ryeos.execute.service.threads/usage/summary` |
+
+A read of a chain that is not the caller's is answered `404 not_found`, the
+same as a chain that does not exist.
 
 Today the two usage services require their capability. The tail and replay
 services are limited to the caller's own threads by an owner filter and do not
