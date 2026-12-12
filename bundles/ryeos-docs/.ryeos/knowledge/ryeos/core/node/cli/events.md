@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T21:30:12Z:bf33f40a42f272cd2d66df2cf61668cbd8bdeacb8de58035dc00d0d3a0cf2670:UaNqk2CgJnbquXoaJd9AS7i5UQEoRxlpxLOo2ts378kP2XidBw/kZh+ibiePwxDL2Jg7uqdhOCxFX3gaVBUyDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T23:04:19Z:c3cf61a7830b2ad84d22f6b8313c3b2b0d55fea260bf0a6990ef47a04ee7a618:HuSkQYdYrmWG+ylDJsj+7XL9zFIJq9BWjz1YRGgA4wwXIpjn3fgzHYofEalIFTj4pu6NHbeZbNdVmBD+XQU+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -20,7 +20,7 @@ services; nothing here is a second store.
 Each event belongs to one chain and one thread and has `event_hash` (its content
 hash), `chain_seq` (the chain's order, part of the signed event), `thread_seq`,
 `event_type`, `ts`, `thread_id` and `chain_root_id`. `event_id` is a
-node-local row number that a projection rebuild renumbers: never key on it.
+node-local row number that a projection rebuild renumbers: never key on it; key on `chain_seq`.
 
 ### `thread_usage`
 
@@ -88,5 +88,8 @@ Replay pages are ordered by `chain_seq`. Events are not removed one by one from 
 `after_chain_seq` to get the events after it; `next_cursor` is set when more
 remain. Open `threads.tail` first, then catch up with `events.chain_replay`
 from the last `chain_seq` you hold, so no event falls between the two. An event
-can then arrive on both: key events by `event_hash` (or drop one whose `chain_seq`
-you already hold) so a usage or outcome is counted once.
+can then arrive on both: key events by `chain_seq` within a chain (the key both reads carry) and
+drop one you already hold, so a usage or outcome is counted once. A tail frame
+puts the `chain_seq` in its SSE `id:` field and the event type in `event:`; the
+synthetic `stream_started` frame has no `id` and is not an event of the chain.
+Reconnecting a tail with `Last-Event-ID: <chain_seq>` resumes after that event.
