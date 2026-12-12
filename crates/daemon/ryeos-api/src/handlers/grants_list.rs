@@ -113,7 +113,7 @@ fn unusable_row(fingerprint: &str, state: &str) -> Value {
         "label": null,
         "principal_class": null,
         "scopes": null,
-        "granted_by": null,
+        "issued": null,
         "created_at": null,
         "expires_at": null,
         "state": state,

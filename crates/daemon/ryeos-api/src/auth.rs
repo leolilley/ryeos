@@ -1008,7 +1008,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
 
         let toml_body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nscopes = [\"*\"]\nlabel = \"evil\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"evil\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"*\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
 
         let signed = lillux::signature::sign_content_at(
@@ -1169,7 +1169,7 @@ mod tests {
 
         for origin_line in ["", "origin_site_id = \"source\"\n"] {
             let body = format!(
-                "schema_version = 3\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.remote/run\"]\nlabel = \"remote operator\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+                "schema_version = 4\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"remote operator\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.remote/run\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
             );
             let signed = lillux::signature::sign_content_at(
                 &body,
@@ -1239,7 +1239,7 @@ mod tests {
         // Hand-craft a TOML with short-form scopes that bypass the
         // canonical writer (which would reject them at write time).
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"bundle.install\", \"remote.admin\"]\nlabel = \"old-short-form\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"old-short-form\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"bundle.install\"\nscope = \"any\"\n[[capabilities]]\nname = \"remote.admin\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
@@ -1283,7 +1283,7 @@ mod tests {
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"ok\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"ok\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.vault/list\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
