@@ -1563,6 +1563,18 @@ class SourceGuards(unittest.TestCase):
         out = self.add(["crates/state/ryeos-state/src/lib.rs"])
         self.assertIn({"package": "other", "manifest": None, "args": self.guards("planted_guard")}, out)
 
+    def test_a_guard_that_steps_out_of_its_package_by_one_dotdot_is_a_workspace_guard(self):
+        for name, text in (
+            ("join", 'fn r() { let d = Path::new(env!("CARGO_MANIFEST_DIR")).join(".."); std::fs::read_dir(d); }\n'),
+            ("literal", 'fn r() { std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../sibling/src/lib.rs")); }\n'),
+            ("parent", 'fn r() { let d = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(); std::fs::read_dir(d); }\n'),
+        ):
+            with self.subTest(name):
+                write(self.root, f"crates/other/tests/{name}_guard.rs", text)
+                out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+                self.assertIn({"package": "other", "manifest": None, "args": self.guards(f"{name}_guard")}, out)
+                (self.root / f"crates/other/tests/{name}_guard.rs").unlink()
+
     def test_a_guard_in_a_family_runs_as_the_family_binary(self):
         write(self.root, "crates/other/tests/guards/main.rs", "mod a_guard;\n")
         write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)

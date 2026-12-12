@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T00:43:20Z:ccdcd40666da38efdde85a85b6e661827cc3929e8b6e153899e927fa20aeeb20:czUuF0mPietuIJvmWBpGVAhPjpQNwaB5iV3sMXm355bJs6oOTtDGteDd++Fh64YqwKs8eLNa4D1dCjzxLoaGAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T02:48:12Z:40bad053595af2d47207e4344e8e7ade8664e90552af2be8d46a60a87c5b3e43:xE5tJZu4tZqkUD/2qHmAkEAoKekKOR0d1WMTfswbEe3eGOi9JuvGYs5XfBV1O0A6uw198jwhEyOr+f+lhoUeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -108,17 +108,20 @@ DEPENDENCY_TABLES = ("dependencies", "build-dependencies")
 # under a package's tests/ whose name ends in `guard` or `guards`, or that sits
 # in a directory so named, is a guard. Its reach is read from the file:
 #   - it reads no file at all: a behaviour test, nothing to place;
-#   - it names the workspace root (`workspace_root(`, `ancestors(`, two or more
-#     `../`, or two `.parent()` calls): it can break on any Rust change under
-#     crates/, so its test binary runs whenever one changes;
-#   - it reads only through CARGO_MANIFEST_DIR or include_str!/include_bytes!:
-#     its own package's tests already cover it;
+#   - it steps outside its package (`workspace_root(`, `ancestors(`, any `..`
+#     path step or string, or a `.parent()` call), apart from the relative path
+#     of an include_str!/include_bytes! of its own package: it can break on any
+#     Rust change under crates/, so its test binary runs whenever one changes;
+#   - it reads only through CARGO_MANIFEST_DIR or include_str!/include_bytes!
+#     with no such step: its own package's tests already cover it;
 #   - it reads files and shows neither: the classifier fails, naming the file.
+# A reader of shipped data that builds its path at run time (format!, a
+# constant joined elsewhere) shows no literal path and is not found; a path has
+# to be written out in the test, as a literal or a join("bundles") chain.
 GUARD_STEM = re.compile(r"(?:^|_)guards?$")
 FILE_READS = re.compile(r"read_to_string|read_dir|fs::read|std::fs|File::open|include_str!|include_bytes!|rust_source_text")
-WORKSPACE_REACH = re.compile(
-    r"workspace_root\s*\(|\.ancestors\s*\(|\"(?:\.\./){2}|\.parent\s*\(\s*\)[^;]*\.parent\s*\(\s*\)"
-)
+INCLUDE_OWN = re.compile(r"include_(?:str|bytes)!\s*\(\s*\"[^\"]*\"\s*\)")
+WORKSPACE_REACH = re.compile(r"workspace_root\s*\(|\.ancestors\s*\(|\"\.\.|\.parent\s*\(")
 OWN_REACH = re.compile(r"CARGO_MANIFEST_DIR|include_(?:str|bytes)!")
 
 
@@ -419,7 +422,7 @@ def discover_guards(root: Path) -> list[tuple[str, str, str, str]]:
             text = rs.read_text(errors="replace")
             if not FILE_READS.search(text):
                 continue
-            if WORKSPACE_REACH.search(text):
+            if WORKSPACE_REACH.search(INCLUDE_OWN.sub("", text)):
                 reach = "workspace"
             elif OWN_REACH.search(text):
                 reach = "own"
