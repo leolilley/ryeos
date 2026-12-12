@@ -376,6 +376,9 @@ pub struct MintAdmissionTokenResult {
 struct AdmissionTokenFile<'a> {
     version: u32,
     token_hash: &'a str,
+    /// The identity that minted the token; the grant its claim writes names
+    /// it as issuer.
+    minted_by: &'a ryeos_node_runtime::identity::PrincipalId,
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<&'a str>,
     scopes: &'a [String],
@@ -536,8 +539,13 @@ pub fn run_mint_admission_token(
     let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &ryeos_engine::roots::RuntimeRoot::new(params.app_root.clone()).node_signing_key_path(),
     )?;
+    // A token minted on disk, with no request, is minted by the node itself.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)?;
+    let minted_by =
+        ryeos_node_runtime::identity::identity_of_key(&trust, node_identity.fingerprint())?;
     mint_admission_token_with_policy(
         params,
+        &minted_by,
         &policy.policy,
         &policy.source_file,
         &membership,
@@ -550,6 +558,7 @@ pub fn run_mint_admission_token(
 /// state from a confined subprocess Tool.
 pub fn mint_admission_token_with_policy(
     params: MintAdmissionTokenParams,
+    minted_by: &ryeos_node_runtime::identity::PrincipalId,
     policy: &ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy,
     policy_source: &std::path::Path,
     membership: &ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy,
@@ -661,6 +670,7 @@ pub fn mint_admission_token_with_policy(
     let body = toml::to_string(&AdmissionTokenFile {
         version: ADMISSION_TOKEN_FORMAT_VERSION,
         token_hash: &token_hash,
+        minted_by,
         label: label.as_deref(),
         scopes: &scopes,
         issued_at_unix: now,
@@ -1224,7 +1234,8 @@ admission_enabled: {admission_enabled}
         .unwrap();
         let stored = std::fs::read_to_string(&minted.path).unwrap();
         assert!(stored.starts_with("# ryeos:signed:"), "{stored}");
-        assert!(stored.contains("version = 3"), "{stored}");
+        assert!(stored.contains("version = 4"), "{stored}");
+        assert!(stored.contains("minted_by = \"pid:v1:"), "{stored}");
         assert!(stored.contains("class = \"remote_principal\""), "{stored}");
         assert!(stored.contains("membership_class = \"guest\""), "{stored}");
         assert!(

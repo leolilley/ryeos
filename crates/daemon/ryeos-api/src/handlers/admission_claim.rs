@@ -80,6 +80,9 @@ struct AdmissionTokenFile {
     #[serde(rename = "version")]
     _version: u32,
     token_hash: String,
+    /// The identity that minted the token, the issuer of the grant a claim
+    /// writes.
+    minted_by: ryeos_node_runtime::identity::PrincipalId,
     #[serde(default)]
     label: Option<String>,
     scopes: Vec<String>,
@@ -233,7 +236,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             Some(claim_digest),
         ),
         ryeos_node_runtime::identity::Issuance::admission(
-            super::grant_terms::node_identity(&state)?,
+            token.minted_by.clone(),
             format!(
                 "admission:{}",
                 token_hash.chars().take(12).collect::<String>()

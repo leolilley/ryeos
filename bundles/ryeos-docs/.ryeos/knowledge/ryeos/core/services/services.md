@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T00:06:17Z:c809f3d7cda895588e97e553db40b55ff586cb0994ef0a47217864e576dec201:JP4gQ85F1PYcB8HH1JsGEPCLctikaWWi3+1opg00yusqgL7JGrWakHZFPQmNPNqOMn1X28BSdDywuXB6nng1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T00:43:11Z:e5d72e356c9985cb08abb1802bd25f7ea34ede148056153b3bf86cc00a9b5b74:V3dIjXKOcY3eOsBpzSxhTMkKm1BD3YcJuff7/RMu0toOVo2HVcAdSCH0AON/Ej05jvd5TfHkRP2pKf0xyEowBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -131,8 +131,10 @@ and an expiry bounded by the node's signed authorization policy. Its
 `[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
 the same single refusal as an unknown, spent or forged token, and the cure is to
-mint a new one. Version 3 tokens
-record the membership class the admitted key belongs to
+mint a new one. Version 4 tokens record the identity that minted them
+(`minted_by`, the grant's `issued.issuer`; a token minted on disk with no
+request names the node's own identity) and
+the membership class the admitted key belongs to
 (`membership_class`, required at mint and naming a class of the node's
 membership policy); the claimed token file keeps it, and request
 authentication reads it back through the grant's `issued.evidence`. A token grant
