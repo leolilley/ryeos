@@ -27,6 +27,7 @@ use crate::error::EngineError;
 use crate::resolution::decl::ResolutionStepDecl;
 use crate::trust::TrustStore;
 
+pub mod form;
 pub mod launch_trust;
 mod loading;
 
@@ -2283,6 +2284,8 @@ pub struct KindSchema {
     /// How an item of this kind is named in listings. Absent means every
     /// item is named by the leaf of its bare id.
     pub display_name: Option<DisplayNameDecl>,
+    /// The form a person fills in to make an item of this kind.
+    pub form: Option<form::FormDecl>,
 }
 
 /// How a kind's items are named: an authored top-level key of the item's own
@@ -3211,6 +3214,19 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         }
         _ => None,
     };
+    let form = match data.get("form") {
+        Some(value) if !value.is_null() => {
+            let declared =
+                serde_yaml::from_value::<form::FormDecl>(value.clone()).map_err(|error| {
+                    EngineError::SchemaLoaderError {
+                        reason: format!("{display}: invalid `form`: {error}"),
+                    }
+                })?;
+            declared.validate(display)?;
+            Some(declared)
+        }
+        _ => None,
+    };
     let root_executable = execution
         .as_ref()
         .and_then(|execution| execution.thread_profile.as_ref())
@@ -3261,6 +3277,7 @@ fn parse_kind_schema_content(display: &str, content: &str) -> Result<KindSchema,
         activation,
         version,
         display_name,
+        form,
     })
 }
 
@@ -3335,6 +3352,7 @@ const KIND_SCHEMA_KEYS: &[&str] = &[
     "thread_profile",
     "activation",
     "display_name",
+    "form",
 ];
 
 fn refuse_unknown_kind_schema_keys(
@@ -5980,6 +5998,100 @@ formats:
             (
                 "display_name:\n  heading_scan_bytes: 1024\n  max_chars: 80\n",
                 "no authored key and no heading",
+            ),
+        ] {
+            let tmp = tempdir();
+            let sk = test_signing_key();
+            let ts = test_trust_store(&sk);
+            sign_and_write_schema(
+                &tmp,
+                "directive",
+                &format!("{SCHEMA_WITH_RESOLUTION}{block}"),
+                &sk,
+            );
+            let error = KindRegistry::load_base(&[tmp], &ts)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(expected), "{block}: {error}");
+        }
+    }
+
+    const PLANTED_FORM: &str = "form:
+  title: New thing
+  action: create
+  fields:
+    - { key: kind, label: Kind, type: choice, required: true, options: [a, b] }
+    - { key: tags, label: Tags, type: choices, options: [x, y] }
+    - { key: name, label: Name, type: text }
+    - { key: count, label: Count, type: number, min: 1, max: 9 }
+    - { key: steps, label: Steps, type: list }
+    - { key: parent, label: Parent, type: ref, of_kind: directive }
+";
+
+    #[test]
+    fn a_form_declaration_loads_with_all_six_field_types() {
+        let tmp = tempdir();
+        let sk = test_signing_key();
+        let ts = test_trust_store(&sk);
+        sign_and_write_schema(
+            &tmp,
+            "directive",
+            &format!("{SCHEMA_WITH_RESOLUTION}{PLANTED_FORM}"),
+            &sk,
+        );
+        let registry = KindRegistry::load_base(&[tmp], &ts).unwrap();
+        let form = registry.get("directive").unwrap().form.clone().unwrap();
+        assert_eq!(form.action, "create");
+        let types: Vec<_> = form.fields.iter().map(|field| field.field_type).collect();
+        assert_eq!(
+            types,
+            [
+                form::FormFieldType::Choice,
+                form::FormFieldType::Choices,
+                form::FormFieldType::Text,
+                form::FormFieldType::Number,
+                form::FormFieldType::List,
+                form::FormFieldType::Ref,
+            ]
+        );
+        assert!(registry.get("directive").unwrap().display_name.is_none());
+    }
+
+    #[test]
+    fn a_form_with_an_unknown_type_or_a_bad_shape_is_refused() {
+        for (block, expected) in [
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: slider }\n",
+                "slider",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text, colour: red }\n",
+                "unknown field `colour`",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: choice }\n",
+                "lists no options",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text, options: [x] }\n",
+                "takes no options",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: ref }\n",
+                "of_kind",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: number, min: 5, max: 1 }\n",
+                "min exceeds max",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text }\n    - { key: a, label: B, type: text }\n",
+                "declared twice",
+            ),
+            ("form:\n  action: create\n  fields: []\n", "needs 1 to"),
+            (
+                "form:\n  action: ' '\n  fields:\n    - { key: a, label: A, type: text }\n",
+                "names no action",
             ),
         ] {
             let tmp = tempdir();
