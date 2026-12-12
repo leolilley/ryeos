@@ -53,8 +53,18 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 const page = await browser.newPage();
-page.on('console', (message) => console.log(`console ${message.type()}: ${message.text()}`));
-page.on('requestfailed', (failed) => console.log(`request failed: ${failed.url()} ${failed.failure()?.errorText}`));
+let blockedByResponse = false;
+page.on('console', (message) => {
+  console.log(`console ${message.type()}: ${message.text()}`);
+  if (message.text().includes('frame-ancestors')) blockedByResponse = true;
+});
+page.on('requestfailed', (failed) => {
+  const reason = failed.failure()?.errorText;
+  console.log(`request failed: ${failed.url()} ${reason}`);
+  if (failed.url().startsWith(`${nodeOrigin}/ui`) && reason === 'net::ERR_BLOCKED_BY_RESPONSE') {
+    blockedByResponse = true;
+  }
+});
 await page.goto(`${framer}/`);
 await page.waitForTimeout(5000);
 const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
@@ -65,6 +75,9 @@ const shell = frame
 console.log(`frame url: ${frameUrl}; shell scripts present: ${shell}`);
 if (expectation === 'blocked') {
   if (shell || frameUrl.startsWith(`${nodeOrigin}/ui`)) failures.push(`the frame showed the shell: ${frameUrl}`);
+  if (!blockedByResponse) {
+    failures.push('the browser did not report the frame as blocked by the response (ERR_BLOCKED_BY_RESPONSE or a frame-ancestors console violation)');
+  }
 } else if (!shell || !frameUrl.startsWith(`${nodeOrigin}/ui`)) {
   failures.push(`the frame did not show the shell: ${frameUrl}`);
 }
