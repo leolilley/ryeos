@@ -362,6 +362,7 @@ fn callback_execution_context(
         crate::executor::ExecutionContext {
             principal_fingerprint: thread_auth.acting_principal.clone(),
             caller_scopes: dispatch_caps.to_vec(),
+            caller_grant: None,
             // Use the parent's per-request engine — never the daemon engine.
             engine: child_provenance.request_engine().clone(),
             plan_ctx,

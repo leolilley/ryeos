@@ -1,6 +1,7 @@
 use super::*;
 use crate::condition::RequestFacts;
 use crate::grant_body::{GrantCapability, GrantContent};
+use ryeos_runtime::grant_check::{EntrySource, Judged, Scope};
 
 const LIST: &str = "ryeos.execute.service.trust/list";
 const VAULT: &str = "ryeos.execute.service.vault/list";
@@ -18,66 +19,89 @@ fn grant(roles: &[&str], direct: &[&str]) -> GrantContent {
 }
 
 #[test]
-fn a_named_role_adds_its_scope_any_capabilities_without_repeats() {
+fn a_named_role_adds_its_capabilities_and_the_handed_on_names_have_no_repeats() {
     let reader = role(
         "reader",
         &format!(
             "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\n"
         ),
     );
-    let scopes = gate_scopes_from(
+    let caller = caller_grant_from(
         &grant(&["reader"], &[LIST]),
+        None,
         &RequestFacts::default(),
         |name| {
             assert_eq!(name, "reader");
             Ok(reader.clone())
         },
     )
-    .unwrap()
-    .scopes;
-    assert_eq!(scopes, vec![LIST.to_owned(), VAULT.to_owned()]);
+    .unwrap();
+    assert_eq!(caller.entries.len(), 3);
+    assert_eq!(
+        caller.unnarrowed_names(),
+        vec![LIST.to_owned(), VAULT.to_owned()]
+    );
 }
 
 #[test]
-fn a_role_capability_is_read_only_at_scope_any_and_when_its_conditions_are_met() {
+fn every_role_capability_is_an_entry_with_its_scope_and_judged_conditions() {
     let narrowed = role(
         "narrowed",
         &format!(
             "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\n"
         ),
     );
-    let off_socket = gate_scopes_from(&grant(&["narrowed"], &[]), &RequestFacts::default(), |_| {
-        Ok(narrowed.clone())
-    })
+    let off_socket = caller_grant_from(
+        &grant(&["narrowed"], &[]),
+        None,
+        &RequestFacts::default(),
+        |_| Ok(narrowed.clone()),
+    )
     .unwrap();
-    assert_eq!(off_socket.scopes, vec![SEAT.to_owned()]);
-    assert_eq!(off_socket.withheld.len(), 1);
-    let withheld = &off_socket.withheld[0];
+    let source = EntrySource::Role {
+        name: "narrowed".to_owned(),
+    };
     assert_eq!(
-        (
-            withheld.capability.as_str(),
-            withheld.role.as_str(),
-            withheld.unmet.fact
-        ),
-        (VAULT, "narrowed", "local_socket")
+        off_socket
+            .entries
+            .iter()
+            .map(|entry| (
+                entry.capability.as_str(),
+                entry.scope.clone(),
+                &entry.source
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (LIST, Scope::Own, &source),
+            (VAULT, Scope::Any, &source),
+            (SEAT, Scope::Any, &source),
+        ]
     );
+    assert!(matches!(
+        &off_socket.entries[1].conditions,
+        Judged::Unmet { fact, .. } if fact == "local_socket"
+    ));
+    assert_eq!(off_socket.unnarrowed_names(), vec![SEAT.to_owned()]);
 
     let on_socket = RequestFacts {
         local_socket: true,
         ..RequestFacts::default()
     };
-    let met = gate_scopes_from(&grant(&["narrowed"], &[]), &on_socket, |_| {
+    let met = caller_grant_from(&grant(&["narrowed"], &[]), None, &on_socket, |_| {
         Ok(narrowed.clone())
     })
     .unwrap();
-    assert_eq!(met.scopes, vec![VAULT.to_owned(), SEAT.to_owned()]);
-    assert!(met.withheld.is_empty());
+    assert_eq!(
+        met.unnarrowed_names(),
+        vec![VAULT.to_owned(), SEAT.to_owned()]
+    );
 }
 
 #[test]
 fn a_grant_naming_a_missing_role_is_refused_with_a_code_naming_the_role() {
-    let error = gate_scopes_from(
+    let error = caller_grant_from(
         &grant(&["gone"], &[LIST]),
+        None,
         &RequestFacts::default(),
         |name| {
             Err(RoleRefusal::Source(RoleSourceRefusal::Unknown {
@@ -93,13 +117,18 @@ fn a_grant_naming_a_missing_role_is_refused_with_a_code_naming_the_role() {
 
 #[test]
 fn an_ambiguous_or_malformed_role_refuses_with_its_own_code() {
-    let ambiguous = gate_scopes_from(&grant(&["twice"], &[]), &RequestFacts::default(), |name| {
-        Err(RoleRefusal::Source(RoleSourceRefusal::Ambiguous {
-            name: name.to_owned(),
-            first: "a".to_owned(),
-            second: "b".to_owned(),
-        }))
-    })
+    let ambiguous = caller_grant_from(
+        &grant(&["twice"], &[]),
+        None,
+        &RequestFacts::default(),
+        |name| {
+            Err(RoleRefusal::Source(RoleSourceRefusal::Ambiguous {
+                name: name.to_owned(),
+                first: "a".to_owned(),
+                second: "b".to_owned(),
+            }))
+        },
+    )
     .unwrap_err();
     assert_eq!(ambiguous.code(), "role_ambiguous");
 
@@ -118,10 +147,9 @@ fn a_grant_naming_no_role_reads_none() {
     let direct = GrantCapability::any(LIST);
     let mut content = grant(&[], &[]);
     content.capabilities = vec![direct];
-    let scopes = gate_scopes_from(&content, &RequestFacts::default(), |_| {
+    let caller = caller_grant_from(&content, None, &RequestFacts::default(), |_| {
         panic!("no role is read")
     })
-    .unwrap()
-    .scopes;
-    assert_eq!(scopes, vec![LIST.to_owned()]);
+    .unwrap();
+    assert_eq!(caller.unnarrowed_names(), vec![LIST.to_owned()]);
 }

@@ -511,6 +511,7 @@ fn present_admitted_executions(
     let context = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: owner.to_owned(),
         caller_scopes: scopes.to_vec(),
+        caller_grant: None,
         engine: provenance.request_engine().clone(),
         requested_call: None,
         // A validate-only presentation of what a worker may launch; no

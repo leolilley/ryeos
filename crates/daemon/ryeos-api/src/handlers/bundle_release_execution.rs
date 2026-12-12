@@ -616,6 +616,7 @@ pub(crate) async fn execute_pinned_graph(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: context.fingerprint.clone(),
         caller_scopes: context.scopes.clone(),
+        caller_grant: None,
         engine: Arc::clone(&project_ctx.request_engine),
         plan_ctx,
         requested_call: None,

@@ -350,3 +350,65 @@ fn only_unnarrowed_entries_are_handed_on_as_names() {
     );
     assert_eq!(caller.unnarrowed_names(), vec![LIST.to_owned()]);
 }
+
+#[test]
+fn the_gate_reads_the_handed_on_names_and_only_the_narrowed_entries_of_the_grant() {
+    let full = grant(
+        Some(a()),
+        vec![
+            entry(LIST, Scope::Any),
+            entry(RESET, Scope::Own),
+            entry("ryeos.execute.service.wide", Scope::Any),
+        ],
+    );
+    // A ceiling left only LIST in the handed-on names: the grant's other
+    // unnarrowed entry does not come back at the gate.
+    let at_gate = CallerGrant::at_gate(Some(&full), &[LIST.to_owned()]);
+    assert_eq!(at_gate.identity, Some(a()));
+    assert!(check(&at_gate, LIST, &owned_by(b())).is_ok());
+    assert!(check(&at_gate, RESET, &owned_by(a())).is_ok());
+    assert_eq!(
+        reason(check(
+            &at_gate,
+            "ryeos.execute.service.wide",
+            &owned_by(a())
+        )),
+        GrantRefusalReason::NoCapability
+    );
+    // With no grant behind it, a context holds exactly its names.
+    let bare = CallerGrant::at_gate(None, &[LIST.to_owned()]);
+    assert_eq!(bare, CallerGrant::carried(&[LIST.to_owned()]));
+}
+
+#[test]
+fn nested_work_handed_the_names_of_an_own_holder_is_refused_on_anothers_object() {
+    let parent = grant(Some(a()), vec![entry(LIST, Scope::Own)]);
+    assert!(check(&parent, LIST, &owned_by(a())).is_ok());
+    let nested = CallerGrant::at_gate(None, &parent.unnarrowed_names());
+    assert_eq!(
+        reason(check(&nested, LIST, &owned_by(b()))),
+        GrantRefusalReason::NoCapability
+    );
+}
+
+#[test]
+fn a_caller_grant_round_trips_through_its_text_form() {
+    let original = grant(
+        Some(a()),
+        vec![
+            GrantEntry {
+                resources: Some(vec!["r".to_owned()]),
+                source: EntrySource::Role {
+                    name: "full".to_owned(),
+                },
+                ..entry(LIST, Scope::NamedOwners(vec![b()]))
+            },
+            unmet(RESET, "custody"),
+        ],
+    );
+    let text = serde_json::to_string(&original).unwrap();
+    assert_eq!(
+        serde_json::from_str::<CallerGrant>(&text).unwrap(),
+        original
+    );
+}

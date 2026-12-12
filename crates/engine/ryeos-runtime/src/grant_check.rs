@@ -30,11 +30,13 @@
 //! capability.
 
 use ryeos_state::principal_id::PrincipalId;
+use serde::{Deserialize, Serialize};
 
 use crate::authorizer::{AuthorizationPolicy, Authorizer, RequiredPattern};
 
 /// Whose objects a capability reaches.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// Objects of every owner.
     Any,
@@ -57,7 +59,8 @@ impl Scope {
 
 /// Whether the request's facts meet an entry's conditions, judged before the
 /// check by the node's one condition judge.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Judged {
     Met,
     /// A condition is unmet: the fact it names, what it wants and what the
@@ -70,7 +73,8 @@ pub enum Judged {
 }
 
 /// Where an entry of a caller's grant comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EntrySource {
     /// Given directly by the grant.
     Direct,
@@ -82,7 +86,7 @@ pub enum EntrySource {
 }
 
 /// One capability a caller holds, with its scope and judged conditions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantEntry {
     /// The capability's pattern, as service items require it.
     pub capability: String,
@@ -114,7 +118,7 @@ impl GrantEntry {
 }
 
 /// The caller's identity and every capability its grant gives.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CallerGrant {
     /// The identity the caller's key speaks for; none when the node could
     /// not name one.
@@ -133,6 +137,28 @@ impl CallerGrant {
                 .map(|scope| GrantEntry::any(scope.clone(), EntrySource::Carried))
                 .collect(),
         }
+    }
+
+    /// What the gate judges for a context holding `scopes`, the unnarrowed
+    /// capability names it may hand on, and `grant`, the grant behind it when
+    /// it has one. The scope-any part is `scopes` exactly, so whatever
+    /// narrowed that list (a membership ceiling, a forwarding node's own
+    /// grant) narrows the gate too; the grant adds only its entries that are
+    /// not unnarrowed (scope own or named owners, narrowed to resources, or
+    /// with an unmet condition), each judged by its own scope.
+    pub fn at_gate(grant: Option<&CallerGrant>, scopes: &[String]) -> Self {
+        let mut at_gate = Self::carried(scopes);
+        if let Some(grant) = grant {
+            at_gate.identity = grant.identity.clone();
+            at_gate.entries.extend(
+                grant
+                    .entries
+                    .iter()
+                    .filter(|entry| !entry.is_unnarrowed())
+                    .cloned(),
+            );
+        }
+        at_gate
     }
 
     /// The capability names that may be handed on as bare names: those of

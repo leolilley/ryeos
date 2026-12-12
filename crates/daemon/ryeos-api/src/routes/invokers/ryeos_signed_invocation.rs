@@ -140,6 +140,12 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
             serde_json::to_string(&principal.facts)
                 .map_err(|_| RouteDispatchError::Unauthorized)?,
         );
+        if let Some(grant) = &principal.caller_grant {
+            metadata.insert(
+                crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+                serde_json::to_string(grant).map_err(|_| RouteDispatchError::Unauthorized)?,
+            );
+        }
         if let Some(scopes) = &principal.forwarding_scopes {
             metadata.insert(
                 crate::routes::invocation::FORWARDING_SCOPES_METADATA_KEY.to_owned(),

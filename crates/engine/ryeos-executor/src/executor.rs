@@ -95,6 +95,12 @@ pub struct ExecutionContext {
     /// In live mode: the caller's capability scopes.
     /// In standalone mode: empty (operator authority from filesystem).
     pub caller_scopes: Vec<String>,
+    /// The caller's grant as the one authority check reads it, when the
+    /// request's key acts on this node in its own right and `caller_scopes`
+    /// are its unnarrowed names. `None` for every other context (node work,
+    /// schedules, nested and narrowed work), which the gate judges by
+    /// `caller_scopes` alone.
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Engine instance for resolve + verify.
     pub engine: Arc<ryeos_engine::engine::Engine>,
     /// Plan context for engine operations.
@@ -1086,20 +1092,14 @@ pub async fn execute_service_verified(
 
     // 5. Cap enforcement (live mode only)
     let effective_caps = if mode == ExecutionMode::Live {
-        let policy = AuthorizationPolicy::require_all(
-            &required_caps.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-        );
-        match state.authorizer.authorize(&ctx.caller_scopes, &policy) {
-            Ok(()) => required_caps.clone(),
-            Err(_) => {
-                return Err(crate::dispatch_error::DispatchError::ServiceCapDenied {
-                    service_ref: service_ref.to_string(),
-                    required: required_caps.join(", "),
-                    caller_scopes: ctx.caller_scopes.clone(),
-                }
-                .into());
-            }
-        }
+        crate::service_gate::judge(
+            &state.authorizer,
+            ctx,
+            service_ref,
+            &required_caps,
+            &crate::service_gate::target_of(&verified),
+        )?;
+        required_caps.clone()
     } else {
         Vec::new()
     };

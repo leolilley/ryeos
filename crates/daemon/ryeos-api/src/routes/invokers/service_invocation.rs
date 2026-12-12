@@ -103,6 +103,8 @@ impl CompiledRouteInvocation for CompiledServiceInvocation {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal_id,
             caller_scopes: principal_scopes,
+            // The verifier's grant rides beside the same principal's scopes.
+            caller_grant: route_handler_context(inv_ctx.principal.as_ref()).caller_grant,
             engine: inv_ctx.state.engine.clone(),
             plan_ctx,
             requested_call: None,

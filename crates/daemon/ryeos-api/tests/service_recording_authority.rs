@@ -80,6 +80,7 @@ async fn unrecorded_only_rejects_a_recorded_service_before_handler_effects() {
     let execution = ExecutionContext {
         principal_fingerprint: principal.fingerprint.clone(),
         caller_scopes: principal.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx: PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(

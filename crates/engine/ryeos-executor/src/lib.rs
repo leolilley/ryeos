@@ -38,6 +38,7 @@ pub(crate) mod resolved_config_cache;
 #[cfg(test)]
 #[path = "../../../../tests/support/rust_source_text.rs"]
 pub(crate) mod rust_source_text;
+pub(crate) mod service_gate;
 pub mod structured_error;
 
 #[cfg(feature = "test-support")]
@@ -261,6 +262,7 @@ pub mod test_support {
         let context = crate::executor::ExecutionContext {
             principal_fingerprint: operator.principal_id(),
             caller_scopes: scopes.clone(),
+            caller_grant: None,
             engine: state.engine.clone(),
             plan_ctx: PlanContext {
                 logical_project: ryeos_engine::contracts::LogicalProject::Absent(

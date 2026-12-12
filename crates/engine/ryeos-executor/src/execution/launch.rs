@@ -6944,6 +6944,7 @@ async fn condition_workspace_output_authority(
     let context = crate::executor::ExecutionContext {
         principal_fingerprint: params.acting_principal.to_owned(),
         caller_scopes: principal_caller_scopes(&params.resolved.plan_context.requested_by).to_vec(),
+        caller_grant: None,
         engine: engine.clone(),
         plan_ctx: params.resolved.plan_context.clone(),
         requested_call: None,

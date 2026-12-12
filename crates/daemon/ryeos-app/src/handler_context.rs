@@ -223,6 +223,12 @@ pub struct HandlerContext {
     /// and never caller input.
     #[serde(skip)]
     pub facts: ryeos_node_runtime::condition::RequestFacts,
+    /// The caller's grant as the one authority check reads it, when the key
+    /// acts on this node in its own right. Dropped when the scopes are
+    /// narrowed for nested work, so nothing narrowed away comes back. Local
+    /// dispatch context only: never serialized and never caller input.
+    #[serde(skip)]
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -303,6 +309,7 @@ impl HandlerContext {
             seat_reader: None,
             identity: None,
             facts: Default::default(),
+            caller_grant: None,
         }
     }
 
@@ -334,6 +341,7 @@ impl HandlerContext {
             seat_reader: None,
             identity: None,
             facts: Default::default(),
+            caller_grant: None,
         }
     }
 
@@ -366,6 +374,7 @@ impl HandlerContext {
             seat_reader: None,
             identity: None,
             facts: Default::default(),
+            caller_grant: None,
         }
     }
 
@@ -399,6 +408,7 @@ impl HandlerContext {
             seat_reader: None,
             identity: None,
             facts: Default::default(),
+            caller_grant: None,
         }
     }
 
@@ -546,6 +556,21 @@ impl HandlerContext {
     ) -> Self {
         self.identity = identity;
         self
+    }
+
+    /// Record the caller's grant as admission read it.
+    pub fn with_caller_grant(
+        mut self,
+        grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+    ) -> Self {
+        self.caller_grant = grant;
+        self
+    }
+
+    /// What the service gate judges for this caller: its scopes at scope
+    /// any, and the narrowed entries of its grant when it carries one.
+    pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
+        ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
     }
 
     /// Record the facts admission verified for the request.
@@ -883,6 +908,7 @@ impl HandlerContext {
             || self.authenticated_origin_site_id.is_some()
             || self.authenticated_grant_authority.is_some()
             || self.identity.is_some()
+            || self.caller_grant.is_some()
             || self.facts != unverified_facts
     }
 
@@ -896,6 +922,10 @@ impl HandlerContext {
     ) -> anyhow::Result<Self> {
         let mut narrowed = self.clone();
         narrowed.scopes = scopes;
+        // Nested work holds the narrowed names alone: an entry of the
+        // caller's grant at scope own, for named owners or narrowed to
+        // resources is never handed on.
+        narrowed.caller_grant = None;
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
@@ -1545,7 +1575,9 @@ mod tests {
         let mut with_class = bare.clone();
         with_class.authorized_key_class =
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient);
-        let mut planted = vec![with_identity, with_class];
+        let mut with_grant = bare.clone();
+        with_grant.caller_grant = Some(ryeos_runtime::grant_check::CallerGrant::default());
+        let mut planted = vec![with_identity, with_class, with_grant];
         let facts: [fn(&mut ryeos_node_runtime::condition::RequestFacts); 7] = [
             |facts| facts.local_socket = true,
             |facts| facts.origin_site = Some("site:other".into()),

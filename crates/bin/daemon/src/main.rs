@@ -9779,6 +9779,7 @@ async fn run_service_standalone(
         principal_fingerprint: standalone_principal,
         caller_scopes: vec![], // standalone: operator authority, no caps
         engine,
+        caller_grant: None,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
