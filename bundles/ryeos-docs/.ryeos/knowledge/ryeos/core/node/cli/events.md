@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T17:49:51Z:00791f0953e2623129265a06342e4f3063c20ed723ec93fe674e779fbed7049f:0UGd/CxQ+qexMdKV1jYaYxBcKpJwg2gMmCQiyAWtwPpXHTklcM/0NQV7GUaImEYKGAlNENVb1TBcY+dPsGFnAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T19:56:09Z:538e7f38902f8d72734244c8b3e8fffab856c04daf7921bf52685ef84001f581:qNruvu5uV4fYK3IQ+BCNNloQtFEiIOrvEmwP5V9SqLbG8FwoSKQYYK2B4ooTrF1IfRX1Vdl+mPUViHFTlyzoAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -83,7 +83,7 @@ require.
 
 ## Resuming
 
-Replay pages are ordered by `chain_seq`. Pass the last `chain_seq` you read as
+Replay pages are ordered by `chain_seq`. Events are never pruned from a chain, so a cursor is never "too old"; a cursor at or past the last event returns an empty page with no `next_cursor`, and a chain id that is unknown or not the caller's returns `not_found` (the two are not told apart). Pass the last `chain_seq` you read as
 `after_chain_seq` to get the events after it; `next_cursor` is set when more
 remain. Open `threads.tail` first, then catch up with `events.chain_replay`
 from the last `chain_seq` you hold, so no event falls between the two. An event

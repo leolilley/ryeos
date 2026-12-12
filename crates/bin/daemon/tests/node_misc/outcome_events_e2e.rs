@@ -179,4 +179,33 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
         seen.is_empty(),
         "another principal must read none of the chain's events ({status}): {other:#}"
     );
+
+    // A chain that does not exist is answered exactly as another
+    // principal's chain is, so the two cannot be told apart.
+    let (unknown_status, unknown) =
+        chain_replay_as(&h, &p1, "T-00000000-0000-0000-0000-00000000dead").await;
+    assert_eq!(unknown_status, status, "{unknown:#}");
+    assert_eq!(unknown["code"], other["code"], "{unknown:#}");
+
+    // A cursor at or past the chain's last event is a valid resume point: an
+    // empty page and no further cursor, never an error.
+    let last = *seqs.last().expect("the chain has events");
+    let (status, tail) = execute_as(
+        &h,
+        &p1,
+        json!({
+            "item_ref": "service:events/chain_replay",
+            "ref_bindings": {},
+            "parameters": {"chain_root_id": chain, "after_chain_seq": last, "limit": 100},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{tail:#}");
+    assert!(events(&tail).is_empty(), "{tail:#}");
+    assert!(
+        tail.pointer("/result/next_cursor")
+            .is_none_or(Value::is_null),
+        "{tail:#}"
+    );
 }
