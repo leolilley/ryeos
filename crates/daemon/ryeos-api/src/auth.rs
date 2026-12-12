@@ -938,7 +938,7 @@ fn judge_issuer_chain(
     .map_err(RequestAuthError::Refused)?;
     match judge_grant(&presented, &mut source) {
         Ok((_, dead)) => mark_broken(&mut caller_grant.entries, &dead),
-        Err(refusal @ (IssuerRefusal::Store(_))) => {
+        Err(refusal @ IssuerRefusal::Store(_)) => {
             return Err(RequestAuthError::Refused(format!(
                 "{}: {refusal:?}",
                 refusal.code()
