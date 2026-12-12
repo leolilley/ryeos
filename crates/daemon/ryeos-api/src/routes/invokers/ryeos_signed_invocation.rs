@@ -88,6 +88,15 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                     }),
                     thread_id: None,
                 },
+                crate::auth::RequestAuthError::Owner(refusal) => RouteDispatchError::Structured {
+                    code: refusal.code().to_owned(),
+                    status: 403,
+                    body: serde_json::json!({
+                        "error": refusal.to_string(),
+                        "error_code": refusal.code(),
+                    }),
+                    thread_id: None,
+                },
                 crate::auth::RequestAuthError::Condition(unmet) => RouteDispatchError::Structured {
                     code: unmet.code().to_owned(),
                     status: 403,
@@ -120,6 +129,17 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                 class,
             );
         }
+        if let Some(identity) = &principal.identity {
+            metadata.insert(
+                crate::routes::invocation::IDENTITY_METADATA_KEY.to_owned(),
+                identity.to_string(),
+            );
+        }
+        metadata.insert(
+            crate::routes::invocation::REQUEST_FACTS_METADATA_KEY.to_owned(),
+            serde_json::to_string(&principal.facts)
+                .map_err(|_| RouteDispatchError::Unauthorized)?,
+        );
         if let Some(scopes) = &principal.forwarding_scopes {
             metadata.insert(
                 crate::routes::invocation::FORWARDING_SCOPES_METADATA_KEY.to_owned(),

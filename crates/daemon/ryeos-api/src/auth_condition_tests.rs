@@ -177,3 +177,19 @@ fn one_signed_request_is_spent_once_across_both_transports() {
         other => panic!("the same request on the socket must be a replay, got {other:?}"),
     }
 }
+
+#[test]
+fn a_request_carries_the_identity_its_key_acts_for() {
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let key = SigningKey::from_bytes(&[126u8; 32]);
+    let fp = grant_requiring(&state, &key, Vec::new());
+    let principal = send(&state, Arrival::Network, &key, &fp, "nonce-identity").unwrap();
+    let expected = state
+        .engine
+        .trust_store
+        .owner_for(&fp)
+        .map(|owner| owner.principal)
+        .ok();
+    assert_eq!(principal.identity, expected);
+}

@@ -213,6 +213,16 @@ pub struct HandlerContext {
     /// caller input.
     #[serde(skip)]
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The identity the caller's key acts for, resolved at admission through
+    /// the node's ownership resolver. Local dispatch context only: never
+    /// serialized and never caller input.
+    #[serde(skip)]
+    pub identity: Option<ryeos_state::principal_id::PrincipalId>,
+    /// The verified facts about how the request arrived and how its key is
+    /// held, from admission. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub facts: ryeos_node_runtime::condition::RequestFacts,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -509,6 +519,24 @@ impl HandlerContext {
     /// Record the scopes the forwarding node's own grant holds.
     pub fn with_forwarding_scopes(mut self, scopes: Option<Vec<String>>) -> Self {
         self.forwarding_scopes = scopes;
+        self
+    }
+
+    /// Record the identity admission resolved for the caller's key.
+    pub fn with_identity(
+        mut self,
+        identity: Option<ryeos_state::principal_id::PrincipalId>,
+    ) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    /// Record the facts admission verified for the request.
+    pub fn with_request_facts(
+        mut self,
+        facts: ryeos_node_runtime::condition::RequestFacts,
+    ) -> Self {
+        self.facts = facts;
         self
     }
 

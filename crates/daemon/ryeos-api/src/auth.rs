@@ -17,6 +17,7 @@ use ryeos_node_runtime::identity::{
 use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_node_runtime::remote_delegation::DelegationError;
 use ryeos_node_runtime::role::Role;
+use ryeos_state::principal_id::PrincipalId;
 
 const TIMESTAMP_MAX_AGE_SECS: u64 = 300;
 
@@ -48,6 +49,10 @@ pub struct Principal {
     /// Scopes the forwarding node's own grant holds, when it forwarded this
     /// request. `None` for a request that was not forwarded.
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The identity the key speaks for on this node
+    /// (`TrustStore::owner_for`); `None` only where the node holds no key
+    /// registry to resolve against.
+    pub identity: Option<PrincipalId>,
     /// The verified facts about how the request arrived and how its key is
     /// held.
     pub facts: RequestFacts,
@@ -186,6 +191,9 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and its grant requires a fact the
     /// request does not carry; the holder is told which.
     Condition(ConditionUnmet),
+    /// The caller proved it holds the key, and the key no longer acts for an
+    /// identity on this node (retired, revoked, or its records conflict).
+    Owner(ryeos_engine::trust::OwnerRefusal),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -205,6 +213,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Membership(refusal) => write!(formatter, "{refusal}"),
             Self::Role(refusal) => write!(formatter, "{refusal}"),
             Self::Condition(unmet) => write!(formatter, "{unmet}"),
+            Self::Owner(refusal) => write!(formatter, "{}: {refusal}", refusal.code()),
         }
     }
 }
@@ -815,6 +824,7 @@ pub(crate) fn verify_request_arriving(
 
     // Conditions and named roles are judged after the signature, so only the
     // key's holder learns why either refuses.
+    let identity = identity_of(state, fingerprint)?;
     let content = &auth_key.grant.content;
     let roles = content
         .roles
@@ -860,9 +870,24 @@ pub(crate) fn verify_request_arriving(
         },
         delegated_via: None,
         forwarding_scopes: None,
+        identity,
         facts,
         withheld: gate.withheld,
     })
+}
+
+/// The identity the key `fingerprint` (bare hex) acts for, through the
+/// node's one ownership resolver. A key that no longer acts is refused,
+/// typed; a store with no key registry (built in memory) resolves none.
+fn identity_of(
+    state: &AppState,
+    fingerprint: &str,
+) -> Result<Option<PrincipalId>, RequestAuthError> {
+    match state.engine.trust_store.owner_for(fingerprint) {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(ryeos_engine::trust::OwnerRefusal::Unavailable) => Ok(None),
+        Err(refusal) => Err(RequestAuthError::Owner(refusal)),
+    }
 }
 
 /// The facts of a request this admission verified: each is set only from
@@ -1050,6 +1075,7 @@ fn verify_delegated(
     }
 
     let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
+    let identity = identity_of(state, delegator_fingerprint)?;
     let facts = request_facts(
         state,
         arrival,
@@ -1103,6 +1129,7 @@ fn verify_delegated(
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
         forwarding_scopes: Some(node_key.scopes.clone()),
+        identity,
         facts,
         withheld: Vec::new(),
     })

@@ -79,7 +79,8 @@ impl Condition {
 }
 
 /// Who vouches for a key's custody fact.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CustodyProof {
     /// The node found the key file itself, among the key files its own
     /// config names.
@@ -101,7 +102,7 @@ impl CustodyProof {
 /// The verified facts about how one request arrived and how its key is held.
 /// Each field is set only by the admission step that verified it; a field
 /// left at its default is a fact the request does not carry.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestFacts {
     /// It arrived on the node's operator socket.
     pub local_socket: bool,
