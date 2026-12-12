@@ -53,7 +53,7 @@ fn a_third_node_is_refused_a_placement_root_it_is_not_named_on() {
                 base64::engine::general_purpose::STANDARD.encode(peer_b.verifying_key().as_bytes())
             ),
             site_id: "site:node-b".to_owned(),
-            vault_fingerprint: "vault".to_owned(),
+            vault_fingerprint: "sha256:vault".to_owned(),
             ingest_ignore: None,
             project_bindings: Default::default(),
         },

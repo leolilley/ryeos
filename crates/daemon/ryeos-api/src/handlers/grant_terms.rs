@@ -7,7 +7,7 @@ use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeyRenewError, AuthorizedKeyRevokeError, GrantExpiry,
-    GrantLifetimeError, GrantTerms,
+    GrantLifetimeError, GrantTerms, Issuance, PrincipalId,
 };
 use ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy;
 
@@ -28,6 +28,29 @@ pub(crate) fn authorization_policy(
 /// that carried the ask.
 pub(crate) fn caller_authorized_by(context: &HandlerContext) -> AuthorizedBy {
     AuthorizedBy::principal_request(&context.fingerprint, context.signed_request_digest.clone())
+}
+
+/// The identity the key `key` acts for on this node, from the node's
+/// ownership resolver.
+pub(crate) fn identity_of(state: &AppState, key: &str) -> Result<PrincipalId, HandlerError> {
+    ryeos_node_runtime::identity::identity_of_key(&state.engine.trust_store, key)
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))
+}
+
+/// The node's own identity.
+pub(crate) fn node_identity(state: &AppState) -> Result<PrincipalId, HandlerError> {
+    identity_of(state, state.identity.fingerprint())
+}
+
+/// A grant the authenticated caller passes on from what it holds.
+pub(crate) fn caller_passed_on(
+    state: &AppState,
+    context: &HandlerContext,
+) -> Result<Issuance, HandlerError> {
+    Ok(Issuance::passed_on(
+        identity_of(state, &context.fingerprint)?,
+        &context.fingerprint,
+    ))
 }
 
 /// A lifetime request the policy refuses, as a typed 400.
@@ -98,13 +121,14 @@ pub(crate) fn revocation_refusal(error: &AuthorizedKeyRevokeError) -> HandlerErr
     }
 }
 
-/// Terms for a new grant of `class` asked for by `authorized_by`, for
-/// `lifetime_secs` or the class maximum.
+/// Terms for a grant of `class` asked for by `authorized_by` and issued as
+/// `issued`, for `lifetime_secs` or the class maximum.
 pub(crate) fn issuance_terms(
     state: &AppState,
     class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
     lifetime_secs: Option<u64>,
     authorized_by: AuthorizedBy,
+    issued: Issuance,
 ) -> Result<GrantTerms, HandlerError> {
     let policy = authorization_policy(state)?;
     let expires_at = policy
@@ -113,6 +137,7 @@ pub(crate) fn issuance_terms(
     Ok(GrantTerms {
         expires_at,
         authorized_by,
+        issued,
     })
 }
 

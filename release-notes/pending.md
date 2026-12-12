@@ -34,7 +34,7 @@ new bundle tree), `D4` (node policy generation no longer decodes), `D4b` (the
 policy generation was built from a profile whose shipped content changed), `D5`
 (native substrate identity of the installed binaries differs), `D6` (runtime
 operator schema epoch), `D7` (the publication store holds a document of an
-older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store or calibration platform evidence, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
+older schema), `D8` (a stored record, such as principal pins, principal events, the principal-pin store, calibration platform evidence, an authorized-key grant or an unclaimed admission token, is at a schema this build refuses, or a removed record such as a key link file is still present), joined with `, `; or `fresh-install-only`; or
 `none: <reason>` when the cut needs nothing on an existing node. A release that
 crosses a minor or major version as a clean cut (every node reinstalls fresh)
 may instead carry one entry whose id is `clean-cut`, with the reinstall steps.
@@ -93,11 +93,12 @@ Nothing in a newer release reaches an existing node by itself: at start the node
 4. Re-initialise the node from the new bundle tree, keeping its identity, keys and state:
    `ryeos init --non-interactive --source <prefix>/share/ryeos --node-profile <the node's profile> --host-class <the node's class> (read both from `ryeos node doctor`, which prints the recorded identity) --substrate-image-digest "sha256:$D" --substrate-protocol 1 --replace-node-policy-generation --confirm-node-policy-generation-replacement --replace-substrate-identity --confirm-substrate-identity-replacement`
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
-5. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
-6. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157`, which is `--schema-cut-from 152 --schema-cut-to 157` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
-7. `ryeos start`, then `ryeos node doctor`.
+5. Re-issue the node's grants (this release changes the grant format and the admission token format; the re-init keeps the old grants, which this release refuses): with the node still stopped, `ryeos node reset authorization --confirm`, which writes the grant for the node's first holder. Every other key the node admitted (clients, remote nodes, token-admitted members) is admitted again once the node runs, with `ryeos authorize-client` or a new admission token; an admission token minted before this release and not yet claimed is refused as an unknown token, so mint it again. The grant and token entries under `## Cuts` carry the same step.
+6. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
+7. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157`, which is `--schema-cut-from 152 --schema-cut-to 157` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+8. `ryeos start`, then `ryeos node doctor`.
 
-Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the four refusals (old bundles, substrate identity, host binding, runtime epoch) appear one at a time.
+Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the five refusals (old bundles, substrate identity, host binding, grant format, runtime epoch) appear one at a time.
 
 ## Node status exit
 
@@ -116,6 +117,13 @@ Signing an item whose content starts with a signing-domain line (for example `ry
 A kind schema may declare `source_value_contract`, the shape an item's parsed source value must have before composition. An item that breaks it is refused with the new code `source_contract_violation`, which names the item, the layer it was read from (project, bundle or node) and the field. The composed check and its `contract_violation` code are unchanged, and a kind without a source contract is checked exactly as before.
 
 Detector: none: a new refusal for kinds that declare the new key; no shipped kind declares it yet, and a signed schema's content hash changes only when its own file does
+Operator steps: none
+
+## Sourced runs that write discarded files
+
+A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. Under enforced isolation the writes land in the isolation backend's own layer and are not detected by this check.
+
+Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
 Operator steps: none
 
 ## Node requirement refusal codes
@@ -252,6 +260,24 @@ Detector: D8
 
 Operator steps:
 1. The steps of the `KEY_LINK_SCHEMA` entry above; nothing more.
+
+### version crates/engine/ryeos-node-runtime/src/identity.rs::AUTHORIZED_KEY_SCHEMA_VERSION
+
+Authorized-key grants are written and read at schema version 4. A grant names the identity its key speaks for (`identity`), its `roles`, its direct `capabilities` (each a `name` with a `scope` of `any`, `own` or `named_owners`, and an optional `resources` list), `conditions`, and how it was issued (`[issued]`: kind `passed_on` with the issuer's identity and the key that passed it on, or kind `admission` with the issuer's identity and the evidence). No expiry is the word `none`; `never` is refused. The old `scopes`, `granted_by` and `owner` fields are gone. A grant at schema version 3 or older is refused (`grant_schema_stale`) and never converted, and the daemon does not start over one. Until roles and owner scopes are checked, only direct capabilities of scope `any` with no `resources` admit a request.
+
+Detector: D8
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. `ryeos node reset authorization --confirm`, which writes the version 4 grant for the node's first holder.
+3. Start the node and admit every other key again: `ryeos authorize-client` for clients and remote nodes, a new admission token for members.
+
+### version crates/engine/ryeos-node-runtime/src/admission_token.rs::ADMISSION_TOKEN_FORMAT_VERSION
+
+Admission tokens are written and read at format version 4, which records the identity that minted the token (`minted_by`; a token minted on disk names the node's own identity). The grant a claim writes names that identity as its issuer. An unclaimed token of format version 3 or older is refused like an unknown token, and a claimed version 3 token no longer gives its member a class (that member's grant is version 3 and is admitted again anyway).
+
+Detector: D8
+Operator steps:
+1. Remove each unclaimed token file that `ryeos node upgrade --dry-run` lists (`<app>/.ryeos/node/admission/tokens/<hash>.toml`) and mint it again with `ryeos admission-token`.
 
 ### version crates/engine/ryeos-node-runtime/src/grant_use_ledger.rs::GRANT_USE_SCHEMA_VERSION
 
@@ -1111,9 +1137,11 @@ Operator steps:
 
 ### version crates/daemon/ryeos-api/src/remote/descriptor.rs::REMOTE_DESCRIPTOR_VERSION
 
-The signed remote descriptor is version 3: it adds `issued_at`, `protocol_versions` and `serves`, and its `descriptor_id` is the `sha256:` hash of the signed text. A version 2 descriptor is refused with `remote_descriptor_malformed` and the cure (export a new one); there is no reader for it. The same release gives the vault fingerprint one wire form, `sha256:<hex>`: a descriptor carries it tagged, the live `/public-key` answer reports it tagged, and the comparison is exact, so a bare value never matches a tagged one. Two consequences follow. A remote you configured with `ryeos remote configure` on an earlier release stored the bare fingerprint its old `/public-key` answered, and this release refuses authenticated contact with it until it is configured again. A node on this release also refuses a peer that still answers a bare vault fingerprint, so both ends of every remote must run this release. A node can now publish its own descriptor to anyone without a key at `GET /published/node`; the route stays off unless the node's signed `public_routes` policy names `published/node`.
+The signed remote descriptor is version 3: it adds `issued_at`, `protocol_versions` and `serves`, and its `descriptor_id` is the `sha256:` hash of the signed text. A version 2 descriptor is refused with `remote_descriptor_malformed` and the cure (export a new one); there is no reader for it. The same release gives the vault fingerprint one wire form, `sha256:<hex>`: a descriptor carries it tagged, the live `/public-key` answer reports it tagged, and the comparison is exact, so a bare value never matches a tagged one. Two consequences follow. A remote you configured with `ryeos remote configure` on an earlier release stored the bare fingerprint its old `/public-key` answered, and this release refuses authenticated contact with it until it is configured again; `ryeos node upgrade` finds such a pin. A node on this release also refuses a peer that still answers a bare vault fingerprint, so both ends of every remote must run this release. A node can now publish its own descriptor to anyone without a key at `GET /published/node`; the route stays off unless the node's signed `public_routes` policy names `published/node`.
 
-Detector: none: `ryeos node upgrade` has no reader of stored remote pins or configured remotes today (D8 covers principal pins, principal records and calibration evidence only), so this cut is not detected on an existing node; `ryeos remote status` reports `configured_vault_matches: false` for a stale pin, and the operator steps below are the cure.
+Detector: D8
+
+D8 reads each stored remote pin's vault fingerprint (a pin whose `remote.vault_fingerprint` is not written `sha256:<hex>` is a finding); such a pin no longer loads (`remote_pin_invalid`), and `ryeos node upgrade` lists it with the cure below.
 
 Operator steps:
 1. On every remote's node (on this release), export a new descriptor: `ryeos remote-descriptor --name <name> --url <url>` (add `--issue` to keep it for `GET /published/node`).

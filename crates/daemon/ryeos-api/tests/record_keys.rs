@@ -125,13 +125,18 @@ fn the_added_keys_own_grant_expiry_ends_what_it_may_do_while_the_record_names_it
         &state.config.authorized_keys_dir,
         &fingerprint,
         &base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes()),
-        &["ryeos.fetch.item.read".to_owned()],
-        "record key test",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "record key test",
+            &["ryeos.fetch.item.read".to_owned()],
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             expires_at: GrantExpiry::At(1_000),
             authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                ryeos_node_runtime::grant_body::test_identity(),
+                &"9".repeat(64),
+            ),
         },
         state.identity.signing_key(),
         WildcardPolicy::Reject,
