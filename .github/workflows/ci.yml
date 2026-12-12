@@ -528,6 +528,8 @@ jobs:
         run: python3 -B scripts/test-gate-package-selection.py
       - name: Check the workspace test archive shard planner
         run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-test-archive-shards.py
+      - name: Check the measured test-seconds merge resolver
+        run: python3 -B .ryeos/tools/ryeos/development/runner-host/lib/test-merge-seconds.py
 
       - name: Check development registry bootstrap entry
         run: python3 -B scripts/release/test-development-registry.py
