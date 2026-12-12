@@ -261,7 +261,7 @@ fn stored_input_pair(
     owner: &str,
 ) -> ryeos_state::objects::WorkspaceGenerationPair {
     use ryeos_state::objects::thread_snapshot::{ThreadSnapshotBuilder, ThreadStatus};
-    let mut store_one = |name: &str| {
+    let store_one = |name: &str| {
         let snapshot = ThreadSnapshotBuilder::new(
             name,
             name,
