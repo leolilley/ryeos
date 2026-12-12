@@ -334,7 +334,15 @@ pub fn seed_pending_turn_fixture_owned_by(
         .unwrap();
     state
         .state_store
-        .create_thread_for_test(&root_thread(root, owner))
+        .create_thread_for_test(&NewThreadRecord {
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .ok()
+                .map(|resolved| resolved.principal),
+            ..root_thread(root, owner)
+        })
         .unwrap();
     state.state_store.mark_thread_running(root, None).unwrap();
     let workspace_id = format!("W-{root}");

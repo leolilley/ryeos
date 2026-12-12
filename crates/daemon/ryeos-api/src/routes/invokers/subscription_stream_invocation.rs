@@ -65,7 +65,11 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
             &thread_detail.thread_id,
         )
         .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
-        if !principal.handler_context().is_owner(owner.as_ref()) {
+        if !principal
+            .handler_context()
+            .with_key_identity(&ctx.state.engine.trust_store)
+            .is_owner(owner.as_ref())
+        {
             return Err(RouteDispatchError::NotFound);
         }
 

@@ -558,6 +558,22 @@ impl HandlerContext {
         self
     }
 
+    /// Fill in the identity the caller's key acts for on this node, from
+    /// `trust` (the node registry store), when admission recorded none: a
+    /// browser session, a callback or another path that carries the acting
+    /// key but did not resolve its identity. A verified key that acts for no
+    /// identity (retired, revoked, no registry) is left with none and so
+    /// owns nothing. An identity admission recorded is never replaced.
+    pub fn with_key_identity(mut self, trust: &ryeos_engine::trust::TrustStore) -> Self {
+        if self.identity.is_none() && self.verified && !self.fingerprint.is_empty() {
+            self.identity = trust
+                .owner_for(&self.fingerprint)
+                .ok()
+                .map(|owner| owner.principal);
+        }
+        self
+    }
+
     /// Record the caller's grant as admission read it.
     pub fn with_caller_grant(
         mut self,

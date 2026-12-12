@@ -46,7 +46,7 @@ async fn call(
         .get(endpoint)
         .unwrap_or_else(|| panic!("{endpoint} is registered"))(
         params,
-        context(owner),
+        context(owner).with_key_identity(&state.engine.trust_store),
         Arc::clone(state),
     )
     .await

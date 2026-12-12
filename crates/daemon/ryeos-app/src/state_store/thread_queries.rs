@@ -1239,9 +1239,9 @@ impl StateStore {
         Ok(threads)
     }
 
-    /// The owner stamped on thread `thread_id` of chain `chain_root_id` (its
-    /// `thread_created` event); `None` for a thread whose birth carries no
-    /// stamp, or that has no birth event.
+    /// The owner of thread `thread_id` of chain `chain_root_id`: the identity
+    /// stamped on its own `thread_created` event, or, when that carries none,
+    /// the one stamped on the chain root's; `None` when neither carries one.
     pub fn thread_owner(
         &self,
         chain_root_id: &str,
@@ -1575,8 +1575,24 @@ impl StateStore {
 /// The largest `thread_created` payload read for its owner stamp.
 const BIRTH_EVENT_BYTES: usize = 1024 * 1024;
 
-/// [`StateStore::thread_owner`] under a held lock.
+/// [`StateStore::thread_owner`] under a held lock. A thread whose own birth
+/// carries a stamp is owned by that identity; a thread whose birth carries
+/// none (a child or continuation admitted without one) is owned by its
+/// chain's owner, the identity stamped on the chain root's birth.
 pub(super) fn thread_owner_in(
+    projection: &ryeos_state::projection::ProjectionDb,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+    match birth_stamp(projection, chain_root_id, thread_id)? {
+        Some(owner) => Ok(Some(owner)),
+        None if thread_id != chain_root_id => birth_stamp(projection, chain_root_id, chain_root_id),
+        None => Ok(None),
+    }
+}
+
+/// The owner stamped on `thread_id`'s own `thread_created` event.
+fn birth_stamp(
     projection: &ryeos_state::projection::ProjectionDb,
     chain_root_id: &str,
     thread_id: &str,

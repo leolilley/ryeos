@@ -12,9 +12,10 @@ use ryeos_state::principal_id::PrincipalId;
 
 use crate::state::AppState;
 
-/// The owner stamped on thread `thread_id`'s birth in chain `chain_root_id`.
-/// `None` for a thread whose birth carries no stamp (a node-started root)
-/// or that has no birth event: such a thread is owned by no identity.
+/// The owner of thread `thread_id` in chain `chain_root_id`: the identity
+/// stamped on its own birth, or on its chain root's when its own carries
+/// none (a child or continuation). `None` when neither carries one (a
+/// node-started chain): such a thread is owned by no identity.
 pub fn stamped_owner(
     state: &AppState,
     chain_root_id: &str,

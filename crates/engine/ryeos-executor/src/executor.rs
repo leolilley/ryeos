@@ -316,6 +316,7 @@ fn recording_integrity(detail: impl Into<String>) -> anyhow::Error {
 
 fn select_service_handler_context(
     metadata: &std::collections::HashMap<String, Value>,
+    trust: &ryeos_engine::trust::TrustStore,
     local_handler_context: Option<ryeos_app::handler_context::HandlerContext>,
     principal: &str,
     scopes: &[String],
@@ -358,7 +359,9 @@ fn select_service_handler_context(
             }
         }
     }?;
-    Ok(context.with_service_limits(limits))
+    // Ownership is judged by identity: a context that reached here with the
+    // acting key alone carries the identity that key acts for.
+    Ok(context.with_key_identity(trust).with_service_limits(limits))
 }
 
 /// The terminal a durable stop intent commits for any later finalizer. A
@@ -1390,12 +1393,14 @@ pub async fn execute_service_verified(
         let task_current_site_id = ctx.plan_ctx.current_site_id.clone();
         let task_origin_site_id = ctx.plan_ctx.origin_site_id.clone();
         let task_metadata = verified.resolved.metadata.extra.clone();
+        let task_engine = ctx.engine.clone();
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
                     &task_metadata,
+                    &task_engine.trust_store,
                     local_handler_context,
                     &task_principal,
                     &task_scopes,
@@ -1500,6 +1505,7 @@ pub async fn execute_service_verified(
         // project projection, ownership registration, or detached task.
         let hctx = select_service_handler_context(
             &verified.resolved.metadata.extra,
+            &ctx.engine.trust_store,
             local_handler_context,
             &ctx.principal_fingerprint,
             &ctx.caller_scopes,
@@ -2053,6 +2059,7 @@ mod tests {
 
         let error = select_service_handler_context(
             &metadata,
+            &ryeos_engine::trust::TrustStore::empty(),
             None,
             "fp:verified-request",
             &["cap:verified".to_string()],
@@ -2082,6 +2089,7 @@ mod tests {
 
         let selected = select_service_handler_context(
             &metadata,
+            &ryeos_engine::trust::TrustStore::empty(),
             Some(supplied),
             "fp:verified-request",
             &["cap:verified".to_string()],
@@ -2110,6 +2118,7 @@ mod tests {
         );
         let selected = select_service_handler_context(
             &metadata,
+            &ryeos_engine::trust::TrustStore::empty(),
             Some(supplied),
             "fp:operator",
             &["cap:verified".to_string()],
@@ -2138,6 +2147,7 @@ mod tests {
 
         let error = select_service_handler_context(
             &metadata,
+            &ryeos_engine::trust::TrustStore::empty(),
             Some(supplied),
             "fp:verified-request",
             &["cap:b".to_string(), "cap:a".to_string()],
@@ -2156,6 +2166,7 @@ mod tests {
     fn verified_dispatch_preserves_matching_unverified_route_context() {
         let selected = select_service_handler_context(
             &HashMap::new(),
+            &ryeos_engine::trust::TrustStore::empty(),
             Some(ryeos_app::handler_context::HandlerContext::anonymous()),
             "",
             &[],
@@ -2172,6 +2183,7 @@ mod tests {
     fn verified_service_without_ingress_context_remains_unverified() {
         let selected = select_service_handler_context(
             &HashMap::new(),
+            &ryeos_engine::trust::TrustStore::empty(),
             None,
             "machine:scheduled",
             &["service.read".to_string()],

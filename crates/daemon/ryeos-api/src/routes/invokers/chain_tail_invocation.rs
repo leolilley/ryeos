@@ -110,7 +110,9 @@ impl CompiledChainTailInvocation {
             .principal
             .as_ref()
             .ok_or(RouteDispatchError::Unauthorized)?;
-        let caller = principal.handler_context();
+        let caller = principal
+            .handler_context()
+            .with_key_identity(&ctx.state.engine.trust_store);
         let root_detail = ctx
             .state
             .state_store

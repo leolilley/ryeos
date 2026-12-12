@@ -4210,7 +4210,7 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: None,
+            owner: self.root_owner(request.requested_by.as_deref()),
         })
     }
 
@@ -4745,8 +4745,26 @@ impl ThreadLifecycleService {
             } else {
                 None
             },
-            owner: None,
+            // A root carries its owner; every other thread of the chain is
+            // owned through its root.
+            owner: if params.thread_id == params.chain_root_id {
+                self.root_owner(params.requested_by.as_deref())
+            } else {
+                None
+            },
         })
+    }
+
+    /// The identity a new root is owned by: the one its requesting key acts
+    /// for on this node. A key the registry cannot resolve leaves the root
+    /// unowned, and an unowned thread is read by no caller.
+    fn root_owner(
+        &self,
+        requested_by: Option<&str>,
+    ) -> Option<ryeos_state::principal_id::PrincipalId> {
+        crate::project_owner::admitting_owner_in(&self.engine.trust_store, requested_by)
+            .ok()
+            .flatten()
     }
 
     fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
@@ -4799,7 +4817,10 @@ impl ThreadLifecycleService {
         let persisted = self
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
-                &recorded_service_thread_record(&admitted, launch_metadata),
+                &NewThreadRecord {
+                    owner: self.root_owner(admitted.requested_by.as_deref()),
+                    ..recorded_service_thread_record(&admitted, launch_metadata)
+                },
                 recorded_service_birth_events(admission),
                 launch_metadata,
                 owner,
