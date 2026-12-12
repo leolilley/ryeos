@@ -6095,6 +6095,42 @@ mod tests {
     }
 
     #[test]
+    fn a_running_successor_keeps_the_session_alive_until_it_ends() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
+        let store = &state.state_store;
+        running_thread(&state, "T-run-a");
+        running_thread(&state, "T-run-a-child");
+        store
+            .record_child_link_with_cancel_flag("T-run-a", "T-run-a-child", "dispatch", true)
+            .unwrap();
+        continue_session(&state, "T-run-a", "T-run-b");
+        // The successor is a running segment, not a created one.
+        store.mark_thread_running("T-run-b", None).unwrap();
+        assert_eq!(
+            store.get_thread("T-run-b").unwrap().unwrap().status,
+            "running"
+        );
+        assert!(!ryeos_app::cascade::session_chain_has_ended(store, "T-run-a").unwrap());
+        let zero = std::time::Duration::ZERO;
+        assert_eq!(
+            ryeos_app::cascade::stop_flagged_children_of_ended_parents(&state, zero).unwrap(),
+            ryeos_app::cascade::ParentEndStopReport::default()
+        );
+        assert_untouched(&state, "T-run-a-child");
+
+        store
+            .finalize_thread("T-run-b", &finalize_record("completed"))
+            .unwrap();
+        assert!(ryeos_app::cascade::session_chain_has_ended(store, "T-run-a").unwrap());
+        let report =
+            ryeos_app::cascade::stop_flagged_children_of_ended_parents(&state, zero).unwrap();
+        assert_eq!(report.stopped, vec!["T-run-a-child".to_string()]);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_stopped_by_parent_end(&state, "T-run-a-child", "killed");
+    }
+
+    #[test]
     fn a_continued_segment_with_no_successor_yet_is_not_an_ended_session() {
         let root = tempfile::tempdir().expect("tempdir");
         let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
