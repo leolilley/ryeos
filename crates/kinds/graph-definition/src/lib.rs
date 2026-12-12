@@ -12,6 +12,7 @@ mod compiled;
 
 pub use compiled::{
     CompiledCondition, CompiledConditionalEdge, CompiledEdgeSpec, CompiledGraph, CompiledNode,
+    DURABLE_NODE_READS_RUN_SCOPED_ROOT,
 };
 
 pub const GRAPH_EFFECTIVE_VALIDATION_SCHEMA: &str = "ryeos.graph.effective_validation.v1";
@@ -1415,5 +1416,140 @@ mod tests {
             let error = validate_view(&view(graph, Vec::new())).unwrap_err();
             assert!(error.to_string().contains(expect), "unexpected: {error:#}");
         }
+    }
+
+    fn graph_with_durable_action(effects: &str, param: &str) -> Value {
+        let mut graph = composed_graph();
+        graph["config"]["nodes"]["inherited"] = serde_json::json!({
+            "effects": effects,
+            "action": {"item_id": "tool:test/audit", "params": {"value": param}},
+            "next": {"type": "unconditional", "to": "finish"}
+        });
+        graph
+    }
+
+    #[test]
+    fn a_durable_node_action_reading_execution_or_run_is_refused() {
+        for effects in ["recorded", "sealed"] {
+            for (param, root, path) in [
+                ("${execution.thread_id}", "execution", "execution.thread_id"),
+                (
+                    "${execution.parent_thread_id}",
+                    "execution",
+                    "execution.parent_thread_id",
+                ),
+                (
+                    "${execution.schedule.scheduled_at_ms}",
+                    "execution",
+                    "execution.schedule.scheduled_at_ms",
+                ),
+                ("${execution}", "execution", "execution"),
+                ("${run.graph_run_id}", "run", "run.graph_run_id"),
+                ("${run.step}", "run", "run.step"),
+                ("prefix-${run.step}-suffix", "run", "run.step"),
+            ] {
+                let graph = graph_with_durable_action(effects, param);
+                let error = validate_view(&view(graph, Vec::new()))
+                    .expect_err("a durable node must not read a run-scoped root");
+                let message = format!("{error:#}");
+                assert!(
+                    message.contains(DURABLE_NODE_READS_RUN_SCOPED_ROOT),
+                    "{effects} {param}: {message}"
+                );
+                assert!(message.contains("node `inherited`"), "{message}");
+                assert!(message.contains(&format!("root `{root}`")), "{message}");
+                assert!(message.contains(&format!("at `{path}`")), "{message}");
+            }
+        }
+
+        // State and inputs are admitted; a live node may read run-scoped roots.
+        for param in ["${state.goal}", "${inputs.goal}"] {
+            let graph = graph_with_durable_action("recorded", param);
+            validate_view(&view(graph, Vec::new()))
+                .unwrap_or_else(|error| panic!("{param}: {error:#}"));
+        }
+        for param in ["${execution.thread_id}", "${run.graph_run_id}"] {
+            let graph = graph_with_durable_action("live", param);
+            validate_view(&view(graph, Vec::new()))
+                .unwrap_or_else(|error| panic!("{param}: {error:#}"));
+        }
+    }
+
+    fn collect_yaml_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        let mut entries = entries
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap_or_else(|error| panic!("enumerate {}: {error}", directory.display()));
+        entries.sort_by_key(|entry| entry.path());
+        for entry in entries {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_yaml_files(&path, files);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "yaml")
+            {
+                files.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn every_shipped_recorded_graph_compiles_under_the_run_stable_rule() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut graph_roots = vec![repo.join(".ryeos/graphs")];
+        let bundles = std::fs::read_dir(repo.join("bundles"))
+            .expect("read bundles directory")
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .expect("enumerate bundles directory");
+        for bundle in bundles {
+            graph_roots.push(bundle.path().join(".ryeos/graphs"));
+        }
+
+        let mut compiled = 0usize;
+        for graphs in graph_roots {
+            let mut files = Vec::new();
+            collect_yaml_files(&graphs, &mut files);
+            for path in files {
+                let source = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+                let composed: Value = serde_yaml::from_str(&source)
+                    .unwrap_or_else(|error| panic!("parse {}: {error}", path.display()));
+                let file: GraphFile = serde_json::from_value(composed.clone())
+                    .unwrap_or_else(|error| panic!("decode {}: {error}", path.display()));
+                let durable = !file.effects.is_live()
+                    || file
+                        .config
+                        .nodes
+                        .values()
+                        .any(|node| !node.effects.is_live());
+                if !durable {
+                    continue;
+                }
+                let id = path
+                    .strip_prefix(&graphs)
+                    .expect("graph under its root")
+                    .with_extension("");
+                let item_ref = format!("graph:{}", id.display());
+                let caps = composed["requires"]["capabilities"]["declared"].clone();
+                let mut prepared_view = view(composed, file.config.hooks.clone());
+                prepared_view.policy_facts.insert(
+                    "effective_caps".into(),
+                    if caps.is_null() {
+                        serde_json::json!([])
+                    } else {
+                        caps
+                    },
+                );
+                // Parsing and expression compilation only: signed admission
+                // and the node's trust are not under test here.
+                prepare_effective_graph(&item_ref, &prepared_view, &[])
+                    .unwrap_or_else(|error| panic!("{item_ref}: {error:#}"));
+                compiled += 1;
+            }
+        }
+        assert!(compiled > 0, "no shipped graph declares a durable node");
     }
 }
