@@ -32,6 +32,7 @@ pub mod operator_identity;
 
 pub mod remote_delegation;
 pub mod role;
+pub mod role_gate;
 
 pub mod node_policy;
 

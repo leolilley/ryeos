@@ -132,6 +132,9 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and the node's membership policy
     /// refuses the grant; the holder is entitled to be told why, with its cure.
     Membership(MembershipRefusal),
+    /// The caller proved it holds the key, and a role its grant names cannot
+    /// be read; the holder is entitled to be told which role and why.
+    Role(ryeos_node_runtime::role_gate::RoleRefusal),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -149,6 +152,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Grant(error) => write!(formatter, "{error}"),
             Self::Delegation(error) => write!(formatter, "{error}"),
             Self::Membership(refusal) => write!(formatter, "{refusal}"),
+            Self::Role(refusal) => write!(formatter, "{refusal}"),
         }
     }
 }
@@ -742,8 +746,16 @@ pub(crate) fn verify_request(
         }
     };
 
+    // The gate reads the grant's named roles as they are now, after the
+    // signature, so only the key's holder learns why a role is refused.
+    let gate_scopes = ryeos_node_runtime::role_gate::gate_scopes_with_roles(
+        &auth_key.grant.content,
+        &state.engine,
+        state.identity.fingerprint(),
+    )
+    .map_err(RequestAuthError::Role)?;
     let (member_class, scopes) =
-        judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())?;
+        judge_membership(state, &auth_key.grant, fingerprint, gate_scopes)?;
 
     record_request_nonce(fingerprint, nonce)?;
 
