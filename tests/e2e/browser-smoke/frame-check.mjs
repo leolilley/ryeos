@@ -1,4 +1,4 @@
-// Frames the UI from a page on another origin and checks what the browser
+// Frames the UI from a page served by a second local server (another origin) and checks what the browser
 // does with it.
 //
 //   node frame-check.mjs <node-origin> <blocked|framed> <framer-origin>
@@ -12,6 +12,7 @@
 // else from this directory.
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 
 const [nodeOrigin, expectation, framer] = process.argv.slice(2);
 if (!nodeOrigin || !['blocked', 'framed'].includes(expectation) || !framer) {
@@ -37,17 +38,23 @@ if (expectation === 'blocked') {
   if (frameOptions !== undefined) failures.push(`X-Frame-Options is ${frameOptions}, not absent`);
 }
 
-// What a browser does with it, on a page served from the framer's origin.
+// What a browser does with it, on a page served from the framer's origin: a
+// second local server, so the frame crosses origins as any other site's would.
+const framerUrl = new URL(framer);
+const framerServer = createServer((_request, response) => {
+  response.setHeader('content-type', 'text/html');
+  response.end(`<!doctype html><iframe id="ui" src="${nodeOrigin}/ui" width="800" height="600"></iframe>`);
+});
+await new Promise((resolve, reject) => {
+  framerServer.once('error', reject);
+  framerServer.listen(Number(framerUrl.port), framerUrl.hostname, resolve);
+});
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
 });
 const page = await browser.newPage();
-await page.route(`${framer}/**`, (route) =>
-  route.fulfill({
-    contentType: 'text/html',
-    body: `<!doctype html><iframe id="ui" src="${nodeOrigin}/ui" width="800" height="600"></iframe>`,
-  }),
-);
+page.on('console', (message) => console.log(`console ${message.type()}: ${message.text()}`));
+page.on('requestfailed', (failed) => console.log(`request failed: ${failed.url()} ${failed.failure()?.errorText}`));
 await page.goto(`${framer}/`);
 await page.waitForTimeout(5000);
 const frame = page.frames().find((candidate) => candidate !== page.mainFrame());
@@ -62,6 +69,7 @@ if (expectation === 'blocked') {
   failures.push(`the frame did not show the shell: ${frameUrl}`);
 }
 await browser.close();
+framerServer.close();
 await api.dispose();
 
 if (failures.length) {

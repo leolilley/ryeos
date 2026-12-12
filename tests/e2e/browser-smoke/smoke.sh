@@ -134,7 +134,7 @@ timeout "$BROWSER_TIMEOUT" node "$script_dir/smoke.mjs" "$LAUNCH_URL" "$SHOTS"
 # once the operator lists it in the signed ui_browser_sessions policy. The
 # policy is applied offline, so the node stops and starts around it.
 NODE_ORIGIN="${LAUNCH_URL%%/ui/launch/*}"
-FRAMER_ORIGIN="http://frame.example"
+FRAMER_ORIGIN="http://127.0.0.1:38999"
 ryeos_term_info "checking that another origin cannot frame the UI"
 timeout 120 node "$script_dir/frame-check.mjs" "$NODE_ORIGIN" blocked "$FRAMER_ORIGIN"
 
