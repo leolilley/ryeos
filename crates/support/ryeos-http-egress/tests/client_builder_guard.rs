@@ -17,6 +17,9 @@ const FORBIDDEN: &[&str] = &[
     "reqwest::blocking::get(",
 ];
 
+/// Renaming the client type hides later calls from the patterns above.
+const ALIASES: &[&str] = &["Client as ", "ClientBuilder as "];
+
 const ROOTS: &[&str] = &["crates", "bundles"];
 
 /// The crate whose source holds the builders.
@@ -49,21 +52,67 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The text before the first `#[cfg(test)]`: test modules close a file.
-fn non_test_text(text: &str) -> &str {
-    text.find("#[cfg(test)]").map_or(text, |end| &text[..end])
+/// The text with every `#[cfg(test)]` item cut out: the item the attribute
+/// sits on runs to its closing brace, or to the `;` of a `use` or `const`.
+/// Braces inside string literals are counted, so a test module that holds an
+/// unbalanced brace in a string would cut too little or too much; the guard's
+/// own repository replay shows the tree has none.
+fn non_test_text(text: &str) -> String {
+    const MARK: &str = "#[cfg(test)]";
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + MARK.len()..];
+        let end = match after.find(['{', ';']) {
+            Some(open) if after.as_bytes()[open] == b';' => open + 1,
+            Some(open) => {
+                let mut depth = 0usize;
+                let mut end = after.len();
+                for (index, ch) in after[open..].char_indices() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = open + index + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                end
+            }
+            None => after.len(),
+        };
+        // Keep the newlines so reported line numbers stay true.
+        out.push_str(&"\n".repeat(after[..end].matches('\n').count()));
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn identifier_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
 }
 
 /// Where `text` builds a `reqwest` client other than through the egress
-/// builders, as `line: pattern` strings.
+/// builders, or renames the client type so a later call could not be seen, as
+/// `line: pattern` strings. A pattern counts only at a word boundary, so
+/// another type's `RemoteClient::new(` is not a hit.
 fn client_sites(text: &str) -> Vec<String> {
     if !text.contains("reqwest") {
         return Vec::new();
     }
     let body = non_test_text(text);
     let mut sites = Vec::new();
-    for pattern in FORBIDDEN {
+    for pattern in FORBIDDEN.iter().chain(ALIASES) {
         for (at, _) in body.match_indices(pattern) {
+            if body[..at].chars().next_back().is_some_and(identifier_char) {
+                continue;
+            }
             let line = body[..at].matches('\n').count() + 1;
             sites.push(format!("{line}: {pattern}"));
         }
@@ -123,6 +172,16 @@ fn a_planted_client_is_found_and_the_builders_and_test_code_are_not() {
     let test_only =
         "use reqwest::Client;\n#[cfg(test)]\nmod t {\n    fn f() { reqwest::Client::new(); }\n}\n";
     assert!(client_sites(test_only).is_empty());
+    let mid_file_test_item = "use reqwest::Client;\n#[cfg(test)]\nfn helper() {}\nfn f() {\n    reqwest::Client::new();\n}\n#[cfg(test)]\nuse std::fs;\n#[cfg(test)]\nmod t {\n    fn g() { reqwest::Client::new(); }\n}\n";
+    assert_eq!(
+        client_sites(mid_file_test_item),
+        vec!["5: Client::new(".to_owned()]
+    );
+    let aliased = "use reqwest::blocking::Client as Http;\nfn f() { Http::builder(); }\n";
+    assert_eq!(client_sites(aliased), vec!["1: Client as ".to_owned()]);
+    let other_type =
+        "use reqwest::Url;\nfn f() { RemoteClient::new(); CallbackClient::builder(); }\n";
+    assert!(client_sites(other_type).is_empty());
     let other_library = "fn f() { let c = hyper::Client::new(); }\n";
     assert!(client_sites(other_library).is_empty());
 }
