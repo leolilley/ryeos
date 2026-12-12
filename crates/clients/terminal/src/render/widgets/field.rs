@@ -247,7 +247,12 @@ pub fn draw_field(surface: &mut TextSurface, rect: Rect, field: &RyeosFieldVm) {
                 shown.contains(relation.source_id.as_str())
                     && shown.contains(relation.target_id.as_str())
             }) {
-                let name = |id: &str| by_id.get(id).map_or(id, |entity| entity.label.as_str());
+                let name = |id: &str| -> String {
+                    by_id
+                        .get(id)
+                        .map_or(id, |entity| entity.label.as_str())
+                        .to_owned()
+                };
                 let arrow = if relation.directed { "->" } else { "--" };
                 let label = relation
                     .label
