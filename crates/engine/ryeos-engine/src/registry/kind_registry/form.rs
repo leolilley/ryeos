@@ -18,9 +18,17 @@ pub enum FormFieldType {
     Text,
     /// A number, optionally bounded.
     Number,
-    /// An ordered list of text entries.
+    /// An ordered list whose entries are text or references (`of`).
     List,
     /// A reference to another item the caller may read.
+    Ref,
+}
+
+/// The entry type of a `list` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormListOf {
+    Text,
     Ref,
 }
 
@@ -37,7 +45,10 @@ pub struct FormField {
     /// The options of a `choice` or `choices` field.
     #[serde(default)]
     pub options: Vec<String>,
-    /// The kind a `ref` field points at.
+    /// What a `list` holds.
+    #[serde(default)]
+    pub of: Option<FormListOf>,
+    /// The kind a `ref` field, or a `list` of `ref`, points at.
     #[serde(default)]
     pub of_kind: Option<String>,
     #[serde(default)]
@@ -57,9 +68,6 @@ pub struct FormDecl {
 }
 
 impl FormDecl {
-    /// Most fields one form may declare.
-    pub const MAX_FIELDS: usize = 64;
-
     pub(super) fn validate(&self, display: &str) -> Result<(), EngineError> {
         let refuse = |why: String| {
             Err(EngineError::SchemaLoaderError {
@@ -69,8 +77,8 @@ impl FormDecl {
         if self.action.trim().is_empty() {
             return refuse("names no action".into());
         }
-        if self.fields.is_empty() || self.fields.len() > Self::MAX_FIELDS {
-            return refuse(format!("needs 1 to {} fields", Self::MAX_FIELDS));
+        if self.fields.is_empty() {
+            return refuse("declares no fields".into());
         }
         let mut seen = std::collections::BTreeSet::new();
         for field in &self.fields {
@@ -91,10 +99,24 @@ impl FormDecl {
                 }
                 _ => {}
             }
-            let is_ref = field.field_type == FormFieldType::Ref;
-            if is_ref != field.of_kind.is_some() {
+            let list_of = match (field.field_type, field.of) {
+                (FormFieldType::List, None) => {
+                    return refuse(format!(
+                        "list field `{}` needs `of` (text or ref)",
+                        field.key
+                    ));
+                }
+                (FormFieldType::List, of) => of,
+                (_, Some(_)) => {
+                    return refuse(format!("field `{}`: `of` belongs to `list`", field.key));
+                }
+                _ => None,
+            };
+            let points_at_kind =
+                field.field_type == FormFieldType::Ref || list_of == Some(FormListOf::Ref);
+            if points_at_kind != field.of_kind.is_some() {
                 return refuse(format!(
-                    "field `{}`: `of_kind` belongs to `ref` fields only, and `ref` needs it",
+                    "field `{}`: `of_kind` belongs to `ref` fields and lists of `ref`, which need it",
                     field.key
                 ));
             }
@@ -103,12 +125,27 @@ impl FormDecl {
             {
                 return refuse(format!("field `{}`: bounds belong to `number`", field.key));
             }
-            if let (Some(min), Some(max)) = (field.min, field.max) {
-                if min > max {
-                    return refuse(format!("field `{}`: min exceeds max", field.key));
-                }
+            if field.min.is_some_and(|v| !v.is_finite())
+                || field.max.is_some_and(|v| !v.is_finite())
+            {
+                return refuse(format!("field `{}`: bounds must be finite", field.key));
+            }
+            if field.min.zip(field.max).is_some_and(|(min, max)| min > max) {
+                return refuse(format!("field `{}`: min exceeds max", field.key));
             }
         }
         Ok(())
+    }
+}
+
+impl FormDecl {
+    /// Every kind a `ref` field (or a list of `ref`) names.
+    pub(super) fn referenced_kinds(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.fields.iter().filter_map(|field| {
+            field
+                .of_kind
+                .as_deref()
+                .map(|kind| (field.key.as_str(), kind))
+        })
     }
 }

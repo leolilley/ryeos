@@ -2653,6 +2653,21 @@ impl KindRegistry {
             })
             .collect::<HashMap<_, _>>();
         validate_launch_augmentation_targets(&execution_schemas)?;
+        for (kind, schema) in &schemas {
+            for (key, target) in schema
+                .form
+                .iter()
+                .flat_map(form::FormDecl::referenced_kinds)
+            {
+                if !schemas.contains_key(target) {
+                    return Err(EngineError::SchemaLoaderError {
+                        reason: format!(
+                            "{kind}: invalid `form`: field `{key}` references unknown kind `{target}`"
+                        ),
+                    });
+                }
+            }
+        }
         let fingerprint = lillux::cas::sha256_hex(&fingerprint_data);
 
         Ok(Self {
@@ -6024,7 +6039,8 @@ formats:
     - { key: tags, label: Tags, type: choices, options: [x, y] }
     - { key: name, label: Name, type: text }
     - { key: count, label: Count, type: number, min: 1, max: 9 }
-    - { key: steps, label: Steps, type: list }
+    - { key: steps, label: Steps, type: list, of: text }
+    - { key: members, label: Members, type: list, of: ref, of_kind: directive }
     - { key: parent, label: Parent, type: ref, of_kind: directive }
 ";
 
@@ -6050,6 +6066,7 @@ formats:
                 form::FormFieldType::Choices,
                 form::FormFieldType::Text,
                 form::FormFieldType::Number,
+                form::FormFieldType::List,
                 form::FormFieldType::List,
                 form::FormFieldType::Ref,
             ]
@@ -6088,7 +6105,26 @@ formats:
                 "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: text }\n    - { key: a, label: B, type: text }\n",
                 "declared twice",
             ),
-            ("form:\n  action: create\n  fields: []\n", "needs 1 to"),
+            (
+                "form:\n  action: create\n  fields: []\n",
+                "declares no fields",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: list }\n",
+                "needs `of`",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: list, of: ref }\n",
+                "of_kind",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: number, min: .nan }\n",
+                "finite",
+            ),
+            (
+                "form:\n  action: create\n  fields:\n    - { key: a, label: A, type: ref, of_kind: nosuchkind }\n",
+                "unknown kind `nosuchkind`",
+            ),
             (
                 "form:\n  action: ' '\n  fields:\n    - { key: a, label: A, type: text }\n",
                 "names no action",
