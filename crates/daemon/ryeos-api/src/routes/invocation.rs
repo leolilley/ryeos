@@ -74,8 +74,22 @@ pub(crate) const MEMBER_CLASS_METADATA_KEY: &str = "member_class";
 /// Metadata key under which the `ryeos_signed` verifier records, as a JSON
 /// array, the scopes the forwarding node's own grant holds.
 pub(crate) const FORWARDING_SCOPES_METADATA_KEY: &str = "forwarding_scopes";
+/// Metadata key under which the `ryeos_signed` verifier records the identity
+/// the caller's key acts for.
+pub(crate) const IDENTITY_METADATA_KEY: &str = "identity";
+/// Metadata key under which the `ryeos_signed` verifier records, as JSON, the
+/// verified facts of the request.
+pub(crate) const REQUEST_FACTS_METADATA_KEY: &str = "request_facts";
 
 impl RoutePrincipal {
+    /// The browser session whose cookie admitted this principal. Only the
+    /// session verifier sets it, so the principal string is never read for it.
+    pub fn browser_session_id(&self) -> Option<&str> {
+        self.minted_session_grant
+            .as_ref()
+            .map(|grant| grant.session_id.as_str())
+    }
+
     /// Convenience constructor with empty scopes + metadata.
     pub fn anonymous(id: String, verifier_key: &'static str) -> Self {
         Self {
@@ -131,6 +145,17 @@ impl RoutePrincipal {
                 self.metadata
                     .get(FORWARDING_SCOPES_METADATA_KEY)
                     .and_then(|encoded| serde_json::from_str(encoded).ok()),
+            )
+            .with_identity(
+                self.metadata
+                    .get(IDENTITY_METADATA_KEY)
+                    .and_then(|text| text.parse().ok()),
+            )
+            .with_request_facts(
+                self.metadata
+                    .get(REQUEST_FACTS_METADATA_KEY)
+                    .and_then(|encoded| serde_json::from_str(encoded).ok())
+                    .unwrap_or_default(),
             )
     }
 }

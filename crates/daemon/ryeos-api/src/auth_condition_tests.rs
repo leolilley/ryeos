@@ -177,3 +177,119 @@ fn one_signed_request_is_spent_once_across_both_transports() {
         other => panic!("the same request on the socket must be a replay, got {other:?}"),
     }
 }
+
+#[test]
+fn a_request_carries_the_identity_its_key_acts_for() {
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let key = SigningKey::from_bytes(&[126u8; 32]);
+    let fp = grant_requiring(&state, &key, Vec::new());
+    let principal = send(&state, Arrival::Network, &key, &fp, "nonce-identity").unwrap();
+    let expected = state
+        .engine
+        .trust_store
+        .owner_for(&fp)
+        .map(|owner| owner.principal)
+        .ok();
+    assert_eq!(principal.identity, expected);
+}
+
+/// A signer record for `key` with `status`, as the node's registry holds one.
+fn signer(
+    key: &SigningKey,
+    status: ryeos_engine::trust::SignerStatus,
+) -> ryeos_engine::trust::SignerRecord {
+    let mut record = ryeos_engine::trust::SignerRecord::new(
+        &key.verifying_key(),
+        "identity-test-signer",
+        ryeos_engine::trust::SignerRole::Operator,
+        ryeos_engine::trust::SignerScope {
+            spaces: vec![ryeos_engine::trust::SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        status,
+    );
+    record.event = "e".repeat(64);
+    record
+}
+
+#[test]
+fn two_keys_of_one_identity_carry_that_one_identity() {
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .unwrap();
+    let key = SigningKey::from_bytes(&[127u8; 32]);
+    crate::test_support::add_key_to_operator_record(&mut state, &key);
+    let fp = grant_requiring(&state, &key, Vec::new());
+    let principal = send(&state, Arrival::Network, &key, &fp, "nonce-second-key").unwrap();
+    let operator_owner = state
+        .engine
+        .trust_store
+        .owner_for(operator.fingerprint())
+        .unwrap()
+        .principal;
+    assert_eq!(principal.identity, Some(operator_owner));
+}
+
+#[test]
+fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed() {
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let root = SigningKey::from_bytes(&[128u8; 32]);
+    let successor = SigningKey::from_bytes(&[129u8; 32]);
+    let root_fp = grant_requiring(&state, &root, Vec::new());
+    let successor_fp = grant_requiring(&state, &successor, Vec::new());
+    let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    let before_rotation = ryeos_engine::trust::TrustStore::from_registry(
+        *state.identity.verifying_key(),
+        records
+            .iter()
+            .cloned()
+            .chain([signer(&root, ryeos_engine::trust::SignerStatus::Active)])
+            .collect(),
+    )
+    .unwrap()
+    .with_succession_chain(&[]);
+    let root_identity = before_rotation.owner_for(&root_fp).unwrap().principal;
+    let mut records = records;
+    records.push(signer(&root, ryeos_engine::trust::SignerStatus::Retired));
+    records.push(signer(
+        &successor,
+        ryeos_engine::trust::SignerStatus::Active,
+    ));
+    let succeeded = ryeos_engine::trust::TrustEvent {
+        schema: "x".into(),
+        seq: 1,
+        previous: None,
+        kind: ryeos_engine::trust::TrustEventKind::Succeeded,
+        signer: successor_fp.clone(),
+        record_digest: String::new(),
+        request_digest: String::new(),
+        operator: String::new(),
+        predecessor: Some(root_fp.clone()),
+    };
+    std::sync::Arc::make_mut(&mut state.engine).trust_store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap()
+            .with_succession_chain(&[succeeded]);
+
+    let rotated = send(
+        &state,
+        Arrival::Network,
+        &successor,
+        &successor_fp,
+        "nonce-rotated",
+    )
+    .unwrap();
+    assert_eq!(rotated.identity, Some(root_identity));
+
+    match send(&state, Arrival::Network, &root, &root_fp, "nonce-retired") {
+        Err(RequestAuthError::Owner(refusal)) => {
+            assert_eq!(refusal.code(), "owner_key_not_active")
+        }
+        other => panic!("a retired key must be refused typed, got {other:?}"),
+    }
+}

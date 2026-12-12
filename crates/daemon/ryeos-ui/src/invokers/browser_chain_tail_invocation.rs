@@ -115,13 +115,13 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
             .as_mut()
             .ok_or(RouteDispatchError::Unauthorized)?;
         let session_id = principal
-            .id
-            .strip_prefix("session:")
-            .ok_or(RouteDispatchError::Unauthorized)?;
+            .browser_session_id()
+            .ok_or(RouteDispatchError::Unauthorized)?
+            .to_owned();
         let session = self
             .ui
             .browser_sessions
-            .get_session(session_id)
+            .get_session(&session_id)
             .ok_or(RouteDispatchError::Unauthorized)?;
         principal.id = session.principal_id.clone();
         principal.scopes = session.granted_caps.clone();
