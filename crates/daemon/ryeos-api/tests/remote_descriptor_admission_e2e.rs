@@ -402,7 +402,7 @@ async fn remote_admit_refuses_to_send_token_on_live_vault_mismatch() {
     let (url, contacts) = start_mock_remote(live_public_key.clone()).await.unwrap();
 
     let mut stale = remote_config("prod", &url, &live_public_key);
-    stale.vault_fingerprint = "vault-stale-fingerprint".to_string();
+    stale.vault_fingerprint = "sha256:vault-stale-fingerprint".to_string();
     install_remote(&local_state, &stale);
 
     let result = remote_admit::handle(
@@ -684,7 +684,7 @@ async fn remote_doctor_and_status_reject_stale_configured_vault_without_signed_c
     let public_key = public_key_response(&remote_state);
     let (url, contacts) = start_mock_remote(public_key.clone()).await.unwrap();
     let mut stale = remote_config("prod", &url, &public_key);
-    stale.vault_fingerprint = "vault-stale-fingerprint".to_string();
+    stale.vault_fingerprint = "sha256:vault-stale-fingerprint".to_string();
     install_remote(&local_state, &stale);
     let local_state = Arc::new(local_state);
 
