@@ -788,7 +788,14 @@ pub async fn handle(
             .get_thread(&thread_id)
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(detail.requested_by.as_deref())?;
+        ctx.require_owner(
+            ryeos_app::record_owner::thread_owner(
+                &state,
+                &detail.chain_root_id,
+                &detail.thread_id,
+            )?
+            .as_ref(),
+        )?;
 
         // A rebind is judged by the names it asks to replace, first of all:
         // what the thread's sealed contract declares for each name decides

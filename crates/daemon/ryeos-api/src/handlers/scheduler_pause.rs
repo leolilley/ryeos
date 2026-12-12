@@ -48,7 +48,9 @@ pub async fn handle(
     if spec.execution.principal_id() == scheduler.identity().principal_id() {
         ctx.require_verified()?;
     } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
+        ctx.require_owner(
+            ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
+        )?;
     }
 
     if !spec.enabled {

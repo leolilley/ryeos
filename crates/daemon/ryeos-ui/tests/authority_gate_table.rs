@@ -304,11 +304,11 @@ fn probe_shape(
         ),
         (
             PROBED_HERE[3],
-            handler_cell(context.require_owner(Some(operator_key))),
+            handler_cell(context.require_owner(owner.as_ref().ok())),
         ),
         (
             PROBED_HERE[4],
-            bool_cell(context.is_owner(Some(operator_key))),
+            bool_cell(context.is_owner(owner.as_ref().ok())),
         ),
         (PROBED_HERE[5], speaks),
         (
@@ -370,7 +370,7 @@ fn setup_of(callee: &str) -> &'static str {
     }
     match callee {
         "HandlerContext::require_owner" | "HandlerContext::is_owner" => {
-            "owner: the operator's key as the verifier names it (fp:<fingerprint>)"
+            "owner: the identity the operator's key acts for"
         }
         "TrustStore::speaks_for" => {
             "owner: the principal the operator's key belongs to; key: the caller's"

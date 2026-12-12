@@ -33,7 +33,14 @@ pub async fn handle(
 
     match thread {
         Some(view) => {
-            ctx.require_owner(view.thread.requested_by.as_deref())?;
+            ctx.require_owner(
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &view.thread.chain_root_id,
+                    &view.thread.thread_id,
+                )?
+                .as_ref(),
+            )?;
 
             let facets = state
                 .state_store

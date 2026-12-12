@@ -536,7 +536,14 @@ pub fn answer(
             .get_thread(thread_id)
             .map_err(internal)?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(detail.requested_by.as_deref())?;
+        ctx.require_owner(
+            ryeos_app::record_owner::thread_owner(
+                &state,
+                &detail.chain_root_id,
+                &detail.thread_id,
+            )?
+            .as_ref(),
+        )?;
         let no_binding = || {
             typed_refusal(
                 "thread_has_no_model_binding",

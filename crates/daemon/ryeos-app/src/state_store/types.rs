@@ -391,6 +391,9 @@ pub struct AuthoritativeThreadSubject {
     pub finished_at: Option<String>,
     pub status: ryeos_state::objects::ThreadStatus,
     pub requested_by: Option<String>,
+    /// The identity stamped on the thread's birth; `None` for a thread owned
+    /// by no identity.
+    pub owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     pub admitted_launch_capsule_hash: Option<String>,
     pub result_project_snapshot_hash: Option<String>,

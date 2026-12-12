@@ -13,7 +13,7 @@
 //! executing to publish events.
 //!
 //! Owning the chain root admits the tail, not every thread in the chain: a
-//! chain can hold threads another principal requested, and their events are
+//! chain can hold threads another identity owns, and their events are
 //! left out of the feed, replayed or live. The cursor still advances over
 //! them, so a resume never replays them and never stalls on them.
 
@@ -43,12 +43,12 @@ static CHAIN_TAIL_CONTRACT: RouteInvocationContract = RouteInvocationContract {
 
 const BETWEEN_TURNS_POLL_MS: u64 = 1500;
 
-/// Which threads of the chain the tailing principal requested, read once per
-/// thread. A thread that cannot be read, or names no requester, is not the
-/// principal's.
+/// Which threads of the chain the tailing caller's identity owns, read once
+/// per thread. A thread that cannot be read, or whose birth names no owner,
+/// is not the caller's.
 struct ThreadOwners {
     state: AppState,
-    principal_id: String,
+    caller: ryeos_app::handler_context::HandlerContext,
     seen: HashMap<String, bool>,
 }
 
@@ -57,10 +57,15 @@ impl ThreadOwners {
         if let Some(owned) = self.seen.get(thread_id) {
             return *owned;
         }
-        let owned = matches!(
-            self.state.state_store.get_thread(thread_id),
-            Ok(Some(detail)) if detail.requested_by.as_deref() == Some(self.principal_id.as_str())
-        );
+        let owned = match self.state.state_store.get_thread(thread_id) {
+            Ok(Some(detail)) => ryeos_app::record_owner::stamped_owner(
+                &self.state,
+                &detail.chain_root_id,
+                &detail.thread_id,
+            )
+            .is_ok_and(|owner| self.caller.is_owner(owner.as_ref())),
+            _ => false,
+        };
         self.seen.insert(thread_id.to_owned(), owned);
         owned
     }
@@ -100,27 +105,30 @@ impl CompiledChainTailInvocation {
 
         let last_event_id = parse_last_event_id(&ctx.headers)?;
 
-        // Ownership: only the chain root's creator can tail it.
+        // Ownership: only the identity that owns the chain root can tail it.
         let principal = ctx
             .principal
             .as_ref()
             .ok_or(RouteDispatchError::Unauthorized)?;
+        let caller = principal.handler_context();
         let root_detail = ctx
             .state
             .state_store
             .get_thread(&chain_root_id)
             .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?
             .ok_or(RouteDispatchError::NotFound)?;
-        let requested_by = root_detail
-            .requested_by
-            .as_deref()
-            .ok_or(RouteDispatchError::NotFound)?;
-        if principal.id != requested_by {
+        let root_owner = ryeos_app::record_owner::stamped_owner(
+            &ctx.state,
+            &root_detail.chain_root_id,
+            &root_detail.thread_id,
+        )
+        .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
+        if !caller.is_owner(root_owner.as_ref()) {
             return Err(RouteDispatchError::NotFound);
         }
         let mut owners = ThreadOwners {
             state: ctx.state.clone(),
-            principal_id: principal.id.clone(),
+            caller,
             seen: HashMap::new(),
         };
 

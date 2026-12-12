@@ -33,7 +33,14 @@ pub async fn handle(
 
     match parent {
         Some(detail) => {
-            ctx.require_owner(detail.requested_by.as_deref())?;
+            ctx.require_owner(
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )?
+                .as_ref(),
+            )?;
         }
         None => return Err(HandlerError::NotFound),
     }

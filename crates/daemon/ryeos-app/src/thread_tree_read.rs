@@ -217,6 +217,7 @@ mod tests {
             finished_at: None,
             status: ThreadStatus::Running,
             requested_by: requested_by.map(str::to_string),
+            owner: None,
             project_authority,
             admitted_launch_capsule_hash: None,
             result_project_snapshot_hash: None,

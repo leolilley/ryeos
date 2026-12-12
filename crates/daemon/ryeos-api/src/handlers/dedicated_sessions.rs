@@ -186,7 +186,9 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -214,7 +216,9 @@ fn owned_session_placement(
     {
         return Err(HandlerError::NotFound);
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -249,14 +253,18 @@ async fn status(
                 "hosted execution projection contradicts its authoritative chain",
             ));
         }
-        ctx.require_owner(Some(&session.owner_principal))?;
+        ctx.require_owner(
+            ryeos_app::record_owner::key_owner(&state, &session.owner_principal).as_ref(),
+        )?;
     }
     let handoff = state
         .state_store
         .with_state_db(|db| latest_handoff_job_for_chain(db, &req.chain_root_id))
         .map_err(internal)?;
     if let Some((_job, operation)) = &handoff {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            ryeos_app::record_owner::key_owner(&state, &operation.owner_principal).as_ref(),
+        )?;
     }
     if session.is_none() && handoff.is_none() {
         return Err(HandlerError::NotFound);
@@ -4541,7 +4549,9 @@ async fn resume_committed_handoff_locked(
         .with_state_db(|db| source_handoff_job_for_request(db, req))
         .map_err(internal)?
     {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
+        )?;
         if let Some(terminal) =
             fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
         {
@@ -4657,7 +4667,9 @@ async fn resume_committed_handoff_locked(
             "handoff retry differs from the committed source operation".into(),
         ));
     }
-    ctx.require_owner(Some(&operation.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
+    )?;
     if let Some(terminal) =
         fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
     {

@@ -975,22 +975,21 @@ impl HandlerContext {
         }
     }
 
-    /// Returns true when the caller is verified and matches the resource owner.
-    pub fn is_owner(&self, owner: Option<&str>) -> bool {
-        if !self.verified {
-            return false;
-        }
-        match owner {
-            Some(fp) => fp == self.fingerprint,
-            None => false,
-        }
+    /// Returns true when the caller is verified and acts for `owner`, the
+    /// identity that owns a stored record (`crate::record_owner`). A caller
+    /// with no identity owns nothing, and a record with no owner is nobody's.
+    pub fn is_owner(&self, owner: Option<&ryeos_state::principal_id::PrincipalId>) -> bool {
+        self.verified && ryeos_runtime::grant_check::is_own(self.identity.as_ref(), owner)
     }
 
-    /// Returns `Ok(())` when the caller is verified and is the owner.
+    /// Returns `Ok(())` when the caller is verified and acts for `owner`.
     ///
     /// Returns `HandlerError::NotFound` on miss (never 403) to avoid
     /// leaking resource existence to non-owners.
-    pub fn require_owner(&self, owner: Option<&str>) -> Result<(), HandlerError> {
+    pub fn require_owner(
+        &self,
+        owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> Result<(), HandlerError> {
         if self.is_owner(owner) {
             Ok(())
         } else {
@@ -1413,6 +1412,38 @@ mod tests {
 
     fn key() -> String {
         format!("fp:{}", "a".repeat(64))
+    }
+
+    fn identity(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    /// Own compares identities: any verified key of the owning identity owns,
+    /// whatever key created the record; a key of another identity, a key with
+    /// no identity, an unverified caller and a record with no owner do not.
+    #[test]
+    fn own_is_judged_by_identity_not_by_key() {
+        let owner = identity('a');
+        let first_key = HandlerContext::new(key(), vec![], true).with_identity(Some(owner.clone()));
+        let second_key = HandlerContext::new(format!("fp:{}", "b".repeat(64)), vec![], true)
+            .with_identity(Some(owner.clone()));
+        assert!(first_key.is_owner(Some(&owner)));
+        assert!(second_key.require_owner(Some(&owner)).is_ok());
+
+        let other = HandlerContext::new(key(), vec![], true).with_identity(Some(identity('c')));
+        assert!(matches!(
+            other.require_owner(Some(&owner)),
+            Err(HandlerError::NotFound)
+        ));
+        let no_identity = HandlerContext::new(key(), vec![], true);
+        assert!(!no_identity.is_owner(Some(&owner)));
+        let unverified =
+            HandlerContext::new(key(), vec![], false).with_identity(Some(owner.clone()));
+        assert!(!unverified.is_owner(Some(&owner)));
+        assert!(!first_key.is_owner(None));
+        assert!(!no_identity.is_owner(None));
     }
 
     #[test]

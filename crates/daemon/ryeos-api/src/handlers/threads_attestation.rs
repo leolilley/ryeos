@@ -39,7 +39,14 @@ pub async fn handle(
     // The admitted operator, judged by key, audits any thread on its node;
     // every other key reads only a thread it owns.
     if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_err() {
-        ctx.require_owner(view.thread.requested_by.as_deref())?;
+        ctx.require_owner(
+            ryeos_app::record_owner::thread_owner(
+                &state,
+                &view.thread.chain_root_id,
+                &view.thread.thread_id,
+            )?
+            .as_ref(),
+        )?;
     }
     let record = state
         .state_store

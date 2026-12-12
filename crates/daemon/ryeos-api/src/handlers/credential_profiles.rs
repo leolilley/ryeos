@@ -200,7 +200,9 @@ async fn get(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(&profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
+    )?;
     if profile.owner_principal != owner {
         return Err(HandlerError::NotFound);
     }
@@ -251,7 +253,9 @@ async fn confirm(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(&profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
+    )?;
     let generation = state
         .state_store
         .confirm_credential_enrollment(
@@ -293,7 +297,9 @@ async fn abandon_login(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(&profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
+    )?;
     let authority_revision = state
         .state_store
         .abandon_credential_enrollment(&req.profile_id, &owner, req.login_epoch)
@@ -331,7 +337,9 @@ async fn revoke(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(&initial_profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &initial_profile.owner_principal).as_ref(),
+    )?;
     let mut placement_thread_ids = state
         .state_store
         .dedicated_sessions_for_credential_profile(&req.profile_id)
@@ -363,7 +371,9 @@ async fn revoke(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(&profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
+    )?;
     let generation = if matches!(profile.state.as_str(), "revoking" | "revoked") {
         if profile.credential_generation != req.credential_generation.saturating_add(1) {
             return Err(HandlerError::BadRequest(
@@ -567,7 +577,9 @@ async fn delete(
             "idempotent":true,
         }));
     };
-    ctx.require_owner(Some(&profile.owner_principal))?;
+    ctx.require_owner(
+        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
+    )?;
     if profile.lock_owner.is_some() {
         return Err(HandlerError::BadRequest(
             "credential deletion requires the profile worker fence to be released".into(),

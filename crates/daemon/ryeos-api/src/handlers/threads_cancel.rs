@@ -91,7 +91,10 @@ pub async fn handle(
         .ok_or(HandlerError::NotFound)?;
 
     // Ownership check: callers can only cancel their own threads.
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
+            .as_ref(),
+    )?;
     cancel_loaded_thread(req, thread, state).await
 }
 

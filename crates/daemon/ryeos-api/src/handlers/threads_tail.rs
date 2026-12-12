@@ -56,7 +56,14 @@ pub async fn handle(
         // caller's are one answer (`NotFound`), so existence is not leaked.
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(view.thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        ryeos_app::record_owner::thread_owner(
+            &state,
+            &view.thread.chain_root_id,
+            &view.thread.thread_id,
+        )?
+        .as_ref(),
+    )?;
 
     // Tailing the braid is the default: the chain stream spans continuations and
     // only ends on EOF, so it never drops the caller when a thread continues.

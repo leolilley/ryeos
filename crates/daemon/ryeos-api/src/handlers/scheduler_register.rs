@@ -171,8 +171,10 @@ pub async fn handle(
     // requester. On create, no ownership check needed —
     // the caller becomes the owner.
     if let Some(ref existing) = existing_spec {
-        ctx.require_owner(Some(existing.execution.principal_id()))
-            .map_err(|e| -> anyhow::Error { e.into() })?;
+        ctx.require_owner(
+            ryeos_app::record_owner::key_owner(&state, existing.execution.principal_id()).as_ref(),
+        )
+        .map_err(|e| -> anyhow::Error { e.into() })?;
     }
 
     // Disallow schedule_id reuse if fire history exists from a previous schedule.
