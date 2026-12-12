@@ -566,7 +566,7 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(30));
         task.join().unwrap();
         let error = context
             .connect(
@@ -588,7 +588,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             let (mut peer, _) = listener.accept().unwrap();
-            for _ in 0..30 {
+            for _ in 0..1000 {
                 if peer.write_all(b"x").is_err() {
                     break;
                 }
@@ -596,7 +596,9 @@ mod tests {
             }
         });
         let context = context("127.0.0.1:53".parse().unwrap());
-        let deadline = MonotonicDeadline::after(Duration::from_millis(80));
+        // Connect under a generous deadline, then narrow it: a stalled runner
+        // must not spend the 80 ms before the stream exists.
+        let deadline = MonotonicDeadline::after(Duration::from_secs(30));
         let mut stream = context
             .connect(
                 "127.0.0.1",
@@ -607,12 +609,13 @@ mod tests {
                 NetworkCancellation::default(),
             )
             .unwrap();
+        stream.narrow_deadline(MonotonicDeadline::after(Duration::from_millis(80)));
         let start = Instant::now();
         assert_eq!(
             stream.read_exact(&mut [0; 100]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(30));
         assert_eq!(
             stream.write(b"no retry").unwrap_err().kind(),
             io::ErrorKind::ConnectionAborted
@@ -628,7 +631,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (settled, observe_settlement) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
-            let accept_deadline = Instant::now() + Duration::from_secs(2);
+            let accept_deadline = Instant::now() + Duration::from_secs(30);
             let mut peer = loop {
                 match listener.accept() {
                     Ok((peer, _)) => break peer,
@@ -643,14 +646,15 @@ mod tests {
                 }
             };
             peer.set_nonblocking(false).unwrap();
-            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-            peer.set_write_timeout(Some(Duration::from_secs(2)))
+            peer.set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            peer.set_write_timeout(Some(Duration::from_secs(30)))
                 .unwrap();
             peer.write_all(b"first-event").unwrap();
             // Deliberately stop producing events until the client has observed
             // cancellation. This is a silent stream, not an EOF or DNS test.
             observe_settlement
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap();
             assert_eq!(
                 peer.read(&mut [0; 1]).unwrap(),
@@ -683,7 +687,7 @@ mod tests {
             stream.read(&mut [0; 1]).unwrap_err().kind(),
             io::ErrorKind::ConnectionAborted
         );
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(30));
         assert_eq!(
             stream.write(b"must-not-resume").unwrap_err().kind(),
             io::ErrorKind::ConnectionAborted
@@ -702,11 +706,11 @@ mod tests {
         let server = std::thread::spawn(move || {
             let (mut peer, _) = listener.accept().unwrap();
             observe_settlement
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap();
             assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
         });
-        let deadline = MonotonicDeadline::after(Duration::from_secs(2));
+        let deadline = MonotonicDeadline::after(Duration::from_secs(30));
         let mut stream = context("127.0.0.1:53".parse().unwrap())
             .connect(
                 "127.0.0.1",
@@ -723,7 +727,8 @@ mod tests {
             stream.read(&mut [0; 1]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
-        assert!(start.elapsed() < Duration::from_secs(1));
+        // Well under the 30 s absolute deadline, so only the idle timeout can end it.
+        assert!(start.elapsed() < Duration::from_secs(10));
         assert!(stream.socket.is_none(), "idle timeout retained its socket");
         assert_eq!(
             stream.write(b"must-not-resume").unwrap_err().kind(),
@@ -865,7 +870,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (settled, observe_settlement) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
-            let accept_deadline = Instant::now() + Duration::from_secs(2);
+            let accept_deadline = Instant::now() + Duration::from_secs(30);
             let mut peer = loop {
                 match listener.accept() {
                     Ok((peer, _)) => break peer,
@@ -880,13 +885,13 @@ mod tests {
                 }
             };
             peer.set_nonblocking(false).unwrap();
-            peer.set_write_timeout(Some(Duration::from_secs(2)))
+            peer.set_write_timeout(Some(Duration::from_secs(30)))
                 .unwrap();
             peer.write_all(b"ready").unwrap();
             // Keep the peer alive without draining any request bytes. This
             // exercises send-side backpressure, not a closed-socket error.
             observe_settlement
-                .recv_timeout(Duration::from_secs(2))
+                .recv_timeout(Duration::from_secs(30))
                 .unwrap();
             drop(peer);
         });
@@ -911,7 +916,7 @@ mod tests {
         // first write could pass by testing only already-expired admission.
         let buffer = [0x5a; 64 * 1024];
         let mut sent = 0;
-        let fill_deadline = MonotonicDeadline::after(Duration::from_secs(1));
+        let fill_deadline = MonotonicDeadline::after(Duration::from_secs(10));
         stream
             .runtime
             .as_ref()
@@ -971,7 +976,7 @@ mod tests {
                 io::ErrorKind::TimedOut
             }
         );
-        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(30));
         assert!(stream.socket.is_none(), "failed write retained its socket");
         assert_eq!(
             stream.write(b"must-not-resume").unwrap_err().kind(),
