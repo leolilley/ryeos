@@ -587,7 +587,7 @@ impl Drop for TestStateStore {
         // A failed test still closes its Store into the census so the arena
         // is released for the tests after it; a refused close is reported
         // unless the test is already panicking.
-        if let Err(error) = self.close_inner() {
+        if let Err(error) = self.close_inner(None) {
             if std::thread::panicking() {
                 eprintln!("test StateStore close refused while unwinding: {error:#}");
             } else {
