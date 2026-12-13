@@ -565,10 +565,10 @@ const RUNTIME_DEPTH_ENTRY: &str = "recording_depth:protocol:ryeos/core/runtime:s
 /// The report entry for the runtime protocol's structured depth, read back
 /// from the signed report on disk.
 fn runtime_depth_entry(app_root: &Path) -> Option<lillux::process_control::CapabilityEvidence> {
-    let report = ryeos_node::capability_report::NodeCapabilityReport::read_verified(app_root)
+    let report = ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
         .expect("read the signed capability report")
         .expect("the daemon recorded a capability report");
-    report.provided.get(RUNTIME_DEPTH_ENTRY).cloned()
+    report.report.provided.get(RUNTIME_DEPTH_ENTRY).cloned()
 }
 
 /// An installed runtime that declares a depth shows as exactly that depth's
