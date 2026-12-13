@@ -111,4 +111,4 @@ sleep or a sub-second deadline.
 | bin/daemon/tests/directive_runs/ (directive_pushed_head, delegate, finish_check, plan_tool, issued_attempt_kill, restart_resume_retry, run_deadline) | 20 ms to 500 ms polls under 60 to 120 s bounds | safe | observation waits |
 | bin/daemon/tests/directive_runs/restart_resume_retry_e2e.rs:185 | 3 s dwell so a stream's fragments are recorded before a kill | safe | a lower bound; more time only records more |
 | bin/daemon/tests/directive_runs/run_deadline_e2e.rs:691, 696, 708 | 8 s dwell before killing the node (run timeout 40 s), stay down until 50 s, 3 s dwell then no model call | safe | the first leaves 32 s of margin; the others are lower bounds or a negative check |
-
+| ryeos-app/src/process.rs:3000-3040 | `graceful_kill_with_reaped_leader_and_live_group_fails_closed`: waited 10 s of 5 ms polls for the PID file to exist, then read it | fixed | the shell creates the file before `printf` writes the PID, so existing was not written (next's push run 49134530241); now waits up to 30 s for a PID that parses and fails with the path if none appears |
