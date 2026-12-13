@@ -396,7 +396,13 @@ async fn a_connection_planted_in_the_daemons_process_tree_is_refused() {
     let outside = violations(&allowed_set(), &log, &fixture.tag);
     assert!(
         outside.iter().any(|entry| entry.starts_with(&address)),
-        "the planted connection to {address} was not found outside the allowed set: {outside:?}"
+        "the planted connection to {address} was not found outside the allowed set: {outside:?}; \
+         the kernel log is {} bytes and holds {} lines tagged for this run: {:?}",
+        log.len(),
+        log.lines()
+            .filter(|line| line.contains(&fixture.tag))
+            .count(),
+        destinations(&log, &fixture.tag).0
     );
 }
 
