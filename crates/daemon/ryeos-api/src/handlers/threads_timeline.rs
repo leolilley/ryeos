@@ -21,12 +21,13 @@ use ryeos_executor::executor::ServiceAvailability;
 /// The caller owns the thread, and the thread is the chain's root. Anything
 /// else is indistinguishable from a missing chain.
 fn authorize_chain_root(
+    trust: &ryeos_engine::trust::TrustStore,
     ctx: &HandlerContext,
     wanted_chain_root_id: &str,
     thread_chain_root_id: &str,
-    requested_by: Option<&str>,
+    owner: Option<&ryeos_state::principal_id::PrincipalId>,
 ) -> Result<(), HandlerError> {
-    ctx.require_owner(requested_by)?;
+    ctx.require_owner(trust, owner)?;
     if thread_chain_root_id != wanted_chain_root_id {
         return Err(HandlerError::NotFound);
     }
@@ -41,10 +42,12 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
         .ok_or(HandlerError::NotFound)?;
     authorize_chain_root(
+        &state.engine.trust_store,
         &ctx,
         &params.chain_root_id,
         &root.chain_root_id,
-        root.requested_by.as_deref(),
+        ryeos_app::record_owner::thread_owner(&state, &root.chain_root_id, &root.thread_id)?
+            .as_ref(),
     )?;
     // The chain can hold threads other principals requested; only the admitted
     // operator sees those entries.
@@ -57,7 +60,15 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
             .get_thread(thread_id)
             .ok()
             .flatten()
-            .is_some_and(|detail| ctx.is_owner(detail.requested_by.as_deref()))
+            .and_then(|detail| {
+                ryeos_app::record_owner::stamped_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )
+                .ok()
+            })
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
     timeline_response(&state, &params, &root.status, Some(&filter))
@@ -76,29 +87,72 @@ mod tests {
     use super::*;
     use crate::test_support::build_test_state;
 
-    fn ctx(fingerprint: &str) -> HandlerContext {
-        HandlerContext::new(fingerprint.to_string(), Vec::new(), true)
+    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    fn owner() -> ryeos_state::principal_id::PrincipalId {
+        pid('a')
+    }
+
+    /// A verified caller acting for the identity `digit` names.
+    fn ctx(digit: char) -> HandlerContext {
+        HandlerContext::new("fp:caller".to_string(), Vec::new(), true)
+            .with_identity(Some(pid(digit)))
     }
 
     #[test]
     fn the_owner_of_the_chain_root_is_allowed() {
-        authorize_chain_root(&ctx("fp:owner"), "T-1", "T-1", Some("fp:owner")).unwrap();
+        authorize_chain_root(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &ctx('a'),
+            "T-1",
+            "T-1",
+            Some(&owner()),
+        )
+        .unwrap();
     }
 
     #[test]
     fn a_non_owner_is_refused_as_not_found() {
-        let refused = authorize_chain_root(&ctx("fp:other"), "T-1", "T-1", Some("fp:owner"));
+        let refused = authorize_chain_root(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &ctx('b'),
+            "T-1",
+            "T-1",
+            Some(&owner()),
+        );
         assert!(matches!(refused, Err(HandlerError::NotFound)));
-        let unowned = authorize_chain_root(&ctx("fp:owner"), "T-1", "T-1", None);
+        let unowned = authorize_chain_root(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &ctx('a'),
+            "T-1",
+            "T-1",
+            None,
+        );
         assert!(matches!(unowned, Err(HandlerError::NotFound)));
-        let unverified = HandlerContext::new("fp:owner".to_string(), Vec::new(), false);
-        let refused = authorize_chain_root(&unverified, "T-1", "T-1", Some("fp:owner"));
+        let unverified = HandlerContext::new("fp:caller".to_string(), Vec::new(), false);
+        let refused = authorize_chain_root(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &unverified,
+            "T-1",
+            "T-1",
+            Some(&owner()),
+        );
         assert!(matches!(refused, Err(HandlerError::NotFound)));
     }
 
     #[test]
     fn a_thread_that_is_not_the_chain_root_is_refused() {
-        let refused = authorize_chain_root(&ctx("fp:owner"), "T-2", "T-1", Some("fp:owner"));
+        let refused = authorize_chain_root(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &ctx('a'),
+            "T-2",
+            "T-1",
+            Some(&owner()),
+        );
         assert!(matches!(refused, Err(HandlerError::NotFound)));
     }
 

@@ -82,7 +82,12 @@ fn create_principal_owned_chain(
                     node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create principal-owned chain");
     state

@@ -91,6 +91,19 @@ fn keys() -> Keys {
     }
 }
 
+/// The identity a launch by `key` is stamped with: the one the key acted for
+/// when it was active.
+fn owner_of(key: &str) -> PrincipalId {
+    let k = keys();
+    if key == k.alpha_root || key == k.alpha_now {
+        k.alpha
+    } else if key == k.beta {
+        k.beta_principal
+    } else {
+        solo(key.strip_prefix("fp:").unwrap())
+    }
+}
+
 fn project(owner: &PrincipalId, name: &str) -> ProjectIdentity {
     ProjectIdentity::new(owner.clone(), name.parse::<ProjectName>().unwrap())
 }
@@ -116,6 +129,7 @@ fn subject(
         finished_at: None,
         status: ThreadStatus::Running,
         requested_by: Some(requested_by.to_string()),
+        owner: Some(owner_of(requested_by)),
         project_authority,
         admitted_launch_capsule_hash: None,
         result_project_snapshot_hash: None,
@@ -262,10 +276,10 @@ fn a_project_seat_reads_only_its_own_project() {
 }
 
 /// A seat bound to a checkout that states no identity now (renamed, or its
-/// registration lapsed) still reads a stated thread its own key launched,
-/// and no other key's, even one that speaks for the same owner.
+/// registration lapsed) still reads a stated thread its identity owns, from
+/// any active key of that identity, and no other identity's.
 #[test]
-fn an_absent_seat_reads_stated_threads_its_key_launched() {
+fn an_absent_seat_reads_stated_threads_its_identity_owns() {
     let k = keys();
     let alpha = project(&k.alpha, "alpha");
     let thread = subject(
@@ -286,22 +300,22 @@ fn an_absent_seat_reads_stated_threads_its_key_launched() {
             "{absence:?}"
         );
     }
-    // Launched by the retired key: the launcher path needs an active key, and
-    // the identity path is closed to a seat that is not this project's view.
+    // Launched by the key since retired: the identity still owns it, so its
+    // active key reads it and the retired key does not.
     let before_rotation = subject(
         &k.alpha_root,
         live("/work/alpha", LogicalProject::Stated(alpha)),
     );
     let seat = SeatProjectState::Absent(SeatProjectAbsence::NoProjectName);
     assert!(!reader(&k.alpha_root, seat.clone()).admits(&k.trust, &before_rotation));
-    assert!(!reader(&k.alpha_now, seat).admits(&k.trust, &before_rotation));
+    assert!(reader(&k.alpha_now, seat).admits(&k.trust, &before_rotation));
 }
 
-/// A thread with no identity, a projectless thread, and a pinned generation
-/// that states none are read by the key that launched them, and only while
-/// that key is active.
+/// A thread with no project identity, a projectless thread, and a pinned
+/// generation that states none are read by the active keys of the identity
+/// that owns them, and by no other identity.
 #[test]
-fn unstated_threads_are_read_by_their_active_launcher_only() {
+fn unstated_threads_are_read_by_the_active_keys_of_their_owner_only() {
     let k = keys();
     for authority in [
         live("/work/folder", absent()),
@@ -313,9 +327,16 @@ fn unstated_threads_are_read_by_their_active_launcher_only() {
         let by_beta = subject(&k.beta, authority.clone());
         assert!(reader(&k.beta, SeatProjectState::Projectless).admits(&k.trust, &by_beta));
         assert!(!reader(&k.alpha_now, SeatProjectState::Projectless).admits(&k.trust, &by_beta));
-        // Rotation does not carry an unstated thread: it names no owner.
+        // A thread stamped with no identity is nobody's, its launcher's
+        // included.
+        let unstamped = AuthoritativeThreadSubject {
+            owner: None,
+            ..by_beta.clone()
+        };
+        assert!(!reader(&k.beta, SeatProjectState::Projectless).admits(&k.trust, &unstamped));
+        // Rotation carries an unstated thread: its owner is an identity.
         let by_root = subject(&k.alpha_root, authority.clone());
-        assert!(!reader(&k.alpha_now, SeatProjectState::Projectless).admits(&k.trust, &by_root));
+        assert!(reader(&k.alpha_now, SeatProjectState::Projectless).admits(&k.trust, &by_root));
         assert!(!reader(&k.alpha_root, SeatProjectState::Projectless).admits(&k.trust, &by_root));
         let by_revoked = subject(&k.revoked, authority);
         assert!(!reader(&k.revoked, SeatProjectState::Projectless).admits(&k.trust, &by_revoked));

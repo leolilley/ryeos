@@ -1,6 +1,6 @@
 //! `events/chain_replay` returns a chain's events to the chain root's owner
-//! only for the threads that owner requested. A descendant thread requested by
-//! another principal stays out of the root owner's replay; the node's admitted
+//! only for the threads that owner's identity owns. A descendant thread owned
+//! by another identity stays out of the root owner's replay; the node's admitted
 //! operator reads the whole chain; a caller who does not own the root is
 //! refused as before. The timeline fold reads the chain through the same rule:
 //! its event page holds only the threads the reader may see.
@@ -21,6 +21,13 @@ use serde_json::Value;
 const A: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
 const B: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 
+/// The identity a test key acts for: the key's own digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn thread(thread_id: &str, chain_root_id: &str, owner: &str) -> NewThreadRecord {
     let hash = "a".repeat(64);
     let is_root = thread_id == chain_root_id;
@@ -35,7 +42,7 @@ fn thread(thread_id: &str, chain_root_id: &str, owner: &str) -> NewThreadRecord 
         origin_site_id: "site:test".to_owned(),
         upstream_thread_id: (!is_root).then(|| chain_root_id.to_owned()),
         requested_by: Some(owner.to_owned()),
-        owner: None,
+        owner: Some(identity(owner)),
         backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
@@ -116,7 +123,7 @@ fn record_usage(state: &AppState, thread_id: &str, input_tokens: u64) {
 }
 
 fn user(key: &str) -> HandlerContext {
-    HandlerContext::new(key.to_owned(), Vec::new(), true)
+    HandlerContext::new(key.to_owned(), Vec::new(), true).with_identity(Some(identity(key)))
 }
 
 async fn replay(
@@ -174,7 +181,8 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
             true,
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
-        ),
+        )
+        .with_identity(Some(identity(&operator.principal_id()))),
         "O-root",
         None,
     )
@@ -232,7 +240,15 @@ fn the_timeline_page_holds_only_the_threads_the_reader_owns_and_the_operator_see
             .get_thread(thread_id)
             .ok()
             .flatten()
-            .is_some_and(|detail| ctx.is_owner(detail.requested_by.as_deref()))
+            .and_then(|detail| {
+                ryeos_app::record_owner::stamped_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )
+                .ok()
+            })
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
     let mine = timeline_threads(&state, Some(&filter));
@@ -258,7 +274,15 @@ fn a_readers_usage_totals_count_only_the_threads_they_own() {
             .get_thread(thread_id)
             .ok()
             .flatten()
-            .is_some_and(|detail| ctx.is_owner(detail.requested_by.as_deref()))
+            .and_then(|detail| {
+                ryeos_app::record_owner::stamped_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )
+                .ok()
+            })
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
     let mine = chain_usage_for(&state, "T-root", Some(&filter)).unwrap();
