@@ -362,6 +362,7 @@ fn callback_execution_context(
         crate::executor::ExecutionContext {
             principal_fingerprint: thread_auth.acting_principal.clone(),
             caller_scopes: dispatch_caps.to_vec(),
+            caller_grant: None,
             // Use the parent's per-request engine — never the daemon engine.
             engine: child_provenance.request_engine().clone(),
             plan_ctx,
@@ -1869,29 +1870,6 @@ async fn handle_execute(
             )?,
         };
         if state.threads.get_thread(&child_thread_id)?.is_some() {
-            // The child outlived an earlier drive that may have crashed between
-            // linking it and recording its lineage event. The append is
-            // idempotent; a settled parent or a failed append must not fail
-            // the recovery of the child's result.
-            match state
-                .threads
-                .record_dispatch_child_lineage(&child_thread_id)
-            {
-                Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                    ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-                )) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    "parent settled before the retained child's lineage event was recovered"
-                ),
-                Ok(_) => {}
-                Err(error) => tracing::warn!(
-                    operation_id,
-                    child_thread_id,
-                    error = %error,
-                    "failed to recover the retained child's lineage event"
-                ),
-            }
             if prepared_workspace_operation.is_some() {
                 let retained = state
                     .state_store
@@ -2291,7 +2269,10 @@ async fn handle_execute(
         initial_facets: Default::default(),
         root_admission: prepared_admission,
         root_dispatch_evidence: prepared_dispatch_evidence,
-        parent_execution_context: Some(parent_execution_context_from_capability(cap)),
+        parent_execution_context: Some(
+            parent_execution_context_from_capability(cap)
+                .with_hook_owned(params.hook_dispatch.is_some()),
+        ),
         effect_authority,
     };
 
@@ -2495,44 +2476,6 @@ async fn handle_execute(
                 error = %err,
                 "C0: content-hash mismatch during callback dispatch",
             );
-        }
-    }
-    // The daemon owns the parent's `child_thread_spawned` lineage event: a
-    // runtime may not append one. Launch sites record it as the child is
-    // linked; this is the one place that holds the retained action intent for
-    // every inline child, so a child born by a path with no launch-site record
-    // (a method or in-process service child) still gets its edge. The append
-    // is idempotent and never fails the caller's result. A failed write is
-    // only a warning here: a reader that needs the edge (qualification,
-    // collecting a child's result) must fail closed when the edge is missing
-    // and must never rebuild it from what a runtime claims about its own
-    // children.
-    if let Some(child_thread_id) = retained_runtime_action_child_id.as_deref()
-        && state.threads.get_thread(child_thread_id)?.is_some()
-    {
-        match state.threads.record_dispatch_child_lineage(child_thread_id) {
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-            )) => tracing::warn!(
-                child_thread_id,
-                "parent settled before the dispatched child's lineage event was recorded"
-            ),
-            // Written now, or already written by a launch site: nothing owed.
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-                ryeos_app::state_store::ChildLineageAppendOutcome::Appended
-                | ryeos_app::state_store::ChildLineageAppendOutcome::AlreadyPresent,
-            )) => {}
-            // This child holds a retained action intent, so an event is owed;
-            // `NotOwed` here means the intent row went missing.
-            Ok(ryeos_app::thread_lifecycle::DispatchChildLineage::NotOwed) => tracing::warn!(
-                child_thread_id,
-                "the dispatched child has no retained action intent, so no lineage event was written"
-            ),
-            Err(error) => tracing::warn!(
-                child_thread_id,
-                error = %error,
-                "failed to record the dispatched child's lineage event"
-            ),
         }
     }
     match hook_ledger {

@@ -558,6 +558,77 @@ async fn e2e_knowledge_ref_returns_501_in_v53() {
     );
 }
 
+// ── The node capability report lists the installed recording depths ──
+
+const RUNTIME_DEPTH_ENTRY: &str = "recording_depth:protocol:ryeos/core/runtime:structured";
+
+/// The report entry for the runtime protocol's structured depth, read back
+/// from the signed report on disk.
+fn runtime_depth_entry(app_root: &Path) -> Option<lillux::process_control::CapabilityEvidence> {
+    let report = ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+        .expect("read the signed capability report")
+        .expect("the daemon recorded a capability report");
+    report.report.provided.get(RUNTIME_DEPTH_ENTRY).cloned()
+}
+
+/// An installed runtime that declares a depth shows as exactly that depth's
+/// entry in the signed report, graded `declared`, and a node without it does
+/// not name it.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_report_lists_a_declared_depth_only_while_the_declaring_item_is_installed() {
+    let plant = |state: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        common::fast_fixture::register_workflow_bundles(state, fixture)?;
+        let bundle_root = state.join(".ryeos/bundles/runtime-e2e-depth");
+        std::fs::create_dir_all(&bundle_root)?;
+        install_kind_schema(&bundle_root, "e2e_kind", &fixture.publisher)?;
+        install_runtime(
+            &bundle_root,
+            "e2e-depth-runtime",
+            "e2e_kind",
+            true,
+            "v3",
+            &fixture.publisher,
+        )?;
+        common::fast_fixture::register_fixture_bundle(
+            state,
+            "runtime-e2e-depth",
+            &bundle_root,
+            fixture,
+        )
+    };
+    let (with_item, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start a daemon with the declaring runtime installed");
+    let entry = runtime_depth_entry(&with_item.state_path)
+        .expect("the planted runtime's depth is in the report");
+    assert_eq!(entry.source, lillux::process_control::ProofSource::Declared);
+    assert_eq!(
+        entry.provider,
+        ryeos_node::capability_report_depths::PROVIDER
+    );
+    assert!(
+        entry.basis.contains("runtime:e2e-depth-runtime"),
+        "the entry names the planted item: {}",
+        entry.basis
+    );
+
+    let (without_item, _fixture) = DaemonHarness::start_fast_with(
+        |state: &Path, _user: &Path, fixture: &FastFixture| {
+            common::fast_fixture::register_workflow_bundles(state, fixture)
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a daemon without the declaring runtime");
+    if let Some(entry) = runtime_depth_entry(&without_item.state_path) {
+        assert!(
+            !entry.basis.contains("runtime:e2e-depth-runtime"),
+            "a node without the planted runtime names it: {}",
+            entry.basis
+        );
+    }
+}
+
 // ── 3. Direct `runtime:*` invocation routes through dispatch_managed_subprocess ──
 
 #[tokio::test(flavor = "multi_thread")]

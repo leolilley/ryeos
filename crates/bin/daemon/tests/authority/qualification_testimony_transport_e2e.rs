@@ -217,7 +217,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 /// Register `added` on HOSTED as an Active Operator-role signer, so HOSTED
 /// admits it as an operator when it arrives as an origin-bound remote
 /// principal. Only the configured operator key or an Operator signer here is
-/// an operator; a key linked to HOSTED's operator is not.
+/// an operator; another key of HOSTED's operator's principal is not.
 fn register_hosted_operator(state_path: &Path, added: &SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
@@ -247,9 +247,10 @@ fn authorize_remote_node(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
         &public_key,
-        &scope_strings(scopes),
-        "testimony-transport-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "testimony-transport-peer",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -274,11 +275,15 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &scope_strings(scopes),
-        "testimony-transport-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "testimony-transport-operator",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,

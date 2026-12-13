@@ -38,13 +38,6 @@ pub struct PrincipalId {
     digest: String,
 }
 
-fn is_lower_hex_64(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
 impl PrincipalId {
     /// The solo principal of the key whose fingerprint is `fingerprint`
     /// (`fp:<64 lowercase hex>`).
@@ -82,8 +75,10 @@ impl PrincipalId {
         let Some(digest) = value.strip_prefix(PRINCIPAL_STORAGE_V1_PREFIX) else {
             bail!("principal storage component must be pid-v1-<64 lowercase hex>: {value:?}");
         };
-        if !is_lower_hex_64(digest) {
-            bail!("principal storage component must be pid-v1-<64 lowercase hex>: {value:?}");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(digest) {
+            bail!(
+                "principal storage component must be pid-v1-<64 lowercase hex>: {value:?}: {error}"
+            );
         }
         Ok(Self {
             digest: digest.to_owned(),
@@ -114,8 +109,8 @@ impl FromStr for PrincipalId {
         let Some(digest) = value.strip_prefix(PRINCIPAL_ID_V1_PREFIX) else {
             bail!("principal id must be pid:v1:<64 lowercase hex>: {value:?}");
         };
-        if !is_lower_hex_64(digest) {
-            bail!("principal id must be pid:v1:<64 lowercase hex>: {value:?}");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(digest) {
+            bail!("principal id must be pid:v1:<64 lowercase hex>: {value:?}: {error}");
         }
         Ok(Self {
             digest: digest.to_owned(),
@@ -146,6 +141,24 @@ impl fmt::Display for PrincipalId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uppercase_principal_digest_is_refused() {
+        let upper = "AB".repeat(32);
+        let error = format!("pid:v1:{upper}")
+            .parse::<PrincipalId>()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("principal id must be pid:v1:"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        let error = PrincipalId::from_storage_component(&format!("pid-v1-{upper}"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("principal storage component must be"),
+            "{error}"
+        );
+    }
 
     /// Golden vectors: fp -> pid. These pin the solo inception encoding for
     /// ever; ryeos-docs carries the same table. Never edit an expected

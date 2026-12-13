@@ -22,13 +22,7 @@ pub fn run_identity(params: IdentityParams) -> Result<Value> {
         None => {
             // 1. RYEOS_APP_ROOT (set by the daemon for subprocess tools)
             // 2. XDG data dir / ryeos
-            if let Ok(env_dir) = std::env::var("RYEOS_APP_ROOT") {
-                std::path::PathBuf::from(env_dir)
-            } else {
-                dirs::data_dir()
-                    .map(|d| d.join("ryeos"))
-                    .ok_or_else(|| anyhow!("could not determine app root directory (no system_space_dir param, no RYEOS_APP_ROOT env, no XDG data dir)"))?
-            }
+            ryeos_engine::roots::app_root().map_err(|_| anyhow!("could not determine app root directory (no system_space_dir param, no RYEOS_APP_ROOT env, no XDG data dir)"))?
         }
     };
 

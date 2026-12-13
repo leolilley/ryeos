@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-27T07:02:00Z:22c06d7508e06c08621839f84c4180808aae3936fe18a06661839ff8c75e4400:0GQ6D2pf7L7kSLg+kIoInSOY2et6NIpQWe5uyZLnth7gm4ee3YF07kUYketiizIw9+VpGFW66yn8oo5tlZFOAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:937426695d0ba02703e2161139598454eb8fa320754c63fe77c63e8821538ff1:TnKZZgkohgpi1RFenBQivUywVsbd0w2HES8yK4p17/nW+mj3qlg28kZwMksw0Cmm65kXL/Yjmu7GnOdnxYQGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: README
@@ -85,6 +85,7 @@ gates and are not blanket prerequisites for ordinary application development.
 | [Command registration extensions](command-registration-advanced-path.md) | Foundation + deferred | Real grant, role or reload requirement → node-owned registration transition; descriptors never grant themselves authority. |
 | [Optional operation catalog](node-operations.md) | Deferred | Non-CLI discovery/audit cannot use item refs and commands → bounded operation vocabulary; no duplicate routing or authority. |
 | [YAML parser migration](yaml-parser-migration.md) | Deferred | Concrete maintenance/security/compatibility need → selected parser preserves required document and artifact behavior; deprecation alone is insufficient. |
+| [Hosting web apps through ryeos](web-apps-through-ryeos.md) | Deferred | After the public release (decision 170): a bundle ships a web app → node serves its signed files by hash on its own host name, backend as signed routes; the ryeos client origin never serves bundle web files. |
 
 ## Execution and resource management
 
@@ -144,7 +145,7 @@ gates and are not blanket prerequisites for ordinary application development.
 | [Key lifecycle](key-lifecycle.md) | Deferred design gate | Rotation, recovery or cross-era authority is required → explicit succession/revocation and retained-history policy before continuity claims. |
 | [Scope profiles](data-driven-scope-profiles.md) | Deferred | Grant-list maintenance becomes a real problem → signed profiles materialize explicit scopes; new capabilities do not silently widen issued grants. |
 | [Non-local MCP authentication](mcp-server-auth.md) | Deferred exposure gate | MCP leaves local operator-owned stdio → authenticate audience, replay and exact grants before exposing it. |
-| [Portable execution evidence](portable-execution-graph-advanced-path.md) | Foundation + deferred | Another site needs independent verification → bounded disclosed capsule/evidence closure; verification does not grant continuation. |
+| [Portable execution evidence](portable-execution-graph-advanced-path.md) | Foundation + deferred | Another site needs independent verification → bounded disclosed admitted launch capsule/evidence closure; verification does not grant continuation. |
 | [Remote AI sync recovery](remote-ai-sync-advanced-recovery.md) | Foundation + deferred | Required crash/multiprocess guarantees exceed current sync → exact recoverable snapshot application with correct locks and history. |
 
 ## Application directions and experiments

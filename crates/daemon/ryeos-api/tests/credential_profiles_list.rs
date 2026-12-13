@@ -69,6 +69,7 @@ fn add_profile(state: &AppState, id: &str, owner: &str) {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: id,
             owner_principal: owner,
+            owner_identity: &state.engine.trust_store.owner_for(owner).unwrap().principal,
             home_id: &format!("private-{id}"),
         })
         .unwrap();

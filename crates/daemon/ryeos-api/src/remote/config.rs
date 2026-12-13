@@ -23,9 +23,9 @@ pub use ryeos_state::project_sync::ProjectSyncScope;
 pub const REMOTE_PIN_SCHEMA: &str = "ryeos/remote-pin/v1";
 
 /// Upper bound on one remote pin record.
-const MAX_REMOTE_PIN_BYTES: u64 = 1024 * 1024;
+pub const MAX_REMOTE_PIN_BYTES: u64 = 1024 * 1024;
 /// Upper bound on the number of remote pin records.
-const MAX_REMOTE_PINS: usize = 1024;
+pub const MAX_REMOTE_PINS: usize = 1024;
 
 /// Validate a remote descriptor that has already been parsed and
 /// signature-checked: its URL must be canonical and its pinned key must match
@@ -229,6 +229,12 @@ impl RemoteConfig {
             .with_context(|| format!("remote '{}' site_id is not canonical", self.name))?;
         if self.vault_fingerprint.trim().is_empty() {
             anyhow::bail!("remote '{}' vault_fingerprint must not be empty", self.name);
+        }
+        if !super::descriptor::is_tagged_vault_fingerprint(&self.vault_fingerprint) {
+            anyhow::bail!(
+                "remote '{}' vault_fingerprint must be written sha256:<hex>; this pin was made by an earlier release",
+                self.name
+            );
         }
         for (local_project_path, binding) in &self.project_bindings {
             let canonical = canonical_local_project_path(Path::new(local_project_path))
@@ -1435,6 +1441,30 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_with_a_bare_vault_fingerprint_is_refused_with_the_repin_cure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = node_fixture(tmp.path());
+        let dir = remote_pins_dir(tmp.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut remote = pinned_remote("default", 1);
+        remote.vault_fingerprint = "a".repeat(64);
+        std::fs::write(dir.join("default.yaml"), signed_raw_record(&key, remote)).unwrap();
+        let report = load_remotes_report(tmp.path()).unwrap();
+        assert!(report.remotes.is_empty());
+        assert_eq!(report.invalid[0].code, "remote_pin_invalid");
+        assert!(
+            report.invalid[0].error.contains("sha256:<hex>"),
+            "{}",
+            report.invalid[0].error
+        );
+        assert!(
+            report.invalid[0]
+                .repair_hint
+                .contains("ryeos remote configure default")
+        );
+    }
+
+    #[test]
     fn remote_names_are_safe_file_stems() {
         for bad in ["", ".hidden", "a/b", "a b", "../x"] {
             assert!(validate_remote_name(bad).is_err(), "{bad:?}");
@@ -1474,7 +1504,7 @@ mod tests {
     fn descriptor_requires_canonical_bound_fields() {
         let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
         let mut descriptor = RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "hosted-prod".into(),
             url: Some("https://node.example.com".into()),
             ingest_ignore: None,
@@ -1487,6 +1517,9 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         };
         let signed = descriptor.render_signed(&key).unwrap();
         let parsed = RemoteDescriptor::parse_signed(&signed).unwrap();
@@ -1496,11 +1529,11 @@ mod tests {
         assert!(RemoteDescriptor::parse_signed(&mismatch).is_err());
     }
 
-    /// A version 2 descriptor of the node whose key is `seed`, signed by that
+    /// A version 3 descriptor of the node whose key is `seed`, signed by that
     /// node key.
     fn signed_descriptor(seed: u8, url: Option<&str>, ingest: bool) -> String {
         RemoteDescriptor {
-            version: 2,
+            version: 3,
             name: "origin".into(),
             url: url.map(str::to_owned),
             ingest_ignore: ingest.then(|| ryeos_app::ignore::IgnoreConfig {
@@ -1515,6 +1548,9 @@ mod tests {
             capabilities: vec![],
             admission: None,
             provider: None,
+            issued_at: 1,
+            protocol_versions: vec![2],
+            serves: vec![],
         }
         .render_signed(&lillux::crypto::SigningKey::from_bytes(&[seed; 32]))
         .unwrap()

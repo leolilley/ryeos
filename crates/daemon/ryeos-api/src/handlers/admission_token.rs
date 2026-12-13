@@ -77,10 +77,17 @@ pub async fn handle(
         .source_file::<HostedNodePolicy>()
         .context("load retained hosted-node policy source")?
         .to_path_buf();
+    // The minter's identity: the grant a claim of this token writes names it
+    // as issuer.
+    let minted_by = ryeos_node_runtime::identity::identity_of_key(
+        &state.engine.trust_store,
+        &context.fingerprint,
+    )?;
     let identity = state.identity.clone();
     tokio::task::spawn_blocking(move || {
         let result = ryeos_core_tools::actions::authorize::mint_admission_token_with_policy(
             params,
+            &minted_by,
             &policy,
             &policy_source,
             &membership,

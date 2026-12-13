@@ -2,7 +2,6 @@ use ryeos_ui::test_support as test_state;
 
 use std::sync::Arc;
 
-use ryeos_app::handler_context::HandlerContext;
 use ryeos_ui::state::get_ui_state;
 
 use test_state::{
@@ -35,6 +34,7 @@ fn surface_attachment(
 
 #[tokio::test]
 async fn field_sources_use_the_authenticated_ui_read_lane() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     exercise_field_sources(state, true).await;
 }
@@ -61,11 +61,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
             .consume_launch_token(&token),
         Some(session_id.clone())
     );
-    let ctx = HandlerContext::new(
-        format!("session:{session_id}"),
-        vec!["ui.read".to_string()],
-        false,
-    );
+    let ctx =
+        ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".to_string()]);
     let attachment = surface_attachment(&state, &session_id);
     let state = Arc::new(state);
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async move {

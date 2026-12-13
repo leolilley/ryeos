@@ -47,6 +47,8 @@ pub use ryeos_state::queries::{ThreadListFilter, ThreadSort};
 mod direct_execution;
 #[cfg(test)]
 mod dispatch_child_lineage_tests;
+#[cfg(test)]
+mod dispatch_child_settle_tests;
 mod fenced_retirement;
 pub mod managed_runtime_identity;
 mod sealed_request;
@@ -112,17 +114,6 @@ impl DurableThreadTerminal<'_> {
 
 /// Typed code for a child with an upstream that no signed parent event can record.
 pub const CHILD_LINEAGE_UNRECORDABLE: &str = "child_lineage_unrecordable";
-
-/// Result of recording the daemon's lineage event for a dispatched child.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DispatchChildLineage {
-    /// The daemon owes no event: the child was not created through the
-    /// runtime action callback, or the calling runtime writes its own
-    /// lineage.
-    NotOwed,
-    /// The idempotent append ran with this outcome.
-    Recorded(ChildLineageAppendOutcome),
-}
 
 pub struct ThreadLifecycleService {
     state_store: Arc<StateStore>,
@@ -3730,9 +3721,9 @@ fn validate_resolution_signer_authority(
                     node.resolved_ref
                 )
             })?;
-            if !lillux::valid_hash(signer) || signer.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            if let Err(error) = lillux::crypto::Fingerprint::parse(signer) {
                 bail!(
-                    "admitted resolution node `{}` has a non-canonical signer fingerprint",
+                    "admitted resolution node `{}` has a non-canonical signer fingerprint: {error}",
                     node.resolved_ref
                 );
             }
@@ -4167,16 +4158,14 @@ impl ThreadLifecycleService {
         )
     }
 
-    /// Managed-launch root creation with its durable resume identity prepared
-    /// before the authoritative root commit is published.
-    pub fn create_root_thread_with_events_and_launch_metadata(
+    /// The record of a managed root, checked against its sealed admission.
+    fn managed_root_record(
         &self,
         thread_id: &str,
         request: &ResolvedExecutionRequest,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority,
-        initial_events: Vec<NewEventRecord>,
         launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
-    ) -> Result<ThreadDetail> {
+    ) -> Result<NewThreadRecord> {
         validate_kind(&request.kind, self.kind_profiles())?;
         validate_thread_id_format(thread_id)?;
         let admission = request.root_admission.as_ref().ok_or_else(|| {
@@ -4188,7 +4177,7 @@ impl ThreadLifecycleService {
             bail!("managed root project authority does not exactly match its sealed admission");
         }
         let project_authority = admission.project_authority().clone();
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: thread_id.to_string(),
             chain_root_id: thread_id.to_string(),
             kind: request.kind.clone(),
@@ -4210,8 +4199,22 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: None,
-        };
+            owner: self.root_owner(request.requested_by.as_deref()),
+        })
+    }
+
+    /// Managed-launch root creation with its durable resume identity prepared
+    /// before the authoritative root commit is published.
+    pub fn create_root_thread_with_events_and_launch_metadata(
+        &self,
+        thread_id: &str,
+        request: &ResolvedExecutionRequest,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+        initial_events: Vec<NewEventRecord>,
+        launch_metadata: Option<&crate::launch_metadata::RuntimeLaunchMetadata>,
+    ) -> Result<ThreadDetail> {
+        let thread_record =
+            self.managed_root_record(thread_id, request, project_authority, launch_metadata)?;
         let publication = self
             .state_store
             .create_root_thread_with_events_and_launch_metadata(
@@ -4221,6 +4224,262 @@ impl ThreadLifecycleService {
             )?;
         self.publish_records(&publication.persisted);
         Ok(publication.successor)
+    }
+
+    /// Admit one cross-chain child of a running parent: its managed-root birth
+    /// (when `birth` is given; absent on a re-drive whose row exists), its link
+    /// and the parent's signed lineage event, in one store critical section.
+    /// `None` means the parent could not admit a child and nothing was written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit_child_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+    ) -> Result<Option<AdmittedChild>> {
+        self.admit_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            None,
+        )
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback reserved:
+    /// its birth, its link and the lineage event, all under the operation's
+    /// first caller read from the retained action intent. `None` means the first
+    /// caller could not admit a child: nothing was written, and the
+    /// reservation records [`PARENT_CANNOT_ADMIT_CHILD`] in the same store
+    /// hold, so it is never born. A replay from a later thread of the chain
+    /// meets this refusal: that thread exists only once the first caller has
+    /// continued.
+    pub fn admit_dispatch_child(
+        &self,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(child_thread_id)?
+            .ok_or_else(|| {
+                anyhow!("dispatched child {child_thread_id} has no retained action intent")
+            })?;
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        // A child born here has no earlier link, so its relation is the one
+        // this admission records.
+        let mut payload = json!({
+            "child_thread_id": child_thread_id,
+            "item_id": birth.request.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        self.admit_with_lineage(
+            &intent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(birth),
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+            Some((intent.operation_id.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
+        )
+    }
+
+    /// Admit a child the parent's callback declares a hook's own dispatch: its
+    /// row and its link in one store critical section, after the same check
+    /// that the parent can admit a child, and no lineage event, because no
+    /// caller authors one for a hook. `None` means the parent could not admit
+    /// a child and nothing was written. A parent that does not exist admits
+    /// nothing.
+    pub fn admit_hook_child(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: ManagedChildBirth<'_>,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
+            return Ok(None);
+        };
+        let record = self.managed_root_record(
+            child_thread_id,
+            birth.request,
+            birth.project_authority.clone(),
+            birth.launch_metadata,
+        )?;
+        match self.state_store.admit_link_only_child(
+            &parent.chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            },
+            "dispatch",
+            cancel_on_parent_end,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                ..
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
+    /// Admit the child a runtime's `runtime.dispatch_action` callback
+    /// reserved when it runs as a member of its parent's chain: its row, its
+    /// link and the parent's lineage event, in one store critical section,
+    /// under the operation's first caller read from the retained action
+    /// intent. `None` means the parent could not admit a child and nothing was
+    /// written. A child with no retained intent has no caller to author its
+    /// event and is refused before anything is written.
+    pub fn admit_dispatch_chain_child(
+        &self,
+        params: &ThreadCreateParams,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<AdmittedChild>> {
+        if params.thread_id == params.chain_root_id {
+            bail!(
+                "chain child `{}` must not be its chain's root",
+                params.thread_id
+            );
+        }
+        if params.captured_history_policy.is_some() {
+            bail!("non-root threads cannot carry a captured history policy");
+        }
+        let record = self.new_thread_record(params)?;
+        let Some(intent) = self
+            .state_store
+            .get_runtime_action_intent_by_child(&params.thread_id)?
+        else {
+            bail!(
+                "{CHILD_LINEAGE_UNRECORDABLE}: child {} has upstream {:?} but no runtime action intent, so no signed parent event can record it",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        };
+        let parent_thread_id = intent.first_caller_thread_id.as_str();
+        if params.upstream_thread_id.as_deref() != Some(parent_thread_id) {
+            bail!(
+                "child {} names upstream {:?}, not its operation's first caller {parent_thread_id}",
+                params.thread_id,
+                params.upstream_thread_id
+            );
+        }
+        let mut payload = json!({
+            "child_thread_id": params.thread_id,
+            "item_id": params.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
+        if cancel_on_parent_end {
+            payload["cancel_on_parent_end"] = json!(true);
+        }
+        match self.state_store.admit_chain_member_with_lineage(
+            &record,
+            parent_thread_id,
+            "dispatch",
+            cancel_on_parent_end,
+            payload,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                member_persisted,
+                inherited_stop,
+                lineage,
+                persisted,
+                ..
+            } => {
+                self.publish_records(&member_persisted);
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_with_lineage(
+        &self,
+        parent_chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ManagedChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        lineage_payload: Value,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<Option<AdmittedChild>> {
+        let record = match &birth {
+            Some(birth) => Some(self.managed_root_record(
+                child_thread_id,
+                birth.request,
+                birth.project_authority.clone(),
+                birth.launch_metadata,
+            )?),
+            None => None,
+        };
+        let store_birth = match (birth, record.as_ref()) {
+            (Some(birth), Some(thread)) => Some(crate::state_store::ChildBirth {
+                thread,
+                initial_events: birth.initial_events,
+                launch_metadata: birth.launch_metadata,
+            }),
+            _ => None,
+        };
+        match self.state_store.admit_child_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            store_birth,
+            relation,
+            cancel_on_parent_end,
+            lineage_payload,
+            birth_refusal,
+        )? {
+            crate::state_store::ChildAdmission::ParentSettled => Ok(None),
+            crate::state_store::ChildAdmission::Admitted {
+                birth,
+                inherited_stop,
+                lineage,
+                persisted,
+                ..
+            } => {
+                if let Some(birth) = &birth {
+                    self.publish_records(&birth.persisted);
+                }
+                self.publish_records(&persisted);
+                Ok(Some(AdmittedChild {
+                    inherited_stop,
+                    lineage,
+                }))
+            }
+        }
     }
 
     /// Create a chain successor for `source_thread_id` with a pre-minted id and
@@ -4448,11 +4707,11 @@ impl ThreadLifecycleService {
         self.persist_thread(params)
     }
 
-    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+    fn new_thread_record(&self, params: &ThreadCreateParams) -> Result<NewThreadRecord> {
         validate_kind(&params.kind, self.kind_profiles())?;
         validate_launch_mode(&params.launch_mode)?;
 
-        let thread_record = NewThreadRecord {
+        Ok(NewThreadRecord {
             thread_id: params.thread_id.clone(),
             chain_root_id: params.chain_root_id.clone(),
             kind: params.kind.clone(),
@@ -4474,8 +4733,30 @@ impl ThreadLifecycleService {
             } else {
                 None
             },
-            owner: None,
-        };
+            // A root carries its owner; every other thread of the chain is
+            // owned through its root.
+            owner: if params.thread_id == params.chain_root_id {
+                self.root_owner(params.requested_by.as_deref())
+            } else {
+                None
+            },
+        })
+    }
+
+    /// The identity a new root is owned by: the one its requesting key acts
+    /// for on this node. A key the registry cannot resolve leaves the root
+    /// unowned, and an unowned thread is read by no caller.
+    fn root_owner(
+        &self,
+        requested_by: Option<&str>,
+    ) -> Option<ryeos_state::principal_id::PrincipalId> {
+        crate::project_owner::admitting_owner_in(&self.engine.trust_store, requested_by)
+            .ok()
+            .flatten()
+    }
+
+    fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
+        let thread_record = self.new_thread_record(params)?;
 
         if params.thread_id == params.chain_root_id {
             let publication = self
@@ -4524,7 +4805,10 @@ impl ThreadLifecycleService {
         let persisted = self
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
-                &recorded_service_thread_record(&admitted, launch_metadata),
+                &NewThreadRecord {
+                    owner: self.root_owner(admitted.requested_by.as_deref()),
+                    ..recorded_service_thread_record(&admitted, launch_metadata)
+                },
                 recorded_service_birth_events(admission),
                 launch_metadata,
                 owner,
@@ -4553,11 +4837,38 @@ impl ThreadLifecycleService {
         let params = admission.child_thread_create_params(thread_id.to_string(), parent)?;
         let admitted =
             self.admitted_inline_child_create_params(&params, &admission.root, parent)?;
+        // The callback reserved this child's action intent before its birth;
+        // the birth writes the parent's lineage event from it in the same
+        // hold, so a child with no intent has no author for the event and is
+        // refused before anything is written.
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "{CHILD_LINEAGE_UNRECORDABLE}: in-process child {thread_id} has no retained \
+                     action intent, so no signed parent event can record it"
+                )
+            })?;
+        if intent.first_caller_thread_id != parent.thread_id {
+            bail!(
+                "in-process child {thread_id} was reserved by {}, not by its parent {}",
+                intent.first_caller_thread_id,
+                parent.thread_id
+            );
+        }
+        let lineage = json!({
+            "child_thread_id": thread_id,
+            "item_id": admitted.item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": "dispatch",
+        });
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
             &recorded_service_thread_record(&admitted, launch_metadata),
             recorded_service_birth_events(admission),
             launch_metadata,
             owner,
+            lineage,
         )?;
         self.publish_records(&persisted);
         self.state_store.link_unspawned_in_process_child(unspawned)
@@ -4574,6 +4885,7 @@ impl ThreadLifecycleService {
         initial_events: Vec<NewEventRecord>,
         launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
         owner: &crate::state_store::InProcessHandlerControl,
+        lineage: Value,
     ) -> Result<(
         Vec<PersistedEventRecord>,
         crate::state_store::UnspawnedInProcessChild,
@@ -4590,6 +4902,7 @@ impl ThreadLifecycleService {
                 initial_events,
                 launch_metadata,
                 owner,
+                lineage,
             )
     }
 
@@ -6888,95 +7201,6 @@ impl ThreadLifecycleService {
             self.publish_records(&result.persisted);
         }
         Ok(result.outcome)
-    }
-
-    /// Record the portable parent→child lineage event for a child created
-    /// through a runtime's `runtime.dispatch_action` callback. The daemon is
-    /// the only writer: a runtime append of `child_thread_spawned` is refused.
-    ///
-    /// The caller is the operation's first caller, read from the retained
-    /// action intent, so a replay from a later thread of the same chain
-    /// addresses the thread that owns the edge. A child with no action intent
-    /// was not created through the callback and is not owed an event. The
-    /// spawn reason is the child's effective link relation, which differs
-    /// from the requested one for a follow child. The append is idempotent: a
-    /// child whose lineage event is already written (a repeated drive) yields
-    /// `AlreadyPresent` and writes nothing; an edge derived only from the
-    /// child's `upstream_thread_id` (a same-chain child) is not the event.
-    pub fn record_dispatch_child_lineage(
-        &self,
-        child_thread_id: &str,
-    ) -> Result<DispatchChildLineage> {
-        let Some(intent) = self
-            .state_store
-            .get_runtime_action_intent_by_child(child_thread_id)?
-        else {
-            // A child with an upstream is an edge in its parent's tree, and
-            // every such edge must carry the parent's signed decision. With no
-            // action intent there is no caller to author it, so the child is
-            // refused rather than left as an edge no event proves.
-            if let Some(child) = self.state_store.get_thread(child_thread_id)?
-                && let Some(upstream) = child.upstream_thread_id.as_deref()
-            {
-                bail!(
-                    "{CHILD_LINEAGE_UNRECORDABLE}: child {child_thread_id} has upstream {upstream} \
-                     but no runtime action intent, so no signed parent event can record it"
-                );
-            }
-            return Ok(DispatchChildLineage::NotOwed);
-        };
-        let parent_thread_id = intent.first_caller_thread_id.as_str();
-        let Some(parent) = self.state_store.get_thread(parent_thread_id)? else {
-            return Ok(DispatchChildLineage::Recorded(
-                ChildLineageAppendOutcome::ParentSettled,
-            ));
-        };
-        let child = self
-            .state_store
-            .get_thread(child_thread_id)?
-            .ok_or_else(|| {
-                anyhow!("child thread not found while recording lineage: {child_thread_id}")
-            })?;
-        let relation = self
-            .state_store
-            .child_link_relation(child_thread_id)?
-            .ok_or_else(|| {
-                anyhow!("child thread {child_thread_id} has no recorded link to its parent")
-            })?;
-        let mut payload = json!({
-            "child_thread_id": child_thread_id,
-            "item_id": child.item_ref,
-            "operation_id": intent.operation_id,
-            "spawn_reason": relation,
-        });
-        // A link recorded to cancel its child when the parent ends says so in
-        // the session chain, before the child runs, beside the edge itself.
-        if self
-            .state_store
-            .child_link_cancel_on_parent_end(child_thread_id)?
-            == Some(true)
-        {
-            payload["cancel_on_parent_end"] = json!(true);
-        }
-        let outcome = self.append_child_thread_spawned_once(
-            &parent.chain_root_id,
-            parent_thread_id,
-            child_thread_id,
-            payload,
-        )?;
-        Ok(DispatchChildLineage::Recorded(outcome))
-    }
-
-    /// As [`Self::record_dispatch_child_lineage`] for a site that records the
-    /// link before the child runs: a parent that can no longer author the
-    /// event is an error, so the child never runs without its lineage.
-    pub fn require_dispatch_child_lineage(&self, child_thread_id: &str) -> Result<()> {
-        match self.record_dispatch_child_lineage(child_thread_id)? {
-            DispatchChildLineage::Recorded(ChildLineageAppendOutcome::ParentSettled) => {
-                bail!("parent settled before the lineage of child {child_thread_id} was recorded")
-            }
-            DispatchChildLineage::NotOwed | DispatchChildLineage::Recorded(_) => Ok(()),
-        }
     }
 
     pub fn list_threads(&self, limit: usize) -> Result<Value> {
@@ -10256,3 +10480,61 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod signer_case_tests {
+    use super::*;
+    use ryeos_engine::resolution::{ResolutionStepName, ResolvedAncestor};
+
+    fn signed_node(signer: &str) -> ResolvedAncestor {
+        ResolvedAncestor {
+            requested_id: "example".to_string(),
+            resolved_ref: "directive:example".to_string(),
+            source_path: PathBuf::from("/project/.ryeos/directives/example.md"),
+            source_space: ItemSpace::Project,
+            source_root: ItemSourceRoot::Project,
+            trust_class: ryeos_engine::resolution::TrustClass::TrustedProject,
+            signer_fingerprint: Some(signer.to_owned()),
+            alias_resolution: None,
+            added_by: ResolutionStepName::PipelineInit,
+            raw_content: "# Example\n".to_string(),
+            source_content_digest: "1".repeat(64),
+            raw_content_digest: "2".repeat(64),
+        }
+    }
+
+    #[test]
+    fn an_uppercase_signer_fingerprint_is_refused_in_an_admitted_resolution() {
+        validate_resolution_signer_authority(&signed_node(&"ab".repeat(32))).unwrap();
+        let error = validate_resolution_signer_authority(&signed_node(&"AB".repeat(32)))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("non-canonical signer fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
+}
+
+/// The managed-root birth a child admission performs.
+pub struct ManagedChildBirth<'a> {
+    pub request: &'a ResolvedExecutionRequest,
+    pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// A child admitted with its lineage.
+#[derive(Debug)]
+pub struct AdmittedChild {
+    /// A stop the child inherited when it was linked.
+    pub inherited_stop: Option<crate::state_store::StopIntent>,
+    /// `Appended`, or `AlreadyPresent` on a re-drive.
+    pub lineage: ChildLineageAppendOutcome,
+}
+
+/// The birth refusal a detached reservation records when its parent could no
+/// longer admit the child (gone, not running, stop-requested, or admission
+/// closed). Nothing was written, and the reservation is never born.
+pub const PARENT_CANNOT_ADMIT_CHILD: &str = "parent_cannot_admit_child";

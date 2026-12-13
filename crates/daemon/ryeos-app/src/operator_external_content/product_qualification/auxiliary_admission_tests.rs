@@ -671,9 +671,7 @@ fn fixture() -> Result<Fixture> {
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "qualification fixture",
-        "fixture",
+        &ryeos_node_runtime::identity::GrantContent::for_tests("qualification fixture", &scopes),
         "2026-09-29T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -981,6 +979,7 @@ product_qualification_policy:
 
 #[test]
 fn signed_probe_dependency_capture_refuses_changed_tool_envelope() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     use ryeos_engine::canonical_ref::CanonicalRef;
 
     let fixture = fixture()?;
@@ -1057,6 +1056,7 @@ fn signed_probe_dependency_capture_refuses_changed_tool_envelope() -> Result<()>
 
 #[test]
 fn signed_auxiliary_fixture_reconstructs_its_current_verifier() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let authority = fixture.state.state_store.pinned_state_authority()?;
     let current = resolve_current_bundle_verifier_identity_against_admitted(
@@ -1093,6 +1093,7 @@ fn signed_auxiliary_fixture_reconstructs_its_current_verifier() -> Result<()> {
 /// resolve before guarding no longer refuse with fork custody.
 #[test]
 fn verifier_resolution_refuses_under_a_held_guard_and_succeeds_without_one() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let authority = fixture.state.state_store.pinned_state_authority()?;
     let verifier_context = CurrentVerifierContext {
@@ -1145,6 +1146,7 @@ fn verifier_resolution_refuses_under_a_held_guard_and_succeeds_without_one() -> 
 
 #[test]
 fn published_auxiliary_fixture_passes_current_qualification_consumption() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let (hash, evidence) = seed_auxiliary_qualification(&fixture)?;
     let authority = fixture.state.state_store.pinned_state_authority()?;
@@ -1193,6 +1195,7 @@ fn published_auxiliary_fixture_passes_current_qualification_consumption() -> Res
 
 #[test]
 fn a_verifier_launch_cut_at_a_deadline_passes_every_qualification_remeasure() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let (hash, evidence) = seed_auxiliary_qualification_in_context(&fixture, None, true)?;
     let authority = fixture.state.state_store.pinned_state_authority()?;
@@ -1321,6 +1324,7 @@ fn a_verifier_launch_cut_at_a_deadline_passes_every_qualification_remeasure() ->
 
 #[test]
 fn shared_admission_check_admits_the_published_proof_and_refuses_another_product() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     use crate::operator_external_content::product_receipt::{
         ProductSourceVerification, load_product_source,
     };
@@ -1883,6 +1887,7 @@ fn seal_complete_launch(
 
 #[test]
 fn pinned_finalizer_admits_subject_and_current_qualified_auxiliary() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let pinned = pinned_fixture(&fixture).context("construct pinned complete-input fixture")?;
     bind_pinned_inputs(&fixture, &pinned).context("bind complete inputs")?;
@@ -1929,6 +1934,7 @@ fn pinned_finalizer_admits_subject_and_current_qualified_auxiliary() -> Result<(
 
 #[test]
 fn pinned_finalizer_refuses_missing_unknown_swapped_and_stale_auxiliary_proofs() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let fixture = fixture()?;
     let pinned = pinned_fixture(&fixture).context("construct negative pinned fixture")?;
     bind_pinned_inputs(&fixture, &pinned).context("bind negative fixture complete inputs")?;

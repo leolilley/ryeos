@@ -719,6 +719,16 @@ fn member_equals_standard_except_its_intended_differences() {
                         .remove("session_scopes");
                 }
             }
+            // A member node's operator cannot be recovered through its own
+            // record keys; a standard node allows any active record key.
+            "key_custody" => {
+                for value in [&mut ours, &mut theirs] {
+                    value
+                        .as_mapping_mut()
+                        .expect("key_custody section")
+                        .remove("operator_recovery");
+                }
+            }
             _ => {}
         }
         assert_eq!(
@@ -1051,7 +1061,7 @@ fn refusal_text(error: anyhow::Error) -> String {
     error
         .downcast_ref::<NodeRequirementRefused>()
         .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-        .0
+        .message
         .clone()
 }
 

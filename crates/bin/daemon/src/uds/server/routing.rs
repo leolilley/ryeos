@@ -17,15 +17,41 @@ pub(crate) async fn dispatch_on(
     surface: super::SocketSurface,
 ) -> RpcResponse {
     let lifecycle = super::ready_lifecycle_response(state);
-    dispatch_with_state(request, Some(state), None, &lifecycle, peer, surface).await
+    dispatch_with_state(request, Some(state), None, &lifecycle, peer, None, surface).await
 }
 
+/// The dynamic server's routing without peer credentials, as the tests drive
+/// it; the transport always passes the credentials it read.
+#[cfg(test)]
 pub(super) async fn dispatch_dynamic(
     request: RpcRequest,
     state: &super::DynamicServerState,
     peer: Option<&super::AuthenticatedUnixPeer>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
+    dispatch_dynamic_with_credentials(request, state, peer, None, surface).await
+}
+
+/// Route one request on the dynamic server, with the peer credentials the
+/// transport read; `lifecycle.identity_proof` names them in what it signs.
+pub(super) async fn dispatch_dynamic_with_credentials(
+    request: RpcRequest,
+    state: &super::DynamicServerState,
+    peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
+    surface: super::SocketSurface,
+) -> RpcResponse {
+    if request.method == ryeos_api::operator_socket::SERVICE_REQUEST_METHOD {
+        // The callback-only socket answers it as it answers any method it
+        // does not serve.
+        if surface != super::SocketSurface::Operator {
+            return unknown_method(request.request_id, &request.method);
+        }
+        return match state.signed_requests() {
+            Some(service) => service_request(request, service).await,
+            None => application_unavailable(request.request_id, &state.lifecycle()),
+        };
+    }
     let lifecycle = state.lifecycle();
     let application = state.application();
     let app = application
@@ -37,6 +63,7 @@ pub(super) async fn dispatch_dynamic(
         application.as_deref(),
         &lifecycle,
         peer,
+        credentials,
         surface,
     )
     .await;
@@ -50,6 +77,7 @@ async fn dispatch_with_state(
     publication: Option<&ryeos_executor::SelectedApplicationPublication>,
     lifecycle: &ryeos_node::LifecycleResponse,
     peer: Option<&super::AuthenticatedUnixPeer>,
+    credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
     // The surface gate precedes routing for both sockets. A refused method is
@@ -61,6 +89,13 @@ async fn dispatch_with_state(
     match request.method.as_str() {
         // Local lifecycle control has no public HTTP surface.
         "lifecycle.status" => lifecycle_status(request.request_id, lifecycle, state),
+
+        // A signed answer to a challenge, proving to a pinned local client
+        // that this process holds the node key. The control socket only: the
+        // callback-only socket admits `runtime.*` alone.
+        "lifecycle.identity_proof" => {
+            identity_proof(request.request_id, &request.params, credentials, state).await
+        }
 
         // The UDS-only health read remains available to ready clients, but it
         // is not a bootstrap alias for lifecycle.status. Before Ready,
@@ -95,6 +130,89 @@ async fn dispatch_with_state(
             }
         }
         other => unknown_method(request.request_id, other),
+    }
+}
+
+/// SHA-256 of this process's own executable image, computed at most once.
+///
+/// A digest taken once stays true for the life of the process: the kernel
+/// refuses writes to the file of an executing image (ETXTBSY), and replacing
+/// that file on disk by rename or unlink, as an upgrade does, leaves
+/// `/proc/self/exe` pointing at the original inode. The bytes of the running
+/// image therefore never change after start. Hashing a large binary on every
+/// proof made a proof slower than a caller's deadline on a loaded host.
+static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The cached digest of this process's own executable image. Only a
+/// successful read is kept: a failed read is reported to its caller and tried
+/// again on the next call, so a transient error at start does not leave every
+/// later proof unavailable.
+pub(crate) fn own_executable_sha256() -> Result<String> {
+    cache_successful_digest(&OWN_EXECUTABLE_SHA256, lillux::current_executable_sha256)
+}
+
+/// Return the cached value, or compute it and keep it only when it succeeds.
+fn cache_successful_digest(
+    cell: &std::sync::OnceLock<String>,
+    compute: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    if let Some(digest) = cell.get() {
+        return Ok(digest.clone());
+    }
+    let digest = compute()?;
+    Ok(cell.get_or_init(|| digest).clone())
+}
+
+/// Compute the executable digest now, so the first identity proof does not
+/// pay for it. A failure is logged and does not stop the daemon: each proof
+/// tries the read again, and reports it unavailable while it still fails.
+pub fn prime_own_executable_sha256() {
+    if let Err(error) = own_executable_sha256() {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "cannot digest the daemon executable yet; each identity proof tries again"
+        );
+    }
+}
+
+/// Answer `lifecycle.identity_proof`. The daemon builds the whole signed body
+/// itself from the kernel's peer credentials, its own pid and image, and the
+/// caller's challenge; nothing else of the request is signed. Before the node
+/// signing key is available (no application published yet) the answer is the
+/// unsigned `locked` form.
+async fn identity_proof(
+    request_id: u64,
+    params: &serde_json::Value,
+    credentials: Option<lillux::PeerCredentials>,
+    state: Option<&AppState>,
+) -> RpcResponse {
+    let Some(client) = credentials else {
+        return RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            "the connection's peer credentials are unavailable",
+        );
+    };
+    let signer = state.map(|state| state.identity.clone());
+    let params = params.clone();
+    let answered = tokio::task::spawn_blocking(move || {
+        ryeos_node::daemon_identity::answer_identity_proof(
+            &params,
+            client,
+            lillux::current_process_credentials().pid,
+            signer.as_deref(),
+            own_executable_sha256,
+        )
+    })
+    .await;
+    match answered {
+        Ok(Ok(response)) => RpcResponse::ok(request_id, json!(response)),
+        Ok(Err(refusal)) => RpcResponse::err(request_id, refusal.code, refusal.message),
+        Err(error) => RpcResponse::err(
+            request_id,
+            ryeos_node::daemon_identity::CODE_PROOF_UNAVAILABLE,
+            format!("identity proof task failed: {error}"),
+        ),
     }
 }
 
@@ -183,6 +301,70 @@ fn service_window_at(
         rolls_at: lillux::time::iso8601_from_unix_secs(
             now_unix_secs.saturating_add(headroom.service_seconds),
         ),
+    }
+}
+
+/// One signed service request carried as data: `method`, `path` (with its
+/// query), `headers` (signed-request headers and content type only) and
+/// `body` (base64). It goes to the HTTP listener's own admission and router;
+/// the answer carries the status, the same header allow-list and the body.
+async fn service_request(request: RpcRequest, service: super::SignedRequestService) -> RpcResponse {
+    use base64::Engine as _;
+    let id = request.request_id;
+    let refuse = |message: String| RpcResponse::err(id, "service_request_invalid", message);
+    let params = &request.params;
+    let text = |name: &str| params.get(name).and_then(serde_json::Value::as_str);
+    let (Some(method), Some(path)) = (text("method"), text("path")) else {
+        return refuse("service.request names a method and a path".to_owned());
+    };
+    let body = match text("body").map(|body| base64::engine::general_purpose::STANDARD.decode(body))
+    {
+        None => Vec::new(),
+        Some(Ok(body)) => body,
+        Some(Err(_)) => return refuse("body is not base64".to_owned()),
+    };
+    let mut builder = axum::http::Request::builder().method(method).uri(path);
+    if let Some(headers) = params.get("headers").and_then(serde_json::Value::as_object) {
+        for (name, value) in headers {
+            let Ok(header) = axum::http::HeaderName::from_bytes(name.as_bytes()) else {
+                return refuse(format!("header {name:?} is not a header name"));
+            };
+            if !ryeos_api::operator_socket::header_allowed(&header) {
+                return refuse(format!("header {name:?} may not travel on the socket"));
+            }
+            let Some(value) = value.as_str() else {
+                return refuse(format!("header {name:?} is not text"));
+            };
+            builder = builder.header(header, value);
+        }
+    }
+    let http_request = match builder.body(axum::body::Body::from(body)) {
+        Ok(http_request) => http_request,
+        Err(error) => return refuse(format!("not a request: {error}")),
+    };
+    let response = service(http_request).await;
+    let status = response.status().as_u16();
+    let headers: serde_json::Map<String, serde_json::Value> = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| ryeos_api::operator_socket::header_allowed(name))
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), json!(value)))
+        })
+        .collect();
+    match axum::body::to_bytes(response.into_body(), super::MAX_UDS_IN_FLIGHT_FRAME_BYTES).await {
+        Ok(body) => RpcResponse::ok(
+            id,
+            json!({
+                "status": status,
+                "headers": headers,
+                "body": base64::engine::general_purpose::STANDARD.encode(body),
+            }),
+        ),
+        Err(error) => RpcResponse::err(id, "service_response_too_large", error.to_string()),
     }
 }
 
@@ -309,6 +491,33 @@ fn rpc_result(request_id: u64, result: Result<serde_json::Value>) -> RpcResponse
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_executable_digest_is_computed_once_and_repeated() {
+        let first = own_executable_sha256().unwrap();
+        let second = own_executable_sha256().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 64);
+        let cached = OWN_EXECUTABLE_SHA256
+            .get()
+            .expect("the first call fills the cache");
+        assert_eq!(cached, &first);
+    }
+
+    #[test]
+    fn a_failed_digest_read_is_not_cached_and_a_success_is() {
+        let cell = std::sync::OnceLock::new();
+        let failed = cache_successful_digest(&cell, || Err(anyhow::anyhow!("transient")));
+        assert!(failed.is_err());
+        assert!(cell.get().is_none(), "a failure must not fill the cache");
+        let read = cache_successful_digest(&cell, || Ok("a".repeat(64))).unwrap();
+        assert_eq!(read, "a".repeat(64));
+        let cached = cache_successful_digest(&cell, || -> Result<String> {
+            panic!("a cached digest is never recomputed")
+        })
+        .unwrap();
+        assert_eq!(cached, "a".repeat(64));
+    }
 
     #[test]
     fn unknown_method_preserves_code_message_and_request_id() {

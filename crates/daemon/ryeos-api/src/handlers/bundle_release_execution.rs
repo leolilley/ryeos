@@ -616,6 +616,7 @@ pub(crate) async fn execute_pinned_graph(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: context.fingerprint.clone(),
         caller_scopes: context.scopes.clone(),
+        caller_grant: None,
         engine: Arc::clone(&project_ctx.request_engine),
         plan_ctx,
         requested_call: None,
@@ -1303,9 +1304,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
             &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-            &scopes,
-            "release qualification test operator",
-            state.identity.fingerprint(),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "release qualification test operator",
+                &scopes,
+            ),
             "2026-09-07T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &state.identity,

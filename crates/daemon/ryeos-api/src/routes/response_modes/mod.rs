@@ -2,6 +2,7 @@ pub mod browser_launch_mode;
 pub mod channel_stream_mode;
 pub mod event_stream_mode;
 pub mod execute_mode;
+pub mod frame_policy;
 pub mod handler_mode;
 pub mod json_mode;
 pub mod launch_mode;

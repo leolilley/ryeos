@@ -19,29 +19,37 @@ pub(crate) async fn export_artifact(
     let blob_hash = parameters
         .get("blob_hash")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("artifact export requires blob_hash"))?;
+        .ok_or_else(|| usage("artifact export requires blob_hash"))?;
     validate_blob_hash(blob_hash)?;
     let destination = parameters
         .get("destination")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("artifact export requires destination"))?;
+        .ok_or_else(|| usage("artifact export requires destination"))?;
     let destination = absolute_destination(destination)?;
     let target_name = destination
         .file_name()
-        .ok_or_else(|| local("artifact export destination has no file name"))?;
+        .ok_or_else(|| usage("artifact export destination has no file name"))?;
     let parent_path = destination
         .parent()
-        .ok_or_else(|| local("artifact export destination has no parent"))?;
+        .ok_or_else(|| usage("artifact export destination has no parent"))?;
     let parent = lillux::PinnedDirectory::open(parent_path)
-        .map_err(local_error)?
-        .ok_or_else(|| local("artifact export destination parent does not exist"))?;
-    parent.ensure_path_binding().map_err(local_error)?;
+        .map_err(export_io)?
+        .ok_or_else(|| {
+            refused(
+                "artifact export destination parent does not exist",
+                "create the destination's directory first, or choose another destination",
+            )
+        })?;
+    parent.ensure_path_binding().map_err(export_io)?;
     if parent
         .entry_no_follow(target_name)
-        .map_err(local_error)?
+        .map_err(export_io)?
         .is_some()
     {
-        return Err(local("artifact export destination already exists"));
+        return Err(refused(
+            "artifact export destination already exists",
+            "choose another destination, or remove the existing file",
+        ));
     }
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
@@ -56,7 +64,7 @@ pub(crate) async fn export_artifact(
     ));
     let mut staging = parent
         .open_regular_create(&temp_name, true, true, 0o600)
-        .map_err(local_error)?;
+        .map_err(export_io)?;
     let transfer = async {
         let mut offset = 0_u64;
         let mut declared_total = None;
@@ -88,47 +96,53 @@ pub(crate) async fn export_artifact(
             let chunk = response
                 .get("blob_chunk")
                 .and_then(Value::as_object)
-                .ok_or_else(|| local("objects/get-any omitted the artifact blob chunk"))?;
+                .ok_or_else(|| node_bug("objects/get-any omitted the artifact blob chunk"))?;
             let kind = chunk.get("kind").and_then(Value::as_str).unwrap_or("");
             if kind == "missing" {
-                return Err(local("artifact blob is not present on this node"));
+                return Err(refused(
+                    "artifact blob is not present on this node",
+                    "check the blob hash, or export it from the node that holds it",
+                ));
             }
             if kind != "blob_chunk"
                 || chunk.get("hash").and_then(Value::as_str) != Some(blob_hash)
                 || chunk.get("offset").and_then(Value::as_u64) != Some(offset)
             {
-                return Err(local("objects/get-any returned a contradictory artifact chunk"));
+                return Err(node_bug("objects/get-any returned a contradictory artifact chunk"));
             }
             let total = chunk
                 .get("total_size")
                 .and_then(Value::as_u64)
-                .ok_or_else(|| local("objects/get-any artifact chunk omitted total_size"))?;
+                .ok_or_else(|| node_bug("objects/get-any artifact chunk omitted total_size"))?;
             if declared_total
                 .replace(total)
                 .is_some_and(|prior| prior != total)
             {
-                return Err(local("artifact size changed during export"));
+                return Err(refused(
+                    "artifact size changed during export",
+                    "nothing was kept: retry the export",
+                ));
             }
             let encoded = chunk
                 .get("data")
                 .and_then(Value::as_str)
-                .ok_or_else(|| local("objects/get-any artifact chunk omitted data"))?;
+                .ok_or_else(|| node_bug("objects/get-any artifact chunk omitted data"))?;
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
-                .map_err(|error| local(format!("decode artifact chunk: {error}")))?;
+                .map_err(|error| node_bug(format!("decode artifact chunk: {error}")))?;
             if bytes.len() > ARTIFACT_EXPORT_CHUNK_BYTES {
-                return Err(local(
+                return Err(node_bug(
                     "objects/get-any artifact chunk exceeded its requested bound",
                 ));
             }
             let end = offset
-                .checked_add(u64::try_from(bytes.len()).map_err(local_error)?)
-                .ok_or_else(|| local("artifact export byte count overflow"))?;
+                .checked_add(u64::try_from(bytes.len()).map_err(bug_error)?)
+                .ok_or_else(|| node_bug("artifact export byte count overflow"))?;
             let eof = chunk.get("eof").and_then(Value::as_bool) == Some(true);
             if end > total || eof != (end == total) || (bytes.is_empty() && !eof) {
-                return Err(local("objects/get-any returned an invalid artifact byte range"));
+                return Err(node_bug("objects/get-any returned an invalid artifact byte range"));
             }
-            staging.write_all(&bytes).map_err(local_error)?;
+            staging.write_all(&bytes).map_err(export_io)?;
             digest.update(&bytes);
             offset = end;
             if eof {
@@ -137,24 +151,27 @@ pub(crate) async fn export_artifact(
         }
         let observed = format!("{:x}", digest.finalize());
         if observed != blob_hash {
-            return Err(local(
+            return Err(node_bug(
                 "exported artifact bytes do not match their durable identity",
             ));
         }
-        staging.sync_all().map_err(local_error)?;
-        lillux::set_open_regular_file_mode(&staging, 0o644).map_err(local_error)?;
-        parent.ensure_path_binding().map_err(local_error)?;
+        staging.sync_all().map_err(export_io)?;
+        lillux::set_open_regular_file_mode(&staging, 0o644).map_err(export_io)?;
+        parent.ensure_path_binding().map_err(export_io)?;
         match parent.rename_regular_child_noreplace_atomic(&temp_name, target_name, &staging) {
             Ok(()) => {}
             Err(error) if error.namespace_committed() => {
                 if let Err(sync_error) = parent.sync() {
-                    return Err(local(format!(
+                    return Err(refused(
+                        format!(
                         "artifact export committed at '{}' but directory durability is uncertain; do not retry to another destination: {error}; durability retry failed: {sync_error}",
                         destination.display()
-                    )));
+                    ),
+                        "the file is in place at that path: check it there, and do not export it again to another destination",
+                    ));
                 }
             }
-            Err(error) => return Err(local(format!("publish artifact export: {error}"))),
+            Err(error) => return Err(export_io(format!("publish artifact export: {error}"))),
         }
         Ok::<u64, CliError>(offset)
     }
@@ -194,14 +211,14 @@ pub(crate) async fn remote_delegate(
         None => DEFAULT_DELEGATION_LIFETIME_SECS,
         Some(Value::Number(number)) => number
             .as_u64()
-            .ok_or_else(|| local("--lifetime-secs must be a positive whole number"))?,
+            .ok_or_else(|| usage("--lifetime-secs must be a positive whole number"))?,
         Some(Value::String(text)) => text
             .parse::<u64>()
-            .map_err(|_| local("--lifetime-secs must be a positive whole number"))?,
-        Some(_) => return Err(local("--lifetime-secs must be a positive whole number")),
+            .map_err(|_| usage("--lifetime-secs must be a positive whole number"))?,
+        Some(_) => return Err(usage("--lifetime-secs must be a positive whole number")),
     };
     if lifetime_secs == 0 {
-        return Err(local("--lifetime-secs must be greater than zero"));
+        return Err(usage("--lifetime-secs must be greater than zero"));
     }
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
@@ -219,18 +236,20 @@ pub(crate) async fn remote_delegate(
     .await?;
     let facts = template
         .get("template")
-        .ok_or_else(|| local("the node did not return delegation facts"))?;
+        .ok_or_else(|| node_bug("the node did not return delegation facts"))?;
     let field = |name: &str| {
         facts
             .get(name)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| local(format!("delegation facts omit {name}")))
+            .ok_or_else(|| node_bug(format!("delegation facts omit {name}")))
     };
     let delegator = field("delegator")?;
     if delegator != format!("fp:{}", signer.fingerprint) {
-        return Err(local(
+        return Err(refused(
             "the node names another principal as the delegator than the key this CLI signs with",
+            "sign with the key the node knows as you: set RYEOS_CLIENT_KEY to it, or unset it \
+             to use this node's operator key",
         ));
     }
     let (delegate_site, delegate_node) = (field("delegate_site")?, field("delegate_node")?);
@@ -247,7 +266,7 @@ pub(crate) async fn remote_delegate(
         &scopes,
         not_after,
     );
-    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(local_error)?);
+    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(bug_error)?);
     let signed =
         ryeos_node_runtime::remote_delegation::SignedDelegation::with_signature(body, signature);
     execute_service(
@@ -273,10 +292,10 @@ fn text_list(value: Option<&Value>, flag: &str) -> Result<Vec<String>, CliError>
             .map(|item| {
                 item.as_str()
                     .map(str::to_owned)
-                    .ok_or_else(|| local(format!("--{flag} entries must be strings")))
+                    .ok_or_else(|| usage(format!("--{flag} entries must be strings")))
             })
             .collect(),
-        Some(_) => Err(local(format!("--{flag} must be text"))),
+        Some(_) => Err(usage(format!("--{flag} must be text"))),
     }
 }
 
@@ -297,14 +316,23 @@ pub(crate) async fn endorse_items(
     let project_path = parameters
         .get("project_path")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("endorse requires a project (--project <dir>)"))?;
-    let project = std::fs::canonicalize(project_path)
-        .map_err(|error| local(format!("project `{project_path}` is not readable: {error}")))?;
+        .ok_or_else(|| usage("endorse requires a project (--project <dir>)"))?;
+    let project = std::fs::canonicalize(project_path).map_err(|error| {
+        refused(
+            format!("project `{project_path}` is not readable: {error}"),
+            "check that the project directory exists and is readable, then retry",
+        )
+    })?;
     // Read before anything is signed: the announcement after the record names
     // the checkout by this text, and must not fail a change already made.
     let project_text = project
         .to_str()
-        .ok_or_else(|| local("the project path is not UTF-8"))?
+        .ok_or_else(|| {
+            refused(
+                "the project path is not UTF-8",
+                "use a project directory whose path is valid UTF-8",
+            )
+        })?
         .to_owned();
     let items = text_list(parameters.get("item"), "item")?;
     let kinds = text_list(parameters.get("kind"), "kind")?;
@@ -318,30 +346,30 @@ pub(crate) async fn endorse_items(
             number
                 .as_u64()
                 .filter(|secs| *secs > 0)
-                .ok_or_else(|| local("--lifetime-secs must be a positive whole number"))?,
+                .ok_or_else(|| usage("--lifetime-secs must be a positive whole number"))?,
         ),
         Some(Value::String(text)) => Some(
             text.parse::<u64>()
                 .ok()
                 .filter(|secs| *secs > 0)
-                .ok_or_else(|| local("--lifetime-secs must be a positive whole number"))?,
+                .ok_or_else(|| usage("--lifetime-secs must be a positive whole number"))?,
         ),
-        Some(_) => return Err(local("--lifetime-secs must be a positive whole number")),
+        Some(_) => return Err(usage("--lifetime-secs must be a positive whole number")),
     };
     if standing != items.is_empty() {
-        return Err(local(
+        return Err(usage(
             "endorse takes either --item <ref>... (these exact items) or --standing --kind <kind>... \
              (every item of those kinds the authoring key signs in the project), not both",
         ));
     }
     if standing && kinds.is_empty() {
-        return Err(local("--standing needs at least one --kind <kind>"));
+        return Err(usage("--standing needs at least one --kind <kind>"));
     }
     if !standing && (!kinds.is_empty() || lifetime_secs.is_some()) {
-        return Err(local("--kind and --lifetime-secs belong to --standing"));
+        return Err(usage("--kind and --lifetime-secs belong to --standing"));
     }
     if standing && lifetime_secs.is_none() {
-        return Err(local(
+        return Err(usage(
             "a standing endorsement must end: give --lifetime-secs <n> (at most 30 days, \
              2592000 seconds)",
         ));
@@ -362,8 +390,8 @@ pub(crate) async fn endorse_items(
             )
         })
         .await
-        .map_err(|error| local(format!("endorse worker stopped: {error}")))?
-        .map_err(|error| local(format!("{error:#}")))?
+        .map_err(|error| node_bug(format!("endorse worker stopped: {error}")))?
+        .map_err(|error| node_failed(format!("{error:#}")))?
     };
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
@@ -382,7 +410,7 @@ pub(crate) async fn endorse_items(
     let ledger_head = facts
         .get("ledger_head")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("the node did not return its endorsement ledger head"))?
+        .ok_or_else(|| node_bug("the node did not return its endorsement ledger head"))?
         .to_owned();
     if standing {
         // Refuse before signing anything what the node would refuse after.
@@ -392,24 +420,26 @@ pub(crate) async fn endorse_items(
             .map(|kinds| kinds.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         if let Some(kind) = kinds.iter().find(|kind| !allowed.contains(&kind.as_str())) {
-            return Err(local(format!(
-                "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing \
+            return Err(refused(
+                format!(
+                    "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing \
                  grant (kinds that can: {}). A standing grant would trust everything the \
-                 authoring key signs of it from now on; endorse its items one change at a time \
-                 with `ryeos endorse --item <ref>`",
-                if allowed.is_empty() {
-                    "none".to_owned()
-                } else {
-                    allowed.join(", ")
-                }
-            )));
+                 authoring key signs of it from now on",
+                    if allowed.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        allowed.join(", ")
+                    }
+                ),
+                "endorse its items one change at a time with `ryeos endorse --item <ref>`",
+            ));
         }
         let max = facts
             .get("max_standing_lifetime_secs")
             .and_then(Value::as_u64)
             .unwrap_or(ryeos_engine::trust::MAX_STANDING_LIFETIME_SECS);
         if lifetime_secs.is_some_and(|secs| secs > max) {
-            return Err(local(format!(
+            return Err(usage(format!(
                 "endorsement_standing_lifetime_too_long: --lifetime-secs is at most {max}"
             )));
         }
@@ -419,18 +449,21 @@ pub(crate) async fn endorse_items(
     // the owner is the principal the node registry resolves the endorsing
     // operator key to, never input.
     let declared = ryeos_state::project_identity::ProjectDeclaration::declared_name(&project)
-        .map_err(|error| local(format!("{error:#}")))?
+        .map_err(|error| node_failed(format!("{error:#}")))?
         .ok_or_else(|| {
-            local(format!(
+            refused(
+                format!(
                 "project_manifest_missing: {} has no {}; a project's name is the `name:` of its manifest",
                 project.display(),
                 ryeos_state::project_identity::PROJECT_DECLARATION_PATH
-            ))
+            ),
+                "add a manifest with a `name:` to the project, or pass the intended `--project <DIR>`",
+            )
         })?;
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-        .map_err(|error| local(format!("load the node signer registry: {error}")))?;
+        .map_err(|error| node_failed(format!("load the node signer registry: {error}")))?;
     let owner = ryeos_app::project_owner::owner_for_in(&trust, &signer.fingerprint)
-        .map_err(|error| local(format!("{error:#}")))?
+        .map_err(|error| node_failed(format!("{error:#}")))?
         .principal;
     let project_identity = ryeos_state::project_identity::ProjectIdentity::new(owner, declared);
     console
@@ -479,8 +512,8 @@ pub(crate) async fn endorse_items(
             &ledger_head,
         )
     };
-    body.validate_shape().map_err(local_error)?;
-    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(local_error)?);
+    body.validate_shape().map_err(bug_error)?;
+    let signature = signer.sign_bytes_base64(&body.signing_bytes().map_err(bug_error)?);
     let signed = SignedEndorsement::with_signature(body, signature);
     let mut recorded = execute_service(
         app_root,
@@ -519,7 +552,7 @@ fn parse_not_after(text: &str) -> Result<String, CliError> {
     lillux::time::unix_secs_from_iso8601(&candidate)
         .map(lillux::time::iso8601_from_unix_secs)
         .ok_or_else(|| {
-            local("--not-after must be a UTC date (YYYY-MM-DD) or instant (YYYY-MM-DDTHH:MM:SSZ)")
+            usage("--not-after must be a UTC date (YYYY-MM-DD) or instant (YYYY-MM-DDTHH:MM:SSZ)")
         })
 }
 
@@ -535,13 +568,13 @@ pub(crate) async fn publish_bundle(
     let bundle_name = parameters
         .get("bundle_name")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("publish requires a bundle name"))?
+        .ok_or_else(|| usage("publish requires a bundle name"))?
         .to_owned();
     let not_after = parse_not_after(
         parameters
             .get("not_after")
             .and_then(Value::as_str)
-            .ok_or_else(|| local("publish requires --not-after <date>"))?,
+            .ok_or_else(|| usage("publish requires --not-after <date>"))?,
     )?;
     console
         .info(&crate::tty::Diagnostic::info(
@@ -567,13 +600,13 @@ pub(crate) async fn publish_bundle(
             .get(name)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| local(format!("the node's freeze answer omits {name}")))
+            .ok_or_else(|| node_bug(format!("the node's freeze answer omits {name}")))
     };
     let number = |name: &str| {
         facts
             .get(name)
             .and_then(Value::as_u64)
-            .ok_or_else(|| local(format!("the node's freeze answer omits {name}")))
+            .ok_or_else(|| node_bug(format!("the node's freeze answer omits {name}")))
     };
     let (node_fingerprint, manifest_hash) = (text("node_fingerprint")?, text("manifest_hash")?);
     let version = text("bundle_version")?;
@@ -602,8 +635,8 @@ pub(crate) async fn publish_bundle(
         &lillux::time::iso8601_now(),
         read_bound,
     );
-    record.validate_shape().map_err(local_error)?;
-    let signing_text = record.operator_signing_text().map_err(local_error)?;
+    record.validate_shape().map_err(bug_error)?;
+    let signing_text = record.operator_signing_text().map_err(bug_error)?;
     let signature = signer.sign_bytes_base64(signing_text.as_bytes());
     let mut published = execute_service(
         app_root,
@@ -693,9 +726,9 @@ struct SignParameters {
 /// signing code, which reads no key file of its own.
 pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: SignParameters = serde_json::from_value(parameters.clone())
-        .map_err(|error| local(format!("sign parameters are invalid: {error}")))?;
+        .map_err(|error| usage(format!("sign parameters are invalid: {error}")))?;
     if params.item_refs.is_empty() {
-        return Err(local("sign requires at least one item ref"));
+        return Err(usage("sign requires at least one item ref"));
     }
     let app_root_for_announce = app_root.to_path_buf();
     let project_path_for_announce = params.project_path.clone();
@@ -711,8 +744,8 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
         )
     })
     .await
-    .map_err(|error| local(format!("sign worker stopped: {error}")))?
-    .map_err(|error| local(format!("{error:#}")))?;
+    .map_err(|error| node_bug(format!("sign worker stopped: {error}")))?
+    .map_err(|error| node_failed(format!("{error:#}")))?;
     if !report.is_total_success() {
         let failures = report
             .failed
@@ -726,7 +759,7 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
             })
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(local(format!(
+        return Err(failed(format!(
             "{}/{} items failed validation or signing: {failures}",
             report.failed.len(),
             report.total()
@@ -737,7 +770,7 @@ pub(crate) async fn sign_items(app_root: &Path, parameters: &Value) -> Result<Va
         .iter()
         .map(|outcome| outcome.item_ref.clone())
         .collect();
-    let mut value = serde_json::to_value(report).map_err(local_error)?;
+    let mut value = serde_json::to_value(report).map_err(bug_error)?;
     if !signed.is_empty() {
         value["announcement"] = announce_revised(
             &app_root_for_announce,
@@ -770,7 +803,7 @@ struct BundleSignParameters {
 /// file of its own.
 pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: BundleSignParameters = serde_json::from_value(parameters.clone())
-        .map_err(|error| local(format!("bundle sign parameters are invalid: {error}")))?;
+        .map_err(|error| usage(format!("bundle sign parameters are invalid: {error}")))?;
     let mut registry_roots = params.registry_roots;
     registry_roots.extend(params.registry_root);
     let app_root = app_root.to_path_buf();
@@ -784,9 +817,9 @@ pub(crate) async fn bundle_sign(app_root: &Path, parameters: &Value) -> Result<V
         )
     })
     .await
-    .map_err(|error| local(format!("bundle sign worker stopped: {error}")))?
-    .map_err(|error| local(format!("{error:#}")))?;
-    serde_json::to_value(report).map_err(local_error)
+    .map_err(|error| node_bug(format!("bundle sign worker stopped: {error}")))?
+    .map_err(|error| failed(format!("{error:#}")))?;
+    serde_json::to_value(report).map_err(bug_error)
 }
 
 #[derive(serde::Deserialize)]
@@ -801,7 +834,7 @@ struct ItemRemoveParameters {
 /// holds the key; the node need not be running.
 pub(crate) async fn item_remove(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: ItemRemoveParameters = serde_json::from_value(parameters.clone())
-        .map_err(|error| local(format!("item remove parameters are invalid: {error}")))?;
+        .map_err(|error| usage(format!("item remove parameters are invalid: {error}")))?;
     let app_root_for_announce = app_root.to_path_buf();
     let project_path = params.project_path.clone();
     let app_root = app_root.to_path_buf();
@@ -815,10 +848,10 @@ pub(crate) async fn item_remove(app_root: &Path, parameters: &Value) -> Result<V
         )
     })
     .await
-    .map_err(|error| local(format!("item remove worker stopped: {error}")))?
-    .map_err(|error| local(format!("{error:#}")))?;
+    .map_err(|error| node_bug(format!("item remove worker stopped: {error}")))?
+    .map_err(|error| node_failed(format!("{error:#}")))?;
     let item_ref = report.item_ref.clone();
-    let mut value = serde_json::to_value(report).map_err(local_error)?;
+    let mut value = serde_json::to_value(report).map_err(bug_error)?;
     value["announcement"] = announce_revised(
         &app_root_for_announce,
         json!({ "project_path": project_path, "item_refs": [item_ref] }),
@@ -848,7 +881,7 @@ struct ContentPinParameters {
 /// with the operator key, in this process.
 pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<Value, CliError> {
     let params: ContentPinParameters = serde_json::from_value(parameters.clone())
-        .map_err(|error| local(format!("content pin parameters are invalid: {error}")))?;
+        .map_err(|error| usage(format!("content pin parameters are invalid: {error}")))?;
     let app_root = app_root.to_path_buf();
     let signing_key = crate::client_key::load_operator_signing_key(&app_root)?;
     let report = tokio::task::spawn_blocking(move || {
@@ -865,9 +898,9 @@ pub(crate) async fn content_pin(app_root: &Path, parameters: &Value) -> Result<V
         )
     })
     .await
-    .map_err(|error| local(format!("content pin worker stopped: {error}")))?
-    .map_err(|error| local(format!("{error:#}")))?;
-    serde_json::to_value(report).map_err(local_error)
+    .map_err(|error| node_bug(format!("content pin worker stopped: {error}")))?
+    .map_err(|error| node_failed(format!("{error:#}")))?;
+    serde_json::to_value(report).map_err(bug_error)
 }
 
 /// Export one local qualification as a testimony the operator signs here.
@@ -884,7 +917,7 @@ pub(crate) async fn export_qualification_testimony(
             .get(name)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| local(format!("testimony export requires {name}")))
+            .ok_or_else(|| usage(format!("testimony export requires {name}")))
     };
     let remote = text("remote")?;
     let qualification_hash = text("qualification_hash")?;
@@ -893,7 +926,7 @@ pub(crate) async fn export_qualification_testimony(
         None | Some(Value::Null) => None,
         Some(Value::String(raw)) => Some(
             serde_json::from_str::<Value>(raw)
-                .map_err(|error| local(format!("--content is not JSON: {error}")))?,
+                .map_err(|error| usage(format!("--content is not JSON: {error}")))?,
         ),
         Some(value) => Some(value.clone()),
     };
@@ -921,9 +954,9 @@ pub(crate) async fn export_qualification_testimony(
         prepared
             .get("unsigned_testimony")
             .cloned()
-            .ok_or_else(|| local("the node did not return an unsigned testimony"))?,
+            .ok_or_else(|| node_bug("the node did not return an unsigned testimony"))?,
     )
-    .map_err(|error| local(format!("the node returned a malformed testimony: {error}")))?;
+    .map_err(|error| node_bug(format!("the node returned a malformed testimony: {error}")))?;
     check_prepared_testimony(
         &unsigned,
         &signer.fingerprint,
@@ -932,8 +965,8 @@ pub(crate) async fn export_qualification_testimony(
         content.as_ref(),
     )?;
     let mut signed = unsigned.clone();
-    signed.signature = signer.sign_bytes_base64(&unsigned.signing_bytes().map_err(local_error)?);
-    request["signed_testimony"] = serde_json::to_value(&signed).map_err(local_error)?;
+    signed.signature = signer.sign_bytes_base64(&unsigned.signing_bytes().map_err(bug_error)?);
+    request["signed_testimony"] = serde_json::to_value(&signed).map_err(bug_error)?;
     execute_service(app_root, &signer, service_call(request)).await
 }
 
@@ -951,9 +984,10 @@ fn check_prepared_testimony(
         REMOTE_QUALIFICATION_TESTIMONY_POLICY, RemoteQualificationTestimonyBody,
     };
     let refuse = |what: &str| {
-        local(format!(
-            "refusing to sign: the node's testimony {what}; nothing was signed"
-        ))
+        refused(
+            format!("refusing to sign: the node's testimony {what}; nothing was signed"),
+            "check that you named the right node and qualification, then retry",
+        )
     };
     if !unsigned.signature.is_empty() {
         return Err(refuse("arrived already signed"));
@@ -970,9 +1004,10 @@ fn check_prepared_testimony(
     }
     let body =
         RemoteQualificationTestimonyBody::from_value(&unsigned.evidence).map_err(|error| {
-            local(format!(
-                "refusing to sign: the testimony body is invalid: {error:#}"
-            ))
+            refused(
+                format!("refusing to sign: the testimony body is invalid: {error:#}"),
+                "check that you named the right node and qualification, then retry",
+            )
         })?;
     if body.qualification_attestation_hash != qualification_hash {
         return Err(refuse("speaks to another qualification than the one named"));
@@ -1009,15 +1044,21 @@ pub(crate) async fn admission_claim(
 ) -> Result<Value, CliError> {
     use crate::transport::signing::CLIENT_KEY_ENV;
     if std::env::var_os(CLIENT_KEY_ENV).is_none() {
-        return Err(local(format!(
-            "client_key_required: admission claim signs with the key {CLIENT_KEY_ENV} names; set it \
-             to the key being admitted (an absolute path to a mode 0600 key file)"
-        )));
+        return Err(refused(
+            format!(
+                "client_key_required: admission claim signs with the key {CLIENT_KEY_ENV} names, \
+                 and it is not set"
+            ),
+            format!(
+                "set {CLIENT_KEY_ENV} to the key being admitted (an absolute path to a mode 0600 \
+                 key file)"
+            ),
+        ));
     }
     let path = parameters
         .get("token_file")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("admission claim needs --token-file, the minted token's JSON"))?;
+        .ok_or_else(|| usage("admission claim needs --token-file, the minted token's JSON"))?;
     let file = std::fs::File::open(path).map_err(CliError::Io)?;
     let mut text = String::new();
     std::io::Read::read_to_string(
@@ -1026,13 +1067,13 @@ pub(crate) async fn admission_claim(
     )
     .map_err(CliError::Io)?;
     if text.len() as u64 > MINTED_TOKEN_MAX_BYTES {
-        return Err(local(format!(
+        return Err(usage(format!(
             "the token file is larger than {MINTED_TOKEN_MAX_BYTES} bytes"
         )));
     }
     let minted: ryeos_api::handlers::admission_claim::MintedToken = serde_json::from_str(&text)
         .map_err(|error| {
-            local(format!(
+            usage(format!(
                 "the token file is not a minted admission token: {error}"
             ))
         })?;
@@ -1050,8 +1091,8 @@ pub(crate) async fn admission_claim(
         lillux::time::unix_secs_now(),
         &nonce,
     )
-    .map_err(|refusal| local(refusal.to_string()))?;
-    let body = serde_json::to_vec(&request).map_err(local_error)?;
+    .map_err(|refusal| usage(refusal.to_string()))?;
+    let body = serde_json::to_vec(&request).map_err(bug_error)?;
     let url = format!(
         "{}/admission/claim",
         discovered.base_url.trim_end_matches('/')
@@ -1071,14 +1112,14 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
     let token = parameters
         .get("token")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("remote admit needs --token, the one-time admission token"))?;
+        .ok_or_else(|| usage("remote admit needs --token, the one-time admission token"))?;
     let label = parameters.get("label").and_then(Value::as_str);
     let mut scopes = delegation_scopes(parameters.get("scopes"))?;
     let as_principal = match parameters.get("as_principal") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => *flag,
         Some(Value::String(text)) => text == "true",
-        Some(_) => return Err(local("--as-principal takes no value")),
+        Some(_) => return Err(usage("--as-principal takes no value")),
     };
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
@@ -1117,13 +1158,13 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
     .await?;
     let facts = template
         .get("template")
-        .ok_or_else(|| local("the node did not return admission facts"))?;
+        .ok_or_else(|| node_bug("the node did not return admission facts"))?;
     let field = |name: &str| {
         facts
             .get(name)
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| local(format!("admission facts omit {name}")))
+            .ok_or_else(|| node_bug(format!("admission facts omit {name}")))
     };
     let (audience, origin_site_id, public_key) = (
         field("audience")?,
@@ -1185,13 +1226,13 @@ fn delegation_scopes(value: Option<&Value>) -> Result<Vec<String>, CliError> {
             .map(|item| {
                 item.as_str()
                     .map(str::to_owned)
-                    .ok_or_else(|| local("--scopes entries must be strings"))
+                    .ok_or_else(|| usage("--scopes entries must be strings"))
             })
             .collect::<Result<_, _>>()?,
         _ => Vec::new(),
     };
     if scopes.is_empty() {
-        return Err(local(
+        return Err(usage(
             "a delegation needs --scopes: the capabilities this node may use for you on the remote, \
              for example --scopes ryeos.execute.service.remote/run",
         ));
@@ -1224,10 +1265,10 @@ pub(crate) async fn call_timeline_service(
     let result = response
         .get("result")
         .cloned()
-        .ok_or_else(|| local(format!("the node returned no result: {response}")))?;
+        .ok_or_else(|| node_bug(format!("the node returned no result: {response}")))?;
     // The timeline contract has one version; a node speaking another is
     // refused, not drawn.
-    ryeos_client_base::ui::timeline::require_timeline_contract(&result).map_err(local)?;
+    ryeos_client_base::ui::timeline::require_timeline_contract(&result).map_err(node_bug)?;
     Ok(result)
 }
 
@@ -1242,12 +1283,12 @@ pub(crate) async fn threads_timeline(
 ) -> Result<Option<Value>, CliError> {
     let object = parameters
         .as_object()
-        .ok_or_else(|| local("threads timeline parameters must be an object"))?;
+        .ok_or_else(|| usage("threads timeline parameters must be an object"))?;
     if let Some(unknown) = object
         .keys()
         .find(|key| !matches!(key.as_str(), "chain_root_id" | "limit" | "json"))
     {
-        return Err(local(format!(
+        return Err(usage(format!(
             "threads timeline does not take --{}",
             unknown.replace('_', "-")
         )));
@@ -1255,12 +1296,12 @@ pub(crate) async fn threads_timeline(
     let chain_root_id = object
         .get("chain_root_id")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("threads timeline requires a chain_root_id"))?;
+        .ok_or_else(|| usage("threads timeline requires a chain_root_id"))?;
     let json_output = match object.get("json") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
         Some(Value::Bool(true)) => true,
         Some(Value::String(text)) => text != "false",
-        Some(_) => return Err(local("--json takes no value")),
+        Some(_) => return Err(usage("--json takes no value")),
     };
     let mut service_parameters = json!({ "chain_root_id": chain_root_id });
     if let Some(limit) = object.get("limit").filter(|limit| !limit.is_null()) {
@@ -1298,7 +1339,7 @@ async fn execute_service(
         serde_json::to_value(ryeos_app::execution_policy::ExecutionPolicy::projectless(
             ryeos_app::execution_policy::ExecutionResponse::Wait,
         ))
-        .map_err(local_error)?;
+        .map_err(bug_error)?;
     let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
     let body_bytes = serde_json::to_vec(&body).expect("JSON value serialization");
@@ -1308,12 +1349,12 @@ async fn execute_service(
     response
         .get("result")
         .cloned()
-        .ok_or_else(|| local(format!("the node returned no result: {response}")))
+        .ok_or_else(|| node_bug(format!("the node returned no result: {response}")))
 }
 
 fn absolute_destination(raw: &str) -> Result<PathBuf, CliError> {
     if raw.trim() != raw || raw.is_empty() || raw.chars().any(char::is_control) {
-        return Err(local("artifact export destination is invalid"));
+        return Err(usage("artifact export destination is invalid"));
     }
     let path = PathBuf::from(raw);
     if path.is_absolute() {
@@ -1321,7 +1362,12 @@ fn absolute_destination(raw: &str) -> Result<PathBuf, CliError> {
     } else {
         std::env::current_dir()
             .map(|cwd| cwd.join(path))
-            .map_err(local_error)
+            .map_err(|error| {
+                refused(
+                    format!("read the current directory: {error}"),
+                    "run it from a directory that still exists, or give an absolute destination",
+                )
+            })
     }
 }
 
@@ -1334,20 +1380,50 @@ fn validate_blob_hash(value: &str) -> Result<(), CliError> {
     {
         Ok(())
     } else {
-        Err(local(
+        Err(usage(
             "artifact export requires a canonical SHA-256 blob hash",
         ))
     }
 }
 
-fn local(detail: impl Into<String>) -> CliError {
+fn refused(detail: impl Into<String>, fix: impl Into<String>) -> CliError {
     CliError::Local {
         detail: detail.into(),
+        fix: fix.into(),
     }
 }
 
-fn local_error(error: impl std::fmt::Display) -> CliError {
-    local(error.to_string())
+/// The arguments did not fit the command.
+fn usage(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::USAGE)
+}
+
+/// The node's answer was not what this CLI and the node agree on.
+fn node_bug(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::BUG)
+}
+
+/// A step that cannot fail unless ryeos itself is wrong.
+fn bug_error(error: impl std::fmt::Display) -> CliError {
+    node_bug(error.to_string())
+}
+
+/// The node's operation failed and its message names the cause.
+fn node_failed(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::NODE)
+}
+
+/// The operation ran and reported failures of its own.
+fn failed(detail: impl Into<String>) -> CliError {
+    refused(detail, crate::error::fix::RESULT)
+}
+
+/// Writing the exported file failed.
+fn export_io(error: impl std::fmt::Display) -> CliError {
+    refused(
+        error.to_string(),
+        "check that the destination directory is writable and has space, then retry",
+    )
 }
 
 /// `ryeos thread verify-attestation <thread_id> [--node fp:<hex>]`: fetch a
@@ -1363,12 +1439,12 @@ pub(crate) async fn thread_verify_attestation(
 ) -> Result<Value, CliError> {
     let object = parameters
         .as_object()
-        .ok_or_else(|| local("thread verify-attestation parameters must be an object"))?;
+        .ok_or_else(|| usage("thread verify-attestation parameters must be an object"))?;
     if let Some(unknown) = object
         .keys()
         .find(|key| !matches!(key.as_str(), "thread_id" | "node"))
     {
-        return Err(local(format!(
+        return Err(usage(format!(
             "thread verify-attestation does not take --{}",
             unknown.replace('_', "-")
         )));
@@ -1376,17 +1452,20 @@ pub(crate) async fn thread_verify_attestation(
     let thread_id = object
         .get("thread_id")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("thread verify-attestation requires a thread_id"))?;
+        .ok_or_else(|| usage("thread verify-attestation requires a thread_id"))?;
     let flag_pin = match object.get("node") {
         None | Some(Value::Null) => None,
         Some(Value::String(node)) => {
             let raw = node.strip_prefix("fp:").unwrap_or(node);
-            if raw.len() != 64 || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                return Err(local("--node takes a node fingerprint, fp:<64 hex>"));
+            let prefix = if raw.len() == node.len() { "" } else { "fp:" };
+            if let Some(reason) = crate::error::typed_fingerprint_refusal(raw, prefix) {
+                return Err(usage(format!(
+                    "--node takes a node fingerprint, fp:<64 hex>: {reason}"
+                )));
             }
-            Some(raw.to_ascii_lowercase())
+            Some(raw.to_owned())
         }
-        Some(_) => return Err(local("--node takes a node fingerprint, fp:<64 hex>")),
+        Some(_) => return Err(usage("--node takes a node fingerprint, fp:<64 hex>")),
     };
 
     crate::daemon_preflight::lifecycle_preflight(app_root).await?;
@@ -1420,16 +1499,16 @@ pub(crate) async fn thread_verify_attestation(
         answer
             .get("attestation")
             .cloned()
-            .ok_or_else(|| local("the node returned no attestation"))?,
+            .ok_or_else(|| node_bug("the node returned no attestation"))?,
     )
     .map_err(|error| {
-        local(format!(
+        node_bug(format!(
             "the node returned a malformed attestation: {error}"
         ))
     })?;
     let record = answer
         .get("record")
-        .ok_or_else(|| local("the node returned no thread record"))?;
+        .ok_or_else(|| node_bug("the node returned no thread record"))?;
     let text = |name: &str| record.get(name).and_then(Value::as_str).map(str::to_owned);
     let facts = ryeos_state::job_attestation::JobRecordFacts {
         thread_id: text("thread_id").unwrap_or_default(),
@@ -1453,14 +1532,14 @@ pub(crate) async fn thread_verify_attestation(
     let served_key = identity
         .get("signing_key")
         .and_then(Value::as_str)
-        .ok_or_else(|| local("the node returned no signing key"))?;
+        .ok_or_else(|| node_bug("the node returned no signing key"))?;
     let key = decode_ed25519_key(served_key)?;
     let served_fingerprint = lillux::crypto::fingerprint(&key);
     let pin = match flag_pin {
         Some(pin) => Some(pin),
         None => {
             let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
-                .map_err(|error| local(format!("load the node signer registry: {error}")))?;
+                .map_err(|error| node_failed(format!("load the node signer registry: {error}")))?;
             // The full signer list, retired signers included: a pin names a
             // key the node's registry holds, not what a runtime receives.
             trust
@@ -1490,9 +1569,10 @@ pub(crate) async fn thread_verify_attestation(
         "note": note,
     });
     if !report.consistent() {
-        return Err(local(format!(
-            "the attestation does not verify: {rendered}"
-        )));
+        return Err(refused(
+            format!("the attestation does not verify: {rendered}"),
+            "do not trust this thread's record; check that --node names the node that ran it",
+        ));
     }
     Ok(rendered)
 }
@@ -1500,14 +1580,14 @@ pub(crate) async fn thread_verify_attestation(
 fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliError> {
     let encoded = text
         .strip_prefix("ed25519:")
-        .ok_or_else(|| local("the node's signing key is not ed25519:<base64>"))?;
+        .ok_or_else(|| node_bug("the node's signing key is not ed25519:<base64>"))?;
     let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
         .decode(encoded)
-        .map_err(|error| local(format!("the node's signing key is not base64: {error}")))?
+        .map_err(|error| node_bug(format!("the node's signing key is not base64: {error}")))?
         .try_into()
-        .map_err(|_| local("the node's signing key is not 32 bytes"))?;
+        .map_err(|_| node_bug("the node's signing key is not 32 bytes"))?;
     lillux::crypto::VerifyingKey::from_bytes(&bytes)
-        .map_err(|error| local(format!("the node's signing key is invalid: {error}")))
+        .map_err(|error| node_bug(format!("the node's signing key is invalid: {error}")))
 }
 
 #[cfg(test)]
@@ -1551,6 +1631,31 @@ mod tests {
             assert!(
                 matches!(error, CliError::Local { .. }),
                 "{parameters}: {error:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_uppercase_node_fingerprint_flag_is_refused_with_the_lowercased_fix() {
+        let root = tempfile::tempdir().unwrap();
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        for (given, suggestion) in [
+            (format!("fp:{upper}"), format!("fp:{lower}")),
+            (upper.clone(), lower.clone()),
+        ] {
+            let error = thread_verify_attestation(
+                root.path(),
+                &json!({ "thread_id": "T-1", "node": given }),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("--node takes a node fingerprint"), "{error}");
+            assert!(error.contains("64 lowercase hex"), "{error}");
+            assert!(
+                error.contains(&format!("did you mean `{suggestion}`?")),
+                "{error}"
             );
         }
     }

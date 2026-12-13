@@ -233,6 +233,14 @@ async fn stop_and_collect_daemon_stderr(child: &mut Child, stderr_path: &Path) -
     stderr
 }
 
+/// The `startup.sequence` of a `node_starting` readiness body, when it has one.
+fn startup_sequence(body: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .pointer("/error/startup/sequence")?
+        .as_u64()
+}
+
 async fn wait_for_daemon_ready(
     child: &mut Child,
     bind: SocketAddr,
@@ -244,6 +252,18 @@ async fn wait_for_daemon_ready(
         .build()
         .expect("the HTTP client builds");
     let url = format!("http://{bind}/_ryeos/ready");
+
+    // The daemon's own readiness report says whether startup recovery is still
+    // moving: its `startup.sequence` advances with every phase or progress
+    // update. A daemon that keeps advancing is given a fresh window of the
+    // original length each time it does, up to a hard cap of three windows
+    // from now; one whose sequence stops moving for a whole window fails with
+    // the state it was last seen in.
+    let started = Instant::now();
+    let window = deadline.saturating_duration_since(started);
+    let hard_cap = started + window * 3;
+    let mut deadline = deadline;
+    let mut last_sequence: Option<u64> = None;
 
     loop {
         let detail = match client
@@ -265,6 +285,12 @@ async fn wait_for_daemon_ready(
                         "{context} reported a terminal startup failure at {url}: HTTP {status}: \
                          {body}\ndaemon stderr:\n{stderr}"
                     );
+                }
+                if let Some(sequence) = startup_sequence(&body)
+                    && last_sequence != Some(sequence)
+                {
+                    last_sequence = Some(sequence);
+                    deadline = deadline.max((Instant::now() + window).min(hard_cap));
                 }
                 format!("HTTP {status}: {body}")
             }
@@ -1848,12 +1874,24 @@ impl DaemonHarness {
     /// for the next start.
     #[cfg(unix)]
     pub async fn stop_gracefully(&mut self) -> anyhow::Result<()> {
-        use std::os::fd::AsFd as _;
-
-        let stream = std::os::unix::net::UnixStream::connect(&self.uds_path)
+        let mut stream = lillux::LocalDuplexStream::connect(&self.uds_path)
             .with_context(|| format!("connect daemon endpoint {}", self.uds_path.display()))?;
-        let peer = lillux::local_ipc::AuthenticatedUnixPeer::capture(stream.as_fd())?;
-        peer.require_executable_name(std::ffi::OsStr::new("ryeosd"))?;
+        // The daemon is not dumpable, so its image is not readable from here:
+        // it proves its own identity under the node key over this connection.
+        let proven = ryeos_node::daemon_identity::prove_connected_daemon(
+            &mut stream,
+            &self.state_path,
+            Duration::from_secs(10),
+        )?;
+        anyhow::ensure!(
+            matches!(
+                proven.identity,
+                ryeos_node::daemon_identity::DaemonIdentity::Proven { .. }
+            ),
+            "the harness daemon could not prove its identity: {:?}",
+            proven.identity
+        );
+        let peer = proven.peer;
         drop(stream);
         peer.request_termination()
             .context("request orderly daemon stop")?;

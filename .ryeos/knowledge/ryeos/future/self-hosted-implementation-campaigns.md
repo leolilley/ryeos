@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:74e9b59596578b107f47da7064bf72d9e716c59017df862844baa3c0a15d494f:NNMjv+ySlKuIVoYE9UnNrOBV1CkaSf8E6OebVk/DdW2+PW+Qag3pd/ulBXyqbmBQFyqhVl9VgtmTmWtgBuoJCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:02Z:08c51daaf665813a37d74739770fb46025cb368888a23625a2c4de30c35ff514:z9ae7SNuIcEtnfD9ogYwCh63YkWencKfGZZUuwgnVuvyjIZOcodeWEgY7WOTxMpcPlsDxEyeGh0FYOFsQ7IMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: self-hosted-implementation-campaigns
@@ -197,7 +197,7 @@ Candidate RyeOS binaries may be exercised only as bounded children using:
 - distinct loopback ports and control sockets;
 - no access to host node state, keys, credentials, or policy;
 - explicit process-group ownership and cleanup; and
-- retained logs, exit status, capsule, and test evidence.
+- retained logs, exit status, admitted launch capsule, and test evidence.
 
 A candidate daemon is not the daemon hosting the campaign. Its identity,
 database, trust, and observations belong to the disposable candidate test
@@ -214,7 +214,7 @@ The campaign chain should make the implementation legible without treating
 terminal scrollback as authority. Retained facts include:
 
 - starting project HEAD and admitted project authority;
-- worker-execution exact program, placement thread, capsule, and boot epochs;
+- worker-execution exact program, placement thread, admitted launch capsule, and boot epochs;
 - authored goal, bounds, and every owner-issued continuation instruction;
 - canonical commands and bounded outputs;
 - source changes and candidate snapshots;

@@ -22,7 +22,7 @@ mod runtime_qualification;
 mod runtime_qualification_fixture;
 
 use qualification_fixture_node::{
-    RuntimeBinaries, install_large_runtime_content, install_runtime_files, link_remote_operator,
+    RuntimeBinaries, admit_remote_operator, install_large_runtime_content, install_runtime_files,
     private_directory, run_on_test_node,
 };
 use qualification_node::{
@@ -507,19 +507,21 @@ fn run_receiver(
             // The receiver's operator trusts the origin's operator as a remote
             // operator of its site, and the origin's node as a remote node of it.
             let now = lillux::time::iso8601_now();
-            link_remote_operator(&mut state, &origin.operator_signing_key);
+            admit_remote_operator(&mut state, &origin.operator_signing_key);
             let operator_fingerprint = origin.operator_principal.strip_prefix("fp:").unwrap();
             ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
                 &state.config.authorized_keys_dir,
                 operator_fingerprint,
                 &origin.operator_key,
-                &[
-                    "ryeos.execute.service.external-content/accept-qualification-testimony"
-                        .to_owned(),
-                    "ryeos.execute.service.external-execution/admit-candidate-program".to_owned(),
-                ],
-                "portable content testimony origin operator",
-                state.identity.fingerprint(),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "portable content testimony origin operator",
+                    &[
+                        "ryeos.execute.service.external-content/accept-qualification-testimony"
+                            .to_owned(),
+                        "ryeos.execute.service.external-execution/admit-candidate-program"
+                            .to_owned(),
+                    ],
+                ),
                 &now,
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &state.identity,
@@ -536,12 +538,13 @@ fn run_receiver(
                     &base64::engine::general_purpose::STANDARD,
                     origin.node_key.as_bytes(),
                 ),
-                &[
-                    "ryeos.execute.service.external-content/accept-qualification-testimony"
-                        .to_owned(),
-                ],
-                "portable content testimony origin node",
-                state.identity.fingerprint(),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "portable content testimony origin node",
+                    &[
+                        "ryeos.execute.service.external-content/accept-qualification-testimony"
+                            .to_owned(),
+                    ],
+                ),
                 &now,
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &origin.site_id,

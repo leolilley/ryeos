@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:43:59Z:50eb0b6722ea770489a21088dd0b3c4681936e7658b96840303b2039fbefe4c4:1KJaF+D1P33I+amfehVc4iYRXCYfAFBXOG7MVVZekWqxFu7RxvLwJMLD0MyFu/9NhfRbB/229QyPoxN3OXZ2BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T22:54:10Z:42affb8edb4483a6734bce3ba47c72292c035084fc80dd29bb934ee6ad574140:YyBORWSbunBFLONHhRO9znvfLOOohBqpkMzfq9C0aLL2na/iRA7Cda7DrLLykZbgnUxDPDjl9yNV3fdJJkIaAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -23,17 +23,17 @@ if [[ $1 == admission-token ]]; then
 else
     [[ ${CLAIM_FAILS:-} ]] && exit 1
     fp="$(openssl pkey -in "$RYEOS_CLIENT_KEY" -pubout -outform DER | tail -c 32 | sha256sum | cut -d' ' -f1)"
-    printf 'fingerprint = "%s"\ngranted_by = "admission:abc"\n' "$fp" >"$RYEOS_APP_ROOT/.ryeos/node/auth/authorized_keys/$fp.toml"
+    printf 'fingerprint = "%s"\n[issued]\nkind = "admission"\nevidence = "admission:abc"\n' "$fp" >"$RYEOS_APP_ROOT/.ryeos/node/auth/authorized_keys/$fp.toml"
 fi
 F
 chmod 700 "$work/ryeos"
 cat >"$work/table.md" <<'T'
-| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
-|---|---|---|---|---|---|---|---|---|---|
-| test node | `alpha` | x | standard | local | 127.0.0.1:1 | yes | discard-test-members | yes | release |
-| test node, second | `beta` | x | standard | local | 127.0.0.1:2 | yes | discard-test-members | yes | release |
-| standing release node | `stand` | x | release-authority | local | 127.0.0.1:3 | yes | own-history-only | no | release |
-| standing but marked removable | `halfway` | x | standard | local | 127.0.0.1:4 | yes | discard-test-members | no | release |
+| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile | Mock model |
+|---|---|---|---|---|---|---|---|---|---|---|
+| test node | `alpha` | x | standard | local | 127.0.0.1:1 | yes | discard-test-members | yes | release | no |
+| test node, second | `beta` | x | standard | local | 127.0.0.1:2 | yes | discard-test-members | yes | release | no |
+| standing release node | `stand` | x | release-authority | local | 127.0.0.1:3 | yes | own-history-only | no | release | no |
+| standing but marked removable | `halfway` | x | standard | local | 127.0.0.1:4 | yes | discard-test-members | no | release | no |
 T
 chmod 600 "$work/table.md"
 export CALLS="$work/calls" RM_NODE_RYEOS="$work/ryeos"

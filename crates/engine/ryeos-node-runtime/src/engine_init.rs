@@ -556,6 +556,7 @@ pub fn load_test_daemon_execution_isolation(
         backend,
         None,
         None,
+        None,
     )
     .map(Arc::new)
     .map_err(anyhow::Error::from)

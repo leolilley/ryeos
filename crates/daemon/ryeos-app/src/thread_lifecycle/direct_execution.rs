@@ -3918,6 +3918,16 @@ impl ProcessContainmentRequirement {
     /// release-authority node; the node exceeds that floor with its own
     /// containment and the signed policy is not rewritten. A non-enforced
     /// node keeps the requirement unchanged.
+    /// Where the node gives every job its own memory ceiling, every launch
+    /// runs in its own cgroup scope: no job shares the controller's leaf.
+    pub fn with_job_ceiling(self, ceiling_applied: bool) -> Self {
+        if ceiling_applied {
+            self.at_least(Self::CgroupScope)
+        } else {
+            self
+        }
+    }
+
     pub fn with_enforced_floor(self, enforced: bool) -> Self {
         if enforced {
             self.at_least(Self::AnyQualifiedContainment)
@@ -4312,7 +4322,11 @@ pub fn spawn_item(
     {
         Some(
             crate::execution_resources::prepare_thread_scope_only(state, thread_id, launch_owner)
-                .map_err(SpawnItemFailure::before_contact)?,
+                .map_err(|error| {
+                SpawnItemFailure::before_contact(crate::execution_resources::require_job_scope(
+                    state, error,
+                ))
+            })?,
         )
     } else {
         None

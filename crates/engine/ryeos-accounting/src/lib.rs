@@ -13,6 +13,7 @@ pub mod money;
 pub mod resource;
 pub mod rpc;
 pub mod state;
+pub mod unit;
 pub mod usage_status;
 
 pub use admission::{
@@ -21,10 +22,9 @@ pub use admission::{
 };
 pub use authority::{
     BillableDimension, CREDENTIAL_BINDING_MAC_CONTRACT, ChargeReconciliationAuthority,
-    ClosedBillableDimensionSet, Currency, FinalityContract, HexDigest,
-    PROVIDER_CHARGE_CAP_SCHEMA_VERSION, ProviderAccountingAuthority, ProviderChargeCapContract,
-    SPEND_TARIFF_SCHEMA_VERSION, SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument,
-    credential_binding_digest,
+    ClosedBillableDimensionSet, FinalityContract, HexDigest, PROVIDER_CHARGE_CAP_SCHEMA_VERSION,
+    ProviderAccountingAuthority, ProviderChargeCapContract, SPEND_TARIFF_SCHEMA_VERSION,
+    SpendBoundAuthority, SpendBoundCertificate, SpendTariffDocument, credential_binding_digest,
 };
 pub use event::{
     PROVIDER_ATTEMPT_BUDGET_TRANSITION_VERSION, ProviderAttemptBudgetTransitionV1, transition_id,
@@ -61,5 +61,10 @@ pub use rpc::{
 };
 pub use state::{
     AccountHealth, AttemptBudgetState, AuthorityHealth, ChargeBasis, ReconciliationReason,
+};
+pub use unit::{
+    Amount, AmountArithmeticError, AmountSet, AmountUnitDuplicate, AmountUnitInvalid,
+    AmountUnitMismatch, BudgetUnitNotBudgeted, ExecutionUnitConflict, MAX_UNIT_BYTES,
+    MAX_UNIT_ECHO_BYTES, RefusalAt, ensure_single_unit, require_same_unit, validate_unit,
 };
 pub use usage_status::{InvalidUsageStatus, UsageStatus};

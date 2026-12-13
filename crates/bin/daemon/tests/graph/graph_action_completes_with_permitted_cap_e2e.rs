@@ -108,6 +108,8 @@ config:
 }
 
 /// Plant a graph whose ordinary inline action targets an in-process service.
+/// The service records a thread (no `record_thread: false`), so the child is a
+/// recorded inline child.
 /// This is the other launch-driver half of the generic runtime-action intent
 /// contract; the existing echo fixture above covers a subprocess child.
 fn plant_in_process_service_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
@@ -118,13 +120,13 @@ version: "1.0.0"
 requires:
   capabilities:
     declared:
-      - ryeos.execute.service.health/status
+      - ryeos.execute.service.federation/capabilities
 config:
   start: inspect
   nodes:
     inspect:
       action:
-        item_id: "service:health/status"
+        item_id: "service:federation/capabilities"
         ref_bindings: {}
         params: {}
       next:

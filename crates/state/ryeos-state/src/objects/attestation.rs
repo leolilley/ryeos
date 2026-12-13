@@ -181,8 +181,12 @@ impl Attestation {
     pub fn issuer_fingerprint(&self) -> anyhow::Result<&str> {
         self.issuer
             .strip_prefix(ISSUER_PREFIX)
-            .filter(|fp| is_valid_fingerprint(fp))
             .ok_or_else(|| anyhow!("issuer must be fp:<64-hex-fingerprint>"))
+            .and_then(|fp| {
+                lillux::crypto::Fingerprint::parse(fp)
+                    .map_err(|error| anyhow!("issuer must be fp:<64-hex-fingerprint>: {error}"))?;
+                Ok(fp)
+            })
     }
 
     fn validate_unsigned_fields(&self) -> anyhow::Result<()> {
@@ -240,17 +244,10 @@ impl Attestation {
 }
 
 fn issuer_from_fingerprint(fingerprint: &str) -> anyhow::Result<String> {
-    if !is_valid_fingerprint(fingerprint) {
-        anyhow::bail!("invalid signer fingerprint: {fingerprint}");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        anyhow::bail!("invalid signer fingerprint: {fingerprint}: {error}");
     }
     Ok(format!("{ISSUER_PREFIX}{fingerprint}"))
-}
-
-fn is_valid_fingerprint(fingerprint: &str) -> bool {
-    fingerprint.len() == 64
-        && fingerprint
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn parse_utc_rfc3339_seconds(input: &str) -> anyhow::Result<i64> {
@@ -335,6 +332,16 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 mod tests {
     use super::*;
     use crate::signer::TestSigner;
+
+    #[test]
+    fn uppercase_signer_fingerprint_is_refused() {
+        let error = issuer_from_fingerprint(&"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("invalid signer fingerprint"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(issuer_from_fingerprint(&"ab".repeat(32)).is_ok());
+    }
 
     fn subject_hash() -> String {
         "ab".repeat(32)

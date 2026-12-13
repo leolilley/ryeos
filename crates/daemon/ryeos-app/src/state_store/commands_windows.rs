@@ -300,9 +300,31 @@ impl StateStore {
             .lock()
             .map_err(|_| anyhow!("active in-process-handler registry poisoned"))?;
         let g = self.lock()?;
-        if let Some(chain_root_id) = in_process_chain_member_root_locked(&g, child_thread_id)? {
+        self.record_child_link_locked(
+            &g,
+            &active,
+            parent_thread_id,
+            child_thread_id,
+            relation,
+            cancel_on_parent_end,
+        )
+    }
+
+    /// The body of [`Self::record_child_link_with_cancel_flag`], run under
+    /// the caller's write permit, in-process registry lock and store lock (in
+    /// that order), so a caller can link inside a larger critical section.
+    pub(super) fn record_child_link_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        active: &HashMap<String, InProcessHandlerControl>,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        relation: &str,
+        cancel_on_parent_end: bool,
+    ) -> Result<Option<StopIntent>> {
+        if let Some(chain_root_id) = in_process_chain_member_root_locked(g, child_thread_id)? {
             return replay_in_process_chain_member_link_locked(
-                &g,
+                g,
                 &chain_root_id,
                 parent_thread_id,
                 child_thread_id,
@@ -320,8 +342,7 @@ impl StateStore {
                 .ok_or_else(|| {
                     anyhow!("child runtime row missing before shutdown stop: {child_thread_id}")
                 })?;
-            if let Some(refusal) =
-                in_process_stop_refusal_locked(&active, &runtime, child_thread_id)
+            if let Some(refusal) = in_process_stop_refusal_locked(active, &runtime, child_thread_id)
             {
                 bail!("{}", refusal.message(child_thread_id));
             }
@@ -405,8 +426,7 @@ impl StateStore {
                 .ok_or_else(|| {
                     anyhow!("child runtime row missing before inherited stop: {child_thread_id}")
                 })?;
-            if let Some(refusal) =
-                in_process_stop_refusal_locked(&active, &runtime, child_thread_id)
+            if let Some(refusal) = in_process_stop_refusal_locked(active, &runtime, child_thread_id)
             {
                 bail!("{}", refusal.message(child_thread_id));
             }

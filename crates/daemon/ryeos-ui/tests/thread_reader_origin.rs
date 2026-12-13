@@ -49,7 +49,12 @@ fn create_thread(state: &AppState, thread_id: &str, requested_by: &str) {
                     node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(requested_by)
+                .ok()
+                .map(|owner| owner.principal),
             backend_kind: None,
         })
         .expect("create fixture thread");

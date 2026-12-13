@@ -1,0 +1,75 @@
+use super::*;
+
+#[test]
+fn role_names_are_lowercase_letters_digits_and_dashes_starting_with_a_letter() {
+    for name in ["reviewer", "full", "project-reviewer-2", &"a".repeat(64)] {
+        validate_role_name(name).unwrap();
+    }
+    for name in [
+        "",
+        "Reviewer",
+        "2nd",
+        "-lead",
+        "full access",
+        "full_access",
+        "ns/role",
+        &"a".repeat(65),
+    ] {
+        assert!(validate_role_name(name).is_err(), "{name:?}");
+    }
+}
+
+#[test]
+fn a_role_named_twice_is_refused() {
+    let error = validate_roles(&["a".to_owned(), "a".to_owned()]).unwrap_err();
+    assert_eq!(error.field, "roles[1]");
+}
+
+#[test]
+fn a_narrowing_names_at_least_one_plain_id_once() {
+    validate_resources(&["project-one".to_owned(), "project-two".to_owned()]).unwrap();
+    assert!(validate_resources(&[]).is_err());
+    assert!(validate_resources(&["".to_owned()]).is_err());
+    assert!(validate_resources(&["two words".to_owned()]).is_err());
+    assert!(validate_resources(&["x".to_owned(), "x".to_owned()]).is_err());
+}
+
+#[test]
+fn named_owners_must_name_someone() {
+    let error = validate_capabilities(&[GrantCapability {
+        name: "ryeos.execute.service.vault/list".to_owned(),
+        scope: GrantScope::NamedOwners(Vec::new()),
+        resources: None,
+    }])
+    .unwrap_err();
+    assert_eq!(error.field, "capabilities[0].scope.named_owners");
+}
+
+#[test]
+fn an_issue_states_a_key_only_when_passed_on_and_evidence_only_on_admission() {
+    let issuer = test_identity();
+    Issuance::passed_on(issuer.clone(), &"a".repeat(64))
+        .validate()
+        .unwrap();
+    Issuance::admission(issuer.clone(), "admission:0123456789ab")
+        .validate()
+        .unwrap();
+    Issuance::genesis(issuer.clone()).validate().unwrap();
+    let mut passed_on = Issuance::passed_on(issuer.clone(), &"a".repeat(64));
+    passed_on.evidence = Some("genesis".to_owned());
+    assert_eq!(passed_on.validate().unwrap_err().field, "issued.evidence");
+    passed_on.evidence = None;
+    passed_on.key = None;
+    assert_eq!(passed_on.validate().unwrap_err().field, "issued.key");
+    let mut admission = Issuance::genesis(issuer);
+    admission.key = Some(format!("fp:{}", "a".repeat(64)));
+    assert_eq!(admission.validate().unwrap_err().field, "issued.key");
+}
+
+#[test]
+fn only_any_scope_with_no_narrowing_reaches_the_gate() {
+    let mut content = GrantContent::for_tests("x", &["a.b".to_owned(), "c.d".to_owned()]);
+    content.capabilities[1].scope = GrantScope::Own;
+    assert_eq!(content.gate_scopes(), ["a.b"]);
+    assert_eq!(content.capability_names(), ["a.b", "c.d"]);
+}

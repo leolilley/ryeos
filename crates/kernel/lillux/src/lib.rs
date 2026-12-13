@@ -28,6 +28,7 @@ pub mod signal {
 pub mod locks;
 pub mod loopback;
 pub mod network;
+pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
 pub mod progress;
@@ -45,6 +46,7 @@ pub mod task;
 pub mod test_hooks;
 pub mod time;
 pub mod tree_entry;
+pub mod userns_probe;
 pub mod vault;
 
 pub use character_device::{
@@ -95,7 +97,7 @@ pub use sandbox::{
 pub use atomic_fs::{
     AtomicMutationError, AtomicMutationResult, atomic_exchange_paths, atomic_write,
     atomic_write_private, atomic_write_with_mode, create_dir_exact_mode, open_append_exact_mode,
-    remove_dir_all_durable, remove_file_durable, rename_path_durable,
+    remove_dir_all_durable, remove_empty_dir_durable, remove_file_durable, rename_path_durable,
     rename_path_noreplace_durable, sync_tree_durable,
 };
 #[cfg(all(unix, feature = "test-support"))]
@@ -116,8 +118,9 @@ pub use host_service::{
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{
-    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener,
-    authenticated_unix_peer_from_stream,
+    LocalConnectInterrupt, LocalDuplexStream, OwnerPrivateLocalDuplexListener, PeerCredentials,
+    PeerPinMechanism, authenticated_unix_peer_from_stream, current_executable_sha256,
+    current_process_credentials, peer_credentials_from_stream,
 };
 pub use locks::{
     ExactExclusiveFileLock, ExactExclusiveFileLockObservation, ExactLockHeld, ExclusiveFileLock,
@@ -129,7 +132,8 @@ pub use process_control::{
     ProcessScopeAllocation, ProcessScopeCapability, ProcessScopeConfiguration,
     ProcessScopeLaunchError, ProcessScopeProvider, ProcessScopeQualification, ProcessScopeRecovery,
     ProcessScopeResourceLimits, QuiescedProcessScope, ResourceLimitedProcessScope,
-    ScopeLimitsQualification, ScopeMemoryEvents, require_administrator,
+    ScopeLimitsQualification, ScopeMemoryEvents, ScopeMemoryOutcome, ScopeMemoryVerdict,
+    StrandedLeafFacts, require_administrator,
 };
 pub use process_control::{
     ExactProcessIdentity, ExactProcessRoot, GroupBasis, GroupPresence, ProcessEndError,
@@ -174,15 +178,16 @@ pub use secure_fs::{
     digest_open_regular_file_stable_exact, ensure_open_regular_file_unchanged,
     first_inventory_difference, inherited_path_pin_of_open_regular_file,
     inherited_readable_duplicate_of_open_regular_file, inspect_optional_entry_no_follow,
-    matches_pinned_regular_file_identity, matches_regular_file_identity, normalized_portable_mode,
-    normalized_portable_regular_mode, observe_open_file_identity, observe_open_regular_file,
-    open_mount_entry_kind, open_pinned_regular_file_no_follow, path_owner_ids,
-    path_pin_open_regular_file, pin_canonical_mount_source, pinned_regular_file_identity,
-    pinned_regular_file_identity_of_descriptor, protected_system_write_roots,
-    read_open_regular_file_bounded, read_open_regular_file_exact_bounded,
-    read_open_regular_file_stable_bounded, read_optional_regular_file_bounded_no_follow,
-    read_optional_regular_file_no_follow, read_regular_file_bounded_no_follow,
-    read_regular_file_no_follow, read_regular_file_to_string_no_follow, regular_file_is_owner_only,
+    inventory_differences, matches_pinned_regular_file_identity, matches_regular_file_identity,
+    normalized_portable_mode, normalized_portable_regular_mode, observe_open_file_identity,
+    observe_open_regular_file, open_mount_entry_kind, open_pinned_regular_file_no_follow,
+    path_owner_ids, path_pin_open_regular_file, pin_canonical_mount_source,
+    pinned_regular_file_identity, pinned_regular_file_identity_of_descriptor,
+    protected_system_write_roots, read_open_regular_file_bounded,
+    read_open_regular_file_exact_bounded, read_open_regular_file_stable_bounded,
+    read_optional_regular_file_bounded_no_follow, read_optional_regular_file_no_follow,
+    read_regular_file_bounded_no_follow, read_regular_file_no_follow,
+    read_regular_file_to_string_no_follow, regular_file_is_owner_only,
     require_effective_user_owned_executable, require_effective_user_owned_regular,
     require_unwritable_by_effective_user, same_open_file_identity, set_open_regular_file_mode,
     visit_regular_files_no_follow, visit_regular_files_no_follow_bounded,

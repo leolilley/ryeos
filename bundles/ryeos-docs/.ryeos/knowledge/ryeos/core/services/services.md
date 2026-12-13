@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:13:49Z:271d36fc7a544383b6410f6fb93b1c88f211a0aa269732a05442ea3a46157c10:zTFwjK+59hQBHBz1mPpyadeO/bTcGdXZgiXvxF8cAsf1t9if1WCkzZKL+iep3m2av46n/VAFJA/uHjkCTj9TBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T00:43:11Z:e5d72e356c9985cb08abb1802bd25f7ea34ede148056153b3bf86cc00a9b5b74:V3dIjXKOcY3eOsBpzSxhTMkKm1BD3YcJuff7/RMu0toOVo2HVcAdSCH0AON/Ej05jvd5TfHkRP2pKf0xyEowBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -48,6 +48,7 @@ hashes through CAS.
 | `health/status` | `health.status` | none |
 | `identity/public_key` | `identity.public_key` | none |
 | `identity/authorize-key` | `identity.authorize-key` | `ryeos.execute.service.identity/authorize-key` |
+| `identity/grants/list` | `identity.grants.list` | `ryeos.execute.service.identity/grants/list` |
 | `identity/renew-key` | `identity.renew-key` | `ryeos.execute.service.identity/renew-key` |
 | `identity/revoke-key` | `identity.revoke-key` | `ryeos.execute.service.identity/revoke-key` |
 | `identity/revoke-delegation` | `identity.revoke-delegation` | `ryeos.execute.service.identity/revoke-delegation` |
@@ -68,6 +69,23 @@ own public key material) back unauthenticated discovery routes;
 `system/ingest-ignore` requires signed auth. Mutating routes such as
 `identity/authorize-key` and `system/push-head` require signed auth plus
 the listed capability.
+
+`identity/grants/list` reads the node's authorized-key grants on the shared
+read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
+50) and `cursor`. Each row carries the fingerprint, label, principal class,
+scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
+or `revoked` (a revoked grant stays listed from its revocation tombstone). A
+key admitted through an admission token also shows its `membership_class` and
+that class's `scope_ceiling`; a grant carries no ceiling of its own, so the
+class comes from the node-signed retained token record and the ceiling from the
+applied membership policy. The operator sees every grant and how it was issued (`issued`).
+Any other verified key sees only the grants of keys with its own owner (its own
+grant and those of the other keys its owner's principal record adds) and never `issued`; the page total counts only
+those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
+for every caller when any revocation tombstone on the node fails to verify:
+that is a fact about the node, and it names no grant and no count. A label
+holding a value the node keeps secret withholds the whole answer from a caller
+that is not the operator (`secret_floor_withheld`).
 
 `ryeos sign` and `ryeos content pin` are not services: the daemon holds no
 operator key, so the CLI signs with the operator key in its own process.
@@ -110,19 +128,22 @@ grant_lifetime_secs = 86400       # optional; bounded by the authorization polic
 The minted grant takes the token's class and origin site, the claim's scopes,
 and an expiry bounded by the node's signed authorization policy. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
-`granted_by` names the token. Tokens are a stored format with no reader for
+`[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
 the same single refusal as an unknown, spent or forged token, and the cure is to
-mint a new one. Version 3 tokens
-record the membership class the admitted key belongs to
+mint a new one. Version 4 tokens record the identity that minted them
+(`minted_by`, the grant's `issued.issuer`; a token minted on disk with no
+request names the node's own identity) and
+the membership class the admitted key belongs to
 (`membership_class`, required at mint and naming a class of the node's
 membership policy); the claimed token file keeps it, and request
-authentication reads it back through the grant's `granted_by`. A token grant
+authentication reads it back through the grant's `issued.evidence`. A token grant
 whose retained record is missing, altered or classless, or whose class the
 policy no longer names, is refused `membership_class_unknown`; a key that
 is the operator (the configured operator key, or an Active Operator-role
-signer) is never judged by membership. A key linked to the operator's owner
-holds no operator authority and is judged by membership like any other.
+signer) is never judged by membership. Another key of the operator's
+principal holds no operator authority and is judged by membership like any
+other.
 
 The claim signature covers:
 

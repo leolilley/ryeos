@@ -177,12 +177,13 @@ fn authorize_remote_node(
             .join("node/auth/authorized_keys"),
         &remote.node_fp(),
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-peer",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -208,14 +209,18 @@ fn authorize_remote_principal(
             .join("node/auth/authorized_keys"),
         &fingerprint,
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-operator",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -621,6 +626,7 @@ requires:
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: PORTABLE_CREDENTIAL_PROFILE_ID,
         owner_principal,
+        owner_identity: &fixture_key_principal(owner_principal),
         home_id: "handoff-portable-fixture",
     })?;
     let lock_id = "credential-enrollment:handoff-portable-fixture";
@@ -3293,9 +3299,10 @@ fn plant_target_abort_state(
         &auth_dir,
         &source_fingerprint,
         &source_public_key,
-        &["ryeos.execute.service.worker-placements/abort".to_owned()],
-        "handoff-source-fixture",
-        &target_fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "handoff-source-fixture",
+            &["ryeos.execute.service.worker-placements/abort".to_owned()],
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         REMOTE_SOURCE_SITE_ID,
@@ -3307,6 +3314,7 @@ fn plant_target_abort_state(
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: TARGET_CREDENTIAL_PROFILE_ID,
         owner_principal: &source.operation.owner_principal,
+        owner_identity: &fixture_key_principal(&source.operation.owner_principal),
         home_id: "home:handoff-target-fixture",
     })?;
     let enrollment_lock = "credential-enrollment:handoff-target-fixture";
@@ -4080,8 +4088,8 @@ fn install_target_project_head(
     target.verify_project_snapshot_closure(snapshot_hash)?;
     let name = ryeos_state::project_identity::ProjectDeclaration::declared_name(target_project)?
         .context("the target checkout declares a project name")?;
-    // The target resolves `owner_principal`'s key through its registry, where a
-    // pinned key link makes it the principal of the owner it is linked to.
+    // The target resolves `owner_principal`'s key through its registry and the
+    // principal records it has pinned.
     let target_trust = ryeos_engine::trust::TrustStore::load_node_registry(target_state_path)?;
     let head_owner = target_trust
         .owner_for(owner_principal)

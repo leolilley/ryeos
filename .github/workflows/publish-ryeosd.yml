@@ -4,7 +4,9 @@ name: Publish RyeOS release artifacts
 # (dry runs use the dev key and never name the environment).
 # Triggered by project release tags. Publishes signed GHCR images plus the
 # officially signed bundle archive consumed by native packages.
-# Qualification belongs to CI and deliberately does not gate this workflow.
+# Qualification belongs to CI and deliberately does not gate this workflow; the
+# one gate here is the rollover gate (a real service window of the staged
+# archive), which the release job needs.
 # Artifact identity, integrity, attestation, and publication checks remain
 # fail-closed.
 
@@ -172,7 +174,7 @@ jobs:
 
   # The real release. It never runs in a rehearsal, and it is the only job that
   # names the official publisher key: a job that is not scheduled is never sent
-  # to a runner, so a dry run cannot be handed the secret (decision 42).
+  # to a runner, so a dry run cannot be handed the secret.
   publish:
     name: Publish release artifacts
     needs: qualify
@@ -584,7 +586,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The rollover gate (rulings 1.114, 1.116): the staged archive, initialised
+  # The rollover gate: the staged archive, initialised
   # with the node archive's own release binaries on their compiled-in pin,
   # runs one real two-hour service window, exits 75 within 2 h 10 min and
   # restarts as the same node. It holds no secret and reads only.

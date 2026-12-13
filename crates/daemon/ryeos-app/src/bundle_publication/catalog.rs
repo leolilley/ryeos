@@ -845,7 +845,9 @@ fn validate_binding(binding: &CatalogPolicyBinding) -> anyhow::Result<()> {
         .publisher_fingerprint
         .strip_prefix("fp:")
         .context("catalog publisher must be a fingerprint principal")?;
-    require_hash(publisher, "catalog publisher fingerprint")?;
+    if let Err(error) = lillux::crypto::Fingerprint::parse(publisher) {
+        bail!("catalog publisher fingerprint must be a lowercase 64-hex digest: {error}");
+    }
     if let Some(uploader) = &binding.authenticated_principal {
         require_hash(uploader, "authenticated catalog uploader")?;
     }
@@ -893,6 +895,23 @@ fn require_name(value: &str, label: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod transport_binding_tests {
     use super::*;
+
+    #[test]
+    fn an_uppercase_publisher_fingerprint_is_refused_in_a_catalog_binding() {
+        let binding = |publisher: String| CatalogPolicyBinding {
+            authenticated_principal: None,
+            publisher_fingerprint: publisher,
+            catalog_namespace: "main".to_owned(),
+            policy_section_digest: "a".repeat(64),
+            node_policy_generation_digest: "b".repeat(64),
+        };
+        validate_binding(&binding(format!("fp:{}", "a".repeat(64)))).unwrap();
+        let error = validate_binding(&binding(format!("fp:{}", "A".repeat(64))))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("catalog publisher fingerprint"), "{error}");
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
 
     #[test]
     fn trusted_uploader_cannot_sign_publisher_artifacts() {

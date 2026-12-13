@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T18:54:00Z:62a70cf27ecccaf92507cc7516a92f7ab5ae74e1de25397dff47f74b8b3a6e8c:2/Ah+ej0DROOpAhyASk65wrFITVpNaVP+3R4NH413jpECCgX0bjpNTrtj8PUk4eliGML3DFwy4nX7Vtl+BXJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T10:41:56Z:03bd516e808406141f292a96a8fe8c6b1664385e6e8a77b116c9610d678c0efe:GXXCZO41HmuU9hUhjCtXEPWeFtKkxGSW29m8YA/QKH8rD3yEjPt7dmU8BOJkWgBu9hWoG/Aqmu7xRkeesM+eBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -339,9 +339,6 @@ def local_checks(tree: Path, base: str, sha: str, data: dict) -> tuple[list[str]
         lines.append(f"  stale signature: {s}")
     report("signed-hashes", not stale, f"({len(stale)} stale)" if stale else f"({len(changed)} changed files)")
 
-    operator_callers = [p for p, text in added.items() if p.endswith(".rs") and any(data["operator_check_call"] in t for t in text)]
-    if operator_callers:
-        lines.append(f"  note: new operator-check callers in {', '.join(sorted(operator_callers))}: the guards run includes operator_authority_callers_guard")
     return lines, failures
 
 

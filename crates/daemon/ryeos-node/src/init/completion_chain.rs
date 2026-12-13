@@ -1,0 +1,769 @@
+//! The init completion's successor chain.
+//!
+//! A completion pins what a node's registrations are. A running node accepts
+//! a different set only as a successor: a completion that names the digest of
+//! the one it replaces, changes the registration of exactly the bundle an
+//! operator-signed live apply request names, and is signed by the node under
+//! that request. Nothing else may advance the pin, and a successor is accepted
+//! at most once.
+//!
+//! The chain is kept as a directory of whole completion documents beside the
+//! head record (`init-completion.json`), the root first. Boot walks it from
+//! the root completion it would accept alone, so one record family and one
+//! seal are kept: a successor is a completion. The head record is written
+//! last, so it is the commit point; a link file beyond the head is an
+//! unpublished tail and is set aside, never read as authority.
+//!
+//! This module judges documents and files. It never signs, never applies a
+//! request and never touches the running registry: the delivery that writes a
+//! successor calls [`check_successor`] and [`write_successor`] under the
+//! install lock.
+
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the live delivery that writes a successor lands with R-91; boot reads the chain today"
+    )
+)]
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use lillux::crypto::VerifyingKey;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::apply_authority::{self, Acceptance, Authority};
+use crate::offline_operation::bundle_apply::{
+    ApplyMode, BundleApplyStagedArguments, bundle_set_after,
+};
+use crate::offline_operation::contract::SignedRequest;
+use crate::offline_operation::facts::FACT_INIT_COMPLETION;
+
+/// The only operation whose request may authorize a successor.
+pub(super) const SUCCESSOR_OPERATION: &str = "node.bundle.apply-staged";
+
+/// The directory of chain links, beside the head record.
+const CHAIN_DIRECTORY: &str = "completion-chain";
+
+/// Where the links of a chain that a later root ended are set aside.
+const ENDED_DIRECTORY: &str = "completion-chain-ended";
+
+/// Where link files that were written but never published are set aside. A
+/// sibling of the chain directory: the chain directory holds only link files,
+/// and the boot read refuses any other name in it.
+const UNPUBLISHED_DIRECTORY: &str = "completion-chain-unpublished";
+
+/// A link file is `<sequence>-<digest>.json`: the root is sequence 0.
+const MAX_LINKS: u64 = 4096;
+
+/// A refusal with a stable code. The text starts with the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChainRefusal {
+    code: &'static str,
+    detail: String,
+}
+
+impl ChainRefusal {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn code(&self) -> &'static str {
+        self.code
+    }
+}
+
+impl fmt::Display for ChainRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::error::Error for ChainRefusal {}
+
+/// `sha256:<hex>`, the form a new format writes a digest in.
+pub(super) fn tagged(hex: &str) -> String {
+    format!("sha256:{hex}")
+}
+
+/// The one place a tagged digest is read back to its hex digits.
+fn untagged(value: &str) -> Option<&str> {
+    let hex = value.strip_prefix("sha256:")?;
+    crate::offline_operation::contract::is_digest(hex).then_some(hex)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LooseDocument {
+    body: Value,
+    #[serde(default)]
+    request: Option<SignedRequest>,
+    signature: String,
+}
+
+/// One completion document as the chain reads it: only what chaining judges.
+/// The strict typed read of the document stays with
+/// `verify_init_completion`, which every head still passes.
+#[derive(Debug, Clone)]
+pub(super) struct Link {
+    pub(super) bytes: Vec<u8>,
+    /// Hex digest of `bytes`, the digest every fact and file name uses.
+    pub(super) digest: String,
+    previous: Option<String>,
+    registrations: BTreeMap<String, String>,
+    /// The body without the fields a successor may change.
+    fixed: Value,
+    authority: Authority,
+    request: Option<SignedRequest>,
+    signature: String,
+    canonical: Vec<u8>,
+}
+
+impl Link {
+    pub(super) fn parse(bytes: Vec<u8>) -> Result<Self> {
+        let document: LooseDocument =
+            serde_json::from_slice(&bytes).context("completion link is not a completion")?;
+        let mut body = document.body;
+        let object = body
+            .as_object_mut()
+            .context("completion link body is not an object")?;
+        let canonical = lillux::canonical_json(&Value::Object(object.clone()))?.into_bytes();
+        let registrations: BTreeMap<String, String> = serde_json::from_value(
+            object
+                .remove("registration_digests")
+                .context("completion link has no registration digests")?,
+        )?;
+        let authority: Authority = serde_json::from_value(
+            object
+                .remove("authority")
+                .context("completion link has no authority")?,
+        )?;
+        let previous: Option<String> = serde_json::from_value(
+            object
+                .remove("previous_completion_digest")
+                .context("completion link has no previous_completion_digest")?,
+        )?;
+        Ok(Self {
+            digest: lillux::sha256_hex(&bytes),
+            bytes,
+            previous,
+            registrations,
+            fixed: body,
+            authority,
+            request: document.request,
+            signature: document.signature,
+            canonical,
+        })
+    }
+
+    pub(super) fn is_root(&self) -> bool {
+        self.previous.is_none()
+    }
+}
+
+/// What the verifier holds: the node's key, the operator keys it knows, and
+/// what the ledger says of a request.
+pub(super) struct Verifier<'a> {
+    pub(super) node_key: &'a VerifyingKey,
+    pub(super) operator_key: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+    /// The operations whose request may authorize a root completion: the
+    /// chain's root is judged exactly as a completion with no chain is.
+    pub(super) root_operations: &'a [&'a str],
+}
+
+/// What the offline-operation ledger holds about one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Receipt {
+    /// An applied receipt for the request exists; it names this successor
+    /// digest (hex).
+    Names(String),
+    /// No receipt for the request is retained, and none was dropped by the
+    /// ledger's retention.
+    Absent,
+    /// The ledger has dropped receipts older than its oldest retained one,
+    /// so absence proves nothing. The embedded request still verifies.
+    Dropped,
+}
+
+/// Judge `candidate` as the successor of `pinned`. Every refusal changes
+/// nothing. `consumed` says whether the ledger already holds a receipt for the
+/// request digest it is given.
+pub(super) fn check_successor(
+    pinned: &Link,
+    candidate: &Link,
+    verifier: &Verifier<'_>,
+    consumed: &dyn Fn(&str) -> Result<bool>,
+) -> std::result::Result<BundleApplyStagedArguments, ChainRefusal> {
+    judge_link(pinned, candidate, verifier)?;
+    let request = candidate
+        .request
+        .as_ref()
+        .expect("judge_link requires the request");
+    let digest = request.digest().map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", error.to_string())
+    })?;
+    let spent = consumed(&digest).map_err(|error| {
+        ChainRefusal::new("completion_successor_ledger_unreadable", error.to_string())
+    })?;
+    if spent {
+        return Err(ChainRefusal::new(
+            "completion_successor_consumed",
+            "the apply request already has a receipt: an operation is consumed once",
+        ));
+    }
+    parse_arguments(request)
+}
+
+fn parse_arguments(
+    request: &SignedRequest,
+) -> std::result::Result<BundleApplyStagedArguments, ChainRefusal> {
+    serde_json::from_value(request.body.arguments.clone()).map_err(|error| {
+        ChainRefusal::new(
+            "completion_successor_request_invalid",
+            format!("the apply request's arguments do not parse: {error}"),
+        )
+    })
+}
+
+/// Every check of one link against its predecessor except the ledger's.
+fn judge_link(
+    pred: &Link,
+    link: &Link,
+    verifier: &Verifier<'_>,
+) -> std::result::Result<(), ChainRefusal> {
+    let Some(previous) = link.previous.as_deref() else {
+        return Err(ChainRefusal::new(
+            "completion_chain_foreign_root",
+            "a root completion cannot stand as a successor",
+        ));
+    };
+    let Some(previous_hex) = untagged(previous) else {
+        return Err(ChainRefusal::new(
+            "completion_chain_broken",
+            "previous_completion_digest is not a `sha256:<hex>` digest",
+        ));
+    };
+    if previous_hex != pred.digest {
+        return Err(ChainRefusal::new(
+            "completion_successor_stale",
+            "the successor does not name the completion the node pins now",
+        ));
+    }
+    if link.fixed != pred.fixed {
+        return Err(ChainRefusal::new(
+            "completion_successor_changed_field",
+            "a successor differs only in registration digests; another field of the body changed",
+        ));
+    }
+    if !matches!(link.authority, Authority::NodeUnderRequest { .. }) {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_missing",
+            "a successor is signed by the node under an operator-signed apply request, never alone or by the operator's key directly",
+        ));
+    }
+    let Some(request) = link.request.as_ref() else {
+        return Err(ChainRefusal::new(
+            "completion_successor_request_missing",
+            "the successor carries no apply request",
+        ));
+    };
+    let claimed = request.body.signer_fingerprint.as_str();
+    apply_authority::verify(
+        &link.canonical,
+        &link.signature,
+        &link.authority,
+        Some(request),
+        &Acceptance {
+            node_key: verifier.node_key,
+            operator_key: verifier.operator_key,
+            operations: &[SUCCESSOR_OPERATION],
+            allow_node_alone: false,
+            claimed_operator: claimed,
+        },
+    )
+    .map_err(|error| {
+        ChainRefusal::new("completion_successor_request_invalid", format!("{error:#}"))
+    })?;
+    let arguments = parse_arguments(request)?;
+    if arguments.mode != ApplyMode::Live {
+        return Err(ChainRefusal::new(
+            "completion_successor_mode",
+            "the apply request says `next_start`; only a request that says `live` authorizes a successor",
+        ));
+    }
+    let judged = request.body.precondition.get(FACT_INIT_COMPLETION);
+    if judged.map(String::as_str) != Some(pred.digest.as_str()) {
+        return Err(ChainRefusal::new(
+            "completion_successor_judged_against",
+            "the apply request was judged against another completion than the one this succeeds",
+        ));
+    }
+    check_registrations(pred, link, &arguments.name)?;
+    let names = link.registrations.keys().cloned().collect();
+    let after =
+        bundle_set_after(&names, &arguments.name, &arguments.staged_digest).map_err(|error| {
+            ChainRefusal::new("completion_successor_set_mismatch", error.to_string())
+        })?;
+    if after != arguments.expected_bundle_set {
+        return Err(ChainRefusal::new(
+            "completion_successor_set_mismatch",
+            "the registration set the successor holds is not the one the request expects",
+        ));
+    }
+    Ok(())
+}
+
+/// The successor adds or changes the registration of the bundle the request
+/// names and nothing else: no other bundle's digest moves, none is removed, and
+/// an empty change is refused.
+fn check_registrations(
+    pred: &Link,
+    link: &Link,
+    named: &str,
+) -> std::result::Result<(), ChainRefusal> {
+    for name in pred.registrations.keys() {
+        if !link.registrations.contains_key(name) {
+            return Err(ChainRefusal::new(
+                "completion_successor_registration_removed",
+                format!("the successor drops the registration of `{name}`"),
+            ));
+        }
+    }
+    let changed: Vec<&str> = link
+        .registrations
+        .iter()
+        .filter(|(name, digest)| pred.registrations.get(*name) != Some(*digest))
+        .map(|(name, _)| name.as_str())
+        .collect();
+    match changed.as_slice() {
+        [] => Err(ChainRefusal::new(
+            "completion_successor_no_change",
+            "the successor changes no registration",
+        )),
+        [only] if *only == named => Ok(()),
+        other => Err(ChainRefusal::new(
+            "completion_successor_unnamed_bundle",
+            format!(
+                "the request names `{named}`; the successor changes {}",
+                other.join(", ")
+            ),
+        )),
+    }
+}
+
+fn chain_directory(onboarding: &Path) -> PathBuf {
+    onboarding.join(CHAIN_DIRECTORY)
+}
+
+fn link_file_name(sequence: u64, digest: &str) -> String {
+    format!("{sequence:08}-{digest}.json")
+}
+
+fn parse_link_file_name(name: &str) -> Option<(u64, &str)> {
+    let stem = name.strip_suffix(".json")?;
+    let (sequence, digest) = stem.split_once('-')?;
+    if sequence.len() != 8 || !crate::offline_operation::contract::is_digest(digest) {
+        return None;
+    }
+    Some((sequence.parse().ok()?, digest))
+}
+
+/// The chain read from disk: the links in order, root first, and the stray
+/// files beyond the head that were not part of it.
+#[derive(Debug)]
+pub(super) struct Chain {
+    pub(super) links: Vec<Link>,
+    pub(super) unpublished: Vec<String>,
+}
+
+impl Chain {
+    pub(super) fn head(&self) -> &Link {
+        self.links.last().expect("a chain holds its root")
+    }
+}
+
+/// Read the chain whose head record is `head_bytes`, from `onboarding`
+/// (`config/onboarding`). A node that never took a successor has no chain
+/// directory, and its head is its root. Refusals are typed and load nothing
+/// beyond the last good link.
+pub(super) fn read_chain(
+    onboarding: &Path,
+    head_bytes: &[u8],
+    verifier: &Verifier<'_>,
+    ledger: &dyn Fn(&str) -> Result<Receipt>,
+) -> std::result::Result<Chain, ChainRefusal> {
+    let head = Link::parse(head_bytes.to_vec())
+        .map_err(|error| ChainRefusal::new("completion_chain_broken", format!("{error:#}")))?;
+    // A head with no predecessor is judged alone. A chain directory beside it
+    // belongs to an earlier root and is set aside by the next writer.
+    if head.is_root() {
+        return Ok(Chain {
+            links: vec![head],
+            unpublished: Vec::new(),
+        });
+    }
+    let directory = chain_directory(onboarding);
+    let entries = match std::fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(ChainRefusal::new(
+                "completion_chain_broken",
+                "the head names a predecessor and the chain directory is absent",
+            ));
+        }
+        Err(error) => {
+            return Err(ChainRefusal::new(
+                "completion_chain_broken",
+                format!("read the chain directory: {error}"),
+            ));
+        }
+    };
+    let mut files: Vec<(u64, String, PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            ChainRefusal::new(
+                "completion_chain_broken",
+                format!("read a chain entry: {error}"),
+            )
+        })?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some((sequence, digest)) = parse_link_file_name(&name) else {
+            return Err(ChainRefusal::new(
+                "completion_chain_link_name",
+                format!("`{name}` is not a chain link name"),
+            ));
+        };
+        let file_type = entry.file_type().map_err(|error| {
+            ChainRefusal::new(
+                "completion_chain_broken",
+                format!("inspect `{name}`: {error}"),
+            )
+        })?;
+        if !file_type.is_file() {
+            return Err(ChainRefusal::new(
+                "completion_chain_link_name",
+                format!("`{name}` is not a regular file"),
+            ));
+        }
+        if sequence >= MAX_LINKS {
+            return Err(ChainRefusal::new(
+                "completion_chain_broken",
+                "the chain is too long",
+            ));
+        }
+        files.push((sequence, digest.to_owned(), entry.path()));
+    }
+    files.sort();
+    let mut links: Vec<Link> = Vec::new();
+    for (position, (sequence, digest, path)) in files.iter().enumerate() {
+        if *sequence != position as u64 {
+            return Err(ChainRefusal::new(
+                "completion_chain_broken",
+                format!("the chain skips from sequence {position} to {sequence}"),
+            ));
+        }
+        let bytes =
+            lillux::read_regular_file_bounded_no_follow(path, super::INIT_COMPLETION_MAX_BYTES)
+                .map_err(|error| {
+                    ChainRefusal::new("completion_chain_broken", format!("{error:#}"))
+                })?;
+        let link = Link::parse(bytes)
+            .map_err(|error| ChainRefusal::new("completion_chain_broken", format!("{error:#}")))?;
+        if &link.digest != digest {
+            return Err(ChainRefusal::new(
+                "completion_chain_link_name",
+                format!("link {sequence}'s file name does not carry its digest"),
+            ));
+        }
+        links.push(link);
+    }
+    // The head record is the commit point: it must be a link, byte for byte.
+    // A link after it was written and never published.
+    let Some(head_position) = links.iter().position(|link| link.bytes == head_bytes) else {
+        return Err(ChainRefusal::new(
+            "completion_chain_head_mismatch",
+            "the head record is not a link of the chain",
+        ));
+    };
+    let unpublished = links
+        .drain(head_position + 1..)
+        .map(|link| link.digest)
+        .collect();
+    let Some(root) = links.first() else {
+        return Err(ChainRefusal::new(
+            "completion_chain_broken",
+            "the chain has no root",
+        ));
+    };
+    if !root.is_root() {
+        return Err(ChainRefusal::new(
+            "completion_chain_foreign_root",
+            "the chain does not begin at a root completion",
+        ));
+    }
+    let claimed = root
+        .fixed
+        .get("operator_fingerprint")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    apply_authority::verify(
+        &root.canonical,
+        &root.signature,
+        &root.authority,
+        root.request.as_ref(),
+        &Acceptance {
+            node_key: verifier.node_key,
+            operator_key: verifier.operator_key,
+            operations: verifier.root_operations,
+            allow_node_alone: true,
+            claimed_operator: claimed,
+        },
+    )
+    .map_err(|error| {
+        ChainRefusal::new("completion_chain_broken", format!("the root: {error:#}"))
+    })?;
+    for pair in links.windows(2) {
+        judge_link(&pair[0], &pair[1], verifier)?;
+        let request = pair[1]
+            .request
+            .as_ref()
+            .expect("judged links carry a request");
+        let request_digest = request
+            .digest()
+            .map_err(|error| ChainRefusal::new("completion_chain_broken", error.to_string()))?;
+        match ledger(&request_digest)
+            .map_err(|error| ChainRefusal::new("completion_chain_broken", format!("{error:#}")))?
+        {
+            Receipt::Names(successor) if successor == pair[1].digest => {}
+            Receipt::Names(_) => {
+                return Err(ChainRefusal::new(
+                    "completion_chain_broken",
+                    "a link's receipt names another successor than the link",
+                ));
+            }
+            Receipt::Dropped => {}
+            Receipt::Absent => {
+                return Err(ChainRefusal::new(
+                    "completion_chain_broken",
+                    "a link's apply request has no receipt in the ledger",
+                ));
+            }
+        }
+    }
+    Ok(Chain { links, unpublished })
+}
+
+/// Write `successor` after `pinned`: the root first if no chain exists yet,
+/// then the link, then the head record. Temp-then-rename each, the head last.
+/// The caller holds the install lock and has judged the successor with
+/// [`check_successor`]; nothing here re-judges it, but a head that is not the
+/// predecessor's bytes is refused as a fork.
+pub(super) fn write_successor(
+    onboarding: &Path,
+    head_path: &Path,
+    pinned: &Link,
+    successor: &Link,
+) -> Result<()> {
+    let current =
+        lillux::read_regular_file_bounded_no_follow(head_path, super::INIT_COMPLETION_MAX_BYTES)?;
+    if current != pinned.bytes {
+        return Err(ChainRefusal::new(
+            "completion_successor_forked",
+            "the head record is no longer the completion this successor was judged against",
+        )
+        .into());
+    }
+    let directory = chain_directory(onboarding);
+    if pinned.is_root() {
+        end_chain(onboarding)?;
+    }
+    std::fs::create_dir_all(&directory)
+        .with_context(|| format!("create {}", directory.display()))?;
+    // The next link follows the highest sequence in the link names, not the
+    // number of entries.
+    let mut highest: Option<u64> = None;
+    for entry in std::fs::read_dir(&directory)? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if let Some((sequence, _)) = parse_link_file_name(&name) {
+            highest = Some(highest.map_or(sequence, |held| held.max(sequence)));
+        }
+    }
+    let sequence = match highest {
+        Some(held) => held + 1,
+        None => {
+            write_link_file(&directory, 0, pinned)?;
+            1
+        }
+    };
+    write_link_file(&directory, sequence, successor)?;
+    lillux::atomic_write(head_path, &successor.bytes)
+        .map_err(|error| anyhow::anyhow!("write init completion {}: {error}", head_path.display()))
+}
+
+/// End the chain: a root completion is being written, so the links of the
+/// chain before it are set aside under the digest of that chain's last link.
+/// Nothing is deleted; the doctor view lists what was set aside. The ended
+/// directory is not signed and says nothing a verifier reads.
+pub(super) fn end_chain(onboarding: &Path) -> Result<()> {
+    let directory = chain_directory(onboarding);
+    let mut last: Option<(u64, String)> = None;
+    match std::fs::read_dir(&directory) {
+        Ok(entries) => {
+            for entry in entries {
+                let name = entry?.file_name().to_string_lossy().into_owned();
+                if let Some((sequence, digest)) = parse_link_file_name(&name)
+                    && last.as_ref().is_none_or(|(held, _)| sequence > *held)
+                {
+                    last = Some((sequence, digest.to_owned()));
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", directory.display())),
+    }
+    let ended = onboarding.join(ENDED_DIRECTORY);
+    std::fs::create_dir_all(&ended)?;
+    let name = match last {
+        Some((_, digest)) => format!("ended-{digest}"),
+        None => format!("ended-empty-{}", std::process::id()),
+    };
+    std::fs::rename(&directory, ended.join(name))
+        .with_context(|| format!("set aside {}", directory.display()))
+}
+
+fn write_link_file(directory: &Path, sequence: u64, link: &Link) -> Result<()> {
+    let path = directory.join(link_file_name(sequence, &link.digest));
+    lillux::atomic_write(&path, &link.bytes)
+        .map_err(|error| anyhow::anyhow!("write chain link {}: {error}", path.display()))
+}
+
+/// Verify a head record that names a predecessor: the whole chain behind it,
+/// from the root, against the node's key, the operator keys it knows and the
+/// ledger. Unpublished links beyond the head are set aside. The head's other
+/// facts (registrations, policy, identity) are checked by the caller as for
+/// any completion.
+pub(super) fn verify_head_chain(
+    app_root: &Path,
+    head_path: &Path,
+    head_bytes: &[u8],
+    node_key: &VerifyingKey,
+    operator_key: &dyn Fn(&str) -> Result<VerifyingKey>,
+    root_operations: &[&str],
+) -> Result<()> {
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let verifier = Verifier {
+        node_key,
+        operator_key,
+        root_operations,
+    };
+    let ledger = |request_digest: &str| -> Result<Receipt> {
+        let node = crate::offline_operation::apply::node_identity(app_root)
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .context("the node has no identity; it is not initialized")?;
+        let read = crate::offline_operation::apply::read_receipts(app_root, &node)?;
+        let found = read
+            .receipts
+            .iter()
+            .find(|receipt| receipt.body.request_digest == request_digest);
+        Ok(match found {
+            Some(receipt) => Receipt::Names(
+                receipt
+                    .body
+                    .result
+                    .get(RECEIPT_SUCCESSOR_KEY)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            None if read.dropped > 0 => Receipt::Dropped,
+            None => Receipt::Absent,
+        })
+    };
+    let chain = read_chain(onboarding, head_bytes, &verifier, &ledger)?;
+    set_aside_unpublished(onboarding, &chain)?;
+    Ok(())
+}
+
+/// The key of a live apply receipt's result that names the successor's digest.
+pub(crate) const RECEIPT_SUCCESSOR_KEY: &str = "successor_completion_digest";
+
+/// A link file beyond the head was never published: move it to the sibling
+/// `completion-chain-unpublished/` so the chain directory holds only links and
+/// a later writer's next sequence follows the head.
+fn set_aside_unpublished(onboarding: &Path, chain: &Chain) -> Result<()> {
+    if chain.unpublished.is_empty() {
+        return Ok(());
+    }
+    let directory = chain_directory(onboarding);
+    let aside = onboarding.join(UNPUBLISHED_DIRECTORY);
+    for entry in std::fs::read_dir(&directory)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some((_, digest)) = parse_link_file_name(&name)
+            && chain.unpublished.iter().any(|stray| stray == digest)
+        {
+            std::fs::create_dir_all(&aside)?;
+            std::fs::rename(entry.path(), aside.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Write a successor to the fixture node's pinned completion, as the live
+/// delivery will: the registrations on disk become the successor's, and the
+/// node key signs it under `request`. The fixture's own chain checks decide
+/// whether boot accepts it; nothing here judges the request.
+#[cfg(feature = "test-support")]
+pub fn write_test_fixture_successor(
+    app_root: &Path,
+    node_key: &lillux::crypto::SigningKey,
+    request: &SignedRequest,
+) -> Result<()> {
+    use lillux::crypto::Signer as _;
+
+    let head_path = super::init_completion_path(app_root);
+    let onboarding = head_path
+        .parent()
+        .context("the completion record has no directory")?;
+    let bytes =
+        lillux::read_regular_file_bounded_no_follow(&head_path, super::INIT_COMPLETION_MAX_BYTES)?;
+    let pinned = Link::parse(bytes.clone())?;
+    let mut document: Value = serde_json::from_slice(&bytes)?;
+    let body = document
+        .get_mut("body")
+        .and_then(Value::as_object_mut)
+        .context("the pinned completion has no body")?;
+    body.insert(
+        "registration_digests".to_owned(),
+        serde_json::to_value(super::registration_digests(app_root)?)?,
+    );
+    body.insert(
+        "authority".to_owned(),
+        serde_json::to_value(Authority::NodeUnderRequest {
+            request_digest: request.digest()?,
+        })?,
+    );
+    body.insert(
+        "previous_completion_digest".to_owned(),
+        Value::String(tagged(&pinned.digest)),
+    );
+    let canonical = lillux::canonical_json(&document["body"])?;
+    let signature =
+        crate::offline_operation::contract::encode_signature(&node_key.sign(canonical.as_bytes()));
+    document["request"] = serde_json::to_value(request)?;
+    document["signature"] = Value::String(signature);
+    let successor = Link::parse(serde_json::to_vec_pretty(&document)?)?;
+    write_successor(onboarding, &head_path, &pinned, &successor)
+}
+
+#[cfg(test)]
+mod tests;

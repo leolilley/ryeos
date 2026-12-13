@@ -135,12 +135,8 @@ impl ChainWriterTransitionEvidence {
 }
 
 fn validate_fingerprint(label: &str, value: &str) -> anyhow::Result<()> {
-    if value.len() != 64
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        bail!("{label} is not a canonical fingerprint");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(value) {
+        bail!("{label} is not a canonical fingerprint: {error}");
     }
     Ok(())
 }
@@ -160,6 +156,19 @@ fn validate_label(label: &str, value: &str) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::signer::TestSigner;
+
+    #[test]
+    fn uppercase_fingerprint_is_refused() {
+        let error = validate_fingerprint("chain writer source signer", &"AB".repeat(32))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("chain writer source signer is not a canonical fingerprint"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(validate_fingerprint("x", &"ab".repeat(32)).is_ok());
+    }
 
     fn evidence(source: &TestSigner, target: &TestSigner) -> ChainWriterTransitionEvidence {
         ChainWriterTransitionEvidence {

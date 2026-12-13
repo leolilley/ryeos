@@ -32,6 +32,8 @@ use crate::state::get_ui_state;
 mod append_ack;
 mod authenticated_history;
 mod composition;
+#[cfg(all(test, feature = "test-support"))]
+mod gate_probe_tests;
 pub(crate) mod initialization;
 pub(crate) mod paired_read;
 mod transfer_ingress;
@@ -199,7 +201,7 @@ struct ReceiptLookupRequest {
 }
 
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 fn browser_session(ctx: &HandlerContext, state: &AppState) -> Result<BrowserSession, HandlerError> {

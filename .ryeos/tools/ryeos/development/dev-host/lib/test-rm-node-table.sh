@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T00:19:08Z:c17802ec534bd7c81afa890b4716c09f19e3fa3b7cee88d7b2605d3fbc7d3467:bsKGtyPTBgV4+mk5Lx3k/jPGe6R5QJsFmf4jA55PUP6I3BMMTxq2j+CePQLXFKS2ABdSCbHmJaJerFGkuDC/Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T03:23:32Z:b16b87865ca01ed1c940a2dfe2a41b8c502f7bc43cef3c66810b01a9d098ba84:1H/q1qSrAS+Alej9BzeHUr2HYwva9KHMQ7Job5EWdQKgSxXY86Vd9i1zNeK/UJwipaO9/1zSxM3JlpNRYVcWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -13,16 +13,16 @@ here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/rm-node-table.sh"
 w="$(mktemp -d)"; trap 'rm -rf "$w"' EXIT
 r="$w/root"; mkdir -m 0755 "$r"
-head='| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
-|---|---|---|---|---|---|---|---|---|---|'
+head='| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile | Mock model |
+|---|---|---|---|---|---|---|---|---|---|---|'
 t="$w/table.md"
 cat > "$t" <<T
 Some prose before the table.
 
 $head
-| proof | \`t-ok\` | x | standard | local | 127.0.0.1:1 | yes | own-history-only | yes | test |
-| standing, not throwaway, not own-history-only | \`t-word\` | x | standard | local | 127.0.0.1:2 | yes | export first | no | test |
-| wrong profile | \`t-rel\` | x | standard | local | 127.0.0.1:3 | yes | own-history-only | yes | release |
+| proof | \`t-ok\` | x | standard | local | 127.0.0.1:1 | yes | own-history-only | yes | test | no |
+| standing, not throwaway, not own-history-only | \`t-word\` | x | standard | local | 127.0.0.1:2 | yes | export first | no | test | no |
+| wrong profile | \`t-rel\` | x | standard | local | 127.0.0.1:3 | yes | own-history-only | yes | release | no |
 
 | Node | Track name | Throwaway |
 |---|---|---|
@@ -35,6 +35,7 @@ rc_of() { local rc=0; "$@" >/dev/null 2>&1 || rc=$?; echo "$rc"; }
 
 check "throwaway cell" "$(node_table_cell "$t" t-ok Throwaway)" yes
 check "word in the notes cell does not count" "$(node_table_cell "$t" t-word Throwaway)" no
+check "mock model cell" "$(node_table_cell "$t" t-ok 'Mock model')" no
 check "removal cell" "$(node_table_cell "$t" t-word 'Removal (rulings 1.37, 1.39)')" "export first"
 check "no row" "$(rc_of node_table_cell "$t" t-none Throwaway)" 3
 check "undocumented column" "$(rc_of node_table_cell "$t" t-ok Colour)" 3
@@ -45,7 +46,7 @@ bad="$w/bad.md"; printf '%s\n| short | `t-ok` | x |\n' "$head" > "$bad"; chmod 0
 check "short row exit" "$(rc_of node_table_cell "$bad" t-ok Throwaway)" 4
 [[ $(node_table_cell "$bad" t-ok Throwaway 2>&1) == *"bad.md:3:"* ]] || { echo "FAIL short row: line not named"; fail=1; }
 twice="$w/twice.md"
-printf '%s\n| a | `t-ok` | x | s | l | b | yes | own-history-only | yes | test |\n| b | `t-ok` | x | s | l | b | yes | export first | no | test |\n' "$head" > "$twice"; chmod 0644 "$twice"
+printf '%s\n| a | `t-ok` | x | s | l | b | yes | own-history-only | yes | test | no |\n| b | `t-ok` | x | s | l | b | yes | export first | no | test | no |\n' "$head" > "$twice"; chmod 0644 "$twice"
 check "track named twice exit" "$(rc_of node_table_cell "$twice" t-ok Throwaway)" 4
 [[ $(node_table_cell "$twice" t-ok Throwaway 2>&1) == *"twice.md:4:"*"named twice"* ]] || { echo "FAIL twice: line not named"; fail=1; }
 

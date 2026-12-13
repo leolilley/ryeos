@@ -125,6 +125,16 @@ pub enum BootIssue {
         parser_ref: String,
         violation: ContractViolation,
     },
+    /// The parser's declared `output_schema` contradicts the kind's
+    /// `source_value_contract`. Same no-contradiction rule as
+    /// [`BootIssue::ParserComposerContractViolation`], applied to the
+    /// source contract: a missing field is not an error here.
+    ParserSourceContractViolation {
+        kind: String,
+        ext: String,
+        parser_ref: String,
+        violation: ContractViolation,
+    },
     /// The protocol builder rejected a descriptor when exercised with
     /// synthetic inputs at boot time. The descriptor declares an env
     /// injection source the daemon doesn't know, duplicate keys, or
@@ -986,6 +996,18 @@ fn schedule_contract_check(
             violation,
         });
     }
+    if let Some(source_contract) = &schema.source_value_contract {
+        for violation in
+            parser_output_compatible_with_kind_contract(source_contract, &descriptor.output_schema)
+        {
+            issues.push(BootIssue::ParserSourceContractViolation {
+                kind: kind.to_string(),
+                ext: ext.ext.clone(),
+                parser_ref: parser_ref.to_string(),
+                violation,
+            });
+        }
+    }
 }
 
 /// Boot-time parser/kind compatibility check.
@@ -1273,6 +1295,7 @@ composed_value_contract:
 
     #[test]
     fn validate_boot_parser_ref_resolves_and_handler_checked() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/frontmatter";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1307,6 +1330,7 @@ composed_value_contract:
 
     #[test]
     fn dangling_parser_ref_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "tool:does/not/exist";
         let kinds = kinds_with_directive(parser_ref);
         let parsers = ParserRegistry::empty();
@@ -1323,6 +1347,7 @@ composed_value_contract:
 
     #[test]
     fn unknown_handler_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/x/x";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1343,6 +1368,7 @@ composed_value_contract:
 
     #[test]
     fn unknown_handler_non_handler_prefix() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/x/x";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1362,6 +1388,7 @@ composed_value_contract:
 
     #[test]
     fn handler_unusable_emitted_for_unknown_handler() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1384,6 +1411,7 @@ composed_value_contract:
 
     #[test]
     fn composer_for_unknown_kind_emitted() {
+        crate::skip_without_live_bundles!();
         let kinds = KindRegistry::empty();
         let parsers = ParserRegistry::empty();
         let hr = handler_registry();
@@ -1405,6 +1433,7 @@ composed_value_contract:
 
     #[test]
     fn aggregates_multiple_issues() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive(parser_ref);
 
@@ -1438,6 +1467,7 @@ composed_value_contract:
 
     #[test]
     fn duplicate_parser_ref_emitted() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/frontmatter";
         let kinds = kinds_with_directive(parser_ref);
         let parsers = ParserRegistry::from_entries(vec![(
@@ -1502,6 +1532,7 @@ composed_value_contract:
 
     #[test]
     fn parser_kind_self_hosting_parser_must_resolve() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);
@@ -1582,6 +1613,7 @@ composed_value_contract:
 
     #[test]
     fn contract_satisfied_no_contract_violation() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/directive";
         let kinds = kinds_with_directive_contract(
             parser_ref,
@@ -1612,6 +1644,7 @@ composed_value_contract:
 
     #[test]
     fn generic_mapping_parser_does_not_have_to_prove_required_kind_fields() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/yaml/yaml";
         let kinds = kinds_with_directive_contract(
             parser_ref,
@@ -1756,6 +1789,7 @@ composed_value_contract:
 
     #[test]
     fn aggregates_parser_contract_contradictions_without_missing_required_fields() {
+        crate::skip_without_live_bundles!();
         let parser_ref = "parser:ryeos/core/markdown/directive";
         let mut required = BTreeMap::new();
         required.insert(
@@ -1850,7 +1884,80 @@ composed_value_contract:
     }
 
     #[test]
+    fn a_parser_that_contradicts_the_source_contract_fails_boot_and_a_missing_field_does_not() {
+        crate::skip_without_live_bundles!();
+        let parser_ref = "parser:ryeos/core/markdown/directive";
+        let composed = "  root_type: mapping\n  required: {}\nsource_value_contract:\n  root_type: mapping\n  required:\n    body:\n      type: single\n      prim: string\n    name:\n      type: single\n      prim: string\n";
+        let config = serde_json::json!({
+            "require_header": true,
+            "body_field": "body",
+            "forms": [{ "kind": "frontmatter", "delimiter": "---" }]
+        });
+        let issues_for = |output_schema: ValueShape| {
+            let kinds = kinds_with_directive_contract(parser_ref, composed);
+            let parsers = ParserRegistry::from_entries(vec![(
+                parser_ref.to_string(),
+                parser_descriptor_with_schema(
+                    "handler:ryeos/core/yaml-header-document",
+                    config.clone(),
+                    output_schema,
+                ),
+            )]);
+            let hr = handler_registry();
+            let composers = composers_from(&kinds);
+            validate_boot(&kinds, &parsers, &hr, &composers, &[]).unwrap_err()
+        };
+        let source_violations = |issues: &[BootIssue]| -> Vec<ContractViolation> {
+            issues
+                .iter()
+                .filter_map(|i| match i {
+                    BootIssue::ParserSourceContractViolation { violation, .. } => {
+                        Some(violation.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // A parser that declares `body` as an integer contradicts the source
+        // contract's string.
+        let mut required = BTreeMap::new();
+        required.insert(
+            "body".to_string(),
+            FieldType::Single {
+                prim: PrimType::Integer,
+                enum_values: None,
+                nested_contract: None,
+                element_type: None,
+            },
+        );
+        let contradicting = ValueShape {
+            root_type: ShapeType::Mapping,
+            required,
+            optional: BTreeMap::new(),
+            strict_fields: None,
+            rules: Vec::new(),
+        };
+        let violations = source_violations(&issues_for(contradicting));
+        assert!(
+            violations.iter().any(
+                |v| matches!(v, ContractViolation::FieldTypeMismatch { name, .. } if name == "body")
+            ),
+            "expected a body type contradiction, got: {violations:?}"
+        );
+
+        // A parser that declares nothing about the source's required fields
+        // does not contradict it.
+        let silent = source_violations(&issues_for(ValueShape::any_mapping()));
+        assert!(
+            silent.is_empty(),
+            "a missing field is not a violation: {silent:?}"
+        );
+    }
+
+    #[test]
     fn invalid_composer_config_aggregated() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);
@@ -1919,6 +2026,7 @@ composed_value_contract:
 
     #[test]
     fn history_policy_rejects_partial_merge_composer_config_at_boot() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let sk = signing_key();
         let ts = trust_store(&sk);

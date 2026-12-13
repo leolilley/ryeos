@@ -55,14 +55,10 @@ pub async fn handle(
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
     let fingerprint = req.fingerprint.trim().to_owned();
-    if fingerprint.len() != 64
-        || !fingerprint
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(HandlerError::BadRequest(
-            "fingerprint must be a lowercase SHA-256 digest".into(),
-        ));
+    if let Some(reason) = crate::read_envelope::typed_fingerprint_refusal(&fingerprint, "") {
+        return Err(HandlerError::BadRequest(format!(
+            "fingerprint must be a lowercase SHA-256 digest: {reason}"
+        )));
     }
     let auth_dir = state.config.authorized_keys_dir.clone();
     // The grant is read without judging its expiry: renewing a lapsed grant is
@@ -91,7 +87,7 @@ pub async fn handle(
         }
         // A granter whose own authority has narrowed since cannot renew what it
         // no longer covers.
-        for scope in &existing.scopes {
+        for scope in &existing.content.capability_names() {
             let covered = state
                 .authorizer
                 .authorize(
@@ -115,6 +111,7 @@ pub async fn handle(
         existing.principal_class,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
+        existing.issued.clone(),
     )?;
     let renewed = ryeos_node_runtime::identity::renew_authorized_key_toml(
         &auth_dir,
@@ -206,14 +203,15 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fingerprint,
             &base64::engine::general_purpose::STANDARD.encode(public.as_bytes()),
-            &[SCOPE.to_owned()],
-            "grantee",
-            &granter(),
+            &ryeos_node_runtime::identity::GrantContent::for_tests("grantee", &[SCOPE.to_owned()]),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
-                offline_constraints: Vec::new(),
                 authorized_by: AuthorizedBy::principal_request(&granter(), None),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &granter(),
+                ),
             },
             state.identity.signing_key(),
         )
@@ -247,6 +245,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_uppercase_fingerprint_is_refused_with_the_lowercased_fix() {
+        let (_guard, state, fingerprint) = lapsed_grant();
+        let error = handle(
+            request(&fingerprint.to_ascii_uppercase()),
+            context(granter(), &[SCOPE]),
+            state,
+        )
+        .await
+        .unwrap_err();
+        match error {
+            HandlerError::BadRequest(message) => {
+                assert!(message.contains("lowercase SHA-256 digest"), "{message}");
+                assert!(message.contains("64 lowercase hex"), "{message}");
+                assert!(
+                    message.contains(&format!("did you mean `{fingerprint}`?")),
+                    "{message}"
+                );
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn renew_by_granter_extends_a_lapsed_grant_and_records_the_renewer() {
         let (_guard, state, fingerprint) = lapsed_grant();
         let response = handle(
@@ -264,7 +285,7 @@ mod tests {
         )
         .unwrap()
         .expect("a renewed grant authenticates again");
-        assert_eq!(grant.granted_by, granter());
+        assert!(grant.was_granted_by(&granter()));
         assert_eq!(grant.authorized_by.principal, granter());
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),

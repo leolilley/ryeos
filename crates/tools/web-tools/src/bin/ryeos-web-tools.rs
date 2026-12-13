@@ -1,22 +1,13 @@
 use std::io::{self, Read};
 use std::process::ExitCode;
 
-use serde::Serialize;
-
-#[derive(Debug, Serialize)]
-struct ErrorEnvelope {
-    success: bool,
-    error: String,
-}
+use ryeos_web_tools::envelope::ErrorEnvelope;
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let envelope = ErrorEnvelope {
-                success: false,
-                error: format!("{err:#}"),
-            };
+            let envelope = ErrorEnvelope::from_error(&err);
             println!(
                 "{}",
                 serde_json::to_string(&envelope).unwrap_or_else(|_| {

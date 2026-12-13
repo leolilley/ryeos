@@ -1,7 +1,7 @@
 use super::*;
 use crate::walker::checkpointing::FollowCheckpointChildren;
 use crate::walker::continued_terminal_completion;
-use ryeos_runtime::graph_result::{GraphResult, GraphRunStatus};
+use ryeos_runtime::graph_result::{GraphFailure, GraphResult, GraphRunStatus};
 
 impl Walker {
     pub(super) async fn commit_follow_suspend(
@@ -131,6 +131,7 @@ impl Walker {
             }
             Err(e) => {
                 let msg = format!("follow handoff failed: {e:#}");
+                let failure = handoff_failure(&e);
                 self.commit_terminal(CommitTerminalInput {
                     graph_run_id,
                     steps: step,
@@ -141,7 +142,7 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: None,
+                    failure: Some(failure),
                 })
                 .await
             }
@@ -255,6 +256,7 @@ impl Walker {
             }
             Err(e) => {
                 let msg = format!("follow cohort handoff failed: {e:#}");
+                let failure = handoff_failure(&e);
                 self.commit_terminal(CommitTerminalInput {
                     graph_run_id,
                     steps: step,
@@ -265,7 +267,7 @@ impl Walker {
                     output: None,
                     guard,
                     inputs,
-                    failure: None,
+                    failure: Some(failure),
                 })
                 .await
             }
@@ -476,5 +478,34 @@ impl Walker {
                 .await
             }
         }
+    }
+}
+
+/// The typed failure for a refused follow handoff: the daemon's own code,
+/// message and retry flag when it refused, a fixed platform code when the
+/// handoff never reached it.
+pub(in crate::walker) fn handoff_failure(error: &anyhow::Error) -> GraphFailure {
+    match error.downcast_ref::<ryeos_runtime::callback::CallbackError>() {
+        Some(ryeos_runtime::callback::CallbackError::ActionFailed {
+            code,
+            message,
+            retryable,
+        }) => {
+            let fits = ryeos_runtime::RuntimeFailure::code_fits(code);
+            if fits {
+                GraphFailure::platform(code.clone(), message.clone(), *retryable)
+            } else {
+                GraphFailure::platform(
+                    "follow_handoff_refused".to_string(),
+                    format!("{code}: {message}"),
+                    *retryable,
+                )
+            }
+        }
+        _ => GraphFailure::platform(
+            "follow_handoff_transport_failed".to_string(),
+            format!("{error:#}"),
+            false,
+        ),
     }
 }

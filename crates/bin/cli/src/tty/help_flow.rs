@@ -369,6 +369,7 @@ pub(crate) async fn run(
             Event::Terminate => {
                 return Err(CliError::Local {
                     detail: "interactive help terminated by signal".to_string(),
+                    fix: crate::error::fix::TERMINAL.into(),
                 })
             }
             Event::Key(key) => {

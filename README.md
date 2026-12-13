@@ -63,8 +63,10 @@ Ryeos has no accounts or usernames. It has keys and owners. Your keys, execution
 history and vault live on the node you run; a local node requires no central
 service, collects no telemetry and never phones home.
 
-A key signs requests and items. An owner is the principal that key acts for,
-and key links can let several keys represent the same owner. A laptop, hosted
+A key signs requests and items. An owner is the principal that key acts for.
+One owner can hold several keys (a laptop and a phone, say); its signed principal
+record lists them, and a key joins only when one of the owner's existing keys adds
+it and the new key signs too. Every node checks the same record. A laptop, hosted
 node or worker node is where work happens; it is not the identity itself.
 
 Authority is separate: a node-signed grant says what a key may do on that node.
@@ -212,6 +214,11 @@ yay -S ryeos-bin
 ryeos
 ```
 
+`ryeos install` checks each release archive against the signed release
+manifest before it writes anything. A binary cannot vouch for itself, so the
+first binary you run is your first trust: take it from the AUR package, from
+the fetch script, or build it from the signed tag.
+
 ### Today (before `0.6.0` is tagged)
 
 Until `0.6.0` is tagged, build and run from a source checkout on a `runit`
@@ -251,8 +258,9 @@ This README describes the `0.6` line. The latest stable release is `v0.5.102`;
   `ryeos install`, `ryeos-bin`, `systemd` host-service support and first-run
   setup.
 - **Hosted members and portable identity:** hosted projects on a ryeos node with
-  signed exports, browser-made keys, portable principal records, linking a web
-  identity to a local node, and continuing on a home node as the same owner.
+  signed exports, browser-made keys, portable principal records, adding a web
+  key to the person's principal record and pinning it on a local node, and
+  continuing on a home node as the same owner.
 - **Public sign-up and live demo:** public pages, stranger sign-up, lost-key
   recovery, and watching a recorded build on a public node before pulling it by
   name to continue at home.

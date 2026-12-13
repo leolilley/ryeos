@@ -83,6 +83,7 @@ pub const SCENES: &[&str] = &[
     "project-launcher",
     "tabs",
     "page",
+    "home-hero",
     "chips",
     "switcher-right",
     "switcher-top",
@@ -110,6 +111,8 @@ fn scene_text(name: &str) -> Option<&'static str> {
         // The tabs scene with every view set drawn as a page: the same
         // tiles in the same places, with no sheet or edge.
         "page" => include_str!("scenes/page.json"),
+        // Home's hero view over one registered project, on a page.
+        "home-hero" => include_str!("scenes/home-hero.json"),
         "chips" => include_str!("scenes/chips.json"),
         "switcher-right" => include_str!("scenes/switcher-right.json"),
         "switcher-top" => include_str!("scenes/switcher-top.json"),
@@ -129,6 +132,7 @@ fn bundle_text(path: &str) -> Option<&'static str> {
     }
     Some(match path {
         "views/ryeos/threads/history.yaml" => ai!("views/ryeos/threads/history.yaml"),
+        "views/ryeos/home/hero.yaml" => ai!("views/ryeos/home/hero.yaml"),
         "views/ryeos/threads/detail.yaml" => ai!("views/ryeos/threads/detail.yaml"),
         "views/ryeos/ui/launcher.yaml" => ai!("views/ryeos/ui/launcher.yaml"),
         "views/ryeos/development/execution.yaml" => ai!("views/ryeos/development/execution.yaml"),

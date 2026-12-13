@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn the_table_matches_only_its_four_routes() {
+fn the_table_matches_only_its_five_routes() {
     let hash = "a".repeat(64);
     let id = "1".repeat(32);
     let (route, captures) = match_route("/published").unwrap();
@@ -11,6 +11,10 @@ fn the_table_matches_only_its_four_routes() {
     // The literal index route is matched before the capturing describe route.
     let (route, captures) = match_route("/published/index").unwrap();
     assert_eq!(route, PublishedRoute::Index);
+    assert!(captures.is_empty());
+    // So is the literal node route.
+    let (route, captures) = match_route("/published/node").unwrap();
+    assert_eq!(route, PublishedRoute::Node);
     assert!(captures.is_empty());
     let (route, captures) = match_route(&format!("/published/{id}")).unwrap();
     assert_eq!(route, PublishedRoute::Describe);

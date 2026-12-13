@@ -764,6 +764,7 @@ composer: {composer}
     /// composer binary.
     #[test]
     fn from_kinds_binds_each_kind_to_its_declared_handler() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let (sk, ts) = signing_key_with_trust();
         let cfg = "  extends_field: ext\n  fields: []\n";
@@ -798,6 +799,7 @@ composer: {composer}
     /// directly from the composed value; no kind-specific composer participates.
     #[test]
     fn extends_chain_projects_effective_caps() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let (sk, ts) = signing_key_with_trust();
         let cfg = r#"
@@ -855,6 +857,7 @@ composer: {composer}
     /// again for changed content, and never keeps a failed compose.
     #[test]
     fn shipped_composers_reuse_a_response_only_for_the_same_request() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let (sk, ts) = signing_key_with_trust();
         let cfg = "  extends_field: extends\n  fields: []\n";
@@ -1012,6 +1015,7 @@ composer: {composer}
 
     #[test]
     fn from_kinds_fails_loud_for_unregistered_handler() {
+        crate::skip_without_live_bundles!();
         let root = tempdir();
         let (sk, ts) = signing_key_with_trust();
         write_kind(&root, "alpha", "handler:totally/made/up", None, &sk);

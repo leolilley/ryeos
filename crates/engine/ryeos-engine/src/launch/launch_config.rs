@@ -1848,6 +1848,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn an_installed_bundle_s_config_is_judged_as_the_bundle_s_not_the_node_s() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let (engine, _app, bundle) =
             node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
@@ -1861,6 +1862,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_node_config_signed_by_a_bundle_only_publisher_is_refused() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let (engine, app, _bundle) =
             node_with_installed_bundle(&config, crate::trust::SignerSpace::Bundle);
@@ -1874,6 +1876,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_bundle_config_signed_outside_the_bundle_scope_is_still_refused() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         for space in [
             crate::trust::SignerSpace::Node,
@@ -1897,6 +1900,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_pinned_config_is_judged_on_its_stated_logical_project_not_its_checkout() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let store = scoped_store(&config, &identity("registered-project"));
 
@@ -1911,6 +1915,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn launch_config_roots_keep_the_pinned_logical_project() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let store = scoped_store(&config, &identity("registered-project"));
         let plain = crate::engine::Engine::new(
@@ -1943,6 +1948,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn launch_config_roots_keep_a_live_launch_s_stated_identity() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let project = tempfile::tempdir().unwrap();
         let own = project.path().canonicalize().unwrap();
@@ -1989,6 +1995,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_live_project_config_is_judged_on_its_own_root() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let project = tempfile::tempdir().unwrap();
         let own = project.path().canonicalize().unwrap();
@@ -2094,6 +2101,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_skip_input_leaves_a_project_contributor_to_its_sibling() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
@@ -2132,6 +2140,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_first_match_ceiling_with_a_project_file_first_takes_the_node_value() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
@@ -2225,6 +2234,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_contributor_no_input_of_the_item_admits_still_refuses() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
@@ -2251,6 +2261,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_skipped_project_contributor_that_fails_verification_still_refuses() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let stranger = lillux::crypto::SigningKey::from_bytes(&[134u8; 32]);
         let unverifiable = lillux::signature::sign_content("name: scoped\n", &stranger, "#", None);
@@ -2276,6 +2287,7 @@ composer: handler:ryeos/core/identity
 
     #[test]
     fn a_project_catalog_contributor_refuses_a_bundle_and_node_catalog() {
+        crate::skip_without_live_bundles!();
         let config = scoped_config();
         let content = TestProjectContent::default().with_file(
             ".ryeos/config/providers/one.yaml",

@@ -188,8 +188,10 @@ impl DelegationBody {
 
     /// The delegator's fingerprint without the `fp:` prefix.
     pub fn delegator_fingerprint(&self) -> Result<&str, DelegationError> {
-        fingerprint_of(&self.delegator).ok_or_else(|| {
-            DelegationError::Malformed("delegator is not a canonical `fp:` principal".to_owned())
+        fingerprint_of(&self.delegator).map_err(|error| {
+            DelegationError::Malformed(format!(
+                "delegator is not a canonical `fp:` principal: {error}"
+            ))
         })
     }
 
@@ -210,9 +212,9 @@ impl DelegationBody {
             ("delegate_node", &self.delegate_node),
             ("audience_node", &self.audience_node),
         ] {
-            if fingerprint_of(value).is_none() {
+            if let Err(error) = fingerprint_of(value) {
                 return Err(DelegationError::Malformed(format!(
-                    "{label} is not a canonical `fp:` principal"
+                    "{label} is not a canonical `fp:` principal: {error}"
                 )));
             }
         }
@@ -246,10 +248,10 @@ impl DelegationBody {
     }
 }
 
-fn fingerprint_of(principal: &str) -> Option<&str> {
-    principal
-        .strip_prefix("fp:")
-        .filter(|fingerprint| lillux::valid_hash(fingerprint))
+fn fingerprint_of(principal: &str) -> Result<&str, lillux::crypto::key::FingerprintParseError> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)?;
+    Ok(fingerprint)
 }
 
 /// A delegation with the delegator's signature.
@@ -463,8 +465,8 @@ fn principal_dir(
     fingerprint: &str,
     create: bool,
 ) -> Result<Option<lillux::PinnedDirectory>> {
-    if !lillux::valid_hash(fingerprint) {
-        bail!("delegator fingerprint is not canonical");
+    if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+        bail!("delegator fingerprint is not canonical: {error}");
     }
     if create {
         let root = lillux::PinnedDirectory::open_or_create(delegations_dir)?;
@@ -630,8 +632,8 @@ pub fn write_tombstone(
     if !lillux::valid_hash(delegation_digest) {
         bail!("delegation digest is not canonical");
     }
-    if fingerprint_of(delegator).is_none() {
-        bail!("delegator is not a canonical principal");
+    if let Err(error) = fingerprint_of(delegator) {
+        bail!("delegator is not a canonical principal: {error}");
     }
     let directory = lillux::PinnedDirectory::open_or_create(revocations_dir)?;
     let name = format!("{delegation_digest}.toml");
@@ -722,6 +724,24 @@ mod tests {
             not_after,
         );
         SignedDelegation::sign(body, &key(5)).unwrap()
+    }
+
+    #[test]
+    fn uppercase_delegator_fingerprint_is_refused() {
+        let upper = "AB".repeat(32);
+        let error = fingerprint_of(&format!("fp:{upper}")).unwrap_err();
+        assert_eq!(error.code(), "fingerprint_malformed");
+        let dir = tempfile::tempdir().unwrap();
+        let error = principal_dir(dir.path(), &upper, false)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            error.contains("delegator fingerprint is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        assert!(fingerprint_of(&format!("fp:{}", "ab".repeat(32))).is_ok());
     }
 
     #[test]

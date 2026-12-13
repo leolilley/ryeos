@@ -56,7 +56,7 @@ impl StaticAssetProvider for WebAssetProvider {
                 .iter()
                 .any(|candidate| candidate.route == *imported)
         }));
-        if let Some(root) = std::env::var_os("RYEOS_UI_ASSET_DIR").map(PathBuf::from) {
+        if let Some(root) = staged_root(std::env::var_os(ASSET_DIR_ENV)) {
             // Once an override is selected, absence fails visibly. Never mix a
             // staged source generation with embedded files from another one.
             if !dev_generation_is_complete(&root) {
@@ -74,10 +74,32 @@ impl StaticAssetProvider for WebAssetProvider {
     }
 }
 
-/// Optional local development override for browser UI assets.
+/// The environment variable a development build reads to serve staged assets.
+const ASSET_DIR_ENV: &str = "RYEOS_UI_ASSET_DIR";
+
+/// The staged asset directory a request names, if this build honours one.
+///
+/// Only a build with the `dev-ui-assets` feature does. A release build never
+/// serves assets from a directory the operator names: the files it embeds,
+/// pinned by the signed manifest, are the only bytes served, including the page
+/// where a person unlocks their key.
+#[cfg(feature = "dev-ui-assets")]
+fn staged_root(requested: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    requested.map(PathBuf::from)
+}
+
+/// A build without the `dev-ui-assets` feature ignores the request.
+#[cfg(not(feature = "dev-ui-assets"))]
+fn staged_root(requested: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let _ = requested;
+    None
+}
+
+/// Optional local development override for browser UI assets, honoured only
+/// by a build with the `dev-ui-assets` feature.
 ///
 /// Set `RYEOS_UI_ASSET_DIR=/path/to/crates/clients/rune/pkg` before starting
-/// `ryeosd`, then `/ui` and `/ui/assets/*` are served from that directory
+/// such a `ryeosd`, then `/ui` and `/ui/assets/*` are served from that directory
 /// instead of the compile-time embedded bytes. Only filenames admitted by the
 /// compiled manifest can be served. Selecting an override is generation-wide:
 /// a missing staged member is an error, never permission to fall back to the
@@ -131,6 +153,54 @@ fn safe_join(root: &Path, relative: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use serde::Deserialize;
+
+    #[cfg(not(feature = "dev-ui-assets"))]
+    #[test]
+    fn a_build_without_the_dev_feature_ignores_a_named_asset_directory() {
+        assert_eq!(staged_root(Some("/tmp/anywhere".into())), None);
+        assert_eq!(staged_root(Some(String::new().into())), None);
+        assert_eq!(staged_root(None), None);
+        // The provider then serves the embedded, manifest-pinned bytes.
+        let served = WebAssetProvider.get("ui").expect("the embedded page");
+        let entry = asset_entry("ui").expect("the page is in the manifest");
+        assert_eq!(served.bytes.as_ref(), entry.bytes);
+        assert_eq!(served.etag, format!("\"{}\"", entry.sha256));
+    }
+
+    #[cfg(feature = "dev-ui-assets")]
+    #[test]
+    fn a_build_with_the_dev_feature_honours_a_named_asset_directory() {
+        assert_eq!(
+            staged_root(Some("/tmp/staged".into())),
+            Some(PathBuf::from("/tmp/staged"))
+        );
+        assert_eq!(staged_root(None), None);
+    }
+
+    /// The variable is named in this one file and read through `staged_root`,
+    /// which only the dev feature honours.
+    #[test]
+    fn no_other_production_source_reads_the_asset_directory_variable() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut stack = vec![src];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read src") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && path.file_name().is_some_and(|name| name != "assets.rs")
+                {
+                    let text = std::fs::read_to_string(&path).expect("read source");
+                    assert!(
+                        !text.contains("RYEOS_UI_ASSET_DIR"),
+                        "{} reads the asset directory variable",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
 
     #[derive(Deserialize)]
     struct SourceManifest {

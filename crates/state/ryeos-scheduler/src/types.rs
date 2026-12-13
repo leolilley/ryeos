@@ -122,7 +122,7 @@ pub enum ScheduleManagedBy {
 
 impl ScheduleSourceRecord {
     pub fn validate(&self, expected_id: Option<&str>) -> Result<()> {
-        if self.spec_version != 2 {
+        if self.spec_version != ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION {
             anyhow::bail!(
                 "schedule {} declares unsupported spec_version {}",
                 self.schedule_id,
@@ -471,7 +471,7 @@ mod tests {
         project_root: Option<&str>,
     ) -> ScheduleSourceRecord {
         ScheduleSourceRecord {
-            spec_version: 2,
+            spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
             schedule_id: "policy-lane".to_string(),
             item_ref: "directive:test/job".to_string(),
             ref_bindings: BTreeMap::new(),
@@ -486,6 +486,9 @@ mod tests {
             project_root: project_root.map(str::to_string),
             registered_at: 1_000,
             execution: ScheduleExecution {
+                owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
                 authority: ScheduleExecutionAuthority::Node {
                     principal_id: format!("fp:{}", "33".repeat(32)),
                     effective_origin_site_id: "site:test".to_string(),
@@ -530,6 +533,26 @@ mod tests {
             decoded.paused_reason,
             Some(ScheduleAutoPauseReason::MaxFiresReached)
         );
+    }
+
+    #[test]
+    fn a_source_from_before_the_owner_identity_is_refused() {
+        let source = source_with_policy(
+            ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+            ),
+            None,
+        );
+        source.validate(None).unwrap();
+
+        let mut older = source.clone();
+        older.spec_version = 2;
+        assert!(older.validate(None).is_err());
+
+        let mut wire = serde_json::to_value(&source).unwrap();
+        wire["spec_version"] = serde_json::json!(2);
+        wire["execution"].as_object_mut().unwrap().remove("owner");
+        assert!(serde_json::from_value::<ScheduleSourceRecord>(wire).is_err());
     }
 
     #[test]

@@ -44,6 +44,14 @@ pub(super) async fn handle_connection(
             None
         };
 
+        // Only the identity proof names the client in what it signs. Plain
+        // SO_PEERCRED is enough for that, so it needs no pidfd support.
+        let credentials = if request.method == ryeos_node::daemon_identity::IDENTITY_PROOF_METHOD {
+            lillux::peer_credentials_from_stream(&stream).ok()
+        } else {
+            None
+        };
+
         // INFO so the ndjson sink records span NEW/CLOSE per request — a
         // request that arrives and never closes is then attributable by
         // method + request_id + thread_id from the trace alone. Entered via
@@ -75,10 +83,11 @@ pub(super) async fn handle_connection(
         let request_owner = state.state_tasks().spawn(tracing::Instrument::instrument(
             async move {
                 let _frame_permit = frame_permit;
-                let response = super::routing::dispatch_dynamic(
+                let response = super::routing::dispatch_dynamic_with_credentials(
                     request,
                     &request_state,
                     peer.as_ref(),
+                    credentials,
                     surface,
                 )
                 .await;

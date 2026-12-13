@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:37:56Z:da6c1d3dec1c353dc90da091a4c491e612826aa2941fbaa927d433cf631acb78:fFqYDn9LMgxw+PqYR18Hla2wbuBUzR9b02seY8GAlYK/N3n0Bp6Oi7Vtsp2lW6hRYHbMDH/9u7ocoGlmPQMVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T20:52:26Z:b0a4d53723a2fab956bcf8e6561600465c6e0c0bdc7021edc1d66b7fe72d4826:zlvZAH+rZxW64wJts2A2TN4WteqvjESn2Ku/uze3eJJ7V/4H7Nyr84r2uyrUcaY9/RiJ8FVKXMGS4QiaeOfzBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {seed: true, temperature: true}
@@ -156,8 +156,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: openrouter-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: openrouter-2026-07
         input_per_million: "1"
         output_per_million: "5"
@@ -169,8 +169,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: openrouter-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: openrouter-2026-07
         input_per_million: "0.08"
         output_per_million: "0.28"
@@ -182,8 +182,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: openrouter-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: openrouter-2026-07
         input_per_million: "2.5"
         output_per_million: "15"
@@ -195,8 +195,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: openrouter-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: openrouter-2026-07
         input_per_million: "0.44"
         output_per_million: "0.87"
@@ -208,8 +208,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: openrouter-standard-api-2026-07
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: openrouter-2026-07
         input_per_million: "3"
         output_per_million: "15"

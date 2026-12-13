@@ -120,8 +120,8 @@ spend_authority:
   credential_authority_generation: gen-1
   pricing_contract_subject: e2e-stub-2026-11
   tariff:
-    schema_version: 1
-    currency: usd
+    schema_version: 2
+    unit: usd
     pricing_generation: e2e-2026-11
     input_per_million: "2"
     output_per_million: "10"
@@ -138,8 +138,8 @@ spend_authority:
   credential_authority_generation: gen-1
   pricing_contract_subject: e2e-stub-2026-11
   tariff:
-    schema_version: 1
-    currency: usd
+    schema_version: 2
+    unit: usd
     pricing_generation: e2e-2026-11
     input_per_million: "2"
     output_per_million: "10"

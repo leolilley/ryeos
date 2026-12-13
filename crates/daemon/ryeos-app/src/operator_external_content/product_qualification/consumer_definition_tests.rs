@@ -20,6 +20,7 @@ use super::{
 
 #[test]
 fn signed_codex_consumer_definitions_share_one_checked_bundle_generation() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let root = tempfile::tempdir()?;
     let (_state_owner, mut state) = crate::state::test_support::build(root.path())?;
     let core = ryeos_engine::test_support::core_bundle_root();
@@ -323,6 +324,7 @@ product_qualification_policy:
 
 #[test]
 fn signed_consumer_environment_requires_its_exact_retained_binding() -> Result<()> {
+    ryeos_engine::skip_without_live_bundles!(Ok(()));
     let root = tempfile::tempdir()?;
     let (_state_owner, mut state) = crate::state::test_support::build(root.path())?;
     state.node_policy = Arc::new(
@@ -493,9 +495,10 @@ product_qualification_policy:
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &["ryeos.execute.service.node/status".into()],
-        "fixture operator",
-        "fixture",
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "fixture operator",
+            &["ryeos.execute.service.node/status".into()],
+        ),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),

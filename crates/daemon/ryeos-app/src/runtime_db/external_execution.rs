@@ -3883,6 +3883,10 @@ pub(crate) mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
         })
         .unwrap();

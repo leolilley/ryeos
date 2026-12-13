@@ -145,16 +145,19 @@ mod tests {
 
     #[test]
     fn valid_string_list_passes() {
+        crate::skip_without_live_bundles!();
         run(json!(["max_steps", "max_concurrency"])).expect("valid list should pass");
     }
 
     #[test]
     fn empty_list_passes() {
+        crate::skip_without_live_bundles!();
         run(json!([])).expect("empty list should pass");
     }
 
     #[test]
     fn bare_string_typo_fails_loud() {
+        crate::skip_without_live_bundles!();
         // The classic typo: `execution_params: "max_steps"` instead
         // of `execution_params: ["max_steps"]`.
         let err = run(json!("max_steps")).unwrap_err();
@@ -166,6 +169,7 @@ mod tests {
 
     #[test]
     fn list_of_non_strings_fails_loud() {
+        crate::skip_without_live_bundles!();
         let err = run(json!([1, 2, 3])).unwrap_err();
         assert!(
             matches!(err, EngineError::InvalidRuntimeConfig { .. }),
@@ -175,6 +179,7 @@ mod tests {
 
     #[test]
     fn map_fails_loud() {
+        crate::skip_without_live_bundles!();
         let err = run(json!({ "max_steps": true })).unwrap_err();
         assert!(
             matches!(err, EngineError::InvalidRuntimeConfig { .. }),

@@ -121,7 +121,7 @@ class NumericOracleComparisonTests(unittest.TestCase):
         self.assertEqual(
             evidence["candidate"]["execution_boundary"],
             {
-                "interpreter": "modal_debian_slim_python_3.12",
+                "interpreter": "host_debian_slim_python_3.12",
                 "interpreter_patch_and_binary_identity_retained": False,
                 "admitted_runtime_archive_use": (
                     "musl_loader_and_libraries_for_admitted_compiler_only"

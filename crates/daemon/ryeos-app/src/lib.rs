@@ -29,6 +29,7 @@ pub mod command_service;
 pub mod credential_backup;
 pub mod dedicated_session_service;
 pub mod detached_birth_refusal_report;
+pub mod edit_counts;
 pub mod effective_program_preparation;
 pub mod enclosure_proof;
 pub mod engine_cache;
@@ -111,6 +112,7 @@ pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
 pub mod reads_projection;
+pub mod record_owner;
 pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
@@ -139,6 +141,7 @@ pub mod seat_authority;
 pub mod secret_floor;
 mod selected_invocation_bookkeeping;
 pub mod stale_publication_report;
+pub mod stranded_job_scopes_report;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };

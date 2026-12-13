@@ -86,6 +86,7 @@ async fn dispatch_probe(
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {
@@ -139,6 +140,7 @@ fn policy(trusted: &[&str]) -> ClientAddressPolicy {
 // run strictly in sequence.
 #[tokio::test(flavor = "multi_thread")]
 async fn dispatcher_resolves_the_source_address_from_peer_and_policy() {
+    ryeos_engine::skip_without_live_bundles!();
     // An untrusted peer cannot choose its address with a forged header.
     let peer: SocketAddr = "192.0.2.50:4433".parse().unwrap();
     assert_eq!(

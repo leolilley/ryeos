@@ -9,9 +9,9 @@ use std::process::Command;
 
 use ryeos_directive_definition::ProviderConfig;
 
-const TABLE: &str = "| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile |
-|---|---|---|---|---|---|---|---|---|---|
-| proof | `t-ok` | x | standard | local | 127.0.0.1:1 | no | own-history-only | yes | release |
+const TABLE: &str = "| Node | Track name | Owning thread | Init profile | Host class | Bind | Needs root-provisioned scopes | Removal (rulings 1.37, 1.39) | Throwaway | Build profile | Mock model |
+|---|---|---|---|---|---|---|---|---|---|---|
+| proof | `t-ok` | x | standard | local | 127.0.0.1:1 | no | own-history-only | yes | release | no |
 ";
 
 fn repository() -> PathBuf {

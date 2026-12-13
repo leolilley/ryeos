@@ -258,6 +258,11 @@ pub enum EngineError {
     )]
     ConfigRootAmbiguous { path: String, spaces: String },
 
+    /// A config layer the node must verify is unsigned, tampered or signed by a
+    /// key the node does not trust for it.
+    #[error("config_untrusted: {path}: {reason}")]
+    ConfigUntrusted { path: String, reason: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 
@@ -411,6 +416,15 @@ pub enum EngineError {
     #[error("effective item `{canonical_ref}` violates composed value contract: {report}")]
     ComposedValueContractViolation {
         canonical_ref: String,
+        report: crate::contracts::InstanceValidationReport,
+    },
+
+    #[error(
+        "source value of `{canonical_ref}` in the {layer} layer violates its kind's source contract: {report}"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
         report: crate::contracts::InstanceValidationReport,
     },
 

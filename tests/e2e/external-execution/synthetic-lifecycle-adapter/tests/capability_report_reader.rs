@@ -74,7 +74,7 @@ fn record(root: &Path, signer: &NodeIdentity, policy_generation: &str, provided:
 
 fn refusal(error: anyhow::Error) -> String {
     match error.downcast_ref::<NodeRequirementRefused>() {
-        Some(refused) => refused.0.clone(),
+        Some(refused) => refused.message.clone(),
         None => format!("{error:#}"),
     }
 }

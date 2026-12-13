@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T16:10:49Z:5fc727e1a003743b6c006cfaa5100b0866d958ee824537fac43e0899b10cedc4:9pv8rhRXeAlDPtDFxk7pskg32yk2OpQOZy+j2opL5P/r82HZuH1beEoonemuBhxw+WorJbyagzgsLJZ8poTFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-04T01:19:33Z:bd41cce02acd87f0382c091d253fb390396c237af791cd14644cd887f48f77bb:CAwtcu5QNDa2kEhH832y13ocax9XcwdwAo7KtIXDtcIBVeIangr10lC69z5Ipk+h9kI3lwNcUsGbUa+geXAWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"
@@ -155,6 +155,13 @@ table). On any other host such a
 request stops the pass: it stays queued, it is not counted against its three
 startups, and the log line says
 `offline-operations: waits for the daemon's start: <operation> request <digest>`.
+
+A `node.bundle.apply-staged` request states its `mode`, `next_start` or `live`,
+and it is required: a request that does not say when it applies is refused. The
+start-time applier applies `next_start` requests only and answers a `live`
+request `apply_mode_mismatch`, writing no marker, so the stage stays applicable
+by a request of the right mode. Only a `live` request, judged against the
+completion the running node pins, can authorize a successor completion.
 
 `node.bundle.apply-staged-plan` is the plan-level sibling of
 `node.bundle.apply-staged`: it applies several already-staged bundles in one

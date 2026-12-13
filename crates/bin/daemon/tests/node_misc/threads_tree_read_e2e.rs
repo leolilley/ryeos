@@ -1,8 +1,9 @@
 //! End to end: `service:threads/tree` on the shared read envelope, judged all
-//! or nothing by the caller's thread reader.
+//! or nothing by the caller's thread reader. The file is a module of the
+//! `node_misc` family binary, so a change here runs this module's tests alone.
 //!
-//! The node runs three keys: P1 (the operator), P2 (a second key linked to
-//! P1's owner, so it speaks for the same principal) and Q (a key of another
+//! The node runs three keys: P1 (the operator), P2 (a second key that P1's pinned
+//! principal record adds, so it speaks for the same principal) and Q (a key of another
 //! principal). P1 registers a checkout as a stated project and launches a
 //! graph in it whose first node follows a child graph: the parent suspends
 //! (`continued`), the child runs as a fresh chain root (a `follow` edge from
@@ -84,7 +85,7 @@ config:
       node_type: return
 "#;
 
-/// P2: a second key of the operator's principal, joined to it by a key link.
+/// P2: a second key of the operator's principal, added by its pinned record.
 fn second_key_of_p() -> SigningKey {
     SigningKey::from_bytes(&[0x71_u8; 32])
 }
@@ -92,13 +93,6 @@ fn second_key_of_p() -> SigningKey {
 /// Q: a key of another principal.
 fn other_principal() -> SigningKey {
     SigningKey::from_bytes(&[0x72_u8; 32])
-}
-
-fn principal_of(key: &SigningKey) -> String {
-    format!(
-        "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
-    )
 }
 
 /// Seal a provider key in the node vault so the graph runtime's preflight
@@ -127,29 +121,20 @@ fn plant_graph(project: &Path, signer: &SigningKey, name: &str, body: &str) {
     std::fs::write(dir.join(format!("{name}.yaml")), signed).expect("write graph");
 }
 
-/// Pin a link that joins `added` to the owner the operator key acts for,
+/// Pin the operator's principal record adding `added`,
 /// before the daemon loads its registry.
-fn link_to_operator_owner(
+fn add_to_operator_record(
     state_path: &Path,
     fixture: &FastFixture,
     added: &SigningKey,
 ) -> anyhow::Result<()> {
-    let trust = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    let owner = trust
-        .owner_for(&principal_of(&fixture.user))
-        .map_err(|error| anyhow::anyhow!("operator owner: {error}"))?
-        .principal
-        .to_string();
-    ryeos_engine::trust::pin_link_for_tests(
+    ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
         &fixture.node,
         &fixture.user,
-        added,
-        &owner,
-        3600,
+        &[added],
     )
-    .map_err(|error| anyhow::anyhow!("pin the second key's link: {error}"))?;
+    .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
     Ok(())
 }
 
@@ -182,10 +167,10 @@ async fn start() -> World {
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            link_to_operator_owner(state_path, fixture, &p2_plant)
+            add_to_operator_record(state_path, fixture, &p2_plant)
         };
     let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {}).await.expect(
-        "start a daemon with the workflow bundles, a linked second key and another principal",
+        "start a daemon with the workflow bundles, a second key of the operator's record and another principal",
     );
     let p1 = h.user_key.clone().expect("fast fixture operator key");
 
@@ -527,25 +512,57 @@ async fn a_cut_tree_is_partial_and_its_revision_answers_not_modified() {
         "{body:#}"
     );
 
-    // The whole tree's revision sent back: not modified, and no rows.
-    let (status, body) = tree_as(
-        &w,
-        &w.p1,
-        json!({"thread_id": tree.parent, "if_revision": whole}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body:#}");
-    assert_eq!(
-        body.pointer("/result/not_modified"),
-        Some(&json!(true)),
-        "{body:#}"
-    );
-    assert_eq!(
-        body.pointer("/result/revision"),
-        Some(&json!(whole)),
-        "{body:#}"
-    );
-    assert!(body.pointer("/result/rows").is_none(), "{body:#}");
+    // The whole tree's revision sent back: not modified, and no rows. A
+    // member row can still gain a late field after the tree reads as settled
+    // (a thread's finalisation lands a moment after its status), which moves
+    // the revision between the two reads. The read is right to say so, so the
+    // revision is taken again from the answer that moved, and the check is
+    // made on a revision the tree still holds. The rows that moved are named
+    // in the failure if the tree never holds one.
+    let mut whole = whole;
+    let mut moved: Vec<Value> = Vec::new();
+    let held_deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, body) = tree_as(
+            &w,
+            &w.p1,
+            json!({"thread_id": tree.parent, "if_revision": whole}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body:#}");
+        if body.pointer("/result/not_modified") == Some(&json!(true)) {
+            assert_eq!(
+                body.pointer("/result/revision"),
+                Some(&json!(whole)),
+                "{body:#}"
+            );
+            assert!(body.pointer("/result/rows").is_none(), "{body:#}");
+            break;
+        }
+        let answered = rows(status, &body);
+        moved.push(json!({
+            "from": whole,
+            "to": revision(&body),
+            "rows": answered
+                .iter()
+                .map(|row| json!({
+                    "thread_id": row["thread_id"],
+                    "status": row["status"],
+                    "updated_at": row["updated_at"],
+                    "current_node": row["current_node"],
+                }))
+                .collect::<Vec<_>>(),
+        }));
+        assert!(
+            Instant::now() < held_deadline,
+            "the tree never held one revision for two reads: {moved:#?}"
+        );
+        whole = revision(&body);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    if !moved.is_empty() {
+        eprintln!("the tree's revision moved after it read as settled: {moved:#?}");
+    }
 
     // The same revision under other bounds is not that answer: rows again.
     let (status, body) = tree_as(

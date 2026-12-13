@@ -1,8 +1,8 @@
 //! Who may receive the node's own secrets: the configured operator key, or a
 //! key this node's signer registry holds as an active `Operator`-role signer.
 //! A retired or revoked signer is refused, and so is a key that reaches the
-//! operator's principal only by a key link or a pinned record without its own
-//! signer entry: a link carries ownership, not authority. A refused key gets
+//! operator's principal only by a pinned record without its own signer
+//! entry: a record carries ownership, not authority. A refused key gets
 //! `principal_vault_unavailable` from every delivery path, never a value.
 
 use ryeos_api::test_support as test_state;
@@ -29,18 +29,12 @@ fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
         .clone()
 }
 
-fn rebuild_store(
-    state: &mut AppState,
-    extra: Vec<SignerRecord>,
-    links: Vec<ryeos_engine::trust::KeyLinkEntry>,
-    pins: Vec<PrincipalPinEntry>,
-) {
+fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<PrincipalPinEntry>) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
     let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
         .unwrap()
         .with_succession_chain(&[])
-        .with_key_links(links)
         .with_principal_records(pins);
     std::sync::Arc::make_mut(&mut state.engine).trust_store = store;
 }
@@ -87,7 +81,6 @@ fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secret
             SignerStatus::Active,
         )],
         Vec::new(),
-        Vec::new(),
     );
     assert!(
         judged(&state, &key_id(&signer)),
@@ -108,7 +101,6 @@ fn a_retired_or_revoked_operator_signer_and_a_non_operator_signer_are_refused() 
             &mut state,
             vec![signer_record(&signer, role, status)],
             Vec::new(),
-            Vec::new(),
         );
         assert!(!judged(&state, &key_id(&signer)), "{role:?} {status:?}");
     }
@@ -119,41 +111,9 @@ fn a_retired_or_revoked_operator_signer_and_a_non_operator_signer_are_refused() 
 }
 
 #[test]
-fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets() {
+fn a_key_the_operators_pinned_record_holds_is_refused_node_secrets() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let operator = operator_signing_key(&state);
-
-    // A live key link into the operator's owner: ownership, not authority.
-    let linked = lillux::crypto::SigningKey::from_bytes(&[53u8; 32]);
-    rebuild_store(&mut state, Vec::new(), Vec::new(), Vec::new());
-    let owner_principal = state
-        .engine
-        .trust_store
-        .owner_for(&key_id(&operator))
-        .unwrap()
-        .principal;
-    let owner = owner_principal.to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        &operator,
-        &linked,
-        &owner,
-        3_600,
-    )
-    .unwrap();
-    rebuild_store(&mut state, Vec::new(), vec![link], Vec::new());
-    assert_eq!(
-        state
-            .engine
-            .trust_store
-            .owner_for(&key_id(&linked))
-            .unwrap()
-            .principal,
-        owner_principal,
-        "the linked key resolves to the operator's owner"
-    );
-    assert!(!judged(&state, &key_id(&linked)), "a linked key");
 
     // A key the operator's pinned record holds active, with no signer entry.
     let pinned = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
@@ -168,7 +128,22 @@ fn a_key_linked_or_pinned_into_the_operators_principal_is_refused_node_secrets()
         pin_id: "pin".to_owned(),
         record,
     };
-    rebuild_store(&mut state, Vec::new(), Vec::new(), vec![pin]);
+    rebuild_store(&mut state, Vec::new(), vec![pin]);
+    assert_eq!(
+        state
+            .engine
+            .trust_store
+            .owner_for(&key_id(&pinned))
+            .unwrap()
+            .principal,
+        state
+            .engine
+            .trust_store
+            .owner_for(&key_id(&operator))
+            .unwrap()
+            .principal,
+        "the pinned-record key resolves to the operator's owner"
+    );
     assert!(!judged(&state, &key_id(&pinned)), "a pinned-record key");
     assert!(
         judged(&state, &key_id(&operator)),

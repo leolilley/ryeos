@@ -15,6 +15,8 @@
 
 pub mod config_schema;
 pub mod handlers;
+#[cfg(test)]
+mod shipped_tool_schema_tests;
 
 pub use handlers::runtime_config::{LiteralRuntimeArgument, RuntimeArgument};
 
@@ -1019,6 +1021,7 @@ mod tests {
 
     #[test]
     fn logical_execution_root_templates_do_not_grant_project_lookup_authority() {
+        crate::skip_without_live_bundles!();
         struct AssertNoProjectLookup;
         impl RuntimeHandler for AssertNoProjectLookup {
             fn key(&self) -> &'static str {

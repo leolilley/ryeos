@@ -257,6 +257,12 @@ pub enum BuildAndLaunchError {
     /// (bundle events / vault). Mapped to `DispatchError::CapabilityRejected`.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A launch declares a node requirement this node's signed capability
+    /// report does not meet, or cannot be judged against. Mapped to
+    /// `DispatchError::NodeRequirementRefused`, keeping its code and unmet
+    /// entries as data.
+    #[error("{}", .0.message)]
+    NodeRequirementRefused(ryeos_app::node_requirement_admission::NodeRequirementRefused),
     #[error("{0}")]
     LaunchPreparation(#[source] Box<DispatchError>),
     #[error("launch `{thread_id}` was cancelled before {stage}: {detail}")]
@@ -322,6 +328,15 @@ impl From<ryeos_engine::error::EngineError> for BuildAndLaunchError {
                 details: Box::new(std::collections::BTreeMap::new()),
             }));
         }
+        if let ryeos_engine::error::EngineError::ConfigUntrusted { path, reason } = &error {
+            return Self::LaunchPreparation(Box::new(DispatchError::LaunchPreparationFailed {
+                code: "config_untrusted".to_owned(),
+                message: format!("config `{path}` is not trusted: {reason}"),
+                classification: "configuration".to_owned(),
+                binding: None,
+                details: Box::new(std::collections::BTreeMap::new()),
+            }));
+        }
         Self::Internal(anyhow::anyhow!(error))
     }
 }
@@ -343,6 +358,7 @@ impl BuildAndLaunchError {
                 }
             }
             Self::CapabilityRejected { reason } => DispatchError::CapabilityRejected { reason },
+            Self::NodeRequirementRefused(refused) => DispatchError::NodeRequirementRefused(refused),
             Self::LaunchCancelled { stage, .. } => DispatchError::LaunchCancelled { stage },
             Self::Materialization(error) => DispatchError::RuntimeMaterializationFailed {
                 executor_ref: executor_ref.to_owned(),
@@ -378,6 +394,7 @@ impl BuildAndLaunchError {
             | Self::Materialization(_)
             | Self::MissingSecrets { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::LaunchCancelled { .. }
             | Self::RuntimeCleanupUnresolved { .. } => false,
         }
@@ -405,6 +422,7 @@ impl BuildAndLaunchError {
             Self::Materialization(_)
             | Self::MissingSecrets { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::LaunchCancelled { .. }
             | Self::RuntimeCleanupUnresolved { .. } => false,
             Self::LaunchPreparation(error) => error.retryable(),
@@ -428,6 +446,16 @@ fn retained_launch_failure(error: &BuildAndLaunchError) -> Value {
             "runtime_error": runtime_error,
             "cleanup": { "code": "cleanup_unproved" },
         }),
+        BuildAndLaunchError::NodeRequirementRefused(refused) => {
+            let mut failure = json!({
+                "code": refused.code.as_str(),
+                "message": refused.message,
+            });
+            if let Some(details) = refused.details() {
+                failure["details"] = details;
+            }
+            failure
+        }
         other => json!({
             "code": "launch_failure",
             "message": format!("{other:#}"),
@@ -4604,15 +4632,10 @@ fn admit_launch_node_requirements(
         ),
     )
     .map_err(|error| {
-        if error
-            .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
-            .is_some()
+        match error.downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
         {
-            BuildAndLaunchError::CapabilityRejected {
-                reason: format!("{error:#}"),
-            }
-        } else {
-            BuildAndLaunchError::Internal(error)
+            Some(refused) => BuildAndLaunchError::NodeRequirementRefused(refused.clone()),
+            None => BuildAndLaunchError::Internal(error),
         }
     })
 }
@@ -6851,6 +6874,9 @@ fn admission_stage_for(
         BuildAndLaunchError::CapabilityRejected { .. } => {
             (Stage::Authority, "capability_rejected".to_string())
         }
+        BuildAndLaunchError::NodeRequirementRefused(refused) => {
+            (Stage::Authority, refused.code.as_str().to_owned())
+        }
         BuildAndLaunchError::LaunchPreparation(inner) => {
             (Stage::Preparation, inner.code().to_owned())
         }
@@ -6918,6 +6944,7 @@ async fn condition_workspace_output_authority(
     let context = crate::executor::ExecutionContext {
         principal_fingerprint: params.acting_principal.to_owned(),
         caller_scopes: principal_caller_scopes(&params.resolved.plan_context.requested_by).to_vec(),
+        caller_grant: None,
         engine: engine.clone(),
         plan_ctx: params.resolved.plan_context.clone(),
         requested_call: None,
@@ -7184,32 +7211,107 @@ async fn build_and_launch_inner(
                     "authoritative thread publication",
                 )
             })?,
-        None => params
-            .state
-            .threads
-            .create_root_thread_with_events_and_launch_metadata(
-                &thread_id,
-                params.resolved,
-                authority
-                    .launch_metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.resume_context.as_ref())
-                    .map(|resume| resume.project_authority.clone())
-                    .ok_or_else(|| {
-                        BuildAndLaunchError::Internal(anyhow::anyhow!(
-                            "managed root launch has no sealed project authority"
-                        ))
+        None => {
+            let project_authority = authority
+                .launch_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.resume_context.as_ref())
+                .map(|resume| resume.project_authority.clone())
+                .ok_or_else(|| {
+                    BuildAndLaunchError::Internal(anyhow::anyhow!(
+                        "managed root launch has no sealed project authority"
+                    ))
+                })?;
+            match params.parent_execution_context {
+                // A child of a running parent is born with its link and the
+                // parent's lineage event in one step; a parent that cannot
+                // admit a child leaves nothing written.
+                Some(parent_ctx) => {
+                    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+                        request: params.resolved,
+                        project_authority,
+                        initial_events,
+                        launch_metadata: authority.launch_metadata.as_ref(),
+                    };
+                    // A hook's own dispatch, declared by its callback, is born
+                    // with its link and no lineage event; every other child of
+                    // a parent holds a retained action intent and is refused
+                    // without one.
+                    let admission = if parent_ctx.hook_owned {
+                        params.state.threads.admit_hook_child(
+                            &parent_ctx.parent_thread_id,
+                            &thread_id,
+                            birth,
+                            false,
+                        )
+                    } else {
+                        params
+                            .state
+                            .threads
+                            .admit_dispatch_child(&thread_id, birth, false)
+                    };
+                    let admitted = admission
+                        .inspect_err(|error| {
+                            crate::dispatch::settle_child_after_failed_admission(
+                                params.state,
+                                &thread_id,
+                                error,
+                            )
+                        })
+                        .map_err(|error| {
+                            map_launch_planning_check_error(
+                                error,
+                                &thread_id,
+                                "authoritative thread publication",
+                            )
+                        })?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "parent {} could not admit a child before launch",
+                                parent_ctx.parent_thread_id
+                            ))
+                        })?;
+                    if admitted.inherited_stop.is_some() {
+                        super::process_attachment::finalize_requested_stop_if_present(
+                            params.state,
+                            &thread_id,
+                        )
+                        .map_err(BuildAndLaunchError::Internal)?;
+                        return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
+                            "parent {} was stop-requested before child launch",
+                            parent_ctx.parent_thread_id
+                        )));
+                    }
+                    params
+                        .state
+                        .threads
+                        .get_thread(&thread_id)
+                        .map_err(BuildAndLaunchError::Internal)?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "admitted child {thread_id} is missing after its birth"
+                            ))
+                        })?
+                }
+                None => params
+                    .state
+                    .threads
+                    .create_root_thread_with_events_and_launch_metadata(
+                        &thread_id,
+                        params.resolved,
+                        project_authority,
+                        initial_events,
+                        authority.launch_metadata.as_ref(),
+                    )
+                    .map_err(|error| {
+                        map_launch_planning_check_error(
+                            error,
+                            &thread_id,
+                            "authoritative thread publication",
+                        )
                     })?,
-                initial_events,
-                authority.launch_metadata.as_ref(),
-            )
-            .map_err(|error| {
-                map_launch_planning_check_error(
-                    error,
-                    &thread_id,
-                    "authoritative thread publication",
-                )
-            })?,
+            }
+        }
     };
     drop(row_publication_timer);
     Ok::<_, BuildAndLaunchError>((Some((thread, authority, _launch_claim)), None))
@@ -7524,43 +7626,9 @@ async fn run_claimed_thread_row_inner(
             "managed recovery requires reconciliation to retire the prior process attachment"
         )));
     }
-    // Lineage and borrower admission precede all workspace input contact.
-    // Record operational lineage the instant we commit to launching a child, so a
-    // cancel/kill of the parent can cascade to it. Only a launch carrying a parent
-    // execution context is a child — inline-dispatched and follow children both
-    // flow through here; a fresh root launch and a continuation successor carry no
-    // parent context and are (correctly) not linked. This is fail-closed: the
-    // store atomically inherits an already-durable parent stop onto the child.
-    if let Some(parent_ctx) = parent_execution_context {
-        let inherited_stop = state.state_store.record_child_link(
-            &parent_ctx.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        )?;
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(state, &thread_id)?;
-            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before child launch",
-                parent_ctx.parent_thread_id
-            )));
-        }
-        // This path also relaunches a child after a restart, when its parent
-        // has normally settled; a settled parent only means there is no
-        // event left to author, so it is logged and the launch proceeds.
-        if let ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-        ) = state
-            .threads
-            .record_dispatch_child_lineage(&thread_id)
-            .map_err(BuildAndLaunchError::Internal)?
-        {
-            tracing::warn!(
-                parent_thread_id = %parent_ctx.parent_thread_id,
-                thread_id = %thread_id,
-                "parent settled before the child's lineage event was recorded"
-            );
-        }
-    }
+    // Lineage and borrower admission precede all workspace input contact. A
+    // child of a parent was born with its link and the parent's lineage
+    // event, so a launch or relaunch writes neither.
 
     // A local machine-continuation successor continues its predecessor's work
     // under a fresh thread id and carries no parent execution context, so the
@@ -10083,6 +10151,7 @@ async fn prepare_follow_child_launch_inner(
         lifecycle_authority: operational_resume.lifecycle_authority,
         runtime_ref: operational_resume.runtime_ref.clone(),
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -12611,6 +12680,7 @@ async fn launch_claimed_follow_child(
                 accounting_scope: p.accounting_scope,
                 thread_ceiling: p.thread_ceiling,
                 evaluator_origin_chain: sealed_origin_chain,
+                hook_owned: false,
             });
     let sealed_root_request = metadata.sealed_root_request.ok_or_else(|| {
         anyhow::anyhow!("follow child: {thread_id} has no sealed root execution request")
@@ -15274,9 +15344,10 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        let BuildAndLaunchError::CapabilityRejected { reason } = error else {
-            panic!("not a capability refusal");
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = error else {
+            panic!("not a node requirement refusal");
         };
+        let reason = refused.message;
         assert!(
             reason.contains("requires.credential_kinds.credential_profile credential:private_home"),
             "{reason}"
@@ -15296,10 +15367,10 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        assert!(matches!(
-            error,
-            BuildAndLaunchError::CapabilityRejected { .. }
-        ));
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+            panic!("not a node requirement refusal: {error}");
+        };
+        assert_eq!(refused.code.as_str(), "node_capability_report_absent");
         assert!(!error.retryable_launch_interruption());
         // A report that cannot be read just now is not a refusal: it is a
         // transient interruption, so a recovered execution stays recoverable
@@ -15330,6 +15401,35 @@ mod tests {
         .unwrap();
     }
 
+    /// Retry follows the type: every node requirement refusal is final, and
+    /// only an unreadable report is retryable.
+    #[test]
+    fn only_an_unreadable_report_is_a_retryable_launch_interruption() {
+        use ryeos_app::node_requirement_admission::{
+            NodeReportUnreadable, NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let error = BuildAndLaunchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert!(!error.retryable_launch_interruption(), "{}", code.as_str());
+            assert!(!error.node_report_unreadable(), "{}", code.as_str());
+        }
+        let unreadable = BuildAndLaunchError::Internal(anyhow::Error::new(NodeReportUnreadable(
+            "state directory busy".to_owned(),
+        )));
+        assert!(unreadable.retryable_launch_interruption());
+        assert!(unreadable.node_report_unreadable());
+    }
+
     #[test]
     fn a_report_that_does_not_stand_refuses_the_launch_permanently() {
         use ryeos_app::node_requirement_admission::NodeCapabilityReportReader;
@@ -15349,11 +15449,90 @@ mod tests {
             Some(&requires),
         )
         .unwrap_err();
-        let BuildAndLaunchError::CapabilityRejected { reason } = &error else {
-            panic!("not a capability refusal: {error}");
+        let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+            panic!("not a node requirement refusal: {error}");
         };
-        assert!(reason.contains("signature is invalid"), "{reason}");
+        assert_eq!(refused.code.as_str(), "node_capability_report_invalid");
+        assert!(
+            refused.message.contains("signature is invalid"),
+            "{}",
+            refused.message
+        );
         assert!(!error.retryable_launch_interruption());
+    }
+
+    /// A launch requiring a job-scope guarantee the node's report refuses
+    /// leaves the admission as a typed refusal whose code and unmet entries
+    /// are data on the launch failure, the dispatch error, its wire body and
+    /// the stored failure record, never a prefix of the message.
+    #[test]
+    fn a_launch_requiring_an_unenforceable_job_guarantee_carries_its_code_and_unmet_entries() {
+        use ryeos_app::node_requirement_admission::NodeCapabilityReportReader;
+        for (name, reason) in [
+            (
+                "limits:job_memory",
+                "no delegated cgroup subtree holds a memory ceiling",
+            ),
+            (
+                "isolation:job_controls",
+                "this host cannot hide the cgroup filesystem from a job",
+            ),
+        ] {
+            let requires = json!({"node": [{"name": name, "accept": ["measured", "trusted"]}]});
+            let extensions = ryeos_app::extension_state::ExtensionState::new();
+            extensions.insert(std::sync::Arc::new(NodeCapabilityReportReader::new(
+                move || {
+                    let mut view = lillux::process_control::HostCapabilities::default();
+                    view.refuse(name, reason);
+                    Ok(view)
+                },
+            )));
+            let error = admit_launch_node_requirements(
+                &extensions,
+                "T-unenforceable",
+                "tool:fixture/job",
+                Some(&requires),
+            )
+            .unwrap_err();
+            let BuildAndLaunchError::NodeRequirementRefused(refused) = &error else {
+                panic!("not a node requirement refusal: {error}");
+            };
+            assert_eq!(refused.code.as_str(), "node_requirement_unmet");
+            let [unmet] = refused.unmet.as_slice() else {
+                panic!("expected one unmet entry: {:?}", refused.unmet);
+            };
+            assert_eq!(unmet.list, "requires.node");
+            assert_eq!(unmet.label, name);
+            assert_eq!(unmet.names, [name]);
+            assert_eq!(unmet.reason, reason);
+            // The failure the launch leaves on its thread.
+            let retained = retained_launch_failure(&error);
+            assert_eq!(retained["code"], "node_requirement_unmet");
+            assert_eq!(
+                retained["details"]["unmet"][0],
+                json!({
+                    "list": "requires.node",
+                    "label": name,
+                    "names": [name],
+                    "reason": reason,
+                })
+            );
+            // The dispatch error and its wire body.
+            let dispatch = error.into_dispatch_error("tool:fixture/job");
+            assert_eq!(dispatch.code(), "node_requirement_unmet");
+            let body = crate::structured_error::dispatch_error_value(&dispatch);
+            assert_eq!(body["code"], "node_requirement_unmet");
+            assert_eq!(body["details"]["unmet"][0]["label"], name);
+            assert_eq!(body["details"]["unmet"][0]["names"], json!([name]));
+            assert_eq!(body["details"]["unmet"][0]["reason"], reason);
+            assert!(
+                !body["error"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("node_requirement_unmet"),
+                "the code is a field, never a message prefix"
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -16182,6 +16361,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let parent_limits = parent_limits_from_context(Some(&ctx))
@@ -16272,6 +16452,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling,
             evaluator_origin_chain: None,
+            hook_owned: false,
         }
     }
 
@@ -16469,6 +16650,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         assert!(parent_limits_from_context(Some(&ctx)).unwrap().is_none());
@@ -16484,6 +16666,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let err = parent_limits_from_context(Some(&ctx)).unwrap_err();
@@ -16623,5 +16806,26 @@ mod member_gate_tests {
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
             Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
         }
+    }
+}
+
+#[cfg(test)]
+mod config_untrusted_tests {
+    use super::*;
+
+    #[test]
+    fn an_untrusted_config_layer_is_a_coded_configuration_refusal_naming_the_file() {
+        let error = BuildAndLaunchError::from(ryeos_engine::error::EngineError::ConfigUntrusted {
+            path: "/node/.ryeos/config/web/fetch.yaml".to_owned(),
+            reason: "signature missing".to_owned(),
+        })
+        .into_dispatch_error("tool:rye/web/fetch");
+        assert_eq!(error.code(), "config_untrusted");
+        assert!(
+            error
+                .to_string()
+                .contains("/node/.ryeos/config/web/fetch.yaml"),
+            "{error}"
+        );
     }
 }

@@ -218,7 +218,7 @@ async fn self_enrolment_enrols_a_key_added_to_the_record_and_ends_its_grant_when
     )
     .unwrap()
     .expect("the grant was written");
-    assert_eq!(grant.scopes, vec![LIST_CAP.to_owned()]);
+    assert_eq!(grant.gate_scopes(), vec![LIST_CAP.to_owned()]);
     let GrantExpiry::At(expires) = grant.expires_at else {
         panic!("an enrolled grant expires");
     };
@@ -292,7 +292,6 @@ async fn self_enrolment_enrols_a_key_added_to_the_record_and_ends_its_grant_when
         &node,
         &operator_fp,
         &"e".repeat(64),
-        lillux::time::unix_secs_now(),
     )
     .unwrap();
     assert_eq!(ended.revoked.len(), 1);

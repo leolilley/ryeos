@@ -210,10 +210,8 @@ fn validate_request(request: &RetainedBindingImportRequest) -> anyhow::Result<()
         let fingerprint = principal
             .strip_prefix("fp:")
             .ok_or_else(|| anyhow::anyhow!("retained binding owner principal is not canonical"))?;
-        if !lillux::valid_hash(fingerprint)
-            || fingerprint.bytes().any(|byte| byte.is_ascii_uppercase())
-        {
-            bail!("retained binding owner principal is not canonical");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+            bail!("retained binding owner principal is not canonical: {error}");
         }
     }
     Ok(())
@@ -297,6 +295,22 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn an_uppercase_owner_principal_is_refused_with_the_fingerprint_reason() {
+        let error = validate_request(&RetainedBindingImportRequest {
+            binding_hash: "a".repeat(64),
+            maximum_bytes: 1,
+            binding_owner_principal: Some(format!("fp:{}", "A".repeat(64))),
+        })
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("retained binding owner principal is not canonical"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 
     #[test]

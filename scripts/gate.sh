@@ -58,6 +58,18 @@ gate_fail() {
 
 # The custody token ban is a text scan: it runs before any build, whatever
 # the options, so a banned token fails fast.
+# Refuse what must never reach cargo before doing any work.
+for gate_arg in "$@"; do
+    if [[ "$gate_arg" == *RYEOS_TEST_SKIP_LIVE_BUNDLES* ]]; then
+        gate_fail "RYEOS_TEST_SKIP_LIVE_BUNDLES is for local bundle-less runs and is never valid in the gate"
+        exit 2
+    fi
+    if [[ "$gate_arg" == --config || "$gate_arg" == --config=* || "$gate_arg" == -Z* ]] \
+        || [[ "$gate_arg" == *env.* && ( "$gate_arg" == *RYEOS* || "$gate_arg" == *CI* || "$gate_arg" == *GITHUB_ACTIONS* ) ]]; then
+        gate_fail "cargo --config and -Z overrides are not accepted on CI runners ($gate_arg)"
+        exit 2
+    fi
+done
 gate_info "custody token ban"
 if ! "$ROOT/scripts/ci/check-custody-tokens.sh"; then
     gate_fail "custody token ban refused"

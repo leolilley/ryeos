@@ -83,9 +83,7 @@ fn fixture_on(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "test operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("test operator", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -195,9 +193,7 @@ fn replace_binding_with_remote_owner(
         &state.config.authorized_keys_dir,
         remote.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(remote.verifying_key().as_bytes()),
-        &scopes,
-        "remote binding owner",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("remote binding owner", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &state.identity,
@@ -456,9 +452,10 @@ async fn bind_through_managed_activation_owner(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "managed activation fixture operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "managed activation fixture operator",
+            &scopes,
+        ),
         "2026-09-18T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -593,6 +590,7 @@ fn portable_policy() -> ryeos_engine::runtime_registry::LaunchContentExternalPol
 #[tokio::test]
 async fn managed_bundle_binding_survives_pinned_preview_but_cannot_substitute_project_composition()
 {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_app::external_content_admission::{
         admit_portable_content_dependency_in_publication, preview_portable_content_dependency,
     };
@@ -939,12 +937,13 @@ async fn local_operator_explicitly_imports_an_admitted_remote_owned_binding() {
         remote_identity.fingerprint(),
         &base64::engine::general_purpose::STANDARD
             .encode(remote_identity.verifying_key().as_bytes()),
-        &[
-            "ryeos.execute.service.external-content/activate".to_owned(),
-            "ryeos.execute.service.external-content/product".to_owned(),
-        ],
-        "changed remote binding owner",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "changed remote binding owner",
+            &[
+                "ryeos.execute.service.external-content/activate".to_owned(),
+                "ryeos.execute.service.external-content/product".to_owned(),
+            ],
+        ),
         "2026-09-07T00:00:01Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &state.identity,
@@ -1022,9 +1021,7 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &context.scopes,
-        "changed grant",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("changed grant", &context.scopes),
         "2026-09-07T00:00:01Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -1229,6 +1226,7 @@ fn rebind_request(
 
 #[test]
 fn project_bindings_list_one_current_binding_per_project() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_app::operator_external_content::rebind::project_inventory;
 
     let (_tmp, _store_owner, state, context, source_binding_hash, manifest_hash) =

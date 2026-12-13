@@ -107,12 +107,14 @@ async fn start_pair(register_origin_operator: bool) -> Result<Pair> {
                 &public_b64(&origin_node),
                 // A forwarded stop also needs the stop scope in the
                 // forwarding node's own grant.
-                &[
-                    ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned(),
-                    STOP_CAP.to_owned(),
-                ],
-                "remote-offline-e2e-origin-node",
-                &fixture.node_fp(),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "remote-offline-e2e-origin-node",
+                    &[
+                        ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE
+                            .to_owned(),
+                        STOP_CAP.to_owned(),
+                    ],
+                ),
                 &lillux::time::iso8601_now(),
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &origin_site,
@@ -122,9 +124,10 @@ async fn start_pair(register_origin_operator: bool) -> Result<Pair> {
                 &authorized_keys_dir(state_path),
                 &fingerprint(&u1),
                 &public_b64(&u1),
-                &strings(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP, STOP_CAP, OFFLINE_SCOPE]),
-                "remote-offline-e2e-operator",
-                &fixture.node_fp(),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "remote-offline-e2e-operator",
+                    &strings(&[SUBMIT_CAP, FACTS_CAP, STATUS_CAP, STOP_CAP, OFFLINE_SCOPE]),
+                ),
                 &lillux::time::iso8601_now(),
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &node_identity(state_path)?,

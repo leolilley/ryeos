@@ -121,6 +121,21 @@ fn build_time_left_tool() -> ToolSchema {
 
 /// Synthesize the lifecycle-only `directive_return` provider tool.
 fn build_directive_return_tool(outputs: &[OutputSpec]) -> ToolSchema {
+    ToolSchema {
+        name: DIRECTIVE_RETURN_TOOL.to_string(),
+        item_id: "lifecycle:directive_return".to_string(),
+        description: Some(
+            "Return final structured outputs and finish the directive. \
+             Call this exactly once when you have a complete answer."
+                .to_string(),
+        ),
+        input_schema: Some(directive_return_schema(outputs)),
+    }
+}
+
+/// The schema `directive_return` advertises and its arguments are checked
+/// against: one property per declared output, each required, typed as declared.
+pub(super) fn directive_return_schema(outputs: &[OutputSpec]) -> Value {
     let mut props = Map::new();
     let mut required: Vec<Value> = Vec::with_capacity(outputs.len());
     for output in outputs {
@@ -144,16 +159,7 @@ fn build_directive_return_tool(outputs: &[OutputSpec]) -> ToolSchema {
     schema.insert("type".to_string(), json!("object"));
     schema.insert("properties".to_string(), Value::Object(props));
     schema.insert("required".to_string(), Value::Array(required));
-    ToolSchema {
-        name: DIRECTIVE_RETURN_TOOL.to_string(),
-        item_id: "lifecycle:directive_return".to_string(),
-        description: Some(
-            "Return final structured outputs and finish the directive. \
-             Call this exactly once when you have a complete answer."
-                .to_string(),
-        ),
-        input_schema: Some(Value::Object(schema)),
-    }
+    Value::Object(schema)
 }
 
 #[cfg(test)]

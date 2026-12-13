@@ -125,7 +125,10 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> anyhow::Result<Value>
             let configured_principal_matches = value.principal_id == remote_cfg.principal_id;
             let pinned_key_matches = value.signing_key == remote_cfg.signing_key;
             let configured_site_matches = value.site_id == remote_cfg.site_id;
-            let configured_vault_matches = value.vault_fingerprint == remote_cfg.vault_fingerprint;
+            let configured_vault_matches = crate::remote::descriptor::vault_fingerprints_match(
+                &value.vault_fingerprint,
+                &remote_cfg.vault_fingerprint,
+            );
             let pinned_fingerprint = remote_cfg
                 .pinned_signing_key()
                 .map(|key| lillux::crypto::fingerprint(&key))

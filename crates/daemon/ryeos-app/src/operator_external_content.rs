@@ -246,10 +246,8 @@ pub(crate) fn validate_consumer_fields(
             let fingerprint = owner.strip_prefix("fp:").ok_or_else(|| {
                 anyhow::anyhow!("selected binding product_owner_principal is not canonical")
             })?;
-            if !lillux::valid_hash(fingerprint)
-                || fingerprint.bytes().any(|byte| byte.is_ascii_uppercase())
-            {
-                anyhow::bail!("selected binding product_owner_principal is not canonical");
+            if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
+                anyhow::bail!("selected binding product_owner_principal is not canonical: {error}");
             }
         }
         (Some(_), None) => {
@@ -620,7 +618,7 @@ pub fn import_managed_activation_component(
     use crate::managed_external_content::ManagedComponentStorage;
 
     let admitted_component = activation.component(&component.recipe.id)?;
-    if !lillux::valid_hash(operator_fingerprint)
+    if lillux::crypto::Fingerprint::parse(operator_fingerprint).is_err()
         || admitted_component.recipe != component.recipe
         || admitted_component.expected_manifest_hash != component.expected_manifest_hash
         || admitted_component.capture_bounds != component.capture_bounds
@@ -1044,7 +1042,7 @@ pub async fn bind_managed_activation_component(
     activation: &crate::managed_external_content::ResolvedManagedExternalContentActivation,
     request: BindRequest,
 ) -> anyhow::Result<BindResponse> {
-    if !lillux::valid_hash(&operator_fingerprint)
+    if lillux::crypto::Fingerprint::parse(&operator_fingerprint).is_err()
         || request.consumer_ref.as_deref() != Some(activation.document.consumer_ref.as_str())
         || request.consumer_kind != BindConsumerKind::InstalledBundle
     {

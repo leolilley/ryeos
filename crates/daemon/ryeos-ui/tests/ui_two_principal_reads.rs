@@ -483,6 +483,7 @@ async fn another_principals_seat_reads_none_of_its_raw_timeline() {
 
 #[tokio::test]
 async fn another_principals_seat_reads_none_of_its_folded_timeline() {
+    ryeos_engine::skip_without_live_bundles!();
     // The signed timeline definition is loaded from the live bundle engine.
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
@@ -548,6 +549,7 @@ fn fail_thread(state: &AppState, thread_id: &str) {
 
 #[tokio::test]
 async fn another_principals_seat_lists_none_of_its_work() {
+    ryeos_engine::skip_without_live_bundles!();
     // The attention config the list consults is loaded from the live bundles.
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
@@ -633,6 +635,7 @@ async fn another_principals_seat_reads_no_candidate_of_its_thread() {
 
 #[tokio::test]
 async fn another_principals_seat_sees_none_of_its_attention() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
     create_thread(&state, "T-alpha-attn", ALPHA, checkout.path(), unstated());
@@ -806,6 +809,7 @@ fn append_graph_step(state: &AppState, thread_id: &str) {
 
 #[tokio::test]
 async fn another_principals_seat_reads_none_of_its_execution_occurrence() {
+    ryeos_engine::skip_without_live_bundles!();
     // The execution field reads its event policy from the live bundles.
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
@@ -838,6 +842,7 @@ async fn another_principals_seat_reads_none_of_its_execution_occurrence() {
 
 #[tokio::test]
 async fn another_principals_seat_reads_none_of_its_field_execution() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
     create_thread(&state, "T-alpha-field", ALPHA, checkout.path(), unstated());

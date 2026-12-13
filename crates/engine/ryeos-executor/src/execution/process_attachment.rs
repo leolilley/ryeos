@@ -191,6 +191,42 @@ impl AttachedProcessGuard {
         })
     }
 
+    /// The kernel's memory record of this execution's cgroup scope, read
+    /// after the wait and while the scope still exists. None where the
+    /// execution held no cgroup scope (no scope, or a PID-namespace init).
+    pub(crate) fn scope_memory_outcome(
+        &self,
+    ) -> Option<std::result::Result<lillux::ScopeMemoryOutcome, String>> {
+        let recovery = self.identity.process_scope.as_ref()?;
+        if recovery.is_pid_namespace_init() {
+            return None;
+        }
+        Some(
+            recovery
+                .recover(recovery.control_timeout())
+                .and_then(|scope| scope.memory_outcome()),
+        )
+    }
+
+    /// Remove this execution's cgroup leaf once it has settled: after the
+    /// memory record was read and the reap proved every process gone. A
+    /// failure leaves a stranded leaf, which is reported, not the job's
+    /// outcome; restart reconciliation retires it later.
+    pub(crate) fn retire_scope_after_settlement(&self) {
+        let Some(recovery) = self.identity.process_scope.as_ref() else {
+            return;
+        };
+        if !self.settled {
+            return;
+        }
+        if let Err(error) = recovery.retire_after_settlement() {
+            tracing::warn!(
+                %error,
+                "settled job scope was not removed; it stays stranded until reconciliation"
+            );
+        }
+    }
+
     /// Call only after owned wait/reap. The existing group-absence check also
     /// refuses wait/cleanup errors whose SubprocessResult carries no reap proof.
     pub(crate) fn settle_after_reap(&mut self) -> Result<()> {

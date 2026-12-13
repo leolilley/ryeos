@@ -170,9 +170,10 @@ pub fn install_operator_grant(state: &ryeos_app::state::AppState) {
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "synthetic runtime qualification test operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "synthetic runtime qualification test operator",
+            &scopes,
+        ),
         "2026-09-22T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),

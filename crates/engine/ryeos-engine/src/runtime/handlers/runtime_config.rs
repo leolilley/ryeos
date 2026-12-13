@@ -306,6 +306,7 @@ mod tests {
     }
     #[test]
     fn execution_project_file_is_owned_by_root_config_not_params_or_parent() {
+        crate::skip_without_live_bundles!();
         use crate::item_resolution::ResolutionRoots;
         use crate::kind_registry::KindRegistry;
         use crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors;

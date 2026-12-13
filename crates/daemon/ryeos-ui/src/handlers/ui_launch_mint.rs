@@ -95,11 +95,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         )
         .into());
     }
-    // A peer node's key never opens a browser session, whatever scopes its
-    // grant holds.
-    if ctx.authorized_key_class
-        == Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
-    {
+    // A peer node's key (a request from an origin site that no node
+    // forwarded) never opens a browser session, whatever scopes its grant
+    // holds.
+    if ctx.facts.origin_site.is_some() && ctx.facts.forwarded_by.is_none() {
         return Err(HandlerError::Forbidden(
             "a remote_node key cannot open a browser session".into(),
         )
@@ -371,6 +370,7 @@ pub(crate) fn compile_session_binding(
             )?;
             let project_authoring = load_project_authoring_config(generation)?;
             let seat_reads = state.node_policy.require::<ReadDisclosurePolicy>()?;
+            let forms = crate::compiled_binding::kind_forms(&prepared.exec_ctx.engine.kinds)?;
             let binding = SessionCompiledUiBinding::compile(
                 BindingCompileContext {
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION,
@@ -382,10 +382,12 @@ pub(crate) fn compile_session_binding(
                     identities: composition.identities.clone(),
                     project_source_ceiling: &project_authoring.sources,
                     seat_reads,
+                    forms: &forms,
                 },
                 &composition.compile_body,
                 |target_ref| compile_target(generation, &prepared, target_ref),
-            )?;
+            )
+            .map_err(crate::compiled_binding::view_shape_refusal_to_handler)?;
             let sanitized = binding.sanitize_effective_surface(&composition.compile_body)?;
             let presentation = composition.into_presentation(sanitized)?;
             Ok((binding, presentation))
@@ -991,6 +993,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -1058,7 +1061,7 @@ mod tests {
             SeatPolicy, SharedPresentationPolicyLimits, UiBrowserSessionPolicy,
         };
         UiBrowserSessionPolicy {
-            schema: 6,
+            schema: 7,
             session_ttl_secs: 28800,
             session_idle_secs: 3600,
             launch_token_ttl_secs: 60,
@@ -1081,6 +1084,7 @@ mod tests {
                 max_replay_frame_bytes: 4194304,
             },
             public_origin: None,
+            frame_ancestors: Vec::new(),
         }
     }
 

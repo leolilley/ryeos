@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-02T21:40:56Z:501b7eed71201c329e8f72a7ffdf5641d4f19f1418f109b9cf2f1ccc672cb680:sNG1h691REViL5eW2s7MSxipaM8IbrPQhuh0H4OQQNK/C7pMirxuawH1yJ8CUvKFWNvDAp4n/L7kmKeDPCx2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T01:15:13Z:8bd240982a346e951ea2d5ea4a3ceafa70a8ed18b48eaf749ce4695f11ec538f:JefohH1LXJVUH9ayS8i9bEQhj29j98+voc0W8fDRyOkH01vR6Ee7NSy3QYaMfhxdJiF5EeYfUsE1fvXgtGedCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/runtimes
 tags: [runtime, python, contract, tools]
@@ -67,17 +67,20 @@ pinned launch gets its generation instead). A request that explicitly demands
 the live project (`--live-project`, `project.intent: live`, or a schedule's
 `live_direct` policy) is refused for such a tool with
 `live_project_unavailable_to_sourced_runtime`; a request that only defaulted to
-the live project runs from the private view and its project writes are
-discarded. For live project
+the live project runs from the private view, and a run that completes after
+creating, changing or deleting a file there ends failed with
+`sourced_run_discarded_writes`, naming the paths (up to a cap, with a count of
+the rest). Under enforced isolation the process writes into the isolation
+backend's own layer, so this check does not see those writes. For live project
 access use an `@subprocess` tool without `source_scope`; to run the python tool
 on a project launch it pinned (`--pin-project` or a pinned project policy).
 Relative
 file reads/writes are relative to that view; the path is not resolution or
 publication authority. Writes to an ephemeral workspace are discarded when
 the process ends and never fold back into the live project. Durable results
-must use retained project authority, the structured return value, or a daemon-owned publication callback
-such as item authoring, vault, or bundle-event publication. RyeOS does not yet
-offer a generic opaque-byte artifact ingest callback.
+use one of five ways: the structured return value, retained or pinned project
+authority, the item-authoring callback, the vault, or bundle-event
+publication. There is no generic opaque-byte artifact ingest callback.
 
 ## Signing an owned source unit
 

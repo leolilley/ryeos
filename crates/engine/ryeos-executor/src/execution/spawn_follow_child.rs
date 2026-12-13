@@ -1646,15 +1646,31 @@ fn commit_follow_child_roots(
                 anyhow::anyhow!("follow: missing reserved child ID at index {item_index}")
             })?;
         let mut prepared = prepared_children.remove(&item_index);
-        if fresh_indices.contains(&item_index) {
-            let meta = child_metadata.remove(&item_index).ok_or_else(|| {
+        let lineage_payload = json!({
+            "child_thread_id": child_thread_id,
+            "node": follow_node,
+            "step": step_count,
+            "item_id": child.item_ref,
+            "cohort_index": item_index,
+            "spawn_reason": "follow",
+        });
+        // A fresh child is born, linked and named by the parent's signed
+        // lineage event in one store critical section, after one check that
+        // the parent can still admit it. A parent that cannot gets nothing
+        // written, so no child is left named only by its link.
+        let fresh = fresh_indices.contains(&item_index);
+        let mut fresh_meta = None;
+        let mut fresh_prepared = None;
+        let mut fresh_events = None;
+        if fresh {
+            fresh_meta = Some(child_metadata.remove(&item_index).ok_or_else(|| {
                 anyhow::anyhow!("follow: missing prepared metadata for child index {item_index}")
-            })?;
-            let fresh_prepared = prepared.take().ok_or_else(|| {
+            })?);
+            let candidate = prepared.take().ok_or_else(|| {
                 anyhow::anyhow!("follow: missing prepared authority for child index {item_index}")
             })?;
-            fresh_prepared.verify_fresh_launch_authority_unchanged()?;
-            let mut initial_events = fresh_prepared.initial_audit_events()?;
+            candidate.verify_fresh_launch_authority_unchanged()?;
+            let mut initial_events = candidate.initial_audit_events()?;
             if let Some(Value::Object(facets)) = child.facets.as_ref() {
                 for (key, value) in facets {
                     if key.trim().is_empty() {
@@ -1676,32 +1692,8 @@ fn commit_follow_child_roots(
                     });
                 }
             }
-            state
-                .threads
-                .create_root_thread_with_events_and_launch_metadata(
-                    &child_thread_id,
-                    fresh_prepared.resolved_request(),
-                    child_project_authority.clone(),
-                    initial_events,
-                    Some(fresh_prepared.launch_metadata()),
-                )?;
-            prepared = Some(fresh_prepared.with_persisted_birth_audit());
-            let persisted = state
-                .state_store
-                .get_launch_metadata(&child_thread_id)?
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "follow: child {child_thread_id} has no authoritative launch metadata"
-                    )
-                })?;
-            if persisted.resume_context != meta.resume_context
-                || serde_json::to_value(&persisted.sealed_root_request)?
-                    != serde_json::to_value(&meta.sealed_root_request)?
-                || persisted.follow_parent_context != meta.follow_parent_context
-                || persisted.follow_launch_window != meta.follow_launch_window
-            {
-                bail!("follow: child metadata conflicts at index {item_index}");
-            }
+            fresh_events = Some(initial_events);
+            fresh_prepared = Some(candidate);
         } else if authority_indices.contains(&item_index) {
             let expected = child_metadata.remove(&item_index).ok_or_else(|| {
                 anyhow::anyhow!("follow: missing persisted metadata at child index {item_index}")
@@ -1723,17 +1715,32 @@ fn commit_follow_child_roots(
                 bail!("follow: child metadata changed during preparation at index {item_index}");
             }
         }
-        let inherited_stop =
-            match state
-                .state_store
-                .record_child_link(parent_thread_id, &child_thread_id, "follow")
-            {
-                Ok(inherited_stop) => inherited_stop,
-                Err(error) => {
-                    // The conditional transition proves Created + unattached +
-                    // unclaimed under the same store lock as finalization. A
-                    // same-slot re-drive can therefore never finalize a child that
-                    // advanced after the row read above.
+        let birth = match (fresh_prepared.as_ref(), fresh_events) {
+            (Some(candidate), Some(initial_events)) => {
+                Some(ryeos_app::thread_lifecycle::ManagedChildBirth {
+                    request: candidate.resolved_request(),
+                    project_authority: child_project_authority.clone(),
+                    initial_events,
+                    launch_metadata: Some(candidate.launch_metadata()),
+                })
+            }
+            _ => None,
+        };
+        let admitted = match state.threads.admit_child_with_lineage(
+            parent_chain_root_id,
+            parent_thread_id,
+            &child_thread_id,
+            birth,
+            "follow",
+            false,
+            lineage_payload,
+        ) {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                // A failure after the birth committed leaves a created,
+                // unattached child; settle it only while it is still exactly
+                // that, so a re-drive never finalizes a child that advanced.
+                if fresh && state.threads.get_thread(&child_thread_id)?.is_some() {
                     let cleanup = crate::dispatch::finalize_child_link_failure_if_current(
                         state,
                         &child_thread_id,
@@ -1760,48 +1767,48 @@ fn commit_follow_child_roots(
                         ),
                         Err(cleanup_error) => {
                             return Err(anyhow::anyhow!(
-                                "follow: record child lineage under parent {parent_thread_id}: \
+                                "follow: admit child under parent {parent_thread_id}: \
                                  {error}; conditional child cleanup also failed: {cleanup_error}"
                             ));
                         }
                     }
-                    return Err(error).context(format!(
-                        "follow: record child lineage under parent {parent_thread_id}"
-                    ));
                 }
-            };
-        if inherited_stop.is_some() {
+                return Err(error).context(format!(
+                    "follow: admit child with lineage under parent {parent_thread_id}"
+                ));
+            }
+        };
+        let Some(admitted) = admitted else {
+            bail!(
+                "follow: parent {parent_thread_id} cannot admit a child (settled, \
+                 stop-requested, or admission closed); nothing was written"
+            );
+        };
+        if let (Some(candidate), Some(meta)) = (fresh_prepared, fresh_meta) {
+            prepared = Some(candidate.with_persisted_birth_audit());
+            let persisted = state
+                .state_store
+                .get_launch_metadata(&child_thread_id)?
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "follow: child {child_thread_id} has no authoritative launch metadata"
+                    )
+                })?;
+            if persisted.resume_context != meta.resume_context
+                || serde_json::to_value(&persisted.sealed_root_request)?
+                    != serde_json::to_value(&meta.sealed_root_request)?
+                || persisted.follow_parent_context != meta.follow_parent_context
+                || persisted.follow_launch_window != meta.follow_launch_window
+            {
+                bail!("follow: child metadata conflicts at index {item_index}");
+            }
+        }
+        if admitted.inherited_stop.is_some() {
             crate::execution::process_attachment::finalize_requested_stop_if_present(
                 state,
                 &child_thread_id,
             )?;
             bail!("follow: parent {parent_thread_id} was stop-requested during child admission");
-        }
-        // Portable cross-chain lineage: unlike an ordinary graph dispatch, a
-        // follow child is spawned inside this daemon callback, so the graph
-        // walker never receives a dispatch result from which it could emit
-        // `child_thread_spawned`. Record the durable edge here before the
-        // parent is settled `continued`.
-        match state.threads.append_child_thread_spawned_once(
-            parent_chain_root_id,
-            parent_thread_id,
-            &child_thread_id,
-            json!({
-                "child_thread_id": child_thread_id,
-                "node": follow_node,
-                "step": step_count,
-                "item_id": child.item_ref,
-                "cohort_index": item_index,
-                "spawn_reason": "follow",
-            }),
-        )? {
-            ryeos_app::state_store::ChildLineageAppendOutcome::Appended
-            | ryeos_app::state_store::ChildLineageAppendOutcome::AlreadyPresent => {}
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled => {
-                bail!(
-                    "follow: parent {parent_thread_id} settled before child lineage was recorded"
-                );
-            }
         }
         if let Some(prepared) = prepared {
             prepared_by_child.insert(child_thread_id, prepared);

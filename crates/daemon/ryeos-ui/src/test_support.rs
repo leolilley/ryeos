@@ -574,6 +574,7 @@ pub fn launch_context(
                 attenuated: Vec::new(),
                 art: BTreeMap::new(),
                 project_source_ceiling_digest: String::new(),
+                forms: Default::default(),
             },
         }),
         presentation:
@@ -680,7 +681,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 6,
+                        schema: 7,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -703,6 +704,7 @@ fn test_node_policy(
                             max_replay_frame_bytes: 4194304,
                         },
                         public_origin,
+                        frame_ancestors: Vec::new(),
                     },
                 ),
                 seat_reads,
@@ -856,6 +858,16 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
 /// Suitable for happy-path topology/session tests that need real kind schemas,
 /// verified item resolution, and effective-item composition.
 pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
+    build_test_state_with_live_bundles_and(|_| {})
+}
+
+/// [`build_test_state_with_live_bundles`] with `configure` applied to the
+/// engine before any service takes a handle to it, so a test that needs a
+/// different trust store (a second operator signer, say) gets one engine
+/// generation throughout.
+pub fn build_test_state_with_live_bundles_and(
+    configure: impl FnOnce(&mut ryeos_engine::engine::Engine),
+) -> (tempfile::TempDir, TestStateStore, AppState) {
     let tmpdir = tempfile::TempDir::new().unwrap();
     let native = NativeTestState::open(tmpdir.path()).expect("open native test state");
     let state_store = Arc::clone(native.store());
@@ -863,7 +875,9 @@ pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStor
     let (config, identity, write_barrier) = node.into_parts();
     let fixture_bundle = tmpdir.path().join(FIXTURE_BUNDLE_DIR);
     std::fs::create_dir_all(fixture_bundle.join(".ryeos")).expect("create fixture bundle root");
-    let engine = Arc::new(build_live_bundle_engine(fixture_bundle));
+    let mut engine = build_live_bundle_engine(fixture_bundle);
+    configure(&mut engine);
+    let engine = Arc::new(engine);
     // The seat profile comes from the signed surface kind, exactly as on a
     // node: nothing is injected here.
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(
@@ -1172,6 +1186,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {
@@ -1218,4 +1233,17 @@ where
 {
     crate::seat_auth::with_compiled_ui_source_session(session, attachment, None, false, future)
         .await
+}
+
+/// The context the session verifier hands a handler for the live cookie of
+/// `session_id`, holding `scopes`. A `session:` principal string alone is not
+/// a browser session: the session id travels in the minted grant.
+pub fn session_handler_context(
+    session_id: &str,
+    scopes: Vec<String>,
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::invokers::browser_session_invocation::session_route_principal(session_id, None, &[]);
+    principal.scopes = scopes;
+    principal.handler_context()
 }

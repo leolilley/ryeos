@@ -371,7 +371,7 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
             ),
             site_id: "site:nat".to_owned(),
-            vault_fingerprint: "vault".to_owned(),
+            vault_fingerprint: "sha256:vault".to_owned(),
             ingest_ignore: None,
             project_bindings: Default::default(),
         }

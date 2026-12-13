@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T01:44:49Z:4fb42da2c437303d6e04a129ece17576703b6ae2cdcb5d868f95756851868f7f:Pm/DmguYCz8OX7SbFEo1yvKUT/LftEOzOLzOLnZ3lPG1fLjJA0MfT3Uaqxt2e088MiKz7iRSAWnMQ7zACCSUAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T20:52:26Z:79b0394cac611b2e40b16e23eb70431aa830d80352c3b3a61f54da6dd6e23c48:aJf/R9cHbN8p/E8h9PJqHkbaySFQpbBNrlJlAi+CTvTp5wB8W0z/UWA6lOoLf2FPu2b8cNCEf9MvdWWnTZL6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/standard
@@ -462,8 +462,25 @@ row`), so a run that succeeded after several nudges does not look clean. The
 streak resets, so the per-streak bound does not cap the empty replies in a whole
 run; the turn and spend limits do.
 
-Both fields are required: `max_consecutive` from 1 to 8, and a message of 1 to
-4096 bytes without control characters. A value of 0 or above 8 is refused when
+Once a later reply is not an empty normal stop (a tool call, text, or any other
+finish), the correction is answered: it and the empty reply it replaced leave
+every later request, live and on resume. The durable record keeps both, since
+the model saw them, and the omission is computed from the recorded kinds and
+finishes, never from the correction's text. A correction no reply has answered
+yet is sent once. Dropping an earlier message changes the request prefix once per
+answered correction, so a provider's prompt cache misses on that turn.
+
+Two optional fields refine the policy. `reasoning_only_message` (the same limits
+as `message`) is sent instead of `message` when the empty reply held reasoning and
+no text or tool call; both messages share one streak and one `max_consecutive`.
+`repeat_end_after` (1 to `max_consecutive`, no default) ends the run early, typed
+`empty_reply_repeated`, once that many empty replies in a row each reported zero
+output tokens. It ends the run in place of the correction that count would have
+sent, so a value equal to `max_consecutive` ends with `empty_reply_repeated`, not
+`empty_reply_retries_exhausted`. Absent means no early end.
+
+The first two fields are required: `max_consecutive` from 1 to 8, and a message of
+1 to 4096 bytes without control characters. A value of 0 or above 8 is refused when
 the config loads. The popped replies leave no digest, so with the policy active
 the idle loop guard does not see the corrected empty replies. The two settings
 are not coupled: a `max_consecutive` above 5 is looser than the idle guard's

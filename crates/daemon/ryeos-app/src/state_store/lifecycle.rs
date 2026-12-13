@@ -368,6 +368,17 @@ impl StateStore {
         self.close_live(Arc::clone(&factory))?.into_census(factory)
     }
 
+    /// [`Self::close_in_process_census`] waiting up to `wait` for holders of
+    /// a Store clone to let go.
+    pub fn close_in_process_census_within(
+        self: Arc<Self>,
+        factory: Arc<lillux_sqlite::OriginalNativeFactory>,
+        wait: std::time::Duration,
+    ) -> std::result::Result<StateStoreCensus, LiveStateStoreCloseFailure> {
+        self.close_live_within(Arc::clone(&factory), wait)?
+            .into_census(factory)
+    }
+
     pub(super) fn open(
         app_root: PathBuf,
         runtime_state_dir: PathBuf,
@@ -468,6 +479,7 @@ impl StateStore {
             write_barrier,
             process_attachment_admission_open: AtomicBool::new(true),
             workspace_release_tokens: Mutex::default(),
+            service_owners: Arc::default(),
             external_guest_owner_reports: Mutex::new(std::collections::BTreeMap::new()),
             process_attachment_admission_closed: tokio::sync::Notify::new(),
             fenced_chain_kinds: std::sync::OnceLock::new(),

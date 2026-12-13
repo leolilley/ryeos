@@ -31,6 +31,7 @@ mod kernel_floor;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
+mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
@@ -4069,6 +4070,15 @@ async fn run(
         return Ok(());
     }
 
+    // The daemon holds unlocked node keys in memory. Clear dumpability before
+    // any key is read or unlocked so no other process of this account can read
+    // its memory or attach to it. A child forked from here stays
+    // non-dumpable until it execs.
+    lillux::process_control::make_current_process_non_dumpable()
+        .map_err(|error| anyhow::anyhow!("refusing to start: {error}"))?;
+    // Digest the running image once, now, so no identity proof has to.
+    uds::server::prime_own_executable_sha256();
+
     let config_sources = cli.to_sources();
     let selected_app_root = Config::selected_app_root(&config_sources)?;
     // A node whose app root holds only the superseded control directory is
@@ -5805,6 +5815,26 @@ async fn run(
             // classification boundary.
             ensure_recovery_targets_classified(&app_state, &recovery_thread_targets)?;
 
+            // Remove empty job scope leaves nothing owns. Best effort: a failed
+            // sweep is logged and never stops startup.
+            {
+                let sweep_state = app_state.clone();
+                let unsettled = active_reconcile.unsettled_thread_ids.len();
+                match tokio::task::spawn_blocking(move || {
+                    ryeosd::stranded_scopes::sweep(&sweep_state, unsettled)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        tracing::warn!(error = %format!("{error:#}"), "stranded job scope sweep failed")
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "stranded job scope sweep task failed")
+                    }
+                }
+            }
+
             // Scheduler recovery can itself create/project thread state. Take the
             // readiness snapshot only after every recovered fire has crossed its durable
             // dispatch boundary, repairing any journal work produced along the way.
@@ -5830,6 +5860,14 @@ async fn run(
             }
             let projection = serde_json::to_value(projection_snapshot)
                 .context("serialize final projection readiness snapshot")?;
+
+            // The depths installed items declare join the recorded capability
+            // report now that the node is built, before readiness is published.
+            bootstrap::record_installed_recording_depths(
+                &app_state.engine,
+                &config.app_root,
+                app_state.identity.signing_key(),
+            );
 
             let recovery_release_for_ready = recovery_execution_release.clone();
             startup.ready(projection, move || {
@@ -9124,10 +9162,13 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -9275,8 +9316,18 @@ async fn run_service_standalone(
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&config.app_root)
             .context("load configured local operator identity for standalone service")?;
     let standalone_principal = standalone_operator.principal_id();
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    // The gate judges the operator's stored grant here as it does live.
+    let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
+        &config.authorized_keys_dir,
+        &engine,
+        &identity,
+        standalone_operator.fingerprint(),
+    )?;
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -9284,7 +9335,9 @@ async fn run_service_standalone(
         requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
             ryeos_engine::contracts::Principal {
                 fingerprint: standalone_principal.clone(),
-                scopes: vec![],
+                // The names the operator's grant hands on, as the execution
+                // context below carries them.
+                scopes: operator_caller.scopes.clone(),
             },
         ),
         project_context: ryeos_engine::contracts::ProjectContext::None,
@@ -9748,8 +9801,9 @@ async fn run_service_standalone(
 
     let ctx = ExecutionContext {
         principal_fingerprint: standalone_principal,
-        caller_scopes: vec![], // standalone: operator authority, no caps
+        caller_scopes: operator_caller.scopes,
         engine,
+        caller_grant: operator_caller.grant,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
@@ -10375,18 +10429,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -11205,7 +11276,7 @@ mod node_capability_report_reader_tests {
         let text = error
             .downcast_ref::<NodeRequirementRefused>()
             .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
-            .0
+            .message
             .clone();
         assert!(
             text.contains(&format!(
@@ -11227,18 +11298,27 @@ mod node_capability_report_reader_tests {
             && !ryeos_app::node_requirement_admission::is_report_unreadable(error)
     }
 
+    fn refusal_code(error: &anyhow::Error) -> &'static str {
+        error
+            .downcast_ref::<NodeRequirementRefused>()
+            .map(|refused| refused.code.as_str())
+            .unwrap_or_else(|| panic!("not a requirement refusal: {error:#}"))
+    }
+
     #[test]
     fn a_report_that_cannot_stand_is_refused_and_only_unreadable_io_is_retryable() {
         // No report recorded: a refusal, not a transient read failure.
         let empty = tempfile::tempdir().unwrap();
         let error = admit_login(&node_reading(empty.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_absent");
 
         // A report from another policy generation: a refusal.
         let overwritten = tempfile::tempdir().unwrap();
         record_report(overwritten.path(), "sha256:another-daemon-generation");
         let error = admit_login(&node_reading(overwritten.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
 
         // A report whose content no longer matches its digest: a refusal.
         let tampered = tempfile::tempdir().unwrap();
@@ -11250,6 +11330,7 @@ mod node_capability_report_reader_tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         let error = admit_login(&node_reading(tampered.path())).unwrap_err();
         assert!(is_refusal(&error), "{error:#}");
+        assert_eq!(refusal_code(&error), "node_capability_report_invalid");
         assert!(
             format!("{error:#}").contains("digest does not match"),
             "{error:#}"

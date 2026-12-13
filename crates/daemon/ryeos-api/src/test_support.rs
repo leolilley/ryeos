@@ -11,6 +11,8 @@
 //! - `build_test_state_with_bundles()`: full engine with workspace
 //!   bundles (slower, for happy-path tests; requires populated bundles)
 
+pub mod dedicated_session_fixtures;
+
 use std::sync::Arc;
 
 use ryeos_app::state::AppState;
@@ -424,14 +426,21 @@ pub fn admit_key_into_class(
         &state.config.authorized_keys_dir,
         &fp,
         &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "member-test",
-        &format!("admission:{}", &hash[..12]),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "member-test",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                "admission:{}",
+                &hash[..12]
+            )),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         state.identity.signing_key(),
     )
     .expect("member grant");
@@ -442,36 +451,24 @@ pub fn admit_key_into_class(
     }
 }
 
-/// Pin a key link adding `added` to the owner the node's operator key acts
-/// for, valid for `lifetime_secs`, and install it on the node's trust store.
-/// Returns the added key's principal id (`fp:` form). The key resolves to the
-/// operator's owner but holds no operator standing of its own.
-pub fn link_key_into_operator_owner(
+/// Pin a principal record whose root, the node's operator key, adds `key`,
+/// and install it on the node's trust store beside any records already
+/// pinned. Returns the added key's principal id (`fp:` form). The key resolves
+/// to the operator's owner but holds no operator standing of its own.
+pub fn add_key_to_operator_record(
     state: &mut AppState,
     key: &lillux::crypto::SigningKey,
-    lifetime_secs: u64,
 ) -> String {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .expect("load operator");
     let engine = Arc::make_mut(&mut state.engine);
-    engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
-    let owner = engine
-        .trust_store
-        .owner_for(&operator.principal_id())
-        .expect("operator owner")
-        .principal
-        .to_string();
-    let link = ryeos_engine::trust::pin_link_for_tests(
-        &state.config.app_root,
-        state.identity.signing_key(),
-        operator.signing_key(),
-        key,
-        &owner,
-        lifetime_secs,
-    )
-    .expect("pin link");
-    engine.trust_store = engine.trust_store.clone().with_key_links(vec![link]);
+    if engine.trust_store.succession().is_none() {
+        engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
+    }
+    engine.trust_store = engine.trust_store.clone().with_pinned_record_for_tests(
+        ryeos_engine::trust::principal_pin_for_tests(operator.signing_key(), &[key]),
+    );
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
@@ -479,9 +476,7 @@ pub fn link_key_into_operator_owner(
 }
 
 /// Add `key` to the node's signer registry as an `Operator`-role signer with
-/// `status`. Returns the key's principal id (`fp:` form). Install signers
-/// before [`link_key_into_operator_owner`]: a link is pinned onto the store as
-/// it then stands.
+/// `status`. Returns the key's principal id (`fp:` form).
 pub fn add_operator_role_signer(
     state: &mut AppState,
     key: &lillux::crypto::SigningKey,
@@ -510,4 +505,95 @@ pub fn add_operator_role_signer(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
     )
+}
+
+/// The `ryeos-request-v1` headers a caller holding `key` sends with one
+/// request to the node whose principal id is `audience`, signed now with a
+/// fresh nonce, exactly as a client signs them.
+pub fn signed_request_headers(
+    key: &lillux::crypto::SigningKey,
+    audience: &str,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after the epoch")
+        .as_secs()
+        .to_string();
+    let nonce = format!("{:032x}", rand::random::<u128>());
+    let content_hash = crate::auth::request_content_hash(
+        method,
+        &ryeos_request_signing::canonical_path_and_query(path_and_query),
+        &lillux::cas::sha256_hex(body),
+        &timestamp,
+        &nonce,
+        audience,
+    );
+    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    vec![
+        (
+            "x-ryeos-key-id".to_owned(),
+            format!(
+                "fp:{}",
+                lillux::signature::compute_fingerprint(&key.verifying_key())
+            ),
+        ),
+        ("x-ryeos-timestamp".to_owned(), timestamp),
+        ("x-ryeos-nonce".to_owned(), nonce),
+        (
+            "x-ryeos-signature".to_owned(),
+            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        ),
+    ]
+}
+
+/// The source-node forwarding proof a remote node of `site_id` adds when it
+/// forwards a request its principal signed: `primary` is that principal's
+/// `ryeos-request-v1` headers (from [`signed_request_headers`]) for the same
+/// request, and `forwarder` is the remote node's key.
+pub fn forwarding_proof_headers(
+    primary: &[(String, String)],
+    forwarder: &lillux::crypto::SigningKey,
+    site_id: &str,
+    audience: &str,
+    method: &str,
+    path_and_query: &str,
+    body: &[u8],
+) -> Vec<(String, String)> {
+    use base64::Engine as _;
+    let header = |name: &str| {
+        primary
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+            .unwrap_or_else(|| panic!("the primary headers carry {name}"))
+    };
+    let forwarding_key_id = format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&forwarder.verifying_key())
+    );
+    let content_hash = crate::auth::forwarding_request_content_hash(
+        method,
+        &ryeos_request_signing::canonical_path_and_query(path_and_query),
+        &lillux::cas::sha256_hex(body),
+        header("x-ryeos-timestamp"),
+        header("x-ryeos-nonce"),
+        audience,
+        header("x-ryeos-key-id"),
+        header("x-ryeos-signature"),
+        &forwarding_key_id,
+        site_id,
+    );
+    let signature = lillux::crypto::Signer::sign(forwarder, content_hash.as_bytes());
+    vec![
+        ("x-ryeos-forwarding-key-id".to_owned(), forwarding_key_id),
+        ("x-ryeos-forwarding-site-id".to_owned(), site_id.to_owned()),
+        (
+            "x-ryeos-forwarding-signature".to_owned(),
+            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        ),
+    ]
 }

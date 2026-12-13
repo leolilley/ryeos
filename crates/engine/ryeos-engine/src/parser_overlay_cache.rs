@@ -555,6 +555,7 @@ mod tests {
 
     #[test]
     fn concurrent_identical_lookups_build_once() {
+        crate::skip_without_live_bundles!();
         let cache = std::sync::Arc::new(ParserOverlayCache::default());
         let builds = std::sync::Arc::new(AtomicUsize::new(0));
         let build_started = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -587,6 +588,7 @@ mod tests {
 
     #[test]
     fn cache_is_entry_bounded() {
+        crate::skip_without_live_bundles!();
         let cache = ParserOverlayCache::default();
         for index in 0..(MAX_CACHE_ENTRIES + 4) {
             cache
@@ -606,6 +608,7 @@ mod tests {
 
     #[test]
     fn successor_generation_retires_predecessor_entries_immediately() {
+        crate::skip_without_live_bundles!();
         let cache = ParserOverlayCache::default();
         let mut predecessor = key("/project");
         predecessor.generation_fingerprint = "generation-one".to_string();
@@ -629,6 +632,7 @@ mod tests {
 
     #[test]
     fn same_granule_lookup_never_reuses_cache_or_single_flight() {
+        crate::skip_without_live_bundles!();
         let cache = ParserOverlayCache::default();
         let builds = AtomicUsize::new(0);
         for _ in 0..2 {
@@ -648,6 +652,7 @@ mod tests {
 
     #[test]
     fn test_verification_is_explicit_and_rebuilds_a_hit() {
+        crate::skip_without_live_bundles!();
         let cache = ParserOverlayCache::default();
         let builds = AtomicUsize::new(0);
         let dispatcher =

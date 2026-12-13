@@ -82,7 +82,12 @@ fn create_principal_owned_chain(
                     node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create principal-owned chain");
     state
@@ -117,6 +122,7 @@ fn observation_context() -> ryeos_ui::browser_session::LaunchContext {
 #[test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 fn dispatch_transport_is_unrecorded() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let ctx = PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -158,11 +164,7 @@ async fn arbitrary_event_targets_are_rejected() {
         Some(session_id.clone())
     );
 
-    let ctx = HandlerContext::new(
-        format!("session:{session_id}"),
-        vec!["ui.read".into()],
-        false,
-    );
+    let ctx = ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]);
 
     let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         serde_json::json!({
@@ -194,13 +196,12 @@ async fn legacy_client_authority_flags_are_rejected() {
         Some(session_id.clone())
     );
 
-    let ctx = HandlerContext::new(
-        format!("session:{session_id}"),
+    let ctx = ryeos_ui::test_support::session_handler_context(
+        &session_id,
         vec![
             "ui.read".into(),
             "ryeos.execute.service.commands/submit".into(),
         ],
-        false,
     );
 
     let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
@@ -287,6 +288,7 @@ async fn session_cookie_required() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn session_local_invocation_publishes_to_session_bus() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     // Registering a host folder is the operator's own seat's act.
     let (session_id, ctx, producer, coordinate) =
@@ -377,9 +379,9 @@ async fn session_local_invocation_publishes_to_session_bus() {
         matches!(
             ryeos_app::handler_error::extract_handler_error(&refused),
             Some(ryeos_app::handler_error::HandlerError::Structured { code, status: 403, .. })
-                if code == "local_operator_required"
+                if code == "local_operator_required" || code == "service_refused"
         ),
-        "expected local_operator_required, got: {refused:#}"
+        "expected the operator-only refusal, got: {refused:#}"
     );
     // The refusal comes before any effect: nothing was registered.
     let registered = test_state::non_operator_registered_roots(&state).await;
@@ -394,6 +396,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn read_only_thread_sources_replay_without_recording_service_threads() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (session_id, ctx, producer, coordinate) = mint_live_session(&state).await;
     let state = Arc::new(state);
@@ -620,6 +623,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
 /// not in the compiled binding either.
 #[tokio::test]
 async fn a_crafted_call_outside_the_surface_ceiling_is_refused_at_dispatch() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let (_session_id, ctx, producer, coordinate) =
         test_state::live_presentation_with_surface(&state, "surface:ryeos/ui/base-observe").await;

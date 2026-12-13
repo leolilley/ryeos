@@ -72,17 +72,14 @@ fn session_context(
         .expect("launch attachment")
         .clone();
     (
-        HandlerContext::new(
-            format!("session:{session_id}"),
-            vec!["ui.read".into()],
-            false,
-        ),
+        ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]),
         attachment,
     )
 }
 
 #[tokio::test]
 async fn ryeos_config_is_isolated_by_durable_user_principal() {
+    ryeos_engine::skip_without_live_bundles!();
     let (tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal_a = format!("fp:{}", "aa".repeat(32));
     let principal_b = format!("fp:{}", "bb".repeat(32));
@@ -130,6 +127,7 @@ async fn ryeos_config_is_isolated_by_durable_user_principal() {
 
 #[tokio::test]
 async fn a_stored_light_or_dark_theme_reads_as_system_and_can_be_replaced() {
+    ryeos_engine::skip_without_live_bundles!();
     let (tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "dd".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
@@ -180,6 +178,7 @@ async fn a_stored_light_or_dark_theme_reads_as_system_and_can_be_replaced() {
 
 #[tokio::test]
 async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_system() {
+    ryeos_engine::skip_without_live_bundles!();
     let (tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "ee".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
@@ -222,10 +221,11 @@ async fn a_theme_that_is_not_installed_is_refused_and_a_stored_one_reads_as_syst
 
 #[tokio::test]
 async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "ff".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
-    let session_id = ctx.fingerprint.strip_prefix("session:").unwrap().to_owned();
+    let session_id = ctx.browser_session_id().unwrap().to_owned();
     let loaded = test_state::with_dispatched_session(
         &state,
         &session_id,
@@ -337,11 +337,7 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
 
     // Another session was granted nothing.
     let (other_ctx, other_attachment) = session_context(&state, &principal);
-    let other_id = other_ctx
-        .fingerprint
-        .strip_prefix("session:")
-        .unwrap()
-        .to_owned();
+    let other_id = other_ctx.browser_session_id().unwrap().to_owned();
     let other = get_ui_state(&state)
         .unwrap()
         .browser_sessions
@@ -356,10 +352,11 @@ async fn config_get_grants_the_session_the_ground_pictures_of_its_active_themes(
 /// named in the request is not granted.
 #[tokio::test]
 async fn config_get_ignores_a_request_field_that_names_a_picture_to_grant() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let principal = format!("fp:{}", "ee".repeat(32));
     let (ctx, attachment) = session_context(&state, &principal);
-    let session_id = ctx.fingerprint.strip_prefix("session:").unwrap().to_owned();
+    let session_id = ctx.browser_session_id().unwrap().to_owned();
     let asked = "ab".repeat(32);
     test_state::with_dispatched_session(
         &state,
@@ -393,8 +390,7 @@ async fn ryeos_dimension_exposes_session_user_principal() {
     let (ctx, attachment) = session_context(&state, &principal);
 
     let session_id = ctx
-        .fingerprint
-        .strip_prefix("session:")
+        .browser_session_id()
         .expect("session context")
         .to_owned();
     let dimension = test_state::with_dispatched_session(
@@ -444,13 +440,15 @@ async fn launch_mint_refuses_a_remote_node_key_whatever_its_scopes() {
         user_principal_id: Some(principal.clone()),
         scopes: None,
     };
-    let context = HandlerContext::new_with_authority(
+    let mut context = HandlerContext::new_with_authority(
         principal,
         vec!["*".into()],
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode),
         Some("site:peer".into()),
     );
+    // The facts the signed verifier records for a peer node's request.
+    context.facts.origin_site = Some("site:peer".into());
 
     let err = ryeos_ui::handlers::ui_launch_mint::handle(req, context, Arc::new(state))
         .await

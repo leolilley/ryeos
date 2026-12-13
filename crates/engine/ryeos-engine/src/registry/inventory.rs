@@ -553,15 +553,11 @@ mod tests {
     #[test]
     fn pick_schema_returns_first_non_null() {
         let parsed = serde_json::json!({
-            "input_schema": null,
-            "parameters": [{"name": "p"}],
-            "config_schema": {"type": "object"},
+            "first": null,
+            "second": [{"name": "p"}],
+            "third": {"type": "object"},
         });
-        let keys = vec![
-            "input_schema".to_owned(),
-            "parameters".to_owned(),
-            "config_schema".to_owned(),
-        ];
+        let keys = vec!["first".to_owned(), "second".to_owned(), "third".to_owned()];
         let schema = pick_schema(&parsed, &keys).unwrap();
         assert_eq!(schema, serde_json::json!([{"name": "p"}]));
     }

@@ -116,51 +116,50 @@ impl NodePolicySection for CommandRegistrationPolicySection {
 /// shipped entry lacks. A body that does not read as the current schema of
 /// this section is judged wider.
 pub fn widens(shipped: &Value, node: &Value) -> bool {
-    let (Some(shipped), Some(node)) = (read_grants(shipped), read_grants(node)) else {
+    let (Some(shipped), Some(node)) = (read_current(shipped), read_current(node)) else {
         return true;
     };
-    if node.rules.iter().any(|rule| !shipped.rules.contains(rule))
-        || node.system.iter().any(|cap| !shipped.system.contains(cap))
-    {
-        return true;
-    }
-    node.bundles.iter().any(|(name, caps)| {
-        let Some(caps) = caps.as_array() else {
-            return true;
-        };
-        let Some(known) = shipped.bundles.get(name).and_then(Value::as_array) else {
-            return true;
-        };
-        caps.iter().any(|cap| !known.contains(cap))
-    })
+    // Every field is named, so a field added to the document is a compile
+    // error here until it is given a rule or stated to grant nothing.
+    let CommandRegistrationPolicyDocument {
+        // Checked on reading; grants nothing.
+        schema: _,
+        claim_rules: shipped_rules,
+        system_source_caps: shipped_system,
+        bundle_source_caps: shipped_bundles,
+    } = &shipped;
+    let CommandRegistrationPolicyDocument {
+        schema: _,
+        claim_rules,
+        system_source_caps,
+        bundle_source_caps,
+    } = &node;
+    claim_rules.iter().any(|rule| !shipped_rules.contains(rule))
+        || system_source_caps
+            .iter()
+            .any(|cap| !shipped_system.contains(cap))
+        || bundle_source_caps.iter().any(|(name, caps)| {
+            shipped_bundles
+                .get(name)
+                .is_none_or(|known| caps.iter().any(|cap| !known.contains(cap)))
+        })
 }
 
-/// The three grant lists of a body, as the judge compares them.
-struct Grants<'a> {
-    rules: &'a Vec<Value>,
-    system: &'a Vec<Value>,
-    bundles: &'a serde_json::Map<String, Value>,
-}
-
-fn read_grants(body: &Value) -> Option<Grants<'_>> {
-    let schema = u32::try_from(body.get("schema")?.as_u64()?).ok()?;
-    if !CommandRegistrationPolicySection
-        .accepted_schemas()
-        .contains(&schema)
-    {
-        return None;
-    }
-    Some(Grants {
-        rules: body.get("claim_rules")?.as_array()?,
-        system: body.get("system_source_caps")?.as_array()?,
-        bundles: body.get("bundle_source_caps")?.as_object()?,
-    })
+/// The body as the section's own document at a schema it accepts, or `None`.
+fn read_current(body: &Value) -> Option<CommandRegistrationPolicyDocument> {
+    serde_json::from_value::<CommandRegistrationPolicyDocument>(body.clone())
+        .ok()
+        .filter(|document| {
+            CommandRegistrationPolicySection
+                .accepted_schemas()
+                .contains(&document.schema)
+        })
 }
 
 /// Whether `body` is the current schema of this section with the three grant
 /// lists the judge compares.
 pub fn parses(body: &Value) -> bool {
-    read_grants(body).is_some()
+    read_current(body).is_some()
 }
 
 /// The body of a section that grants no registration authority.
@@ -226,7 +225,7 @@ mod tests {
     fn an_added_claim_rule_is_wider() {
         let base = super::grants_nothing();
         let mut gained = super::grants_nothing();
-        gained["claim_rules"] = json!([{"bundle": "core", "claim": "x"}]);
+        gained["claim_rules"] = json!([{"claim": {"kind": "bundle", "value": "core"}}]);
         assert!(super::widens(&base, &gained));
         assert!(!super::widens(&gained, &base));
     }

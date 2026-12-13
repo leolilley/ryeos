@@ -202,6 +202,33 @@ pub fn remove_file_durable(path: &Path) -> AtomicMutationResult<()> {
     }
 }
 
+/// Remove an empty directory without following links and durably record the
+/// directory update. A missing directory is already in the requested state; a
+/// directory that is not empty is an error.
+pub fn remove_empty_dir_durable(path: &Path) -> AtomicMutationResult<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+
+        let (parent, name) = open_parent_and_name(path)?;
+        let removed =
+            unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+        if removed != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == ErrorKind::NotFound {
+                return Ok(());
+            }
+            return Err(AtomicMutationError::before(error));
+        }
+        sync_open_parent(&parent).map_err(AtomicMutationError::durability)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        unsupported_mutation("durable empty directory removal")
+    }
+}
+
 /// Recursively remove a directory in a trusted, operator-owned tree and record
 /// its disappearance durably where the platform supports directory syncing.
 ///

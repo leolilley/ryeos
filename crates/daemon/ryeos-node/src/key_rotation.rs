@@ -10,8 +10,8 @@
 //!    active signer with the old key's role and scope, the old key is retired
 //!    and keeps verifying what it signed;
 //! 2. for the operator only, re-issues the operator's authorized-key grant
-//!    under the new key (`never` expiry, `authorized_by` naming the rotation
-//!    request), removes the old key's grant, reseals the init completion
+//!    under the new key (held by the same identity, issued as the old grant
+//!    was, `authorized_by` naming the rotation request), removes the old key's grant, reseals the init completion
 //!    (signed by the node under the operator's rotation request, naming the
 //!    new operator), and installs the genesis the command signed. That
 //!    install is the commit point and the last effect of the node, so a request
@@ -582,8 +582,9 @@ fn require_active_or_succeeded(
     })
 }
 
-/// Issue the new operator's grant (schema 3, `never`, `authorized_by` naming
-/// the request that asked for the rotation) and remove the old key's.
+/// Issue the new operator's grant, held by the same identity and issued as
+/// the old key's grant was (`authorized_by` naming the request that asked for
+/// the rotation), and remove the old key's.
 fn reissue_operator_grant(
     app_root: &Path,
     node_key: &SigningKey,
@@ -598,19 +599,30 @@ fn reissue_operator_grant(
     let issued =
         lillux::read_optional_regular_file_bounded_no_follow(&grant_path, 1024 * 1024)?.is_none();
     if issued {
+        let node = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node_key.clone())?;
+        let old = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+            old_fingerprint,
+            &directory,
+            &node,
+        )?
+        .ok_or_else(|| {
+            anyhow::anyhow!("the retiring operator key {old_fingerprint} holds no grant")
+        })?;
         let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.as_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &directory,
             &new_fingerprint,
             &public_key,
-            &["*".to_string()],
-            "operator",
-            &new_fingerprint,
+            &old.content,
             &lillux::time::iso8601_now(),
-            &GrantTerms::operator(AuthorizedBy::principal_request(
-                old_fingerprint,
-                Some(request_digest.to_owned()),
-            )),
+            &GrantTerms {
+                expires_at: old.expires_at,
+                authorized_by: AuthorizedBy::principal_request(
+                    old_fingerprint,
+                    Some(request_digest.to_owned()),
+                ),
+                issued: old.issued.clone(),
+            },
             node_key,
             WildcardPolicy::AllowBootstrap,
         )?;
@@ -620,7 +632,7 @@ fn reissue_operator_grant(
     Ok(json!({
         "issued": new_fingerprint,
         "removed": old_fingerprint,
-        "expires_at": "never",
+        "expires_at": "none",
         "authorized_by": {
             "principal": format!("fp:{old_fingerprint}"),
             "request_digest": request_digest,
@@ -1084,7 +1096,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reissued_operator_grant_is_schema_3_never_and_names_the_request() {
+    fn the_reissued_operator_grant_keeps_its_holder_and_issue_and_names_the_request() {
         let node = Node::new();
         let identity = ryeos_node_runtime::identity::NodeIdentity::load(
             &RuntimeRoot::new(node.path().to_path_buf()).node_signing_key_path(),
@@ -1096,7 +1108,29 @@ mod tests {
         let new_fp = ryeos_engine::trust::compute_fingerprint(&new.verifying_key());
         let directory = crate::offline_operation::authorized_keys_dir(node.path());
         std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join(format!("{old_fp}.toml")), "placeholder").unwrap();
+        let first_grant = ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+            authorized_by: AuthorizedBy::principal_request(&old_fp, None),
+            issued: ryeos_node_runtime::identity::Issuance::genesis(
+                ryeos_node_runtime::grant_body::test_identity(),
+            ),
+        };
+        let content =
+            ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_owned()]);
+        ryeos_node_runtime::identity::write_authorized_key_toml(
+            &directory,
+            &old_fp,
+            &base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                old.verifying_key().as_bytes(),
+            ),
+            &content,
+            "2026-01-01T00:00:00Z",
+            &first_grant,
+            &node.key,
+            WildcardPolicy::AllowBootstrap,
+        )
+        .unwrap();
 
         let request = "f".repeat(64);
         let report = reissue_operator_grant(
@@ -1111,7 +1145,7 @@ mod tests {
         assert_eq!(report["removed"], old_fp);
         assert!(!directory.join(format!("{old_fp}.toml")).exists());
         let text = std::fs::read_to_string(directory.join(format!("{new_fp}.toml"))).unwrap();
-        assert!(text.contains("schema_version = 3"), "{text}");
+        assert!(text.contains("schema_version = 4"), "{text}");
         let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
             &new_fp, &directory, &identity,
         )
@@ -1119,9 +1153,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             grant.expires_at,
-            ryeos_node_runtime::identity::GrantExpiry::Never
+            ryeos_node_runtime::identity::GrantExpiry::None
         );
         assert_eq!(grant.authorized_by.principal, format!("fp:{old_fp}"));
+        assert_eq!(grant.content, content);
+        assert_eq!(grant.issued, first_grant.issued);
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),
             Some(request.as_str())

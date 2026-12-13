@@ -25,9 +25,19 @@ pub enum MoneyError {
     Negative,
     #[error("usd amount must be a canonical decimal string, not a JSON number")]
     JsonNumberRejected,
+    #[error("{0}")]
+    UnitInvalid(crate::unit::AmountUnitInvalid),
 }
 
-/// Non-negative fixed-point USD in integer nanos.
+impl From<crate::unit::AmountUnitInvalid> for MoneyError {
+    fn from(refusal: crate::unit::AmountUnitInvalid) -> Self {
+        MoneyError::UnitInvalid(refusal)
+    }
+}
+
+/// Non-negative fixed-point amount in integer nanos (one fixed scale for
+/// every unit; the unit rides beside it in [`crate::Amount`] or in the
+/// signed document that states the rate).
 ///
 /// The inner value is private so a negative amount can never be constructed;
 /// arithmetic is checked and never saturates or wraps.

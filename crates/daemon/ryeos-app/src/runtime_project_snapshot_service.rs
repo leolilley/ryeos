@@ -817,7 +817,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn a_snapshot_by_a_linked_key_belongs_to_the_person_with_the_acting_key_as_evidence() {
+    fn a_snapshot_by_a_key_the_record_adds_belongs_to_the_person_with_the_acting_key_as_evidence() {
         let dir = tempfile::tempdir().unwrap();
         let (_store, mut state) = crate::state::test_support::build(dir.path()).unwrap();
         // A node loaded from its registry always has a succession graph;
@@ -836,31 +836,24 @@ mod tests {
             .owner_for(&operator_key)
             .unwrap()
             .principal;
-        let linked = lillux::crypto::SigningKey::from_bytes(&[0x61; 32]);
-        let linked_key = format!(
+        let added = lillux::crypto::SigningKey::from_bytes(&[0x61; 32]);
+        let added_key = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&linked.verifying_key())
+            lillux::signature::compute_fingerprint(&added.verifying_key())
         );
         let stranger = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
         let stranger_key = format!(
             "fp:{}",
             lillux::signature::compute_fingerprint(&stranger.verifying_key())
         );
-        let link = ryeos_engine::trust::pin_link_for_tests(
-            &state.config.app_root,
-            state.identity.signing_key(),
-            operator.signing_key(),
-            &linked,
-            &operator_owner.to_string(),
-            3600,
-        )
-        .unwrap();
         let mut engine = (*state.engine).clone();
-        engine.trust_store = engine.trust_store.with_key_links(vec![link]);
+        engine.trust_store = engine.trust_store.with_pinned_record_for_tests(
+            ryeos_engine::trust::principal_pin_for_tests(operator.signing_key(), &[&added]),
+        );
         state.engine = std::sync::Arc::new(engine);
 
         let by_operator = snapshot_principals(&state, &operator_key).unwrap();
-        let by_linked = snapshot_principals(&state, &linked_key).unwrap();
+        let by_added = snapshot_principals(&state, &added_key).unwrap();
         let by_stranger = snapshot_principals(&state, &stranger_key).unwrap();
 
         // The person's snapshot is the person's whichever key took it.
@@ -868,14 +861,14 @@ mod tests {
             by_operator.owner_component,
             operator_owner.storage_component()
         );
-        assert_eq!(by_linked.owner_component, by_operator.owner_component);
+        assert_eq!(by_added.owner_component, by_operator.owner_component);
         // The key that acted is recorded as evidence, and differs.
         assert_eq!(by_operator.acting_key, operator_key);
-        assert_eq!(by_linked.acting_key, linked_key);
-        assert_ne!(by_linked.acting_key, by_operator.acting_key);
-        // An unlinked key is its own person.
+        assert_eq!(by_added.acting_key, added_key);
+        assert_ne!(by_added.acting_key, by_operator.acting_key);
+        // A key no record adds is its own person.
         assert_ne!(by_stranger.owner_component, by_operator.owner_component);
-        assert!(by_linked.owner_component.starts_with("pid-v1-"));
+        assert!(by_added.owner_component.starts_with("pid-v1-"));
     }
 
     #[test]

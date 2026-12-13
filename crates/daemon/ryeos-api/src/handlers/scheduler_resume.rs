@@ -46,7 +46,7 @@ pub async fn handle(
     if spec.execution.principal_id() == scheduler.identity().principal_id() {
         ctx.require_verified()?;
     } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     if spec.enabled {

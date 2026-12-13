@@ -293,7 +293,7 @@ pub(crate) fn plan(ctx: &ProjectContext) -> Result<ScheduleDeployPlan> {
                 require_project_reconcile_schedule_owner(
                     ctx.request.caller.as_ref(),
                     schedule_id,
-                    existing.execution.principal_id(),
+                    &existing.execution.owner,
                 )?;
                 actions.push(ScheduleAction::Update {
                     desired: desired_schedule.clone(),
@@ -328,7 +328,7 @@ pub(crate) fn plan(ctx: &ProjectContext) -> Result<ScheduleDeployPlan> {
         require_project_reconcile_schedule_owner(
             ctx.request.caller.as_ref(),
             schedule_id,
-            existing.execution.principal_id(),
+            &existing.execution.owner,
         )?;
         actions.push(ScheduleAction::DeleteMissing {
             schedule_id: schedule_id.clone(),
@@ -668,7 +668,7 @@ fn revalidate_action(
                     require_project_reconcile_schedule_owner(
                         ctx.request.caller.as_ref(),
                         schedule_id,
-                        current.execution.principal_id(),
+                        &current.execution.owner,
                     )?;
                 }
                 None => {
@@ -736,7 +736,7 @@ fn revalidate_action(
             require_project_reconcile_schedule_owner(
                 ctx.request.caller.as_ref(),
                 schedule_id,
-                current.execution.principal_id(),
+                &current.execution.owner,
             )?;
             Ok(Some(incumbent))
         }
@@ -993,9 +993,9 @@ fn require_schedule_registration_authority(ctx: &ProjectContext) -> Result<()> {
 fn require_project_reconcile_schedule_owner(
     caller: &dyn ProjectScheduleCaller,
     schedule_id: &str,
-    owner_fingerprint: &str,
+    owner: &ryeos_state::principal_id::PrincipalId,
 ) -> Result<()> {
-    caller.require_owner(schedule_id, owner_fingerprint)
+    caller.require_owner(schedule_id, owner)
 }
 
 fn reject_schedule_history_reuse(ctx: &ProjectContext, schedule_id: &str) -> Result<()> {
@@ -1092,8 +1092,10 @@ fn write_reconciled_schedule(
         .request
         .caller
         .authenticated_execution_authority(registration_request_hash)?;
+    let owner = ctx.request.caller.owner_identity()?;
     let execution = ryeos_scheduler_contract::ScheduleExecution {
         authority,
+        owner,
         capabilities,
         policy: schedule.execution_policy.clone(),
         limits: schedule.limits.clone(),
@@ -1106,7 +1108,7 @@ fn write_reconciled_schedule(
         .require_execution_admissible(&execution)?;
     let execution = serde_json::to_value(execution)?;
     let body = serde_json::json!({
-        "spec_version": 2,
+        "spec_version": ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
         "schedule_id": schedule.schedule_id,
         "item_ref": schedule.item_ref,
         "ref_bindings": schedule.ref_bindings,
@@ -1720,8 +1722,12 @@ mod deploy_recovery_tests {
             Ok(())
         }
 
-        fn require_owner(&self, _: &str, _: &str) -> Result<()> {
+        fn require_owner(&self, _: &str, _: &ryeos_state::principal_id::PrincipalId) -> Result<()> {
             Ok(())
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e".parse()
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {

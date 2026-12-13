@@ -1,9 +1,9 @@
 //! One key judgement answers "is this key the operator?" at every place the
 //! node asks it: the configured operator key or an active Operator-role
-//! signer in this node's registry, and nothing else. A key linked into the
-//! operator's owner, and a key the operator's pinned record holds, are never
-//! the operator at any point: a linked device acts only on its own grant. A
-//! retired or revoked signer is not the operator either, locally or forwarded.
+//! signer in this node's registry, and nothing else. A key the operator's
+//! pinned principal record holds is never the operator at any point: a device
+//! the record adds acts only on its own grant. A retired or revoked signer is
+//! not the operator either, locally or forwarded.
 //!
 //! These tests pin that rule at every point: the key judgement
 //! (`is_operator_key`), the local-client and remote-principal operator checks
@@ -35,19 +35,13 @@ fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
 }
 
 /// Replace the node's trust store with one built from its own registry plus
-/// `extra` records, its owner graph, `links` and `pins`.
-fn rebuild_store(
-    state: &mut AppState,
-    extra: Vec<SignerRecord>,
-    links: Vec<ryeos_engine::trust::KeyLinkEntry>,
-    pins: Vec<PrincipalPinEntry>,
-) {
+/// `extra` records, its owner graph and `pins`.
+fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<PrincipalPinEntry>) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
     let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
         .unwrap()
         .with_succession_chain(&[])
-        .with_key_links(links)
         .with_principal_records(pins);
     std::sync::Arc::make_mut(&mut state.engine).trust_store = store;
 }
@@ -56,7 +50,7 @@ fn rebuild_store(
 fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
     let mut record = SignerRecord::new(
         &key.verifying_key(),
-        "linked-test-key",
+        "record-test-key",
         SignerRole::Publisher,
         SignerScope {
             spaces: vec![SignerSpace::Bundle],
@@ -178,29 +172,16 @@ fn a_retired_or_revoked_operator_signer_is_never_the_operator() {
 }
 
 #[test]
-fn an_active_linked_key_is_never_the_operator() {
+fn a_registry_retired_key_the_operators_record_adds_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[41u8; 32]);
-    let linked_key = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
-    assert_eq!(
-        judged_operator_at_every_point(&state, &linked_key),
-        [false; 5],
-        "a link carries ownership, not authority"
-    );
-}
-
-#[test]
-fn a_registry_retired_linked_key_is_never_the_operator() {
-    let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
+    let added = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
     for status in [SignerStatus::Retired, SignerStatus::Revoked] {
         rebuild_store(
             &mut state,
-            vec![registry_record(&linked, status)],
-            Vec::new(),
+            vec![registry_record(&added, status)],
             Vec::new(),
         );
-        let key = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
+        let key = test_state::add_key_to_operator_record(&mut state, &added);
         assert_eq!(
             judged_operator_at_every_point(&state, &key),
             [false; 5],
@@ -216,7 +197,7 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
 
     // Active in the operator's record: still not the operator.
     let active = operator_record_with(&state, &key, &[]);
-    rebuild_store(&mut state, Vec::new(), Vec::new(), vec![active]);
+    rebuild_store(&mut state, Vec::new(), vec![active]);
     assert_eq!(
         judged_operator_at_every_point(&state, &key_id(&key)),
         [false; 5],
@@ -225,7 +206,7 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
 
     for later in [PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey] {
         let pin = operator_record_with(&state, &key, &[later]);
-        rebuild_store(&mut state, Vec::new(), Vec::new(), vec![pin]);
+        rebuild_store(&mut state, Vec::new(), vec![pin]);
         assert_eq!(
             judged_operator_at_every_point(&state, &key_id(&key)),
             [false; 5],
@@ -246,11 +227,11 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
 #[test]
 fn a_key_that_is_not_an_operator_key_is_refused_with_the_typed_code() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let linked = lillux::crypto::SigningKey::from_bytes(&[46u8; 32]);
-    let key = test_state::link_key_into_operator_owner(&mut state, &linked, 3_600);
+    let added = lillux::crypto::SigningKey::from_bytes(&[46u8; 32]);
+    let key = test_state::add_key_to_operator_record(&mut state, &added);
     for context in [local_client(&key), remote_principal(&key)] {
         let error = ryeos_app::operator_authority::require_admitted_operator(&state, &context)
-            .expect_err("a linked key is not an operator");
+            .expect_err("a key the record adds is not an operator");
         assert!(
             format!("{error:#}").contains("operator_key_required"),
             "{error:#}"

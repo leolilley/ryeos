@@ -1531,7 +1531,8 @@ impl RyeosCore {
             RyeosViewVm::Rows { source_status, .. }
             | RyeosViewVm::Timeline { source_status, .. }
             | RyeosViewVm::Table { source_status, .. }
-            | RyeosViewVm::Document { source_status, .. } => source_status.as_ref(),
+            | RyeosViewVm::Document { source_status, .. }
+            | RyeosViewVm::Hero { source_status, .. } => source_status.as_ref(),
             _ => None,
         };
         let source_failed = status.is_some_and(|status| status.state == "failed");

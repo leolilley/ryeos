@@ -111,6 +111,12 @@ pub enum DispatchError {
     /// etc.). The variant name carries the diagnostic context.
     #[error("{reason}")]
     CapabilityRejected { reason: String },
+    /// A launch declares a node requirement this node's signed capability
+    /// report does not meet, or cannot be judged against. The refusal keeps
+    /// its own code and, for an unmet requirement, every unmet entry as data.
+    /// `Display` is the refusal's message.
+    #[error("{}", .0.message)]
+    NodeRequirementRefused(ryeos_app::node_requirement_admission::NodeRequirementRefused),
     #[error("streaming dispatch outcome is not implemented")]
     StreamingNotImplemented,
     /// The daemon is shutting down and admits no new dispatch.
@@ -133,13 +139,21 @@ pub enum DispatchError {
     /// Service capability denied — the caller lacks the scope required
     /// by the service handler's declared capabilities.
     #[error(
-        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}'"
+        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}' ({reason_code}: {reason})"
     )]
     ServiceCapDenied {
         service_ref: String,
         required: String,
         caller_scopes: Vec<String>,
+        /// The authority check's typed reason (`capability_missing`,
+        /// `scope_outside`, `resource_outside`, `condition_unmet`).
+        reason_code: &'static str,
+        reason: String,
     },
+    /// The node could not tell whether the caller's grant allows the service:
+    /// a cause of the node's own, never a missing or unmet piece of the grant.
+    #[error("service '{service_ref}': authority unavailable: {cause}")]
+    AuthorityUnavailable { service_ref: String, cause: String },
     /// The service handler itself refused the call as forbidden, for the
     /// reason it gives. The caller held the service's declared capabilities
     /// (that check is `ServiceCapDenied`); this is the handler's own rule.
@@ -390,6 +404,19 @@ pub enum DispatchError {
         warning_count: usize,
         details: ContractViolationDetails,
     },
+    /// The item's parsed source value breaks its kind's source contract,
+    /// before composition. Names the item and the layer it was read from;
+    /// `details` carries the per-field violations.
+    #[error(
+        "source contract violation: `{canonical_ref}` in the {layer} layer ({error_count} errors, {warning_count} warnings)"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        error_count: usize,
+        warning_count: usize,
+        details: ContractViolationDetails,
+    },
     /// The daemon cannot prove that a previously reserved hook action is safe
     /// to issue again, or the durable identity/response record drifted. This is
     /// always fatal and non-retryable: retrying could duplicate an external
@@ -590,6 +617,7 @@ impl DispatchError {
             | Self::AliasCycle { .. }
             | Self::AliasChainTooLong { .. }
             | Self::CapabilityRejected { .. }
+            | Self::NodeRequirementRefused(_)
             | Self::SchemaMisconfigured { .. }
             | Self::RootExecutorMissing { .. }
             | Self::DirectContinuationUnsupported { .. } => StatusCode::BAD_REQUEST,
@@ -631,6 +659,7 @@ impl DispatchError {
             | Self::ProjectionInvariant { .. }
             | Self::InvalidLaunchMode { .. }
             | Self::ComposedValueContractViolation { .. }
+            | Self::SourceValueContractViolation { .. }
             | Self::UnknownTargetSite { .. }
             | Self::TargetSiteUnsupported { .. }
             | Self::TargetSiteResolutionFailed { .. } => StatusCode::BAD_REQUEST,
@@ -660,9 +689,9 @@ impl DispatchError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
-            Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::ProcessCreationBusy { .. }
+            | Self::ShuttingDown
+            | Self::AuthorityUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::HookDispatchIntegrity { .. }
             | Self::RecordingIntegrity { .. }
             | Self::RuntimeActionOutcomeUnknown { .. }
@@ -716,11 +745,13 @@ impl DispatchError {
             Self::AliasChainTooLong { .. } => "alias_chain_too_long",
             Self::SchemaMisconfigured { .. } => "schema_misconfigured",
             Self::CapabilityRejected { .. } => "capability_rejected",
+            Self::NodeRequirementRefused(refused) => refused.code.as_str(),
             Self::StreamingNotImplemented => "streaming_not_implemented",
             Self::ShuttingDown => "daemon_shutting_down",
             Self::ProjectSource(_) => "project_source",
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",
+            Self::AuthorityUnavailable { .. } => "authority_unavailable",
             Self::ServiceRefused { .. } => "service_refused",
             Self::ServiceUnavailable { .. } => "service_unavailable",
             Self::ServiceNotInstalled { .. } => "service_not_installed",
@@ -754,6 +785,7 @@ impl DispatchError {
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
+            Self::SourceValueContractViolation { .. } => "source_contract_violation",
             Self::UnknownTargetSite { .. } => "unknown_target_site",
             Self::TargetSiteUnsupported { .. } => "target_site_unsupported",
             Self::TargetSiteResolutionFailed { .. } => "target_site_resolution_failed",
@@ -1029,6 +1061,31 @@ mod tests {
     }
 
     #[test]
+    fn no_node_requirement_refusal_is_retryable() {
+        use ryeos_app::node_requirement_admission::{
+            NodeRequirementRefused, NodeRequirementRefusedCode as Code,
+        };
+        for code in [
+            Code::Unmet,
+            Code::ReportAbsent,
+            Code::ReportInvalid,
+            Code::ReportUnreadablePersistent,
+            Code::CredentialKindRefused,
+            Code::DeclarationInvalid,
+        ] {
+            let err = DispatchError::NodeRequirementRefused(NodeRequirementRefused::new(
+                code,
+                "launch refused",
+            ));
+            assert_eq!(err.code(), code.as_str());
+            assert_eq!(err.http_status(), StatusCode::BAD_REQUEST);
+            assert!(!err.retryable(), "{}", code.as_str());
+            let payload = crate::structured_error::dispatch_error_value(&err);
+            assert_eq!(payload["retryable"], false);
+        }
+    }
+
+    #[test]
     fn a_genuine_internal_error_stays_500_internal() {
         let err = DispatchError::Internal(anyhow::anyhow!("disk exploded"));
         assert_eq!(err.http_status(), StatusCode::INTERNAL_SERVER_ERROR);
@@ -1256,6 +1313,24 @@ mod tests {
             details: sample_details(),
         };
         assert_eq!(e.code(), "contract_violation");
+    }
+
+    #[test]
+    fn source_contract_violation_has_its_own_code_and_a_bad_request_status() {
+        let e = DispatchError::SourceValueContractViolation {
+            canonical_ref: "work:foo/bar".to_string(),
+            layer: "project".to_string(),
+            error_count: 1,
+            warning_count: 0,
+            details: sample_details(),
+        };
+        assert_eq!(e.code(), "source_contract_violation");
+        assert_eq!(e.http_status(), StatusCode::BAD_REQUEST);
+        let text = e.to_string();
+        assert!(
+            text.contains("work:foo/bar") && text.contains("project layer"),
+            "{text}"
+        );
     }
 
     #[test]

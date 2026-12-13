@@ -65,9 +65,11 @@ pub enum ApplyRefusalCode {
     LaneEvidenceInvalid,
     /// The stage's publisher has no standing on this node now: it is retired,
     /// revoked, no longer pinned, or has no standing for the manifest's digest.
-    /// The evidence may be sound; the detail starts with the standing check's
-    /// stable code (`trust_signer_retired`, `publication_publisher_revoked`
-    /// and the like), and a reader branches on this code, not on the text.
+    /// The evidence may be sound; when a standing check refused
+    /// it, the detail contains that check's stable code
+    /// (`trust_signer_retired`, `publication_publisher_revoked` and the
+    /// like), and an update whose manifest signer is no longer admitted says
+    /// so in prose. A reader branches on this code, not on the text.
     PublisherStandingRefused,
     /// The node's `publication_lane` policy could not be loaded as it stands
     /// now. A missing section means the lane is off, never a default.
@@ -104,11 +106,15 @@ pub enum ApplyRefusalCode {
     /// The stage is exactly what is installed: the same version from the
     /// same publication record. There is nothing to apply.
     UpdateAlreadyCurrent,
+    /// The request's `mode` is not the one this delivery path applies: a
+    /// `live` request offered to the start-time applier, or a `next_start`
+    /// request offered to a running node.
+    ApplyModeMismatch,
 }
 
 impl ApplyRefusalCode {
     /// Every code, in the order the documentation lists them.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::StageNotFound,
         Self::StageRecordUnverified,
         Self::StageEvidenceMismatch,
@@ -137,6 +143,7 @@ impl ApplyRefusalCode {
         Self::UpdateVersionNotComparable,
         Self::UpdateStrandsDependent,
         Self::UpdateAlreadyCurrent,
+        Self::ApplyModeMismatch,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -169,6 +176,7 @@ impl ApplyRefusalCode {
             Self::UpdateVersionNotComparable => "update_version_not_comparable",
             Self::UpdateStrandsDependent => "update_strands_dependent",
             Self::UpdateAlreadyCurrent => "update_already_current",
+            Self::ApplyModeMismatch => "apply_mode_mismatch",
         }
     }
 

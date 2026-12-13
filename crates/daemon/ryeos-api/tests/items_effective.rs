@@ -21,6 +21,7 @@ async fn call_effective(
 
 #[tokio::test]
 async fn nonexistent_ref_returns_not_found() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_bundles();
     let result = call_effective(
         &state,
@@ -84,6 +85,7 @@ async fn invalid_canonical_ref_returns_bad_request() {
 
 #[tokio::test]
 async fn same_kind_passes_validation_but_not_found() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_bundles();
     // surface: ref with expected_kind=surface passes the kind check
     // but fails at resolution after the real registry establishes the kind.
@@ -113,6 +115,7 @@ async fn same_kind_passes_validation_but_not_found() {
 /// say which paths are there.
 #[tokio::test]
 async fn a_non_operator_key_naming_an_unregistered_path_is_refused_like_a_missing_one() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_bundles();
     let existing = tempfile::TempDir::new().unwrap();
     std::fs::create_dir_all(existing.path().join(".ryeos")).unwrap();

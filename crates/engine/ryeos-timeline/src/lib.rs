@@ -363,12 +363,12 @@ pub enum Slot {
 /// `find` is either `[field, path]` (the element's `field` equals the value
 /// at `path` in the event being folded) or `{field, equals}` (the element's
 /// `field` equals the literal `equals`). For example, the text of the latest
-/// operator or launch input's first text part:
+/// input or launch input's first text part:
 ///
 /// ```yaml
 /// lookup:
 ///   event: cognition_in
-///   when: {one_of: [payload.origin, [operator, launch]]}
+///   when: {one_of: [payload.origin, [input, launch]]}
 ///   array: payload.parts
 ///   find: {field: type, equals: text}
 ///   get: text

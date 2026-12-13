@@ -444,6 +444,7 @@ mod tests {
 
     #[test]
     fn bool_true_sets_graceful_default() {
+        crate::skip_without_live_bundles!();
         let (overrides, env) = run(json!(true)).unwrap();
         let spec = overrides.execution.native_async.unwrap();
         assert_eq!(
@@ -457,6 +458,7 @@ mod tests {
 
     #[test]
     fn bool_false_is_loud_error() {
+        crate::skip_without_live_bundles!();
         let err = run(json!(false)).unwrap_err();
         match err {
             EngineError::InvalidRuntimeConfig { reason, .. } => {
@@ -471,6 +473,7 @@ mod tests {
 
     #[test]
     fn rich_form_hard_cancel() {
+        crate::skip_without_live_bundles!();
         let (overrides, _) = run(json!({ "cancel_mode": "hard" })).unwrap();
         assert_eq!(
             overrides.execution.native_async.unwrap().cancellation_mode,
@@ -480,6 +483,7 @@ mod tests {
 
     #[test]
     fn rich_form_graceful_with_custom_secs() {
+        crate::skip_without_live_bundles!();
         let (overrides, _) = run(json!({
             "cancel_mode": "graceful",
             "graceful_shutdown_secs": 30
@@ -493,6 +497,7 @@ mod tests {
 
     #[test]
     fn rich_form_unknown_field_rejected() {
+        crate::skip_without_live_bundles!();
         let err = run(json!({ "cancel_mode": "graceful", "bogus": 1 })).unwrap_err();
         assert!(
             matches!(err, EngineError::InvalidRuntimeConfig { .. }),
@@ -502,6 +507,7 @@ mod tests {
 
     #[test]
     fn bool_true_reads_grace_secs_from_resolved_config_defaults() {
+        crate::skip_without_live_bundles!();
         // Simulate config_resolve having populated `resolved_config`
         // from execution.yaml with a non-default grace value.
         let params = json!({
@@ -521,6 +527,7 @@ mod tests {
 
     #[test]
     fn bool_true_reads_hard_mode_from_resolved_config() {
+        crate::skip_without_live_bundles!();
         let params = json!({
             "resolved_config": {
                 "defaults": { "cancellation_mode": "hard" }
@@ -535,6 +542,7 @@ mod tests {
 
     #[test]
     fn per_item_override_beats_defaults() {
+        crate::skip_without_live_bundles!();
         let params = json!({
             "resolved_config": {
                 "defaults": { "cancellation_grace_secs": 5 },
@@ -554,6 +562,7 @@ mod tests {
 
     #[test]
     fn rich_form_overrides_resolved_config() {
+        crate::skip_without_live_bundles!();
         // Bool shorthand defers to system config; a root-item rich form is
         // explicit per-item intent and wins over execution defaults.
         let params = json!({
@@ -574,6 +583,7 @@ mod tests {
 
     #[test]
     fn exact_execution_override_beats_root_rich_form() {
+        crate::skip_without_live_bundles!();
         let params = json!({
             "resolved_config": {
                 "defaults": { "cancellation_grace_secs": 999 },
@@ -597,6 +607,7 @@ mod tests {
 
     #[test]
     fn runtime_rich_form_is_default_for_root_execution_policy() {
+        crate::skip_without_live_bundles!();
         let block = json!({ "cancel_mode": "graceful", "graceful_shutdown_secs": 7 });
         let params = json!({
             "resolved_config": {
@@ -642,6 +653,7 @@ mod tests {
 
     #[test]
     fn direct_cancellation_params_beat_runtime_rich_form() {
+        crate::skip_without_live_bundles!();
         let block = json!({ "cancel_mode": "graceful", "graceful_shutdown_secs": 7 });
         let params = json!({
             "cancellation_mode": "graceful",
@@ -681,6 +693,7 @@ mod tests {
 
     #[test]
     fn unknown_resolved_mode_is_loud_error() {
+        crate::skip_without_live_bundles!();
         let params = json!({
             "resolved_config": {
                 "defaults": { "cancellation_mode": "yolo" }
@@ -697,6 +710,7 @@ mod tests {
 
     #[test]
     fn rich_form_no_enabled_field() {
+        crate::skip_without_live_bundles!();
         // Reject `enabled: true` since "presence means enabled".
         let err = run(json!({ "enabled": true })).unwrap_err();
         assert!(

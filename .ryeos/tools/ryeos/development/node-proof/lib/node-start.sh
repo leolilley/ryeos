@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T21:44:42Z:277e3c1560a52ccf38d750ede98f0483ec8a23dccedcd8d9a2d40ccdb44ba5ce:3yPod7MDfdSJRTe3m2nkg0db0Ar+V5UFc6d/DW3ZunPam0edrq68TvzvsiaEt1kzSWJoUWhAOjUr0x5F5tdLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-06T10:02:39Z:a2aaea1287bec5bc99b7be407dc4e8196b0cda1dc65b482c7edaf03b3389c695:nZNJdy9gZ+GZ/Ce2he6AjMYUkgUxCI/UenjIGPedQZLmhYCP0CDCcp/Ix3CsUwyxnCuVTD7JVPyloD0kJ62fCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -57,7 +57,7 @@ if [[ "$mode" == hosted ]]; then
     # mount is read-only, as a container's is: a limit the node could write is
     # no limit (its floor refuses one), and a hosted node configures no
     # per-execution scopes.
-    sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" sh -c '
+    sudo -n env -i "PATH=$NODE_PATH" "HOME=$node_home" "RYEOS_APP_ROOT=$app_root" sh -c '
         umask 022
         echo $$ > "$1/cgroup.procs"
         echo $$ > "$2"

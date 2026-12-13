@@ -81,13 +81,10 @@ impl FireRecord {
             anyhow::bail!("scheduler fire reserved_at precedes scheduled_at");
         }
         require_non_empty(&self.trigger_reason, "scheduler fire trigger_reason")?;
-        if !lillux::cas::valid_hash(&self.signer_fingerprint)
-            || self
-                .signer_fingerprint
-                .bytes()
-                .any(|byte| byte.is_ascii_uppercase())
-        {
-            anyhow::bail!("scheduler fire signer_fingerprint must be lowercase SHA-256 hex");
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.signer_fingerprint) {
+            anyhow::bail!(
+                "scheduler fire signer_fingerprint must be lowercase SHA-256 hex: {error}"
+            );
         }
         for (label, value) in [
             ("schedule_spec_hash", self.schedule_spec_hash.as_str()),
@@ -716,6 +713,26 @@ fn sweep_one_fires_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fire_signer_fingerprint_refuses_uppercase_hex() {
+        let mut value: serde_json::Value = serde_json::from_str(&fire_snapshot_line(
+            "sched@1",
+            "sched",
+            1,
+            None,
+            "dispatched",
+        ))
+        .unwrap();
+        value["signer_fingerprint"] = serde_json::Value::from("AB".repeat(32));
+        let record: FireRecord = serde_json::from_value(value).unwrap();
+        let error = record.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("signer_fingerprint must be lowercase SHA-256 hex"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
+    }
 
     #[test]
     fn fire_record_requires_every_nullable_wire_key() {

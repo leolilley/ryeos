@@ -346,6 +346,20 @@ jobs:
           CARGO_PREBUILD_STATIC: ${{ inputs.prebuild_static }}
         run: |
           set -euo pipefail
+          for text in "$CARGO_ARGS" "$CARGO_PREBUILD" "$CARGO_PREBUILD_STATIC"; do
+            if [[ "$text" == *RYEOS_TEST_SKIP_LIVE_BUNDLES* ]]; then
+              echo "::error::RYEOS_TEST_SKIP_LIVE_BUNDLES is for local bundle-less runs and is never valid here"
+              exit 2
+            fi
+            read -r -a words <<<"$text"
+            for word in "${words[@]}"; do
+              if [[ "$word" == --config || "$word" == --config=* || "$word" == -Z* ]] \
+                || [[ "$word" == *env.* && ( "$word" == *RYEOS* || "$word" == *CI* || "$word" == *GITHUB_ACTIONS* ) ]]; then
+                echo "::error::cargo --config and -Z overrides are not accepted on CI runners ($word)"
+                exit 2
+              fi
+            done
+          done
           echo "rustc wrapper: ${RUSTC_WRAPPER:-none (plain rustc)}"
           if [[ -n "$CARGO_PREBUILD_STATIC" ]]; then
             # The same build the CI archive jobs make: tests look for these guests under

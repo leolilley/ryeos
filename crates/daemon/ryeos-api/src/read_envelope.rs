@@ -421,16 +421,25 @@ pub fn page_limit(limit: Option<usize>) -> Result<usize, HandlerError> {
 /// refused so junk never looks like a typed key.
 pub fn key_id(fingerprint: &str) -> Result<String, HandlerError> {
     let hex = fingerprint.strip_prefix("fp:").unwrap_or(fingerprint);
-    if hex.len() == 64
-        && hex
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        Ok(format!("fp:{hex}"))
+    match lillux::crypto::Fingerprint::parse(hex) {
+        Ok(_) => Ok(format!("fp:{hex}")),
+        Err(error) => Err(HandlerError::Internal(format!(
+            "{fingerprint:?} is not a key fingerprint: {error}"
+        ))),
+    }
+}
+
+/// Why `text`, typed by an operator, is not a key fingerprint (exactly 64
+/// lowercase hex, without prefix), or `None` when it is one. When only the case
+/// is wrong the reason names the lowercased form; `prefix` is re-attached to it
+/// so the suggestion reads like what was typed.
+pub fn typed_fingerprint_refusal(text: &str, prefix: &str) -> Option<String> {
+    let error = lillux::crypto::Fingerprint::parse(text).err()?;
+    let lower = text.to_ascii_lowercase();
+    if lillux::crypto::Fingerprint::parse(&lower).is_ok() {
+        Some(format!("{error}; did you mean `{prefix}{lower}`?"))
     } else {
-        Err(HandlerError::Internal(format!(
-            "{fingerprint:?} is not a key fingerprint"
-        )))
+        Some(error.to_string())
     }
 }
 

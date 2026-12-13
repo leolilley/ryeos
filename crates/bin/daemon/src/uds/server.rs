@@ -40,6 +40,7 @@ mod accounting;
 mod consumer_verification;
 mod dedicated_sessions;
 mod routing;
+pub use routing::prime_own_executable_sha256;
 #[cfg(feature = "crash-qualification-test-support")]
 mod runtime_phase_cut;
 mod scoped_child;
@@ -53,7 +54,22 @@ struct DynamicServerInner {
     lifecycle: ArcSwap<ryeos_node::LifecycleResponse>,
     application: ArcSwapOption<ryeos_executor::SelectedApplicationPublication>,
     state_tasks: ryeos_app::app_state_tasks::AppStateTasks,
+    /// The HTTP listener's own admission and router, through which
+    /// `service.request` is served.
+    signed_requests: std::sync::OnceLock<SignedRequestService>,
 }
+
+/// Serves one signed service request that arrived on the operator socket
+/// through the HTTP listener's own admission and router. The daemon binary
+/// supplies it at startup.
+pub type SignedRequestService = std::sync::Arc<
+    dyn Fn(
+            axum::extract::Request,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = axum::response::Response> + Send>>
+        + Send
+        + Sync,
+>;
 
 /// Request-level UDS publication state. The listener can begin serving with
 /// only lifecycle identity/progress, then publish AppState once callbacks are
@@ -74,8 +90,19 @@ impl DynamicServerState {
                 lifecycle: ArcSwap::from_pointee(lifecycle),
                 application: ArcSwapOption::empty(),
                 state_tasks: ryeos_app::app_state_tasks::AppStateTasks::default(),
+                signed_requests: std::sync::OnceLock::new(),
             }),
         })
+    }
+
+    /// Serve `service.request` on the operator socket through `service`, the
+    /// HTTP listener's own admission and router. Set once, at startup.
+    pub fn serve_signed_requests_through(&self, service: SignedRequestService) {
+        let _ = self.inner.signed_requests.set(service);
+    }
+
+    pub(crate) fn signed_requests(&self) -> Option<SignedRequestService> {
+        self.inner.signed_requests.get().cloned()
     }
 
     pub fn publish_application(
@@ -1914,19 +1941,19 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         );
     }
 
-    // A steer is a `cognition_in` with origin `operator` and one text part.
+    // A steer is a `cognition_in` with origin `input` and one text part.
     // The intent is a delivery concern, not part of the braid. Indexed
     // (durable) so resume folds it in order.
     let encoded: Result<Vec<ryeos_app::state_store::NewEventRecord>> = pending
         .iter()
         .map(|input| {
-            let operator_input =
-                ryeos_runtime::cognition::CognitionInput::text("operator", input.content.clone());
-            operator_input.validate()?;
+            let live_input =
+                ryeos_runtime::cognition::CognitionInput::text("input", input.content.clone());
+            live_input.validate()?;
             Ok(ryeos_app::state_store::NewEventRecord {
                 event_type: "cognition_in".to_string(),
                 storage_class: "indexed".to_string(),
-                payload: ryeos_runtime::cognition::to_payload(&operator_input)?,
+                payload: ryeos_runtime::cognition::to_payload(&live_input)?,
             })
         })
         .collect();
@@ -1934,7 +1961,7 @@ fn handle_poll_input(params: &serde_json::Value, state: &AppState) -> Result<ser
         Ok(events) => events,
         Err(error) => {
             state.live_input.restore_front(thread_id, pending);
-            return Err(error.context("failed to encode operator input as cognition_in"));
+            return Err(error.context("failed to encode a live input as cognition_in"));
         }
     };
 
@@ -2722,14 +2749,18 @@ mod tests {
         )
         .unwrap();
         let state_store = std::sync::Arc::clone(store_owner.store());
-        let engine = Arc::new(ryeos_engine::engine::Engine::new(
-            ryeos_engine::kind_registry::KindRegistry::empty(),
-            ryeos_engine::parsers::ParserDispatcher::new(
-                ryeos_engine::parsers::ParserRegistry::empty(),
-                std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-            ),
-            Vec::new(),
-        ));
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            // A registry with no records: a test key acts for its own identity.
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[])),
+        );
         // Most rows in this minimal harness use the daemon-internal
         // `system_task` profile. Follow-reconciliation fixtures truthfully use
         // the graph bundle's `graph_run` profile without teaching the
@@ -2912,6 +2943,9 @@ mod tests {
         assert_eq!(response["version"], "9.8.7");
     }
 
+    /// A test key whose own identity owns the threads it requests.
+    const OWNER_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+
     fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
         let captured_history_policy = (thread_id == chain_root_id).then(|| {
             let hash = "a".repeat(64);
@@ -2995,11 +3029,12 @@ mod tests {
     fn create_running_directive_thread(state: &AppState, thread_id: &str) {
         let mut params = make_create_params(thread_id, thread_id);
         params.kind = "directive_run".to_string();
+        params.requested_by = Some(OWNER_KEY.to_string());
         state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running(thread_id).unwrap();
     }
 
-    /// The text of every recorded input, checking each is an operator input.
+    /// The text of every recorded input, checking each was sent after launch.
     fn cognition_inputs(state: &AppState, thread_id: &str) -> Vec<String> {
         state
             .state_store
@@ -3008,13 +3043,74 @@ mod tests {
             .into_iter()
             .filter(|event| event.event_type == "cognition_in")
             .map(|event| {
-                assert_eq!(event.payload["origin"], "operator");
+                assert_eq!(event.payload["origin"], "input");
                 event.payload["parts"][0]["text"]
                     .as_str()
                     .expect("cognition_in text part")
                     .to_string()
             })
             .collect()
+    }
+
+    /// A thread opened by its launch input and then sent one input while
+    /// running records `launch` and then `input`, in that order.
+    #[test]
+    fn a_launch_input_then_a_live_input_record_launch_then_input() {
+        let (_tmp, _state_owner, state) = setup_app_state();
+        let thread_id = "T-launch-then-input";
+        create_running_test_thread(&state, thread_id);
+        let launch = ryeos_runtime::cognition::CognitionInput::text("launch", "opening task");
+        state
+            .threads
+            .append_thread_events(
+                thread_id,
+                thread_id,
+                &[ryeos_app::state_store::NewEventRecord {
+                    event_type: "cognition_in".to_string(),
+                    storage_class: "indexed".to_string(),
+                    payload: ryeos_runtime::cognition::to_payload(&launch).unwrap(),
+                }],
+            )
+            .unwrap()
+            .expect("launch input persisted while running");
+        assert!(matches!(
+            state.live_input.enqueue(
+                thread_id,
+                ryeos_state::objects::LiveInput::new(
+                    "later input",
+                    ryeos_state::objects::LiveInputIntent::Steer,
+                ),
+            ),
+            ryeos_app::live_input_queue::EnqueueOutcome::Accepted { pending: 1 }
+        ));
+        handle_poll_input(&json!({"thread_id": thread_id}), &state).unwrap();
+
+        let mut recorded: Vec<(i64, String, String)> = state
+            .state_store
+            .latest_thread_events(thread_id, 32)
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.event_type == "cognition_in")
+            .map(|event| {
+                (
+                    event.chain_seq,
+                    event.payload["origin"].as_str().unwrap().to_string(),
+                    event.payload["parts"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                )
+            })
+            .collect();
+        recorded.sort();
+        let origins: Vec<(&str, &str)> = recorded
+            .iter()
+            .map(|(_, origin, text)| (origin.as_str(), text.as_str()))
+            .collect();
+        assert_eq!(
+            origins,
+            vec![("launch", "opening task"), ("input", "later input")]
+        );
     }
 
     #[test]
@@ -3190,7 +3286,7 @@ mod tests {
 
         let response = ryeos_api::handlers::threads_input::handle(
             request,
-            HandlerContext::new("user:test".to_string(), Vec::new(), true),
+            HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true),
             state.clone(),
         )
         .await
@@ -3402,6 +3498,105 @@ mod tests {
     }
 
     #[test]
+    fn identity_proof_is_locked_before_publication_and_signed_after() {
+        on_daemon_worker_stack(identity_proof_is_locked_before_publication_and_signed_after_body);
+    }
+
+    async fn identity_proof_is_locked_before_publication_and_signed_after_body() {
+        use ryeos_node::daemon_identity::{
+            CHALLENGE_BYTES, DaemonIdentity, IdentityProofResponse, NodePublicIdentity,
+            verify_identity_proof,
+        };
+
+        let client = lillux::current_process_credentials();
+        let tmp = TempDir::new().unwrap();
+        let state = DynamicServerState::bootstrap(bootstrap_lifecycle(&tmp)).unwrap();
+        async fn call(
+            state: &DynamicServerState,
+            params: serde_json::Value,
+            client: lillux::PeerCredentials,
+        ) -> RpcResponse {
+            routing::dispatch_dynamic_with_credentials(
+                rpc("lifecycle.identity_proof", params),
+                state,
+                None,
+                Some(client),
+                SocketSurface::Operator,
+            )
+            .await
+        }
+        let challenge = [5u8; CHALLENGE_BYTES];
+        let params =
+            json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(challenge) });
+
+        // No node key yet: the answer is unsigned and says so.
+        let locked = call(&state, params.clone(), client).await;
+        assert_eq!(rpc_ok(&locked), &json!({ "state": "locked" }));
+
+        // The challenge is checked before anything else, locked or not.
+        for length in [31usize, 33] {
+            let resp = call(&state, json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(vec![5u8; length]) }), client).await;
+            assert_eq!(rpc_err(&resp).code, "daemon_identity_challenge_length");
+        }
+        let extra = call(
+            &state,
+            json!({ "challenge": ryeos_node::daemon_identity::encode_challenge(challenge), "client_pid": 1 }),
+            client,
+        )
+        .await;
+        assert_eq!(rpc_err(&extra).code, "daemon_identity_params_invalid");
+
+        // Without peer credentials nothing is signed.
+        let no_credentials = routing::dispatch_dynamic_with_credentials(
+            rpc("lifecycle.identity_proof", params.clone()),
+            &state,
+            None,
+            None,
+            SocketSurface::Operator,
+        )
+        .await;
+        assert_eq!(
+            rpc_err(&no_credentials).code,
+            "daemon_identity_proof_unavailable"
+        );
+
+        // With the application published the node key signs.
+        let (_app_tmp, app_owner, app) = setup_app_state();
+        let app = Arc::new(app);
+        let node = NodePublicIdentity {
+            fingerprint: app.identity.fingerprint().to_owned(),
+            key: *app.identity.verifying_key(),
+        };
+        let (mut barrier, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
+        barrier.arm_from_app_generation(&app).unwrap();
+        state.publish_application(barrier.publication(app).unwrap());
+        let proven = call(&state, params, client).await;
+        let response: IdentityProofResponse =
+            serde_json::from_value(rpc_ok(&proven).clone()).unwrap();
+        let IdentityProofResponse::Proven { proof, .. } = &response else {
+            panic!("expected a signed proof, got {response:?}");
+        };
+        assert_eq!(proof.client_pid, client.pid);
+        assert_eq!(proof.client_uid, client.uid);
+        assert_eq!(proof.daemon_pid, client.pid);
+        let verified = verify_identity_proof(
+            response,
+            &challenge,
+            client.pid,
+            lillux::PeerPinMechanism::PeerPidfd,
+            client,
+            &node,
+        )
+        .unwrap();
+        assert!(matches!(verified, DaemonIdentity::Proven { .. }));
+
+        drop(state);
+        assert_eq!(barrier.close(), ryeos_executor::SelectedRootClose::Closed);
+        barrier.release_closed_store_generation().unwrap();
+        app_owner.close().unwrap();
+    }
+
+    #[test]
     fn captured_application_publication_refuses_installation_after_shutdown_close() {
         let (_tmp, _app_owner, app) = setup_app_state();
         let app = Arc::new(app);
@@ -3567,6 +3762,7 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         for method in [
             "lifecycle.status",
+            "lifecycle.identity_proof",
             "system.health",
             "execute",
             "threads.create",
@@ -8236,11 +8432,10 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = std::sync::Arc::new(state);
 
-        // Completed `system_task` predecessor owned by `user:test`.
-        state
-            .threads
-            .create_thread_for_test(&make_create_params("T-pred", "T-pred"))
-            .unwrap();
+        // Completed `system_task` predecessor owned by the test key.
+        let mut predecessor = make_create_params("T-pred", "T-pred");
+        predecessor.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&predecessor).unwrap();
         state.threads.mark_running("T-pred").unwrap();
         state
             .threads
@@ -8257,7 +8452,7 @@ mod tests {
             })
             .unwrap();
 
-        let ctx = HandlerContext::new("user:test".to_string(), Vec::new(), true);
+        let ctx = HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true);
         let req: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
             "input": "again",
             "target": {"kind": "thread", "thread_id": "T-pred"},

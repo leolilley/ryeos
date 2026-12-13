@@ -130,7 +130,7 @@ fn build_fixture(
     remote_owner: bool,
     large_object: LargeObjectState,
 ) -> Fixture {
-    build_fixture_linking(
+    build_fixture_with_remote_owner(
         large_tier,
         import_ceiling,
         publish,
@@ -140,16 +140,16 @@ fn build_fixture(
     )
 }
 
-/// As [`build_fixture`]; `link_remote_owner` decides whether the remote
-/// owner's key is linked to the local operator's owner. An unlinked remote
-/// key acts for its own principal and is no operator.
-fn build_fixture_linking(
+/// As [`build_fixture`]; `remote_owner_is_operator` decides whether the
+/// remote owner's key is an active Operator-role signer here. Otherwise the
+/// remote key acts for its own principal and is no operator.
+fn build_fixture_with_remote_owner(
     large_tier: bool,
     import_ceiling: u64,
     publish: bool,
     remote_owner: bool,
     large_object: LargeObjectState,
-    link_remote_owner: bool,
+    remote_owner_is_operator: bool,
 ) -> Fixture {
     assert!(large_tier || large_object == LargeObjectState::None);
     let (directory, store_owner, mut state) = test_state::build_test_state();
@@ -190,10 +190,9 @@ fn build_fixture_linking(
     };
     if remote_owner {
         assert_ne!(operator.fingerprint(), local_operator.fingerprint());
-        if link_remote_owner {
+        if remote_owner_is_operator {
             // A remote principal is an operator here only as an active
-            // Operator-role signer; a link to the operator's owner is not
-            // enough.
+            // Operator-role signer.
             test_state::add_operator_role_signer(
                 &mut state,
                 operator.signing_key(),
@@ -212,9 +211,7 @@ fn build_fixture_linking(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "product test operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests("product test operator", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &state.identity,
@@ -917,9 +914,10 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
         &fixture.state.config.authorized_keys_dir,
         operator.fingerprint(),
         &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
-        &["ryeos.execute.service.external-content/product".into()],
-        "narrowed remote operator",
-        fixture.state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "narrowed remote operator",
+            &["ryeos.execute.service.external-content/product".into()],
+        ),
         "2026-09-10T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.state.identity,
@@ -1356,8 +1354,9 @@ fn acceptance_core_refuses_a_principal_that_does_not_own_the_witness() {
 }
 
 #[test]
-fn an_unlinked_remote_owner_is_refused_as_not_speaking_for_the_operator_owner() {
-    let fixture = build_fixture_linking(false, 4096, true, true, LargeObjectState::None, false);
+fn a_remote_owner_that_is_no_operator_signer_is_refused_as_not_speaking_for_the_operator_owner() {
+    let fixture =
+        build_fixture_with_remote_owner(false, 4096, true, true, LargeObjectState::None, false);
     let error = ryeos_app::operator_authority::admitted_operator_authority_for_principal(
         &fixture.state,
         &fixture.context.fingerprint,

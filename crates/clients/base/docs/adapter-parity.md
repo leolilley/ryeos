@@ -234,6 +234,7 @@ exact `InputAt` addresses; character-level events remain shared keymap paths.
 | [x] `Sections` | presentation | presentation | Same foldable sections. |
 | [x] `Table` | presentation | presentation | Same columns, rows and affordances. |
 | [x] `Placeholder` | presentation | presentation | Same title and message. |
+| [x] `Hero` | presentation | presentation | Same eyebrow, title, line, numerals, actions (primary first), quiet line and provenance line; web draws a page block, terminal a stacked text block. |
 | [x] `RequiredSubject` | presentation | presentation | Both display unresolved input and required facets; web acts inline, terminal through the shared launcher. |
 <!-- parity:RyeosViewVm:end -->
 

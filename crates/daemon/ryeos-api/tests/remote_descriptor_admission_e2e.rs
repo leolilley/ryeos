@@ -402,7 +402,7 @@ async fn remote_admit_refuses_to_send_token_on_live_vault_mismatch() {
     let (url, contacts) = start_mock_remote(live_public_key.clone()).await.unwrap();
 
     let mut stale = remote_config("prod", &url, &live_public_key);
-    stale.vault_fingerprint = "vault-stale-fingerprint".to_string();
+    stale.vault_fingerprint = "sha256:vault-stale-fingerprint".to_string();
     install_remote(&local_state, &stale);
 
     let result = remote_admit::handle(
@@ -684,7 +684,7 @@ async fn remote_doctor_and_status_reject_stale_configured_vault_without_signed_c
     let public_key = public_key_response(&remote_state);
     let (url, contacts) = start_mock_remote(public_key.clone()).await.unwrap();
     let mut stale = remote_config("prod", &url, &public_key);
-    stale.vault_fingerprint = "vault-stale-fingerprint".to_string();
+    stale.vault_fingerprint = "sha256:vault-stale-fingerprint".to_string();
     install_remote(&local_state, &stale);
     let local_state = Arc::new(local_state);
 
@@ -821,7 +821,7 @@ fn public_key_response(remote: &RemoteIdentity) -> Value {
         "principal_id": remote.identity.principal_id(),
         "fingerprint": remote.identity.fingerprint(),
         "signing_key": signing_key,
-        "vault_fingerprint": "vault-test-fingerprint",
+        "vault_fingerprint": "sha256:vault-test-fingerprint",
         "site_id": remote.identity.site_id(),
     })
 }
@@ -907,7 +907,7 @@ fn write_descriptor_signed_by(
 ) -> std::path::PathBuf {
     let path = state.config.app_root.join(format!("{name}.remote.yaml"));
     let descriptor = config::RemoteDescriptor {
-        version: 2,
+        version: 3,
         name: name.to_string(),
         url: Some(url.to_string()),
         ingest_ignore: None,
@@ -923,6 +923,9 @@ fn write_descriptor_signed_by(
         capabilities: vec![],
         admission: None,
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec![],
     };
     std::fs::write(
         &path,

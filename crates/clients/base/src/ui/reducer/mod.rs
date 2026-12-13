@@ -815,6 +815,24 @@ impl RyeosCore {
         effects
     }
 
+    /// Move to the next or previous view set of the active set's sequence, in
+    /// the Surface's list order. A set with no sequence, or a step at the end
+    /// it would leave, does nothing.
+    pub(crate) fn step_view_set(&mut self, forward: bool) -> Vec<RyeosEffect> {
+        let Some(sets) = self.active_surface_view_sets() else {
+            return Vec::new();
+        };
+        let Some(active) = self.active_view_set() else {
+            return Vec::new();
+        };
+        let Some(target) = crate::ui::view_model::step_neighbour(sets, active, forward) else {
+            return Vec::new();
+        };
+        self.dispatch_intent(RyeosUiIntent::SelectViewSet {
+            view_set_id: target,
+        })
+    }
+
     /// Acknowledge an attention item by invoking the `acknowledge` affordance
     /// of a mounted view that declares one; with none mounted there is no
     /// bound way to do it, and that is said.

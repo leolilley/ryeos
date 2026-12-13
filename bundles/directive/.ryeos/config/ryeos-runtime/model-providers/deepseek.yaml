@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:37:56Z:d11912704f46bf3bda31ef6738f156f0b6a1d77c52b4d334ce001935a3a771e1:UjxGRp0p91EV+UtYpiT33ftNdMWdRRAa4I3iP8beBMbkAJ2K80yyGslDP2tAAFurlxcDAwaywqgJGKKym5rrCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T20:52:26Z:3f55a2877d029a30c8470fe9864d2f08d98a7334627a9e8f796bfd0b49b3948e:HUwOAqtCgCf4dy8ehBE4MgA4vTJtTkczydON/nCO9Zp4vuptz5XgtcNnXS773BBOzFlkgv9e4K6miTb/kV78BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {seed: true, temperature: true}
@@ -68,6 +68,7 @@ schemas:
     effort:
       path: reasoning_effort
       values: {high: high, max: max}
+      order: [high, max]
     capture:
       - {id: text, kind: text_delta, fields: [reasoning_content]}
     replay:
@@ -90,8 +91,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: deepseek-standard-api-2026-08
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: deepseek-2026-08
         cache_read_per_million: "0.003625"
         cache_miss_per_million: "0.435"
@@ -104,8 +105,8 @@ profiles:
       credential_authority_generation: gen-1
       pricing_contract_subject: deepseek-standard-api-2026-08
       tariff:
-        schema_version: 1
-        currency: usd
+        schema_version: 2
+        unit: usd
         pricing_generation: deepseek-2026-08
         cache_read_per_million: "0.0028"
         cache_miss_per_million: "0.14"

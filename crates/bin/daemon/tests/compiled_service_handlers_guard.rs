@@ -73,3 +73,111 @@ fn every_operational_service_a_bundle_ships_has_a_compiled_handler() {
         "operational services with no compiled handler: {missing:#?}"
     );
 }
+
+/// Whether an id (a service ref, an endpoint, an offline-operation id or a
+/// route file's path) names the node upgrade: its last segment is `upgrade`,
+/// or `node` is directly followed by `upgrade`.
+fn names_node_upgrade(id: &str) -> bool {
+    let segments: Vec<&str> = id
+        .split(['/', '.', ':', ' '])
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    segments.last() == Some(&"upgrade")
+        || segments
+            .windows(2)
+            .any(|pair| pair[0] == "node" && pair[1] == "upgrade")
+}
+
+/// `ryeos node upgrade` runs on the machine that holds the node and is never
+/// offered by a daemon: no compiled service descriptor, no service item a
+/// bundle ships, no offline-operation id and no route a bundle ships names it.
+#[test]
+fn node_upgrade_is_not_offered_by_any_service_offline_operation_or_route() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = read.map(|entry| entry.unwrap().path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                out.push(path);
+            }
+        }
+    }
+
+    // The checker catches the shapes it must.
+    for named in [
+        "node.upgrade",
+        "node/upgrade",
+        "service:node/upgrade",
+        "upgrade",
+        "service:upgrade",
+        "node upgrade",
+    ] {
+        assert!(names_node_upgrade(named), "{named}");
+    }
+    for other in ["node.allow-restart", "bundle/install", "ui/upgrade-banner"] {
+        assert!(!names_node_upgrade(other), "{other}");
+    }
+
+    let mut offenders = Vec::new();
+    for descriptor in ryeosd::route_composition::service_descriptors() {
+        for id in [descriptor.service_ref, descriptor.endpoint] {
+            if names_node_upgrade(id) {
+                offenders.push(format!("service descriptor {id}"));
+            }
+        }
+    }
+    let operations = ryeos_node::offline_operation::table::operations();
+    assert!(!operations.is_empty());
+    for spec in operations {
+        if names_node_upgrade(spec.id) {
+            offenders.push(format!("offline operation {}", spec.id));
+        }
+    }
+
+    let bundles = ryeos_engine::test_support::workspace_root().join("bundles");
+    let mut files_seen = 0;
+    for bundle in std::fs::read_dir(&bundles).unwrap() {
+        let bundle = bundle.unwrap().path();
+        for (subdir, what) in [
+            (".ryeos/services", "service item"),
+            (".ryeos/node/routes", "route"),
+        ] {
+            let root = bundle.join(subdir);
+            let mut files = Vec::new();
+            walk(&root, &mut files);
+            for path in files {
+                files_seen += 1;
+                let relative = path
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .with_extension("")
+                    .to_string_lossy()
+                    .into_owned();
+                if names_node_upgrade(&relative) {
+                    offenders.push(format!("{what} {}", path.display()));
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for literal in ["node.upgrade", "node/upgrade", "node upgrade"] {
+                    if text.contains(literal) {
+                        offenders.push(format!("{what} {} names `{literal}`", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        files_seen > 0,
+        "no service or route files under {}",
+        bundles.display()
+    );
+    assert!(
+        offenders.is_empty(),
+        "the node upgrade is local only, yet these name it: {offenders:#?}"
+    );
+}

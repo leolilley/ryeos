@@ -101,7 +101,7 @@ pub enum EndorsementRefusal {
     #[error(
         "endorsement_endorser_not_operator: {endorser} is not an active operator in this \
          node's signer registry. Only the configured operator key or an Active Operator-role \
-         signer may endorse; a key linked to the operator's identity is not one. To let this \
+         signer may endorse; another key of the operator's principal is not one. To let this \
          key endorse, register it as an Operator signer with `ryeos trust pin --role operator \
          <key>`, which makes it a full operator on this node (see the signers with \
          `ryeos trust list`)"
@@ -236,8 +236,12 @@ fn is_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn fingerprint_of(principal: &str) -> Option<&str> {
-    principal.strip_prefix("fp:").filter(|fp| is_digest(fp))
+/// The key fingerprint of an `fp:` principal. Fingerprints are exactly 64
+/// lowercase hex; digests keep [`is_digest`].
+fn fingerprint_of(principal: &str) -> Result<&str, lillux::crypto::key::FingerprintParseError> {
+    let fingerprint = principal.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint)?;
+    Ok(fingerprint)
 }
 
 fn bounded_text(label: &str, value: &str) -> Result<(), EndorsementRefusal> {
@@ -336,8 +340,10 @@ impl EndorsementBody {
                 self.schema
             ));
         }
-        if fingerprint_of(&self.endorser).is_none() {
-            return malformed("endorser is not a canonical `fp:` principal".to_owned());
+        if let Err(error) = fingerprint_of(&self.endorser) {
+            return malformed(format!(
+                "endorser is not a canonical `fp:` principal: {error}"
+            ));
         }
         if let Some(via) = &self.via
             && !is_digest(via)
@@ -421,8 +427,10 @@ impl EndorsementBody {
 
     /// The endorser's fingerprint without the `fp:` prefix.
     pub fn endorser_fingerprint(&self) -> Result<&str, EndorsementRefusal> {
-        fingerprint_of(&self.endorser).ok_or_else(|| {
-            EndorsementRefusal::Malformed("endorser is not a canonical `fp:` principal".to_owned())
+        fingerprint_of(&self.endorser).map_err(|error| {
+            EndorsementRefusal::Malformed(format!(
+                "endorser is not a canonical `fp:` principal: {error}"
+            ))
         })
     }
 

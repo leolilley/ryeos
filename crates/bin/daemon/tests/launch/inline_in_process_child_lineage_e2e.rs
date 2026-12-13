@@ -17,30 +17,43 @@ use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
 /// Plant a graph whose single action node calls an in-process service inline.
-fn plant_in_process_service_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+/// A service that records a thread (it carries no `record_thread: false`), so
+/// a graph that calls it leaves a recorded inline child.
+const RECORDED_SERVICE: &str = "federation/capabilities";
+/// A service with `record_thread: false`: a graph that calls it leaves no
+/// thread row, though its callback action still reserves an intent.
+const UNRECORDED_SERVICE: &str = "health/status";
+
+fn plant_in_process_service_graph(
+    project_dir: &Path,
+    signer: &SigningKey,
+    service: &str,
+) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
-    let body = r#"category: test
+    let body = format!(
+        r#"category: test
 version: "1.0.0"
 requires:
   capabilities:
     declared:
-      - ryeos.execute.service.health/status
+      - ryeos.execute.service.{service}
 config:
   start: inspect
   nodes:
     inspect:
       action:
-        item_id: "service:health/status"
-        ref_bindings: {}
-        params: {}
+        item_id: "service:{service}"
+        ref_bindings: {{}}
+        params: {{}}
       next:
         type: unconditional
         to: done
     done:
       node_type: return
-"#;
-    let signed = lillux::signature::sign_content(body, signer, "#", None);
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, signer, "#", None);
     std::fs::write(graphs_dir.join("in_process.yaml"), signed)?;
     Ok(())
 }
@@ -77,7 +90,7 @@ async fn inline_in_process_service_child_is_a_same_chain_child_of_the_graph_thre
         .expect("start daemon with the workflow bundles");
 
     let project = tempfile::tempdir().expect("project tempdir");
-    plant_in_process_service_graph(project.path(), &fixture.publisher)
+    plant_in_process_service_graph(project.path(), &fixture.publisher, RECORDED_SERVICE)
         .expect("plant in-process service graph");
 
     let (status, body) = h
@@ -141,7 +154,7 @@ async fn inline_in_process_service_child_is_a_same_chain_child_of_the_graph_thre
     assert_ne!(child_thread, graph_thread);
     assert_eq!(
         string_field(child, "item_ref", "inline child"),
-        "service:health/status"
+        "service:federation/capabilities"
     );
     assert_eq!(
         string_field(child, "upstream_thread_id", "inline child"),
@@ -244,7 +257,7 @@ async fn inline_in_process_service_child_is_a_same_chain_child_of_the_graph_thre
     assert!(spawned[0].get("node").is_none());
     assert_eq!(
         spawned[0].get("item_id").and_then(Value::as_str),
-        Some("service:health/status")
+        Some("service:federation/capabilities")
     );
     assert_eq!(
         spawned[0].get("spawn_reason").and_then(Value::as_str),
@@ -267,7 +280,7 @@ async fn the_execution_tree_of_a_graph_with_an_inline_child_proves_its_edges() {
         .await
         .expect("start daemon with the workflow bundles");
     let project = tempfile::tempdir().expect("project tempdir");
-    plant_in_process_service_graph(project.path(), &fixture.publisher)
+    plant_in_process_service_graph(project.path(), &fixture.publisher, RECORDED_SERVICE)
         .expect("plant in-process service graph");
     let (status, body) = h
         .post_execute(
@@ -326,4 +339,102 @@ async fn the_execution_tree_of_a_graph_with_an_inline_child_proves_its_edges() {
         .unwrap_or_else(|error| {
             panic!("the inline child's tree edge must prove against signed state: {error:#}; edge {edges:#?}")
         });
+}
+
+/// A graph calling a `record_thread: false` service leaves no thread row for
+/// it: no child of the graph, no spawned edge, no events of its own. The
+/// callback action's retained intent is still reserved, so a re-drive of the
+/// same occurrence finds it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graph_called_record_thread_false_service_leaves_no_thread_row() {
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        Ok(())
+    };
+    let (mut h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with the workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_in_process_service_graph(project.path(), &fixture.publisher, UNRECORDED_SERVICE)
+        .expect("plant in-process service graph");
+    let (status, body) = h
+        .post_execute(
+            "graph:in_process",
+            project.path().to_str().unwrap(),
+            json!({}),
+        )
+        .await
+        .expect("execute in-process service graph");
+    assert!(
+        status == reqwest::StatusCode::OK
+            && body.pointer("/result/status").and_then(Value::as_str) == Some("completed"),
+        "in-process service graph did not complete: status={status}; body={body:#}"
+    );
+    let graph_thread = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("execute envelope has no graph thread_id: {body:#}"))
+        .to_owned();
+
+    let children = service_result(
+        &h,
+        "service:threads/children",
+        json!({ "thread_id": graph_thread }),
+    )
+    .await;
+    let children = children
+        .get("children")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("threads.children has no children array: {children:#}"));
+    assert!(
+        children.is_empty(),
+        "a record_thread:false service leaves no child row: {children:#?}"
+    );
+    let chain = service_result(
+        &h,
+        "service:threads/chain",
+        json!({ "thread_id": graph_thread }),
+    )
+    .await;
+    let members = chain
+        .get("threads")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("threads.chain has no threads: {chain:#}"));
+    assert_eq!(
+        members.len(),
+        1,
+        "the chain holds only the graph thread: {members:#?}"
+    );
+    let events = h.principal_events().await;
+    assert!(
+        events
+            .iter()
+            .all(|(thread_id, _, _)| thread_id == &graph_thread),
+        "no thread but the graph's has events: {events:#?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|(_, event_type, _)| event_type == "child_thread_spawned"),
+        "no lineage edge is written for a child with no row: {events:#?}"
+    );
+
+    h.stop_gracefully().await.expect("stop daemon");
+    let runtime_path = h
+        .state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("state/runtime.sqlite3");
+    let intents = ryeos_app::test_support::read_existing_runtime(&runtime_path, |runtime| {
+        let mut statement = runtime
+            .prepare("SELECT operation_id FROM runtime_action_intent WHERE chain_root_id=?1")?;
+        let rows = statement
+            .query_map([graph_thread.as_str()], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    });
+    assert_eq!(
+        intents.len(),
+        1,
+        "the action still reserves its one intent: {intents:#?}"
+    );
 }

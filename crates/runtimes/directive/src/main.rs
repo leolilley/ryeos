@@ -32,11 +32,34 @@ mod tool_images;
 use ryeos_directive_definition::{PROVIDER_SNAPSHOT_KEY, ResolvedProviderSnapshot};
 use ryeos_runtime::envelope::{LaunchEnvelope, RuntimeResult, RuntimeResultStatus};
 
+/// Typed refusal for a durable directive whose prompt reads a run-scoped root.
+const DURABLE_DIRECTIVE_READS_RUN_SCOPED_ROOT: &str = "durable_directive_reads_run_scoped_root";
+
+fn reference_path(reference: &ryeos_runtime::Reference) -> String {
+    let mut path = reference.root().to_owned();
+    for segment in reference.segments() {
+        match segment {
+            ryeos_runtime::ReferenceSegment::Key(key) => {
+                path.push('.');
+                path.push_str(key);
+            }
+            ryeos_runtime::ReferenceSegment::Index(index) => path.push_str(&format!("[{index}]")),
+            ryeos_runtime::ReferenceSegment::Dynamic => path.push_str("[*]"),
+        }
+    }
+    path
+}
+
 /// Compile the directive-owned stimulus field and derive its exact input-key
 /// references from the AST. Inventory tests call this same boundary without
 /// manufacturing runtime values.
+///
+/// A directive whose provider calls are recorded or sealed is keyed by its
+/// request body, so its prompt may not read the run-scoped `execution` root
+/// (the scheduled fire's id and times differ on every fire).
 fn compile_stimulus(
     prompt_template: &str,
+    provider_effects_recorded: bool,
 ) -> Result<(
     ryeos_runtime::CompiledTemplate,
     std::collections::BTreeSet<String>,
@@ -68,6 +91,16 @@ fn compile_stimulus(
                     ),
                 }
             }
+            "execution" if provider_effects_recorded => {
+                anyhow::bail!(
+                    "{DURABLE_DIRECTIVE_READS_RUN_SCOPED_ROOT}: the directive declares durable \
+                     provider effects but its prompt reads the run-scoped root `execution` at \
+                     `{}`; a recorded provider call is keyed by its request body, so the prompt \
+                     must be stable across runs (declare the directive `live`, or pass a stable \
+                     value through inputs)",
+                    reference_path(reference)
+                );
+            }
             "execution" => {
                 if reference.is_dynamic()
                     || !matches!(
@@ -94,41 +127,50 @@ fn compile_stimulus(
 /// Render the stimulus that opens a run, then append inputs the authored
 /// template did not reference directly.
 ///
-/// Callers invoke this only on fresh launches. An operator follow-up injects
-/// the operator's input instead (see [`operator_follow_up_stimulus`]), and a
+/// Callers invoke this only on fresh launches. A follow-up injects
+/// its input instead (see [`follow_up_stimulus`]), and a
 /// suppressed machine continuation must not call it: its unused prompt is
 /// deliberately neither compiled nor rendered.
 fn render_stimulus(
     prompt_template: &str,
     inputs: &serde_json::Value,
     scheduled_fire: Option<&ryeos_engine::contracts::ScheduledFireContext>,
+    provider_effects_recorded: bool,
 ) -> Result<String> {
     let evaluation_limits = ryeos_runtime::EvaluationLimits::default();
-    render_stimulus_with_limits(prompt_template, inputs, scheduled_fire, &evaluation_limits)
+    render_stimulus_with_limits(
+        prompt_template,
+        inputs,
+        scheduled_fire,
+        provider_effects_recorded,
+        &evaluation_limits,
+    )
 }
 
-/// The stimulus of an operator follow-up is the operator's input, carried by
+/// The stimulus of a follow-up is its input, carried by
 /// `threads.input` as `{"input": <text>}`. The directive's opening template was
 /// authored against its launch inputs and is already in the folded chain:
 /// rendering it again against the follow-up inputs would repeat the opening
 /// turn, and would refuse every template that names a launch input.
-fn operator_follow_up_stimulus(inputs: &serde_json::Value) -> Result<String> {
+fn follow_up_stimulus(inputs: &serde_json::Value) -> Result<String> {
     if let Some(fields) = inputs.as_object()
         && fields.len() == 1
         && let Some(serde_json::Value::String(input)) = fields.get("input")
     {
         return Ok(input.clone());
     }
-    anyhow::bail!("operator follow-up inputs must be exactly {{\"input\": <string>}}")
+    anyhow::bail!("follow-up inputs must be exactly {{\"input\": <string>}}")
 }
 
 fn render_stimulus_with_limits(
     prompt_template: &str,
     inputs: &serde_json::Value,
     scheduled_fire: Option<&ryeos_engine::contracts::ScheduledFireContext>,
+    provider_effects_recorded: bool,
     evaluation_limits: &ryeos_runtime::EvaluationLimits,
 ) -> Result<String> {
-    let (compiled, referenced_inputs) = compile_stimulus(prompt_template)?;
+    let (compiled, referenced_inputs) =
+        compile_stimulus(prompt_template, provider_effects_recorded)?;
 
     let execution = ryeos_engine::scheduled_fire_context::execution_context_value(scheduled_fire);
     let context = ryeos_runtime::EvaluationContext::new()
@@ -468,8 +510,8 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         );
     }
 
-    // The opening stimulus is rendered only on a fresh launch; an operator
-    // follow-up injects the operator's input instead. A MACHINE continuation suppresses it
+    // The opening stimulus is rendered only on a fresh launch; a
+    // follow-up injects its input instead. A MACHINE continuation suppresses it
     // entirely and never renders — a changed/broken prompt template must not be
     // able to abort a cut-off task that asks for nothing new.
     // A daemon native-resume respawns this exact thread. Its original launch
@@ -623,7 +665,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
 
     let mut runner_inst = if let Some(mut resume_state) = resume_state {
         // The edge into this thread: a machine continuation extends the
-        // chain's machine depth, an operator follow-up starts it again.
+        // chain's machine depth, a follow-up starts it again.
         if !same_thread_resume {
             resume_state.chain_depth = if envelope.request.suppress_stimulus {
                 resume_state.chain_depth.saturating_add(1)
@@ -679,10 +721,8 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
         // re-injecting them would double the opening stimulus.
         let mut inputs = Vec::new();
         if !same_thread_resume && !envelope.request.suppress_stimulus {
-            let rendered_prompt = operator_follow_up_stimulus(&envelope.request.inputs)?;
-            inputs.push(launch_records::operator_follow_up_input(
-                rendered_prompt.as_str(),
-            ));
+            let rendered_prompt = follow_up_stimulus(&envelope.request.inputs)?;
+            inputs.push(launch_records::follow_up_input(rendered_prompt.as_str()));
         }
         if frame_to_record.is_some() || !inputs.is_empty() {
             let key = match (&frame_to_record, inputs.is_empty()) {
@@ -747,6 +787,7 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
             &bootstrap_output.config.user_prompt,
             &envelope.request.inputs,
             envelope.request.scheduled_fire.as_ref(),
+            bootstrap_output.config.provider_effects_recorded,
         )?;
         let inputs = launch_records::launch_inputs(
             bootstrap_output.config.context_before.as_deref(),
@@ -802,13 +843,13 @@ async fn run_with_envelope(mut envelope: LaunchEnvelope) -> Result<RuntimeResult
 
 #[cfg(test)]
 mod tests {
-    use super::{operator_follow_up_stimulus, render_stimulus, render_stimulus_with_limits};
+    use super::{follow_up_stimulus, render_stimulus, render_stimulus_with_limits};
     use serde_json::json;
 
     #[test]
-    fn operator_follow_up_stimulus_is_the_operator_input_not_the_opening_template() {
+    fn follow_up_stimulus_is_the_input_not_the_opening_template() {
         assert_eq!(
-            operator_follow_up_stimulus(&json!({"input": "continue"})).expect("follow-up input"),
+            follow_up_stimulus(&json!({"input": "continue"})).expect("follow-up input"),
             "continue"
         );
         for refused in [
@@ -817,7 +858,7 @@ mod tests {
             json!({"input": "x", "name": "World"}),
             json!("continue"),
         ] {
-            assert!(operator_follow_up_stimulus(&refused).is_err(), "{refused}");
+            assert!(follow_up_stimulus(&refused).is_err(), "{refused}");
         }
     }
 
@@ -827,6 +868,7 @@ mod tests {
             "Question: ${inputs.question} / ${inputs[\"question\"]}",
             &json!({"question": "why?", "depth": 3}),
             None,
+            false,
         )
         .expect("render directive stimulus");
 
@@ -841,6 +883,7 @@ mod tests {
             "${inputs[inputs.selected]}",
             &json!({"selected": "question", "question": "why?"}),
             None,
+            false,
         )
         .expect_err("dynamic input reference must fail");
 
@@ -849,8 +892,13 @@ mod tests {
 
     #[test]
     fn rendered_stimulus_rejects_non_input_roots() {
-        let error = render_stimulus("${state.question}", &json!({"question": "why?"}), None)
-            .expect_err("non-input root must fail");
+        let error = render_stimulus(
+            "${state.question}",
+            &json!({"question": "why?"}),
+            None,
+            false,
+        )
+        .expect_err("non-input root must fail");
 
         assert!(
             error
@@ -865,6 +913,7 @@ mod tests {
             "Question: {input:question}",
             &json!({"question": "why?"}),
             None,
+            false,
         )
         .expect_err("removed input interpolation must fail");
 
@@ -874,7 +923,7 @@ mod tests {
 
     #[test]
     fn removed_interpolation_text_inside_expression_string_is_data() {
-        let rendered = render_stimulus(r#"${"{input:question}"}"#, &json!({}), None)
+        let rendered = render_stimulus(r#"${"{input:question}"}"#, &json!({}), None, false)
             .expect("literal expression string");
 
         assert_eq!(rendered, "{input:question}");
@@ -887,8 +936,9 @@ mod tests {
             ..ryeos_runtime::EvaluationLimits::default()
         };
 
-        let error = render_stimulus_with_limits("ok", &json!({"x": "too long"}), None, &limits)
-            .expect_err("oversized unused input must fail within the expression budget");
+        let error =
+            render_stimulus_with_limits("ok", &json!({"x": "too long"}), None, false, &limits)
+                .expect_err("oversized unused input must fail within the expression budget");
 
         assert!(error.to_string().contains("scalar is"));
         assert!(error.to_string().contains("unreferenced_inputs"));
@@ -896,7 +946,7 @@ mod tests {
 
     #[test]
     fn rendered_stimulus_requires_a_string_result() {
-        let error = render_stimulus("${inputs.count}", &json!({"count": 3}), None)
+        let error = render_stimulus("${inputs.count}", &json!({"count": 3}), None, false)
             .expect_err("whole prompt must produce a string");
 
         assert!(error.to_string().contains("non-string value"));
@@ -918,10 +968,55 @@ mod tests {
             "Fire ${execution.schedule.fire_id}",
             &json!({}),
             Some(&schedule),
+            false,
         )
         .expect("render scheduled execution context");
 
         assert_eq!(rendered, "Fire campaign.nightly@1700000000000");
+    }
+
+    #[test]
+    fn a_durable_directive_prompt_reading_execution_is_refused() {
+        let schedule = ryeos_engine::contracts::ScheduledFireContext::new(
+            "campaign.nightly".to_owned(),
+            "campaign.nightly@1700000000000".to_owned(),
+            1_700_000_000_000,
+            1_700_000_000_123,
+            "normal".to_owned(),
+            "a".repeat(64),
+        )
+        .unwrap();
+
+        for (template, path) in [
+            (
+                "Fire ${execution.schedule.fire_id}",
+                "execution.schedule.fire_id",
+            ),
+            (
+                "At ${execution.schedule.scheduled_at_ms}",
+                "execution.schedule.scheduled_at_ms",
+            ),
+            ("${execution.schedule}", "execution.schedule"),
+        ] {
+            let error = render_stimulus(template, &json!({}), Some(&schedule), true)
+                .expect_err("a durable directive must not read a run-scoped root");
+            let message = error.to_string();
+            assert!(
+                message.contains("durable_directive_reads_run_scoped_root"),
+                "{message}"
+            );
+            assert!(message.contains(&format!("at `{path}`")), "{message}");
+        }
+
+        // Inputs stay admitted for a durable directive.
+        let rendered = render_stimulus(
+            "Question: ${inputs.question}",
+            &json!({"question": "why?"}),
+            Some(&schedule),
+            true,
+        )
+        .expect("a durable directive may read inputs");
+        assert_eq!(rendered, "Question: why?");
     }
 
     /// A runtime never appends an event type the daemon authors: the daemon

@@ -2,9 +2,9 @@
 //! key belongs to names them. The seat key is judged by the same membership
 //! judgement request authentication uses. A key the node admits as its
 //! operator (the configured operator key, or an active operator signer)
-//! opens any Surface; a device key linked into the operator's owner is not the
-//! operator and opens only what its own class names; a key with a class opens the Surfaces its class names;
-//! any other key opens none. The same check runs at mint, at open and on
+//! opens any Surface; a device key the operator's principal record adds is
+//! not the operator and opens only what its own class names; a key with a
+//! class opens the Surfaces its class names; any other key opens none. The same check runs at mint, at open and on
 //! every dispatch.
 
 use anyhow::Result;

@@ -100,13 +100,13 @@ impl CandidateProgramRequest {
         }
         if let Some(remote) = &self.remote_testimony {
             remote.acceptance().validate()?;
-            ensure!(
-                remote
-                    .owner_principal
-                    .strip_prefix("fp:")
-                    .is_some_and(lillux::valid_hash),
-                "remote testimony owner must be a fingerprint principal"
-            );
+            let owner = remote
+                .owner_principal
+                .strip_prefix("fp:")
+                .unwrap_or_default();
+            if let Err(error) = lillux::crypto::Fingerprint::parse(owner) {
+                bail!("remote testimony owner must be a fingerprint principal: {error}");
+            }
         }
         Ok(())
     }

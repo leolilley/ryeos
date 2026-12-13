@@ -1660,3 +1660,26 @@ fn an_update_receipt_says_it_takes_effect_only_through_a_replace_stage() {
     let rolled = update_receipt("demo", "1.1.0", "1.0.0", true);
     assert!(rolled.contains("replace and allow_rollback"), "{rolled}");
 }
+
+#[test]
+fn an_uppercase_node_pin_is_refused_with_the_lowercased_fix_and_the_record_hash_check_stays() {
+    let upper = "AB".repeat(32);
+    let lower = upper.to_ascii_lowercase();
+    for typed in [upper.clone(), format!("fp:{upper}")] {
+        let error = Pins::parse(&typed, &"a".repeat(64)).err().unwrap();
+        let text = format!("{error:?}");
+        assert!(
+            text.contains("--node must be fp:<64 lowercase hex digits>"),
+            "{text}"
+        );
+        assert!(text.contains("64 lowercase hex characters"), "{text}");
+        assert!(
+            text.contains(&format!("did you mean `fp:{lower}`?")),
+            "{text}"
+        );
+    }
+    // The record hash is a digest and keeps its own check, which does not
+    // judge letter case: an uppercase `--expect` is accepted as before.
+    assert!(Pins::parse(&lower, &upper).is_ok());
+    assert!(Pins::parse(&lower, "xyz").is_err());
+}

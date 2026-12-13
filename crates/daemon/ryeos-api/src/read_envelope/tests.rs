@@ -131,6 +131,23 @@ fn limits_default_and_are_bounded() {
 }
 
 #[test]
+fn an_uppercase_fingerprint_is_refused_and_the_lowercased_form_is_named() {
+    let upper = "AB".repeat(32);
+    let lower = upper.to_ascii_lowercase();
+    assert!(key_id(&upper).is_err());
+    assert!(key_id(&format!("fp:{upper}")).is_err());
+    let reason = typed_fingerprint_refusal(&upper, "fp:").unwrap();
+    assert!(reason.contains("64 lowercase hex"), "{reason}");
+    assert!(
+        reason.contains(&format!("did you mean `fp:{lower}`?")),
+        "{reason}"
+    );
+    assert_eq!(typed_fingerprint_refusal(&lower, "fp:"), None);
+    let junk = typed_fingerprint_refusal("zz", "").unwrap();
+    assert!(!junk.contains("did you mean"), "{junk}");
+}
+
+#[test]
 fn key_ids_are_typed_once_and_validated() {
     let hex = "ab".repeat(32);
     assert_eq!(key_id(&hex).unwrap(), format!("fp:{hex}"));

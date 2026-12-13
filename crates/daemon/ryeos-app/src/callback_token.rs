@@ -288,7 +288,7 @@ impl AdmittedWorkloadClientGrant {
             || self
                 .owner_principal
                 .strip_prefix("fp:")
-                .is_none_or(|fingerprint| !lillux::valid_hash(fingerprint))
+                .is_none_or(|fingerprint| lillux::crypto::Fingerprint::parse(fingerprint).is_err())
             || ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
                 .is_err()
             || self.worker_instance_id.is_empty()
@@ -2878,6 +2878,14 @@ mod tests {
             facets: None,
             launch_window: None,
         }
+    }
+
+    #[test]
+    fn an_uppercase_owner_fingerprint_is_not_an_admitted_workload_grant() {
+        let mut grant = workload_client_grant();
+        grant.validate().unwrap();
+        grant.owner_principal = format!("fp:{}", "A".repeat(64));
+        assert!(grant.validate().is_err());
     }
 
     #[test]

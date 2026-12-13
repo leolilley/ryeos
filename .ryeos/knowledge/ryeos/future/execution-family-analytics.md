@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:6d9938063d3261ff63ea35edf1f174046fdd05270e35e0c22c54c6869499f129:+CP3SQOvTYTBkkK8duH/hUzH6iJh+eYnpVuwueTMQE7+wDwD40TLC4UZCIdG51iGDgI29xUC3ydoySG9qpH4BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:9ddd45e5ff61da3747fd6d98aae6df7f2c3c81048194810b4b2e0bc7bddd7bb2:FSrT1mUPGAkH5fCZwZ6MFu93vjNqVjcANgqo53nA23ACxMermD9opl8zpZxbzpSWF3818XswYfiiavv6HVMtBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, analytics, execution-family, effective-definition, cost]
 version: "0.3.1"
@@ -47,7 +47,7 @@ outputs differ."
 
 ## 2. Cost series — computation with a receipt
 
-Accounting scopes are sealed into capsules, so spend is already attributable
+Accounting scopes are sealed into admitted launch capsules, so spend is already attributable
 to nameable behavior. Exact per-run pair samples are landed. The deferred
 deliverable is a bounded series grouped by effective digest across a family —
 cost regressions become detectable without inventing a second accounting
@@ -62,7 +62,7 @@ concerns, one denominator.
 - The generic layer diffs seeds and reports sealed cost samples. Domain outcomes
   (win rates, quality) remain project evidence mapped by project projections —
   the field's standing ownership line.
-- No new store: seed diffs compute from capsules already retained; series
+- No new store: seed diffs compute from admitted launch capsules already retained; series
   compute from run summaries already projected.
 - A first bank and a replay are distinct. Campaign reports may aggregate the
   distinction, but generic analytics never infer replay from record existence

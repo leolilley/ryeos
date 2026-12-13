@@ -24,6 +24,8 @@ impl CliError {
             CliError::NodeState { state, .. } => node_state_exit_code(*state),
             CliError::Reported { .. } => 1,
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
+            CliError::CommandItemUnverified { .. } => EX_CONFIG,
+            CliError::CommandNeedsNode { .. } => EX_CONFIG,
         }
     }
 }
@@ -80,6 +82,7 @@ mod tests {
             let error = CliError::NodeState {
                 state,
                 detail: String::new(),
+                fix: String::new(),
             };
             assert_eq!(error.exit_code(), code, "{state:?}");
         }

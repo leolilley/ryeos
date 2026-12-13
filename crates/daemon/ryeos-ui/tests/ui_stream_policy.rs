@@ -152,7 +152,12 @@ fn create_thread(
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: upstream.is_none().then(captured_policy),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(requested_by)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
     state
@@ -223,6 +228,7 @@ async fn open(
         publication: None,
         state: state.clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let auth = ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
         ui: get_ui_state(state).unwrap().clone(),
@@ -252,6 +258,31 @@ async fn drain(mut stream: RouteEventStream) -> (Vec<Value>, bool) {
     let mut frames = Vec::new();
     loop {
         match tokio::time::timeout(Duration::from_millis(400), stream.events.next()).await {
+            Ok(Some(Ok(envelope))) => frames.push(json!({
+                "id": envelope.id,
+                "name": envelope.event_type,
+                "data": envelope.payload,
+            })),
+            Ok(Some(Err(never))) => match never {},
+            Ok(None) => return (frames, true),
+            Err(_quiet) => return (frames, false),
+        }
+    }
+}
+
+/// Like `drain`, for a stream whose events are published after the drain
+/// starts: it waits up to thirty seconds for the first frame or the end, and
+/// is quiet-bounded only after that, so a stalled runner cannot let the quiet
+/// window pass before the publisher has run.
+async fn drain_after_first(mut stream: RouteEventStream) -> (Vec<Value>, bool) {
+    let mut frames = Vec::new();
+    loop {
+        let wait = if frames.is_empty() {
+            Duration::from_secs(30)
+        } else {
+            Duration::from_millis(400)
+        };
+        match tokio::time::timeout(wait, stream.events.next()).await {
             Ok(Some(Ok(envelope))) => frames.push(json!({
                 "id": envelope.id,
                 "name": envelope.event_type,
@@ -425,7 +456,7 @@ async fn each_chain_event_keeps_only_what_the_entry_names() {
         &state,
         "T-own",
         "cognition_in",
-        json!({"origin": "operator", "parts": [{"type": "text", "text": "private prompt"}]}),
+        json!({"origin": "input", "parts": [{"type": "text", "text": "private prompt"}]}),
     );
     append(
         &state,
@@ -578,8 +609,7 @@ async fn session_hints_keep_only_what_the_entry_names() {
         .await
         .expect("the session stream opens");
     // Subscribed after the first publish, so replay is not used; publish more.
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     bus.publish(
         &session_id,
         "thread.hint",
@@ -630,8 +660,7 @@ async fn an_item_hint_reaches_the_seat_with_the_fields_the_shipped_entry_names()
     let stream = open(&state, &session_id, "session.yaml", &session_id)
         .await
         .expect("the session stream opens");
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     let hint = json!({
         "item_ref": "view:acme/a",
         "digest": "ab".repeat(32),
@@ -660,8 +689,7 @@ async fn an_oversize_session_event_ends_the_session_stream_with_a_refusal() {
     let stream = open(&state, &session_id, "session.yaml", &session_id)
         .await
         .expect("opens");
-    let drain_task = tokio::spawn(drain(stream));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let drain_task = tokio::spawn(drain_after_first(stream));
     bus.publish(
         &session_id,
         "thread.hint",
@@ -693,4 +721,142 @@ fn the_shipped_profiles_admit_the_streams_the_clients_open() {
         assert!(!keep.iter().any(|path| path.contains("event_hash")));
         assert!(!keep.iter().any(|path| path.contains("prev_")));
     }
+}
+
+// An open stream ends when its session no longer stands: the session is looked
+// at before each event goes out, and again whenever the stream has been quiet
+// for the standing interval, so a revoked or ended session closes its streams
+// with one typed frame even if no event ever arrives.
+
+fn hint(thread: &str) -> Value {
+    json!({"kind": "thread", "thread_id": thread, "status": "running"})
+}
+
+/// The shipped session entry admits these hints; the stream is opened with a
+/// short standing interval so the quiet-stream checks run in test time.
+async fn open_standing_stream(
+    state: &AppState,
+    session_id: &str,
+) -> (RouteEventStream, Arc<ryeos_ui::state::UiState>) {
+    let ui = get_ui_state(state).unwrap().clone();
+    ui.set_stream_standing_interval(Duration::from_millis(50));
+    let stream = open(state, session_id, "session.yaml", session_id)
+        .await
+        .expect("the session stream opens");
+    (stream, ui)
+}
+
+async fn next_frame(stream: &mut RouteEventStream) -> Option<(String, Value)> {
+    match tokio::time::timeout(Duration::from_secs(5), stream.events.next())
+        .await
+        .expect("the stream answers within five seconds")
+    {
+        Some(Ok(envelope)) => Some((envelope.event_type, envelope.payload)),
+        Some(Err(never)) => match never {},
+        None => None,
+    }
+}
+
+#[tokio::test]
+async fn a_revoked_session_closes_its_open_stream_before_the_next_event() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-1"));
+    let (name, _) = next_frame(&mut stream).await.expect("a live frame");
+    assert_eq!(name, "thread.hint");
+
+    assert!(ui.browser_sessions.revoke_session(&session_id));
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-2"));
+    let (name, payload) = next_frame(&mut stream)
+        .await
+        .expect("a close frame, not silence");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_revoked", "{payload}");
+    assert!(
+        !payload.to_string().contains("T-2"),
+        "no event is sent after the revoke: {payload}"
+    );
+    assert!(next_frame(&mut stream).await.is_none(), "the stream ends");
+}
+
+#[tokio::test]
+async fn a_revoked_session_closes_a_quiet_stream_on_the_idle_check() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    assert!(ui.browser_sessions.revoke_session(&session_id));
+    let (name, payload) = next_frame(&mut stream)
+        .await
+        .expect("the idle check closes a stream no event reaches");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_revoked", "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
+}
+
+#[tokio::test]
+async fn a_session_that_ended_closes_its_stream_as_ended_not_revoked() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    assert!(ui.browser_sessions.end_session(&session_id));
+    let (name, payload) = next_frame(&mut stream).await.expect("a close frame");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_ended", "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
+}
+
+#[tokio::test]
+async fn standing_tells_a_live_session_from_an_unknown_one() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let ui = get_ui_state(&state).unwrap().clone();
+    // `standing` reads without touching the session.
+    assert_eq!(
+        ui.browser_sessions.standing(&session_id),
+        ryeos_ui::browser_session::SessionStanding::Live
+    );
+    assert_eq!(
+        ui.browser_sessions.standing("no-such-session"),
+        ryeos_ui::browser_session::SessionStanding::Ended
+    );
+}
+
+#[tokio::test]
+async fn a_session_that_expires_closes_a_quiet_stream_as_ended() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    // The test session's idle lifetime is one hour; the store's clock moves
+    // past it with nothing else touching the session.
+    ui.browser_sessions
+        .advance_clock_for_test(Duration::from_secs(2 * 3600));
+    let (name, payload) = next_frame(&mut stream)
+        .await
+        .expect("the idle check closes a stream whose session expired");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_ended", "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
+}
+
+#[tokio::test]
+async fn a_session_that_expires_sends_no_event_after_it_expires() {
+    let (_tmp, _owner, state, session_id, _principal) =
+        seated(&policy(vec![session_entry(json!({}))]), None);
+    let (mut stream, ui) = open_standing_stream(&state, &session_id).await;
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-1"));
+    let (name, _) = next_frame(&mut stream).await.expect("a live frame");
+    assert_eq!(name, "thread.hint");
+    ui.browser_sessions
+        .advance_clock_for_test(Duration::from_secs(2 * 3600));
+    ui.session_bus
+        .publish(&session_id, "thread.hint", hint("T-2"));
+    let (name, payload) = next_frame(&mut stream).await.expect("a close frame");
+    assert_eq!(name, "stream_error");
+    assert_eq!(payload["code"], "browser_session_ended", "{payload}");
+    assert!(!payload.to_string().contains("T-2"), "{payload}");
+    assert!(next_frame(&mut stream).await.is_none());
 }

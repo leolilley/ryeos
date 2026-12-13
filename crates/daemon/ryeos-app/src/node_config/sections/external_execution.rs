@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 #[cfg(any(test, feature = "test-support"))]
 use ryeos_state::external_execution::transport::ExternalControllerTransportContract;
 use ryeos_state::external_execution::transport::{
@@ -215,6 +215,15 @@ fn validate_content_identity(value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A key fingerprint (exactly 64 lowercase hex), kept apart from the content
+/// identities [`validate_content_identity`] judges.
+fn validate_owner_fingerprint(value: &str) -> Result<()> {
+    if let Err(error) = lillux::crypto::Fingerprint::parse(value) {
+        bail!("placement binding requires canonical content identities: {error}");
+    }
+    Ok(())
+}
+
 fn validate_artifact_bytes(bytes: u64) -> Result<()> {
     ensure!(
         (1..=1024 * 1024 * 1024).contains(&bytes),
@@ -272,7 +281,7 @@ impl ExternalRuntimeQualificationBinding {
             .owner_principal
             .strip_prefix("fp:")
             .context("external runtime qualification owner must be a fingerprint principal")?;
-        validate_content_identity(owner)?;
+        validate_owner_fingerprint(owner)?;
         self.qualification.validate()?;
         ensure!(
             self.qualification.policy_ref.is_some(),
@@ -316,7 +325,7 @@ impl ExternalRuntimeContentQualificationBinding {
         );
         validate_content_identity(&self.coordinate_id)?;
         validate_content_identity(&self.attestation_hash)?;
-        validate_content_identity(
+        validate_owner_fingerprint(
             self.owner_principal
                 .strip_prefix("fp:")
                 .context("runtime content qualification owner must be a fingerprint principal")?,
@@ -707,14 +716,9 @@ impl RetainedExternalExecutionBinding {
             !self.id.is_empty() && self.id.len() <= 128,
             "retained placement binding id is invalid"
         );
-        ensure!(
-            self.signer.len() == 64
-                && self
-                    .signer
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-            "retained placement signer is invalid"
-        );
+        if let Err(error) = lillux::crypto::Fingerprint::parse(&self.signer) {
+            bail!("retained placement signer is invalid: {error}");
+        }
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()
@@ -2510,5 +2514,31 @@ mod persistent_placement_credential_tests {
             .unwrap_err();
         assert!(error.to_string().contains("contradicts its signed source"));
         assert!(!default_sealed_store_path(root.path()).exists());
+    }
+}
+
+#[cfg(test)]
+mod key_fingerprint_case_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_key_fingerprint_is_refused_while_digests_keep_their_check() {
+        let upper = "AB".repeat(32);
+        let lower = upper.to_ascii_lowercase();
+        validate_owner_fingerprint(&lower).unwrap();
+        let error = validate_owner_fingerprint(&upper).unwrap_err().to_string();
+        assert!(error.contains("64 lowercase hex"), "{error}");
+        // The content-identity half refused uppercase before and still does.
+        validate_content_identity(&lower).unwrap();
+        assert!(validate_content_identity(&upper).is_err());
+
+        let mut binding = RetainedExternalExecutionBinding::test_fixture();
+        binding.signer = upper;
+        let error = binding.validate().unwrap_err().to_string();
+        assert!(
+            error.contains("retained placement signer is invalid"),
+            "{error}"
+        );
+        assert!(error.contains("64 lowercase hex"), "{error}");
     }
 }

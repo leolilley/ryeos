@@ -232,3 +232,128 @@ fn the_abandoned_intent_age_defaults_and_clamps() {
         Duration::from_secs(24 * 3600)
     );
 }
+
+fn captured_policy() -> ryeos_state::objects::CapturedThreadHistoryPolicy {
+    use ryeos_state::objects::{
+        CapturedEffectiveTrustClass, CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance,
+        CapturedPolicyProvenance, CapturedThreadHistoryPolicy, ThreadHistoryRetention,
+    };
+    let hash = "a".repeat(64);
+    CapturedThreadHistoryPolicy {
+        retention: ThreadHistoryRetention::TerminalFor { seconds: 60 },
+        canonical_item_ref: "directive:test".to_string(),
+        item_content_hash: hash.clone(),
+        item_signer_fingerprint: Some(hash.clone()),
+        item_trust_class: CapturedItemTrustClass::Trusted,
+        kind_schema_content_hash: hash,
+        resolved_from: CapturedPolicyProvenance::ItemAuthored {
+            composed_path: "history".to_string(),
+            requested_seconds: 60,
+            effective_trust_class: CapturedEffectiveTrustClass::TrustedBundle,
+            minimum_clamp: None,
+            node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
+        },
+    }
+}
+
+fn stored_input_pair(
+    cas: &lillux::CasStore,
+    owner: &str,
+) -> ryeos_state::objects::WorkspaceGenerationPair {
+    use ryeos_state::objects::thread_snapshot::{ThreadSnapshotBuilder, ThreadStatus};
+    let store_one = |name: &str| {
+        let snapshot = ThreadSnapshotBuilder::new(
+            name,
+            name,
+            "directive",
+            "directive:test",
+            "directive-runtime",
+        )
+        .captured_history_policy(Some(captured_policy()))
+        .status(ThreadStatus::Completed)
+        .created_at("2026-01-01T00:00:00Z".to_string())
+        .updated_at("2026-01-01T00:00:00Z".to_string())
+        .finished_at(Some("2026-01-01T00:00:00Z".to_string()))
+        .build();
+        cas.store_object(&snapshot.to_value()).unwrap()
+    };
+    ryeos_state::objects::WorkspaceGenerationPair {
+        snapshot_hash: store_one(&format!("{owner}-snapshot")),
+        output_capture_hash: Some(store_one(&format!("{owner}-capture"))),
+    }
+}
+
+/// A real sweep over real objects, with the roots the production path
+/// reports: the retired abandoned intent's input is deleted, and the input of
+/// a child that exists is kept. The kept pair is the positive control: a sweep
+/// that deleted everything would fail it.
+#[test]
+fn a_sweep_after_retiring_an_abandoned_intent_deletes_its_input_and_keeps_a_born_childs() {
+    let app_root = tempdir().expect("tempdir").keep();
+    let identity =
+        ryeos_node_runtime::identity::NodeIdentity::create(&app_root.join("node-key.pem"))
+            .expect("test node identity");
+    let signer: Arc<dyn Signer> = Arc::new(NodeIdentitySigner::from_identity(&identity));
+    let mut head_trust = ryeos_state::refs::TrustStore::new();
+    head_trust.insert(
+        identity.fingerprint().to_string(),
+        *identity.verifying_key(),
+    );
+    let sweep_trust = head_trust.clone();
+    let node = TestStateStore::open(&app_root, signer, Arc::new(head_trust)).expect("store");
+    let store = node.store();
+    let state_dir = TestStateStore::runtime_state_dir(&app_root);
+    let cas = lillux::CasStore::new(state_dir.join("objects"));
+    let abandoned = stored_input_pair(&cas, "abandoned");
+    let kept = stored_input_pair(&cas, "kept");
+    let path =
+        |hash: &str| lillux::shard_path(&state_dir.join("objects"), "objects", hash, ".json");
+    for hash in [
+        &abandoned.snapshot_hash,
+        abandoned.output_capture_hash.as_ref().unwrap(),
+        &kept.snapshot_hash,
+        kept.output_capture_hash.as_ref().unwrap(),
+    ] {
+        assert!(path(hash).is_file(), "stored {hash}");
+    }
+
+    let abandoned_op = quiesced_detached_input(store, "T-never-born", &abandoned);
+    release_operation(store, &abandoned_op);
+    let kept_op = quiesced_detached_input(store, "T-born", &kept);
+    release_operation(store, &kept_op);
+    birth_detached_child(store, "T-born", Some(kept.clone()));
+
+    let age = abandoned_detached_intent_age(None);
+    let retired = store
+        .retire_abandoned_detached_intents(lillux::time::timestamp_millis() + 2 * HOUR_MS, age)
+        .unwrap();
+    assert_eq!(retired.retired, vec![abandoned_op]);
+
+    // The roots the production path reports. The fixture's born child also
+    // names a placeholder original snapshot that was never stored, so only the
+    // roots this test stored objects for go to the sweep.
+    let reported = store.active_resume_snapshot_roots().unwrap();
+    assert!(reported.contains(&kept.snapshot_hash));
+    assert!(reported.contains(kept.output_capture_hash.as_ref().unwrap()));
+    assert!(!reported.contains(&abandoned.snapshot_hash));
+    assert!(!reported.contains(abandoned.output_capture_hash.as_ref().unwrap()));
+    let roots = ryeos_state::gc::AdditionalCasRoots {
+        object_hashes: reported
+            .into_iter()
+            .filter(|hash| path(hash).is_file())
+            .collect(),
+        blob_hashes: Vec::new(),
+    };
+    ryeos_state::gc::run_gc_with_additional_roots(
+        &state_dir,
+        &sweep_trust,
+        None,
+        &ryeos_state::gc::GcParams::default(),
+        &roots,
+    )
+    .unwrap();
+    assert!(!path(&abandoned.snapshot_hash).exists());
+    assert!(!path(abandoned.output_capture_hash.as_ref().unwrap()).exists());
+    assert!(path(&kept.snapshot_hash).is_file());
+    assert!(path(kept.output_capture_hash.as_ref().unwrap()).is_file());
+}

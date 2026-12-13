@@ -43,7 +43,12 @@ fn create_running_thread(state: &AppState, thread_id: &str, requested_by: &str) 
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(requested_by)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
     state
@@ -64,7 +69,7 @@ fn append_fixture_event(
             &[NewEventRecord {
                 event_type: "cognition_in".to_string(),
                 storage_class: "indexed".to_string(),
-                payload: serde_json::json!({"origin": "operator", "parts": [{"type": "text", "text": "fixture"}]}),
+                payload: serde_json::json!({"origin": "input", "parts": [{"type": "text", "text": "fixture"}]}),
             }],
         )
         .unwrap()
@@ -98,6 +103,7 @@ async fn every_field_handler_rejects_before_parsing_an_unauthenticated_request()
 
 #[tokio::test]
 async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let operator = local_operator_context(&state, Vec::new());
     create_running_thread(&state, "T-selected", &operator.fingerprint);
@@ -171,6 +177,7 @@ async fn admitted_operator_cannot_read_a_foreign_signed_thread() {
 
 #[tokio::test]
 async fn execution_handler_applies_expansion_to_a_valid_braid_cut() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let operator = local_operator_context(&state, Vec::new());
     create_running_thread(&state, "T-cut", &operator.fingerprint);

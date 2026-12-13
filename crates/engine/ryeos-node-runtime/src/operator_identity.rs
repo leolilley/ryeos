@@ -11,7 +11,6 @@
 
 use std::path::{Path, PathBuf};
 
-use base64::Engine as _;
 use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature, VerifyingKey};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRole, load_node_verifying_key, load_signer_records, signers_dir};
@@ -157,6 +156,7 @@ impl OperatorPublicIdentity {
 pub mod test_support {
     use super::*;
     use crate::identity::NodeIdentity;
+    use base64::Engine as _;
     use ryeos_engine::trust::SignerScope;
 
     /// Create the operator key under the layout path, its genesis, and its

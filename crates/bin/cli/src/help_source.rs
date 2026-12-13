@@ -14,7 +14,9 @@
 //! ```
 //!
 //! A command definition whose signature does not verify against those trust
-//! files is skipped, never shown.
+//! files is skipped, never shown. The same reading, with every refused item
+//! kept beside its reason, is what the CLI dispatches from when no node exists
+//! ([`load_package_commands`]).
 
 use std::path::{Path, PathBuf};
 
@@ -43,6 +45,38 @@ impl HelpCommands {
     fn builtin_only() -> Self {
         Self {
             commands: Vec::new(),
+            source: HelpSource::BuiltinOnly,
+        }
+    }
+}
+
+/// A command item in the installed package that did not verify, kept so a
+/// command that names it is refused rather than passed over.
+#[derive(Debug, Clone)]
+pub struct RefusedCommand {
+    /// The item's `category/name`, from its path under `node/commands`.
+    pub name: String,
+    /// The token lists it would answer to (its tokens and each alias's), read
+    /// from the unverified body only to recognise a command naming it; empty
+    /// when the body cannot be read at all.
+    pub tokens: Vec<Vec<String>>,
+    /// Why it did not verify.
+    pub reason: String,
+}
+
+/// Every command item of the installed package, verified or refused.
+#[derive(Debug, Clone)]
+pub struct PackageCommands {
+    pub verified: Vec<CommandDef>,
+    pub refused: Vec<RefusedCommand>,
+    pub source: HelpSource,
+}
+
+impl PackageCommands {
+    fn builtin_only() -> Self {
+        Self {
+            verified: Vec::new(),
+            refused: Vec::new(),
             source: HelpSource::BuiltinOnly,
         }
     }
@@ -111,12 +145,41 @@ pub fn load_help_commands() -> HelpCommands {
 }
 
 /// Help's command list from an explicit share directory. Production passes
-/// the directory beside the executable; tests pass fixtures.
+/// the directory beside the executable; tests pass fixtures. Help lists only
+/// the items that verify.
 pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
+    let package = load_package_commands(share);
+    for refused in &package.refused {
+        tracing::debug!(
+            item = %refused.name,
+            error = %refused.reason,
+            "help: skipped an installed command that did not verify"
+        );
+    }
+    HelpCommands {
+        commands: package.verified,
+        source: package.source,
+    }
+}
+
+/// The installed package's command items for the running binary.
+pub fn load_installed_package_commands() -> PackageCommands {
+    match std::env::current_exe() {
+        Ok(executable) => match share_dir_for_executable(&executable) {
+            Some(share) => load_package_commands(&share),
+            None => PackageCommands::builtin_only(),
+        },
+        Err(_) => PackageCommands::builtin_only(),
+    }
+}
+
+/// Every command item of the install at `share`, each verified against the
+/// install's own publisher trust or refused with its reason; none is dropped.
+pub fn load_package_commands(share: &Path) -> PackageCommands {
     // The secure walk below follows no symlink, so resolve the path first.
     let share = &std::fs::canonicalize(share).unwrap_or_else(|_| share.to_path_buf());
     let Some(trust) = install_trust(share) else {
-        return HelpCommands::builtin_only();
+        return PackageCommands::builtin_only();
     };
     let mut bundles = match std::fs::read_dir(share) {
         Ok(entries) => entries
@@ -127,11 +190,12 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
             })
             .map(|entry| entry.path())
             .collect::<Vec<_>>(),
-        Err(_) => return HelpCommands::builtin_only(),
+        Err(_) => return PackageCommands::builtin_only(),
     };
     bundles.sort();
 
-    let mut commands = Vec::new();
+    let mut verified = Vec::new();
+    let mut refused = Vec::new();
     for bundle in &bundles {
         let section_dir = bundle
             .join(ryeos_engine::AI_DIR)
@@ -146,19 +210,59 @@ pub fn load_help_commands_from_share(share: &Path) -> HelpCommands {
         };
         for file in files {
             match verified_command(&file, &section_dir, &trust) {
-                Ok(command) => commands.push(command),
-                Err(error) => tracing::debug!(
-                    file = %file.path().display(),
-                    error = %format!("{error:#}"),
-                    "help: skipped an installed command that did not verify"
-                ),
+                Ok(command) => verified.push(command),
+                Err(error) => refused.push(RefusedCommand {
+                    name: item_name(file.path(), &section_dir),
+                    tokens: unverified_tokens(file.path()),
+                    reason: format!("{error:#}"),
+                }),
             }
         }
     }
-    HelpCommands {
-        commands,
+    PackageCommands {
+        verified,
+        refused,
         source: HelpSource::Installed(share.to_path_buf()),
     }
+}
+
+/// `category/name` of a command item file under its `node/commands` dir.
+fn item_name(file: &Path, section_dir: &Path) -> String {
+    let relative = file.strip_prefix(section_dir).unwrap_or(file);
+    relative
+        .with_extension("")
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The token lists an item that did not verify would answer to. Nothing else
+/// of its body is used.
+fn unverified_tokens(file: &Path) -> Vec<Vec<String>> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let Ok(body) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+        return Vec::new();
+    };
+    let words = |value: Option<&serde_yaml::Value>| -> Option<Vec<String>> {
+        value?
+            .as_sequence()?
+            .iter()
+            .map(|word| word.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut lists: Vec<Vec<String>> = words(body.get("tokens")).into_iter().collect();
+    if let Some(aliases) = body.get("aliases").and_then(serde_yaml::Value::as_sequence) {
+        lists.extend(
+            aliases
+                .iter()
+                .filter_map(|alias| words(alias.get("tokens"))),
+        );
+    }
+    lists.retain(|list| !list.is_empty());
+    lists
 }
 
 /// Trust built only from the install's own publisher trust files. `None`

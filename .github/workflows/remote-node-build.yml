@@ -279,7 +279,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # base=bookworm: prove the packed binaries start on a bare Debian 12
-      # image (no dev libraries) and that none needs a glibc newer than 2.36.
+      # image (no dev libraries) and that none needs a glibc newer than the
+      # node's floor, read from GLIBC_FLOOR in host_floor.rs.
       - name: Verify the binaries start on bookworm
         if: ${{ inputs.base == 'bookworm' }}
         env:
@@ -288,14 +289,19 @@ jobs:
         run: |
           set -euo pipefail
           sha12="$(git rev-parse --short=12 HEAD)"
-          for f in "$STAGE"/target/release/*; do
-            floor="$(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1 || true)"
-            echo "$(basename "$f") needs glibc <= ${floor:-none}"
-            if [[ -n "$floor" && "$(printf '%s\n2.36\n' "$floor" | sort -V | tail -1)" != 2.36 ]]; then
-              echo "$f needs glibc $floor, newer than bookworm's 2.36" >&2
-              exit 1
-            fi
-          done
+          # shellcheck source=scripts/pkg/bundle-sets.sh
+          source scripts/pkg/bundle-sets.sh
+          floor="$(ryeos_glibc_floor "$GITHUB_WORKSPACE")"
+          # Every staged binary ships (ryeosd, ryeos, lillux when built, the
+          # host-support bins and each extra_bins package), so each is judged:
+          # the depth-1 regular executable ELF files the pack step installed.
+          staged=()
+          while IFS= read -r -d '' f; do
+            [[ "$(od -An -tx1 -N4 "$f" | tr -d ' \n')" == 7f454c46 ]] && staged+=("$f")
+          done < <(find "$STAGE/target/release" -maxdepth 1 -type f -perm -u+x -print0 | sort -z)
+          [[ ${#staged[@]} -gt 0 ]] || { echo "::error::no staged ELF binary under $STAGE/target/release"; exit 1; }
+          echo "judging ${#staged[@]} staged binaries: $(printf '%s ' "${staged[@]##*/}")"
+          ryeos_assert_glibc_floor "$floor" "$GITHUB_WORKSPACE/bundles" "${staged[@]}"
           cat > "$RUNNER_TEMP/bookworm-verify.sh" <<'INNER'
           set -euo pipefail
           ldd --version | sed -n 1p

@@ -183,7 +183,10 @@ impl SharedOut {
         self.break_line(&mut mid_line)?;
         match emit {
             Emit::Text(text) => self.console.text(text),
-            Emit::Error(detail) => self.console.error(&crate::tty::Diagnostic::error(detail)),
+            Emit::Error(detail) => self.console.error(&crate::tty::Diagnostic::error(
+                detail,
+                "run `ryeos thread tail` with the thread printed above for its full record",
+            )),
         }
     }
 
@@ -196,8 +199,11 @@ impl SharedOut {
     fn warning(&self, message: &str) -> io::Result<()> {
         let mut mid_line = self.lock();
         self.break_line(&mut mid_line)?;
-        self.console
-            .warning(&crate::tty::Diagnostic::warning(message))
+        self.console.warning(&crate::tty::Diagnostic::warning(
+            message,
+            "the run itself continues: follow it with `ryeos thread tail` and the thread \
+                 printed above",
+        ))
     }
 }
 

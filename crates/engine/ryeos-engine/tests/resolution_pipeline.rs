@@ -175,6 +175,7 @@ fn write_node_schema(kinds_dir: &Path) {
 /// `max_depth` last time can ever be discovered.
 #[test]
 fn references_bfs_does_not_drop_edges_on_long_path_first() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_node_schema(&kinds_dir);
@@ -305,6 +306,7 @@ execution:
 /// keeps it, and the resolution payload must too.
 #[test]
 fn raw_content_uses_envelope_aware_strip_for_markdown() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     let dir = kinds_dir.join("directive");
@@ -399,6 +401,7 @@ fn write_tool_item(tools_dir: &Path, name: &str, body: &str) {
 
 #[test]
 fn composition_violation_returns_typed_resolution_error() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -440,6 +443,7 @@ fn composition_violation_returns_typed_resolution_error() {
 
 #[test]
 fn nested_violation_reports_dotted_path() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
 
@@ -508,6 +512,7 @@ composed_value_contract:
 
 #[test]
 fn valid_composition_passes_through() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -544,6 +549,7 @@ fn valid_composition_passes_through() {
 
 #[test]
 fn effective_item_with_probes_accepts_non_executable_data_kind() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -585,6 +591,7 @@ fn effective_item_with_probes_accepts_non_executable_data_kind() {
 
 #[test]
 fn warnings_do_not_block_effective_item() {
+    ryeos_engine::skip_without_live_bundles!();
     let project_dir = tempdir();
     let kinds_dir = tempdir();
     write_tool_schema(&kinds_dir, TOOL_SCHEMA_WITH_CONTRACT);
@@ -627,6 +634,7 @@ fn warnings_do_not_block_effective_item() {
 /// retirement is refused, and a held one still resolves.
 #[test]
 fn retired_publisher_resolves_only_held_content() {
+    ryeos_engine::skip_without_live_bundles!();
     use ryeos_engine::contracts::SignatureEnvelope;
     use ryeos_engine::trust::{
         RetiredHoldings, SignerRecord, SignerRole, SignerScope, SignerStatus, held_content_digests,
@@ -695,5 +703,197 @@ fn retired_publisher_resolves_only_held_content() {
     assert!(
         reason.contains("trust_signer_retired_unheld"),
         "unexpected refusal: {reason}"
+    );
+}
+
+// ── Source contract: refused before composition ──────────────────
+
+const NODE_SCHEMA_WITH_SOURCE_CONTRACT: &str = "\
+location:
+  directory: nodes
+resolution:
+  - step: resolve_references
+    field: refs
+    max_depth: 3
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+source_value_contract:
+  root_type: mapping
+  required:
+    owner: { type: single, prim: string }
+";
+
+const LAYERED_SCHEMA_WITH_SOURCE_CONTRACT: &str = "\
+location:
+  directory: layers
+formats:
+  - extensions: [\".yaml\"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: \"#\"
+composer: handler:ryeos/core/extends-chain
+resolution:
+  - step: resolve_extends_chain
+    field: extends
+    max_depth: 4
+composer_config:
+  extends_field: extends
+  fields:
+    - name: layout
+      strategy: replace_root_last
+      expect_value_type: mapping
+      required: true
+source_value_contract:
+  root_type: mapping
+  required:
+    owner: { type: single, prim: string }
+composed_value_contract:
+  root_type: mapping
+  required:
+    layout:
+      type: single
+      prim: mapping
+    region:
+      type: single
+      prim: string
+  optional:
+    owner:
+      type: single
+      prim: string
+    extends:
+      type: union
+      prims: [string, \"null\"]
+";
+
+fn source_violation_for(
+    kind_name: &str,
+    schema: &str,
+    root_ref: &str,
+    items: &[(&str, &str, &str)],
+) -> ResolutionError {
+    let project_dir = tempdir();
+    let kinds_dir = tempdir();
+    let dir = kinds_dir.join(kind_name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join(format!("{kind_name}.kind-schema.yaml")),
+        sign_yaml(schema),
+    )
+    .unwrap();
+    let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
+    for (directory, name, body) in items {
+        write_signed_yaml(
+            &project_dir
+                .join(".ryeos")
+                .join(directory)
+                .join(format!("{name}.yaml")),
+            body,
+        );
+    }
+    let roots = ResolutionRoots::from_flat(
+        Some(project_dir.join(".ryeos")),
+        vec![],
+        LogicalProject::Absent(ryeos_engine::contracts::LogicalProjectAbsence::NotRegistered),
+    );
+    let parsers = dispatcher_for_yaml_and_markdown_directive();
+    let trust = trust_store();
+    let handlers = load_live_handler_registry();
+    let composers = ComposerRegistry::from_kinds(&kinds, &handlers).expect("composer binds");
+    let item = CanonicalRef::parse(root_ref).unwrap();
+    run_effective_item_pipeline(&item, &kinds, &parsers, &roots, &trust, &composers)
+        .expect_err("a source value that breaks the contract is refused")
+}
+
+fn assert_source_violation(err: ResolutionError, item: &str) {
+    match &err {
+        ResolutionError::SourceValueContractViolation {
+            item_ref,
+            layer,
+            report,
+            ..
+        } => {
+            assert_eq!(item_ref, item, "the refusal names the item");
+            assert_eq!(*layer, ItemSpace::Project, "the refusal names the layer");
+            assert_eq!(report.errors.len(), 1);
+            assert_eq!(
+                report.errors[0].code,
+                InstanceViolationCode::MissingRequiredField
+            );
+            assert!(
+                report.errors[0].path.contains("owner"),
+                "the refusal names the field: {:?}",
+                report.errors[0].path
+            );
+            let text = err.to_string();
+            assert!(
+                text.contains(item) && text.contains("project layer"),
+                "{text}"
+            );
+        }
+        other => panic!("expected SourceValueContractViolation, got: {other}"),
+    }
+}
+
+#[test]
+fn a_source_violation_on_the_root_is_refused_with_the_source_code() {
+    ryeos_engine::skip_without_live_bundles!();
+    let err = source_violation_for(
+        "node",
+        NODE_SCHEMA_WITH_SOURCE_CONTRACT,
+        "node:root",
+        &[("nodes", "root", "refs: []\n")],
+    );
+    assert_source_violation(err, "node:root");
+}
+
+#[test]
+fn a_source_violation_on_a_reference_is_refused_with_the_source_code() {
+    ryeos_engine::skip_without_live_bundles!();
+    let err = source_violation_for(
+        "node",
+        NODE_SCHEMA_WITH_SOURCE_CONTRACT,
+        "node:root",
+        &[
+            ("nodes", "root", "owner: me\nrefs:\n  - node:child\n"),
+            ("nodes", "child", "refs: []\n"),
+        ],
+    );
+    assert_source_violation(err, "node:child");
+}
+
+#[test]
+fn a_source_violation_on_an_ancestor_is_refused_with_the_source_code() {
+    ryeos_engine::skip_without_live_bundles!();
+    let err = source_violation_for(
+        "layer",
+        LAYERED_SCHEMA_WITH_SOURCE_CONTRACT,
+        "layer:top",
+        &[
+            (
+                "layers",
+                "top",
+                "owner: me\nextends: layer:base\nlayout: {}\n",
+            ),
+            ("layers", "base", "layout: {}\n"),
+        ],
+    );
+    assert_source_violation(err, "layer:base");
+}
+
+#[test]
+fn a_source_valid_item_that_breaks_the_composed_contract_keeps_the_composed_code() {
+    ryeos_engine::skip_without_live_bundles!();
+    let err = source_violation_for(
+        "layer",
+        LAYERED_SCHEMA_WITH_SOURCE_CONTRACT,
+        "layer:top",
+        &[("layers", "top", "owner: me\nlayout: {}\n")],
+    );
+    assert!(
+        matches!(err, ResolutionError::ComposedValueContractViolation { .. }),
+        "got: {err}"
     );
 }

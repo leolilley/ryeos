@@ -106,13 +106,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted
         | RefusalReason::LocalSignerOnly
-        | RefusalReason::NotDelegable
-        | RefusalReason::GrantConstraintMissing
-        | RefusalReason::GrantConstraintViolated
-        | RefusalReason::SignerBoundArgumentMismatch
-        | RefusalReason::GrantUsesExhausted
-        | RefusalReason::GrantCeilingUnavailable
-        | RefusalReason::KeyLinkGrantNotOperatorIssued => 403,
+        | RefusalReason::NotDelegable => 403,
         RefusalReason::Expired
         | RefusalReason::FromTheFuture
         | RefusalReason::Replayed
@@ -323,16 +317,6 @@ mod tests {
         assert_eq!(refusal_status(RefusalReason::Expired), 409);
         assert_eq!(refusal_status(RefusalReason::StaleLedgerHead), 409);
         assert_eq!(refusal_status(RefusalReason::Malformed), 400);
-        assert_eq!(
-            refusal_status(RefusalReason::SignerBoundArgumentMismatch),
-            403
-        );
-        assert_eq!(refusal_status(RefusalReason::GrantUsesExhausted), 403);
-        assert_eq!(refusal_status(RefusalReason::GrantCeilingUnavailable), 403);
-        assert_eq!(
-            refusal_status(RefusalReason::KeyLinkGrantNotOperatorIssued),
-            403
-        );
     }
 
     #[test]

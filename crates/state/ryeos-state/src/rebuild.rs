@@ -2251,11 +2251,14 @@ mod tests {
         serde_json::json!({ "kind": "projectless", "environment": { "kind": "none" } })
     }
 
+    // Used only by the native-host tests, which exist under the same feature.
+    #[cfg(feature = "test-support")]
     #[derive(Default)]
     struct RecordingRecoveryObserver {
         updates: std::sync::Mutex<Vec<ProjectionRecoveryProgress>>,
     }
 
+    #[cfg(feature = "test-support")]
     impl ProjectionRecoveryObserver for RecordingRecoveryObserver {
         fn update(&self, progress: ProjectionRecoveryProgress) {
             self.updates.lock().unwrap().push(progress);

@@ -450,6 +450,7 @@ impl CompiledDispatchInvoker {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal_id.clone(),
             caller_scopes: principal_scopes,
+            caller_grant: None,
             engine: project_ctx.request_engine.clone(),
             plan_ctx,
             requested_call: None,

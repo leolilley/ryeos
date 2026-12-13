@@ -51,13 +51,13 @@ fn caller_fingerprint(ctx: &HandlerContext) -> HandlerResult<String> {
                 .into(),
         ));
     }
-    ctx.fingerprint
-        .strip_prefix("fp:")
-        .filter(|value| lillux::valid_hash(value))
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            HandlerError::BadRequest("the caller is not a fingerprinted principal".into())
-        })
+    let fingerprint = ctx.fingerprint.strip_prefix("fp:").unwrap_or_default();
+    lillux::crypto::Fingerprint::parse(fingerprint).map_err(|error| {
+        HandlerError::BadRequest(format!(
+            "the caller is not a fingerprinted principal: {error}"
+        ))
+    })?;
+    Ok(fingerprint.to_owned())
 }
 
 fn node_verifying_key(state: &AppState) -> lillux::crypto::VerifyingKey {
@@ -410,5 +410,27 @@ mod owner_filter_tests {
         };
         assert_eq!(answer("pid:b/two"), answer("pid:nobody/nothing"));
         assert_ne!(answer("pid:a/one"), answer("pid:nobody/nothing"));
+    }
+}
+
+#[cfg(test)]
+mod caller_fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn an_uppercase_caller_fingerprint_is_not_a_fingerprinted_principal() {
+        let lower = HandlerContext::new(format!("fp:{}", "ab".repeat(32)), vec![], true);
+        assert_eq!(caller_fingerprint(&lower).unwrap(), "ab".repeat(32));
+        let upper = HandlerContext::new(format!("fp:{}", "AB".repeat(32)), vec![], true);
+        match caller_fingerprint(&upper).unwrap_err() {
+            HandlerError::BadRequest(message) => {
+                assert!(
+                    message.contains("the caller is not a fingerprinted principal"),
+                    "{message}"
+                );
+                assert!(message.contains("64 lowercase hex"), "{message}");
+            }
+            other => panic!("expected a bad request, got {other:?}"),
+        }
     }
 }

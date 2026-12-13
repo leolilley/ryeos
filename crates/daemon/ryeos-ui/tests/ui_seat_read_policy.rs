@@ -116,6 +116,7 @@ fn refusal_text(error: &anyhow::Error) -> String {
 
 #[tokio::test]
 async fn mint_attenuates_a_source_the_policy_has_no_entry_for_including_the_ui_plane() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     // Entries for other services only: bundle/list has none.
     set_seat_reads(
@@ -149,6 +150,7 @@ async fn mint_attenuates_a_source_the_policy_has_no_entry_for_including_the_ui_p
 
 #[tokio::test]
 async fn an_empty_policy_admits_no_source() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     set_seat_reads(&mut state, &policy(vec![]));
     let (session_id, _, _, _) = live_presentation_with_surface(&state, NODE_SURFACE).await;
@@ -166,6 +168,7 @@ async fn an_empty_policy_admits_no_source() {
 
 #[tokio::test]
 async fn mint_attenuates_an_entry_naming_a_parameter_the_service_does_not_declare() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     set_seat_reads(
         &mut state,
@@ -186,6 +189,7 @@ async fn mint_attenuates_an_entry_naming_a_parameter_the_service_does_not_declar
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn the_shipped_policy_withholds_bundle_paths_from_a_seat() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     add_bundles(&mut state, &["alpha", "beta"]);
     let (session_id, ctx, producer, coordinate) =
@@ -224,6 +228,7 @@ async fn the_shipped_policy_withholds_bundle_paths_from_a_seat() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn the_shipped_policy_keeps_node_status_without_its_filesystem_paths() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = build_test_state_with_live_bundles();
     let (_id, ctx, producer, coordinate) =
         live_presentation_with_surface(&state, NODE_SURFACE).await;
@@ -253,6 +258,7 @@ async fn the_shipped_policy_keeps_node_status_without_its_filesystem_paths() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn a_field_the_service_tier_withholds_stays_withheld_through_dispatch() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = build_test_state_with_live_bundles();
     let (_id, ctx, producer, coordinate) =
         live_presentation_with_surface(&state, NODE_SURFACE).await;
@@ -308,6 +314,7 @@ async fn a_field_the_service_tier_withholds_stays_withheld_through_dispatch() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn a_dispatched_reads_own_bound_refuses_before_the_wrappers_does() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     let names: Vec<String> = (0..600).map(|n| format!("bundle-{n}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -335,6 +342,7 @@ async fn a_dispatched_reads_own_bound_refuses_before_the_wrappers_does() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn dispatch_refuses_a_read_whose_entry_is_gone_even_with_a_live_binding() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     let (_id, ctx, producer, coordinate) =
         live_presentation_with_surface(&state, NODE_SURFACE).await;
@@ -362,6 +370,7 @@ async fn dispatch_refuses_a_read_whose_entry_is_gone_even_with_a_live_binding() 
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn bounds_refuse_a_result_and_never_truncate_it() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     add_bundles(&mut state, &["alpha", "beta", "gamma"]);
     set_seat_reads(
@@ -439,6 +448,7 @@ const THREADS_VIEW: &str = "view:test/seat-read-policy";
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn a_pin_replaces_the_clients_parameter_before_the_condition_is_judged() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     install_thread_list_fixture(&state);
     set_seat_reads(
@@ -475,6 +485,7 @@ async fn a_pin_replaces_the_clients_parameter_before_the_condition_is_judged() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn a_denied_parameter_is_refused_whatever_its_value() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     install_thread_list_fixture(&state);
     set_seat_reads(
@@ -506,6 +517,7 @@ async fn a_denied_parameter_is_refused_whatever_its_value() {
 #[tokio::test]
 #[ignore = "requires populated handler binaries via scripts/populate-bundles.sh"]
 async fn a_condition_the_call_does_not_meet_is_refused() {
+    ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, mut state) = build_test_state_with_live_bundles();
     install_thread_list_fixture(&state);
     set_seat_reads(

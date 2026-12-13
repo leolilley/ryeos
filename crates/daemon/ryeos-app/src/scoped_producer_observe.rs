@@ -215,13 +215,14 @@ impl ScopedProducerObservation {
             &self.stdout_sha256,
             &self.stderr_sha256,
         )?;
-        let clean = self.subprocess_success
-            && self.exit_code == 0
-            && !self.timed_out
-            && !self.stdout_truncated
-            && !self.stderr_truncated
-            && self.output_limit_exceeded.is_none()
-            && self.launcher_refusal.is_none();
+        let clean = producer_exit_clean(ProducerExit {
+            success: self.subprocess_success,
+            exit_code: self.exit_code,
+            timed_out: self.timed_out,
+            output_truncated: self.stdout_truncated || self.stderr_truncated,
+            output_limit_exceeded: self.output_limit_exceeded.is_some(),
+            launcher_refused: self.launcher_refusal.is_some(),
+        });
         ensure!(
             self.producer_exit_clean == clean,
             "observation misclassifies producer exit"
@@ -249,6 +250,79 @@ fn require_applied_launch_commitment_digest(
         "scoped observation applied target differs from retained relay handoff"
     );
     Ok(())
+}
+
+/// How one scoped producer process ended, as its observation records it.
+#[derive(Debug, Clone, Copy)]
+struct ProducerExit {
+    success: bool,
+    exit_code: i32,
+    timed_out: bool,
+    output_truncated: bool,
+    output_limit_exceeded: bool,
+    launcher_refused: bool,
+}
+
+/// A producer ended fault-free: a zero exit with every output kept. A
+/// producer the kernel killed (for its memory ceiling or otherwise) never
+/// is.
+fn producer_exit_clean(exit: ProducerExit) -> bool {
+    exit.success
+        && exit.exit_code == 0
+        && !exit.timed_out
+        && !exit.output_truncated
+        && !exit.output_limit_exceeded
+        && !exit.launcher_refused
+}
+
+/// Only a clean retained producer that matches its selection yields a
+/// product proof.
+fn require_clean_retained_producer(clean: bool, matches_retained: bool) -> Result<()> {
+    ensure!(
+        clean && matches_retained,
+        "projected scoped observation differs from clean retained producer"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod producer_exit_tests {
+    use super::*;
+
+    #[test]
+    fn a_memory_killed_producer_admits_no_product() {
+        let clean = ProducerExit {
+            success: true,
+            exit_code: 0,
+            timed_out: false,
+            output_truncated: false,
+            output_limit_exceeded: false,
+            launcher_refused: false,
+        };
+        assert!(producer_exit_clean(clean));
+        require_clean_retained_producer(producer_exit_clean(clean), true).unwrap();
+        // The kernel's whole-scope OOM kill ends the producer by SIGKILL.
+        for killed in [
+            ProducerExit {
+                success: false,
+                exit_code: 137,
+                ..clean
+            },
+            ProducerExit {
+                success: false,
+                exit_code: -9,
+                ..clean
+            },
+            ProducerExit {
+                success: false,
+                ..clean
+            },
+        ] {
+            assert!(!producer_exit_clean(killed), "{killed:?}");
+            assert!(require_clean_retained_producer(producer_exit_clean(killed), true).is_err());
+        }
+        assert!(require_clean_retained_producer(true, false).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -541,13 +615,14 @@ fn observe_owned_scoped_producer(
                 .clone(),
             natural_empty_receipt_digest: receipt_digest,
             subprocess_success: result.success,
-            producer_exit_clean: result.success
-                && result.exit_code == 0
-                && !result.timed_out
-                && !result.stdout_truncated
-                && !result.stderr_truncated
-                && result.output_limit_exceeded.is_none()
-                && result.launcher_refusal.is_none(),
+            producer_exit_clean: producer_exit_clean(ProducerExit {
+                success: result.success,
+                exit_code: result.exit_code,
+                timed_out: result.timed_out,
+                output_truncated: result.stdout_truncated || result.stderr_truncated,
+                output_limit_exceeded: result.output_limit_exceeded.is_some(),
+                launcher_refused: result.launcher_refusal.is_some(),
+            }),
             exit_code: result.exit_code,
             timed_out: result.timed_out,
             stdout_sha256: lillux::sha256_hex(result.stdout.as_bytes()),
@@ -818,13 +893,12 @@ pub(crate) fn qualification_scoped_attempt_proof(
             &observation.applied_launch.executable_sha256,
         )?;
     }
-    ensure!(
-        observation.producer_exit_clean
-            && observation.producer_source == *source
+    require_clean_retained_producer(
+        observation.producer_exit_clean,
+        observation.producer_source == *source
             && record.observation_object_hash.as_deref()
                 == Some(candidate.observation_object_hash.as_str()),
-        "projected scoped observation differs from clean retained producer"
-    );
+    )?;
     let proof = ProductQualificationScopedAttemptProof {
         attempt_id: record.initial.attempt_id.clone(),
         launch_owner_digest: digest_json(owner)?,
