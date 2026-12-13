@@ -28,9 +28,27 @@ use serde::Deserialize;
 const ALLOWED_ITEM: &str = "bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml";
 const INNER: &str = "RYEOS_IDLE_OUTBOUND_INNER";
 const PLANT: &str = "RYEOS_IDLE_OUTBOUND_PLANT";
-/// The address a planted connection tries; reserved for documentation, so it
+/// The address a planted connection tries when the host has no address of
+/// its own; reserved for documentation, so it
 /// is never a real host.
-const PLANTED_ADDRESS: &str = "192.0.2.1";
+const PLANTED_FALLBACK: &str = "192.0.2.1";
+
+/// The address a planted connection goes to: the host's own first address.
+/// A packet to it leaves the account's process (and is logged) whatever the
+/// host's routes are, and it is not loopback, so the allowed set refuses it.
+fn planted_address() -> String {
+    Command::new("hostname")
+        .arg("-I")
+        .output()
+        .ok()
+        .and_then(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .split_whitespace()
+                .find(|word| word.parse::<std::net::Ipv4Addr>().is_ok())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| PLANTED_FALLBACK.to_owned())
+}
 
 #[derive(Deserialize)]
 struct AllowedSet {
@@ -261,8 +279,12 @@ fn left_behind(fixture_names: (&str, &str)) -> bool {
 
 /// Run this test again as the throwaway account with the packet log on, then
 /// return the kernel log's lines.
-fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixture, String, bool) {
-    let fixture = Fixture::new(if plant { "p" } else { "h" });
+fn run_as_account(
+    function: &str,
+    plant: Option<&str>,
+    fail_on_purpose: bool,
+) -> (Fixture, String, bool) {
+    let fixture = Fixture::new(if plant.is_some() { "p" } else { "h" });
     let exe = std::env::current_exe().expect("test executable");
     let module = module_path!().split_once("::").map_or("", |(_, rest)| rest);
     // `sudo -E` is refused on the runner, so the environment is passed on
@@ -286,8 +308,8 @@ fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixtur
             fixture.scratch.display()
         ))
         .arg(format!("{INNER}=1"));
-    if plant {
-        command.arg(format!("{PLANT}=1"));
+    if let Some(address) = plant {
+        command.arg(format!("{PLANT}={address}"));
     }
     if fail_on_purpose {
         command.arg("RYEOS_IDLE_OUTBOUND_FAIL=1");
@@ -312,16 +334,16 @@ fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixtur
 
 /// In the account's process: start the daemon, let it idle for the shipped
 /// window, and stop it.
-async fn boot_and_idle(plant: bool) {
+async fn boot_and_idle(plant: Option<String>) {
     let allowed = allowed_set();
-    if plant {
+    if let Some(address) = &plant {
         // A child started before the daemon, in the same process tree and
         // as the same account, opens a connection to a documentation address.
         let prefix = [
             "sh".to_owned(),
             "-c".to_owned(),
             format!(
-                "(timeout 1 bash -c 'exec 3<>/dev/tcp/{PLANTED_ADDRESS}/9' 2>/dev/null || true); exec \"$0\" \"$@\""
+                "(timeout 1 bash -c 'exec 3<>/dev/tcp/{address}/9' 2>/dev/null || true); exec \"$0\" \"$@\""
             ),
         ];
         // SAFETY: one test thread runs, and this is set before any daemon starts.
@@ -339,12 +361,12 @@ async fn boot_and_idle(plant: bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
     if std::env::var_os(INNER).is_some() {
-        boot_and_idle(false).await;
+        boot_and_idle(None).await;
         return;
     }
     let (fixture, log, _) = run_as_account(
         "a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle",
-        false,
+        None,
         false,
     );
     let (found, _) = destinations(&log, &fixture.tag);
@@ -362,32 +384,31 @@ async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_planted_in_the_daemons_process_tree_is_refused() {
     if std::env::var_os(INNER).is_some() {
-        boot_and_idle(true).await;
+        boot_and_idle(std::env::var(PLANT).ok()).await;
         return;
     }
+    let address = planted_address();
     let (fixture, log, _) = run_as_account(
         "a_connection_planted_in_the_daemons_process_tree_is_refused",
-        true,
+        Some(&address),
         false,
     );
     let outside = violations(&allowed_set(), &log, &fixture.tag);
     assert!(
-        outside
-            .iter()
-            .any(|entry| entry.starts_with(PLANTED_ADDRESS)),
-        "the planted connection to {PLANTED_ADDRESS} was not found outside the allowed set: {outside:?}"
+        outside.iter().any(|entry| entry.starts_with(&address)),
+        "the planted connection to {address} was not found outside the allowed set: {outside:?}"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_run_removes_its_account_and_packet_rule() {
     if std::env::var_os(INNER).is_some() {
-        boot_and_idle(false).await;
+        boot_and_idle(None).await;
         return;
     }
     let (fixture, _, passed) = run_as_account(
         "a_failed_run_removes_its_account_and_packet_rule",
-        false,
+        None,
         true,
     );
     assert!(!passed, "the run was meant to fail");
