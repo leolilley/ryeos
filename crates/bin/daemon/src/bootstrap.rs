@@ -872,3 +872,50 @@ mod runtime_socket_pin_tests {
         assert!(source.contains(&withheld));
     }
 }
+
+/// Add the recording depths installed items declare to the recorded node
+/// capability report, and record it again.
+///
+/// The report is written first by startup without them, so a node whose
+/// start fails still leaves one. The depths come from the same function the
+/// operator's listing uses, which resolves installed items through the
+/// engine's registered bundle generation; that generation is not open while
+/// the node configuration loads, so this runs once the node is built. A
+/// failure to list or to write keeps the earlier report.
+pub fn record_installed_recording_depths(
+    engine: &Engine,
+    app_root: &Path,
+    signing_key: &lillux::crypto::SigningKey,
+) {
+    let depths = match engine.installed_recording_depths() {
+        Ok(depths) => depths,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "the installed recording depths could not be listed; the node capability report carries none"
+            );
+            return;
+        }
+    };
+    let recorded =
+        ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+            .and_then(|signed| signed.ok_or_else(|| anyhow::anyhow!("no recorded report")))
+            .and_then(|signed| {
+                signed
+                    .report
+                    .with_recording_depths(&depths)
+                    .sign(signing_key)
+            })
+            .and_then(|signed| signed.write(app_root));
+    match recorded {
+        Ok(path) => tracing::info!(
+            report = %path.display(),
+            recording_depths = depths.declared.len(),
+            "node capability report recorded again with the installed recording depths"
+        ),
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "the node capability report could not be written again with the recording depths; the earlier report stands"
+        ),
+    }
+}
