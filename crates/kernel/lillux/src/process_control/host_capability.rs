@@ -5236,7 +5236,10 @@ mod tests {
         let declared = evidence(ProofSource::Declared, "installed_items");
         assert!(satisfies(&bare, "termination:scope", &declared).is_err());
         assert!(satisfies(&widened, "termination:scope", &declared).is_err());
-        assert_eq!(ProofSource::from("declared".to_owned()), ProofSource::Declared);
+        assert_eq!(
+            ProofSource::from("declared".to_owned()),
+            ProofSource::Declared
+        );
         assert_eq!(String::from(ProofSource::Declared), "declared");
     }
 
