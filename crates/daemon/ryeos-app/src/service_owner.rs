@@ -9,6 +9,12 @@
 //!   owner before the handler runs. `non_owner_refusal` is then required and
 //!   says whether a caller the owner check turns away is answered `not_found`
 //!   (existence hidden) or `forbidden`.
+//! - `request_field` may instead be a non-empty list of fields, each optional
+//!   in the request: every field present names a record, and each record's
+//!   owner must be the same; none present is what `when_absent` declares,
+//!   `collection` (the caller's own records) or `node_wide` (data no owner
+//!   holds; only a scope-any capability admits it). `when_absent` is
+//!   required beside a list and refused beside a single field.
 //! - `owner: { record_kind: <kind>, of: caller }`: a collection of the
 //!   caller's own records of that kind; the handler returns only records the
 //!   caller's identity owns, and a scope-any holder sees every owner's.
@@ -30,15 +36,31 @@ pub enum NonOwnerRefusal {
     Forbidden,
 }
 
+/// What a request that carries none of a service's optional record fields
+/// asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhenAbsent {
+    /// The caller's own records of the kind.
+    Collection,
+    /// Node-wide data no owner holds.
+    NodeWide,
+}
+
 /// What a service acts on, as its item declares it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceOwner {
     /// A node-wide service.
     None,
-    /// One record, named by a request field.
+    /// One record, named by a request field, or by whichever of several
+    /// optional fields the request carries.
     Record {
         record_kind: String,
-        request_field: String,
+        /// One field when the request must carry it; several when each is
+        /// optional.
+        request_fields: Vec<String>,
+        /// What a request with none of the optional fields asks for; `None`
+        /// when the one field is required.
+        when_absent: Option<WhenAbsent>,
         non_owner_refusal: NonOwnerRefusal,
     },
     /// The caller's own records of a kind.
@@ -58,6 +80,11 @@ pub enum ServiceOwnerRefusal {
     RefusalMissing,
     RefusalNotAllowed,
     RefusalUnknown(String),
+    /// `when_absent` is missing beside a list of fields, present beside one
+    /// field, or has another value.
+    WhenAbsentMissing,
+    WhenAbsentNotAllowed,
+    WhenAbsentUnknown(String),
 }
 
 impl ServiceOwnerRefusal {
@@ -68,6 +95,9 @@ impl ServiceOwnerRefusal {
             Self::RefusalMissing => "service_refusal_missing",
             Self::RefusalNotAllowed => "service_refusal_not_allowed",
             Self::RefusalUnknown(_) => "service_refusal_unknown",
+            Self::WhenAbsentMissing => "service_when_absent_missing",
+            Self::WhenAbsentNotAllowed => "service_when_absent_not_allowed",
+            Self::WhenAbsentUnknown(_) => "service_when_absent_unknown",
         }
     }
 }
@@ -90,6 +120,18 @@ impl std::fmt::Display for ServiceOwnerRefusal {
                 f,
                 "`non_owner_refusal` is declared only beside an owner that names one record"
             ),
+            Self::WhenAbsentMissing => write!(
+                f,
+                "a service whose `request_field` is a list must declare `when_absent: collection | node_wide`"
+            ),
+            Self::WhenAbsentNotAllowed => write!(
+                f,
+                "`when_absent` is declared only beside a `request_field` that is a list"
+            ),
+            Self::WhenAbsentUnknown(value) => write!(
+                f,
+                "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide"
+            ),
             Self::RefusalUnknown(value) => write!(
                 f,
                 "service field 'non_owner_refusal' has invalid value '{value}'; expected not_found | forbidden"
@@ -100,7 +142,7 @@ impl std::fmt::Display for ServiceOwnerRefusal {
 
 impl std::error::Error for ServiceOwnerRefusal {}
 
-const OWNER_KEYS: &[&str] = &["none", "record_kind", "request_field", "of"];
+const OWNER_KEYS: &[&str] = &["none", "record_kind", "request_field", "when_absent", "of"];
 
 fn text<'a>(
     map: &'a serde_json::Map<String, Value>,
@@ -112,6 +154,38 @@ fn text<'a>(
         Some(_) => Err(ServiceOwnerRefusal::Invalid(format!(
             "`{key}` must be a non-empty string"
         ))),
+    }
+}
+
+/// The `request_field` declaration: one field name, or a non-empty list of
+/// names (each distinct); the flag says it was a list.
+fn request_fields(
+    map: &serde_json::Map<String, Value>,
+) -> Result<Option<(Vec<String>, bool)>, ServiceOwnerRefusal> {
+    match map.get("request_field") {
+        None => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => {
+            Ok(Some((vec![value.clone()], false)))
+        }
+        Some(Value::Array(items)) if !items.is_empty() => {
+            let mut fields = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    Value::String(value) if !value.trim().is_empty() && !fields.contains(value) => {
+                        fields.push(value.clone());
+                    }
+                    _ => {
+                        return Err(ServiceOwnerRefusal::Invalid(
+                            "`request_field` entries must be distinct non-empty strings".to_owned(),
+                        ));
+                    }
+                }
+            }
+            Ok(Some((fields, true)))
+        }
+        Some(_) => Err(ServiceOwnerRefusal::Invalid(
+            "`request_field` must be a non-empty string or a non-empty list of strings".to_owned(),
+        )),
     }
 }
 
@@ -151,7 +225,16 @@ pub fn extract_service_owner(
         }
     };
     let record_kind = text(map, "record_kind")?;
-    let request_field = text(map, "request_field")?;
+    let request_fields = request_fields(map)?;
+    let when_absent = match map.get("when_absent") {
+        None => None,
+        Some(Value::String(value)) => Some(match value.as_str() {
+            "collection" => WhenAbsent::Collection,
+            "node_wide" => WhenAbsent::NodeWide,
+            other => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_owned())),
+        }),
+        Some(other) => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_string())),
+    };
     let of = match map.get("of") {
         None => false,
         Some(Value::String(value)) if value == "caller" => true,
@@ -161,21 +244,32 @@ pub fn extract_service_owner(
             ));
         }
     };
-    match (none, record_kind, request_field, of) {
-        (true, None, None, false) => match refusal {
-            None => Ok(ServiceOwner::None),
-            Some(_) => Err(ServiceOwnerRefusal::RefusalNotAllowed),
+    match (none, record_kind, request_fields, of) {
+        (true, None, None, false) => match (refusal, when_absent) {
+            (None, None) => Ok(ServiceOwner::None),
+            (Some(_), _) => Err(ServiceOwnerRefusal::RefusalNotAllowed),
+            (None, Some(_)) => Err(ServiceOwnerRefusal::WhenAbsentNotAllowed),
         },
-        (false, Some(kind), Some(field), false) => Ok(ServiceOwner::Record {
-            record_kind: kind.to_owned(),
-            request_field: field.to_owned(),
-            non_owner_refusal: refusal.ok_or(ServiceOwnerRefusal::RefusalMissing)?,
-        }),
-        (false, Some(kind), None, true) => match refusal {
-            None => Ok(ServiceOwner::Collection {
+        (false, Some(kind), Some((fields, is_list)), false) => {
+            let when_absent = match (is_list, when_absent) {
+                (true, Some(declared)) => Some(declared),
+                (true, None) => return Err(ServiceOwnerRefusal::WhenAbsentMissing),
+                (false, None) => None,
+                (false, Some(_)) => return Err(ServiceOwnerRefusal::WhenAbsentNotAllowed),
+            };
+            Ok(ServiceOwner::Record {
+                record_kind: kind.to_owned(),
+                request_fields: fields,
+                when_absent,
+                non_owner_refusal: refusal.ok_or(ServiceOwnerRefusal::RefusalMissing)?,
+            })
+        }
+        (false, Some(kind), None, true) => match (refusal, when_absent) {
+            (None, None) => Ok(ServiceOwner::Collection {
                 record_kind: kind.to_owned(),
             }),
-            Some(_) => Err(ServiceOwnerRefusal::RefusalNotAllowed),
+            (Some(_), _) => Err(ServiceOwnerRefusal::RefusalNotAllowed),
+            (None, Some(_)) => Err(ServiceOwnerRefusal::WhenAbsentNotAllowed),
         },
         _ => Err(ServiceOwnerRefusal::FormUnclear),
     }

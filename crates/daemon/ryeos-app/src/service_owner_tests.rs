@@ -27,7 +27,8 @@ fn a_record_service_names_its_kind_field_and_refusal() {
         owner,
         ServiceOwner::Record {
             record_kind: "thread".to_owned(),
-            request_field: "thread_id".to_owned(),
+            request_fields: vec!["thread_id".to_owned()],
+            when_absent: None,
             non_owner_refusal: NonOwnerRefusal::NotFound,
         }
     );
@@ -105,4 +106,68 @@ fn two_forms_none_and_unknown_keys_are_refused() {
             .or_else(|_| extract_service_owner(&item(owner.clone(), None)));
         assert!(refused.is_err(), "{owner}");
     }
+}
+
+#[test]
+fn optional_fields_are_a_list_and_declare_what_none_present_asks_for() {
+    let mut map = item(
+        json!({"record_kind": "thread", "request_field": ["thread_id", "chain_root_id"], "when_absent": "collection"}),
+        Some("not_found"),
+    );
+    let owner = extract_service_owner(&map).unwrap();
+    assert_eq!(
+        owner,
+        ServiceOwner::Record {
+            record_kind: "thread".to_owned(),
+            request_fields: vec!["thread_id".to_owned(), "chain_root_id".to_owned()],
+            when_absent: Some(WhenAbsent::Collection),
+            non_owner_refusal: NonOwnerRefusal::NotFound,
+        }
+    );
+    map.insert(
+        "owner".to_owned(),
+        json!({"record_kind": "thread", "request_field": ["thread_id"], "when_absent": "node_wide"}),
+    );
+    assert!(matches!(
+        extract_service_owner(&map).unwrap(),
+        ServiceOwner::Record {
+            when_absent: Some(WhenAbsent::NodeWide),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_list_needs_when_absent_and_one_field_refuses_it() {
+    let missing = extract_service_owner(&item(
+        json!({"record_kind": "thread", "request_field": ["thread_id"]}),
+        Some("not_found"),
+    ))
+    .unwrap_err();
+    assert_eq!(missing.code(), "service_when_absent_missing");
+    let extra = extract_service_owner(&item(
+        json!({"record_kind": "thread", "request_field": "thread_id", "when_absent": "collection"}),
+        Some("not_found"),
+    ))
+    .unwrap_err();
+    assert_eq!(extra.code(), "service_when_absent_not_allowed");
+    let unknown = extract_service_owner(&item(
+        json!({"record_kind": "thread", "request_field": ["a"], "when_absent": "all"}),
+        Some("not_found"),
+    ))
+    .unwrap_err();
+    assert_eq!(unknown.code(), "service_when_absent_unknown");
+    for fields in [json!([]), json!(["a", "a"]), json!([""]), json!([1])] {
+        let refused = extract_service_owner(&item(
+            json!({"record_kind": "thread", "request_field": fields, "when_absent": "collection"}),
+            Some("not_found"),
+        ));
+        assert!(refused.is_err(), "{fields}");
+    }
+    let none_with = extract_service_owner(&item(
+        json!({"none": true, "when_absent": "collection"}),
+        None,
+    ))
+    .unwrap_err();
+    assert_eq!(none_with.code(), "service_when_absent_not_allowed");
 }
