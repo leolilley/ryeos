@@ -3029,6 +3029,7 @@ mod tests {
     fn create_running_directive_thread(state: &AppState, thread_id: &str) {
         let mut params = make_create_params(thread_id, thread_id);
         params.kind = "directive_run".to_string();
+        params.requested_by = Some(OWNER_KEY.to_string());
         state.threads.create_thread_for_test(&params).unwrap();
         state.threads.mark_running(thread_id).unwrap();
     }
@@ -3275,11 +3276,7 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = Arc::new(state);
         let thread_id = "T-directive-missing-process";
-        let mut params = make_create_params(thread_id, thread_id);
-        params.kind = "directive_run".to_string();
-        params.requested_by = Some(OWNER_KEY.to_string());
-        state.threads.create_thread_for_test(&params).unwrap();
-        state.threads.mark_running(thread_id).unwrap();
+        create_running_directive_thread(&state, thread_id);
         let request: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
             "input": "change course",
             "target": {"kind": "thread", "thread_id": thread_id},
