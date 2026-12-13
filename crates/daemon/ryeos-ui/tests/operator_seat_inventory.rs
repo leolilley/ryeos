@@ -24,7 +24,9 @@ fn yaml(path: &std::path::Path) -> serde_yaml::Value {
 }
 
 /// The owner shape a shipped service item declares: `none`, `record:<kind>`
-/// or `collection:<kind>`, read from its top-level `owner:` block (some
+/// or `collection:<kind>`. Only `of: caller` reads as `collection`; a record
+/// whose request field is optional with `when_absent: collection` reads as
+/// `record:<kind>`, so the two collection forms are not one label. It is read from its top-level `owner:` block (some
 /// service files hold flow mappings a strict YAML parser refuses). Panics
 /// when no bundle ships the item.
 fn service_class(root: &std::path::Path, service: &str) -> String {
