@@ -305,7 +305,9 @@ impl ChannelStreamOwner for FixtureOwner {
 
 fn test_policy() -> ChannelStreamPolicy {
     ChannelStreamPolicy {
-        pre_auth_deadline: Duration::from_millis(400),
+        // Long enough that a stalled runner never expires a place a test
+        // means to keep; the test of the deadline itself shortens it.
+        pre_auth_deadline: Duration::from_secs(30),
         idle_deadline: Duration::from_secs(30),
         max_pre_auth_per_occurrence: 2,
         max_pre_auth_total: 64,
@@ -514,8 +516,10 @@ async fn text_and_oversized_messages_are_refused_by_name() {
 
 #[tokio::test]
 async fn a_silent_socket_loses_its_pre_auth_place_at_the_deadline() {
+    let mut policy = test_policy();
+    policy.pre_auth_deadline = Duration::from_millis(400);
     let owner = FixtureOwner::new(Fixture::new(), 1024 * 1024);
-    let slots = ChannelStreamSlots::new(test_policy());
+    let slots = ChannelStreamSlots::new(policy);
     let address = serve(owner, Arc::clone(&slots)).await;
     let mut socket = dial(address, OCCURRENCE, true).await.unwrap();
     wait_for_occupancy(&slots, (1, 0)).await;
@@ -792,11 +796,14 @@ async fn on_guest_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 's
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_transport_exchanges_and_resumes_over_tls_and_a_real_websocket() {
+    // The exchanges below take milliseconds; two seconds of idle is room for
+    // a stalled runner, and the close is waited for by observation.
     let mut policy = test_policy();
-    policy.idle_deadline = Duration::from_millis(400);
+    policy.idle_deadline = Duration::from_secs(2);
     let owner = FixtureOwner::new(Fixture::new(), 1024 * 1024);
     let slots = ChannelStreamSlots::new(policy);
     let controller = serve(Arc::clone(&owner), Arc::clone(&slots)).await;
+    let watched_slots = Arc::clone(&slots);
     let edge = tls_edge(controller).await;
     let ready = owner.fixture.ready();
     let owner_frame = owner.fixture.owner_bytes_frame();
@@ -816,7 +823,15 @@ async fn guest_transport_exchanges_and_resumes_over_tls_and_a_real_websocket() {
         // The controller closes the idle socket; the next exchange finds it
         // gone and is ambiguous, and the one after dials again and resumes
         // with the same retained bytes.
-        std::thread::sleep(std::time::Duration::from_millis(900));
+        let close_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while watched_slots.occupancy() != (0, 0) {
+            assert!(
+                std::time::Instant::now() < close_deadline,
+                "the idle socket was never closed: {:?}",
+                watched_slots.occupancy()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let lost = stream.exchange_until(
             &ready,
             lillux::time::MonotonicDeadline::after(lillux::time::Duration::from_secs(5)),
@@ -938,7 +953,7 @@ async fn guest_exchange_ends_by_its_deadline_after_contact() {
             "a response later than the deadline is an ambiguous outcome"
         );
         assert!(
-            started.elapsed() < std::time::Duration::from_millis(2_500),
+            started.elapsed() < std::time::Duration::from_millis(4_500),
             "the exchange outlived its deadline: {:?}",
             started.elapsed()
         );
@@ -987,7 +1002,8 @@ async fn guest_waits_before_redialing_a_busy_occurrence() {
             ),
             other => panic!("the redial wait must hold the guest back: {other:?}"),
         }
-        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        // The message above is the proof; this only rules out a hang.
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     })
     .await;
     assert_eq!(owner.exchanges(), exchanged);

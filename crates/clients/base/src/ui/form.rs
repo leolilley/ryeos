@@ -56,6 +56,18 @@ pub struct FormFieldSpec {
     pub max: Option<f64>,
 }
 
+/// A form as a view draws it: the kind's declared fields, resolved by the
+/// node when the view compiles, and the id of the view's own affordance the
+/// form submits through.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub action: String,
+    pub fields: Vec<FormFieldSpec>,
+}
+
 /// What a person has entered in one field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
