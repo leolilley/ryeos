@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-13T04:17:54Z:5be5d2a942a0de82837d2577c7e37ad2dcd0ed42a70ae43023f9650b98a240a3:+ktZVY8IKnC1oclgXsCuDj/Mq3b7pLfsC3oWxONst1vsL1JQAB+1UIMuf6gLHua3fqOpoIAbYYJKfidncoOkBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T05:52:31Z:10cbcd4d3ad0e7d8bc22efa8591355adaa096955bee9ff7f045fe57a9b349fbd:/AbBn6S0zMw7LTVpkInR2vqUH5jWELl8JjCSayrb3PhcLE7jwqHfXu60GNNzHrbKGloNeln3IOuK48IVRLVYAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -77,10 +77,13 @@ caller's own threads) by default, and `any` for a caller whose grant says so.
 A read of a chain that is not the caller's is answered `404 not_found`, the
 same as a chain that does not exist.
 
-Today the two usage services require their capability. The tail and replay
-services are limited to the caller's own threads by an owner filter and do not
-yet require their capability; the capabilities above are the names they will
-require.
+A caller whose grant lacks the capability is refused with `403`, on every one
+of the five reads. The two replay services and `threads.tail` are refused by
+the execute route, which requires `ryeos.execute.service.<service>`; the stream
+the tail names (`GET /chains/<chain>/events/stream` and
+`GET /threads/<thread>/events/stream`) is refused the same way when opened
+directly, with the `threads.tail` capability. The owner filter then limits what
+a caller who holds the capability sees to its own threads.
 
 ## Resuming
 
