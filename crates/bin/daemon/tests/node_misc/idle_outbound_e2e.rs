@@ -1,29 +1,28 @@
 //! A node with no configured peers reaches nothing beyond its own host at
 //! boot or while idle.
 //!
-//! The daemon runs under `strace -f` inside a network namespace that has only
-//! loopback, so a real outbound connection could not leave the machine and an
-//! attempt still shows in the trace. Every IPv4 and IPv6 destination of a
+//! The daemon runs under `strace -f`, so every IPv4 and IPv6 destination of a
 //! `connect`, `sendto`, `sendmsg` or `sendmmsg` made by the daemon or any of
-//! its children is compared with the allowed set the core bundle ships.
+//! its children is recorded, including a connection that opens and closes
+//! between two looks. The destinations are compared with the allowed set the
+//! core bundle ships. The test fails, and does not skip, when `strace` is
+//! missing.
 //!
-//! The test process re-runs itself inside the namespace (the harness probes
-//! the daemon over loopback, so both must share it), then does the recording.
+//! The daemon is not put in a network namespace: making one that the daemon
+//! accepts needs root, and under the CI runner's root the daemon's own
+//! process-group handling ended the runner's job, so the trace alone is the
+//! evidence.
 
 use ryeosd::test_support as common;
 
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
 use common::launcher::{PREFIX_VARIABLE, SEPARATOR};
 use serde::Deserialize;
 
-const INNER: &str = "RYEOS_IDLE_OUTBOUND_INNER";
-const TRACE: &str = "RYEOS_IDLE_OUTBOUND_TRACE";
-const PLANT: &str = "RYEOS_IDLE_OUTBOUND_PLANT";
 const ALLOWED_ITEM: &str = "bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml";
 const SYSCALLS: &[&str] = &["connect(", "sendto(", "sendmsg(", "sendmmsg("];
 /// The address a planted connection tries; reserved for documentation, so it
@@ -135,43 +134,6 @@ fn allowed_set() -> AllowedSet {
     serde_yaml::from_str(&body).expect("the shipped allowed set parses")
 }
 
-/// Re-run this test inside a loopback-only namespace and require it to pass.
-fn rerun_in_namespace(name: &str, plant: bool) {
-    let trace = tempfile::NamedTempFile::new().expect("trace file");
-    let exe = std::env::current_exe().expect("test executable");
-    // A namespace made by an unprivileged user maps the real root to nobody,
-    // and the daemon refuses a filesystem root it does not trust, so the
-    // namespace is made as root and the account is dropped again inside it.
-    let mut command = Command::new("sudo");
-    command
-        .args(["-n", "-E", "unshare", "-n", "sh", "-c"])
-        .arg(
-            "ip link set lo up && exec setpriv --reuid=\"$SUDO_UID\" --regid=\"$SUDO_GID\" \
-             --init-groups \"$0\" \"$@\"",
-        )
-        .arg(&exe)
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(INNER, "1")
-        .env(TRACE, trace.path());
-    if plant {
-        command.env(PLANT, "1");
-    }
-    let output = command
-        .output()
-        .expect("run sudo, unshare, ip and setpriv (util-linux, iproute2)");
-    assert!(
-        output.status.success(),
-        "the namespace run failed:\n{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn inner_test_name(function: &str) -> String {
-    let module = module_path!().split_once("::").map_or("", |(_, rest)| rest);
-    format!("{module}::{function}")
-}
-
 /// Start the daemon under strace, let it idle for the shipped window, and
 /// return the trace.
 async fn record(trace: &Path, plant: bool) -> String {
@@ -210,18 +172,10 @@ async fn record(trace: &Path, plant: bool) -> String {
     std::fs::read_to_string(trace).expect("read the strace output")
 }
 
-fn trace_path() -> PathBuf {
-    PathBuf::from(std::env::var(TRACE).expect("the trace path is set in the namespace run"))
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
-    let name = inner_test_name("a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle");
-    if std::env::var_os(INNER).is_none() {
-        rerun_in_namespace(&name, false);
-        return;
-    }
-    let trace = record(&trace_path(), false).await;
+    let file = tempfile::NamedTempFile::new().expect("trace file");
+    let trace = record(file.path(), false).await;
     let allowed = allowed_set();
     let (found, _) = destinations(&trace);
     assert!(
@@ -237,12 +191,8 @@ async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_connection_planted_in_a_child_of_the_traced_command_is_refused() {
-    let name = inner_test_name("a_connection_planted_in_a_child_of_the_traced_command_is_refused");
-    if std::env::var_os(INNER).is_none() {
-        rerun_in_namespace(&name, true);
-        return;
-    }
-    let trace = record(&trace_path(), true).await;
+    let file = tempfile::NamedTempFile::new().expect("trace file");
+    let trace = record(file.path(), true).await;
     let outside = violations(&allowed_set(), &trace);
     assert!(
         outside
