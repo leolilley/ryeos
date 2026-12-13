@@ -399,6 +399,10 @@ covers = ["ryeos-engine", "ryeos-executor", "ryeos-tracing"]
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 
+[tests.idle_outbound_e2e]
+covers = ["ryeos-http-egress", "ryeos-node"]
+paths = ["bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml"]
+
 [tests.image_input_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
