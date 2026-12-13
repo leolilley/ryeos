@@ -2749,14 +2749,18 @@ mod tests {
         )
         .unwrap();
         let state_store = std::sync::Arc::clone(store_owner.store());
-        let engine = Arc::new(ryeos_engine::engine::Engine::new(
-            ryeos_engine::kind_registry::KindRegistry::empty(),
-            ryeos_engine::parsers::ParserDispatcher::new(
-                ryeos_engine::parsers::ParserRegistry::empty(),
-                std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-            ),
-            Vec::new(),
-        ));
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    std::sync::Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            // A registry with no records: a test key acts for its own identity.
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[])),
+        );
         // Most rows in this minimal harness use the daemon-internal
         // `system_task` profile. Follow-reconciliation fixtures truthfully use
         // the graph bundle's `graph_run` profile without teaching the
@@ -2938,6 +2942,9 @@ mod tests {
 
         assert_eq!(response["version"], "9.8.7");
     }
+
+    /// A test key whose own identity owns the threads it requests.
+    const OWNER_KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
 
     fn make_create_params(thread_id: &str, chain_root_id: &str) -> ThreadCreateParams {
         let captured_history_policy = (thread_id == chain_root_id).then(|| {
@@ -3268,7 +3275,11 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = Arc::new(state);
         let thread_id = "T-directive-missing-process";
-        create_running_directive_thread(&state, thread_id);
+        let mut params = make_create_params(thread_id, thread_id);
+        params.kind = "directive_run".to_string();
+        params.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&params).unwrap();
+        state.threads.mark_running(thread_id).unwrap();
         let request: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
             "input": "change course",
             "target": {"kind": "thread", "thread_id": thread_id},
@@ -3278,7 +3289,7 @@ mod tests {
 
         let response = ryeos_api::handlers::threads_input::handle(
             request,
-            HandlerContext::new("user:test".to_string(), Vec::new(), true),
+            HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true),
             state.clone(),
         )
         .await
@@ -8424,11 +8435,10 @@ mod tests {
         let (_tmp, _state_owner, state) = setup_app_state();
         let state = std::sync::Arc::new(state);
 
-        // Completed `system_task` predecessor owned by `user:test`.
-        state
-            .threads
-            .create_thread_for_test(&make_create_params("T-pred", "T-pred"))
-            .unwrap();
+        // Completed `system_task` predecessor owned by the test key.
+        let mut predecessor = make_create_params("T-pred", "T-pred");
+        predecessor.requested_by = Some(OWNER_KEY.to_string());
+        state.threads.create_thread_for_test(&predecessor).unwrap();
         state.threads.mark_running("T-pred").unwrap();
         state
             .threads
@@ -8445,7 +8455,7 @@ mod tests {
             })
             .unwrap();
 
-        let ctx = HandlerContext::new("user:test".to_string(), Vec::new(), true);
+        let ctx = HandlerContext::new(OWNER_KEY.to_string(), Vec::new(), true);
         let req: ryeos_api::handlers::threads_input::Request = serde_json::from_value(json!({
             "input": "again",
             "target": {"kind": "thread", "thread_id": "T-pred"},
