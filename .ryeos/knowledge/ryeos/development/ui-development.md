@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T07:12:40Z:682aa9588efe03166ce731e3bbfb09e3b92d0bb31861e5e529a31edc3e4eb46e:816tAnFiZHDO0SeAhhdzHsqXw2wIWWTTwQuAdNT49V0kbeWgJ+tNOseHoN8X1MK9I6Cad+Rg5YObnCya0j6mCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T03:52:57Z:1c5ce2197421b0422602adca53844bc07f48a2c377541ad81b6fdcb8f1f7d1a0:EdL22bH9UjJ4bhiTBmyiZem/wgSKEBW1rPMe23wTQvLsIODzSepRgeUu6yCPpmrDDs8ObAQVmd5Z0BavNoJkDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
@@ -299,7 +299,7 @@ list and bounds, and an event that cannot be shaped ends the stream with a
 
 Attachment count is bounded by the signed `ui_browser_sessions` node policy.
 There is no daemon fallback value. Test fixtures must supply that policy too.
-The same policy (schema 6) bounds the picture grants a session may hold
+The same policy (schema 7) bounds the picture grants a session may hold
 (`max_art_grants`); `BrowserSessionStore::grant_art` takes the bound from the
 caller, which reads it from the policy. A node still on schema 5 needs
 `ryeos node reset policy-generation` after the new profile is installed.

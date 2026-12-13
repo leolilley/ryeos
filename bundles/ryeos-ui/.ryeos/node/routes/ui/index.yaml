@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-19T05:40:59Z:10223a05a6678c7d7e87779d2a758a22fe3102ffa0a10ed98e571c0ab9ee7554:Sh9sLKk9O+8dsOAsrgCiBwpQlBkbZ+4qZNpHyfZRA1l/A3AEdHKPsjfWOsvh808iffDECNRSiuxZVGAi7dYRAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T09:32:46Z:d435718e316434ba8f3285ef0ac8d86493e879067897718e05ac77408cfde2da:IsLS1l1G/ZPmbZ6QuACTkIch7gAmMl6ZTGC46eyKvSJJcgfeefERUYhRFbNRRpdPRBQiVeNSiHVAabkanMeNAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/index
 path: /ui
 methods:
@@ -10,6 +10,7 @@ limits:
   concurrent_max: 256
 response:
   mode: static
+  frame_policy: true
   source: embedded_asset
   source_config:
     path: index.html
