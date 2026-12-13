@@ -253,6 +253,10 @@ pub enum ProofSource {
     PeerAttested,
     /// Accepted by policy without enforcement that a workload cannot escape.
     Trusted,
+    /// Stated by a signed item installed on this node. Nothing measured it,
+    /// and no floor entry accepts it: it describes what installed content
+    /// says about itself.
+    Declared,
     Unknown(String),
 }
 
@@ -263,6 +267,7 @@ impl ProofSource {
             Self::ProviderAttested => "provider_attested",
             Self::PeerAttested => "peer_attested",
             Self::Trusted => "trusted",
+            Self::Declared => "declared",
             Self::Unknown(original) => original,
         }
     }
@@ -275,6 +280,7 @@ impl From<String> for ProofSource {
             "provider_attested" => Self::ProviderAttested,
             "peer_attested" => Self::PeerAttested,
             "trusted" => Self::Trusted,
+            "declared" => Self::Declared,
             _ => Self::Unknown(value),
         }
     }
@@ -5225,6 +5231,16 @@ mod tests {
             )
             .is_err()
         );
+        // A grade an installed item states about itself meets no floor
+        // entry, bare or widened, and `declared` round-trips by name.
+        let declared = evidence(ProofSource::Declared, "installed_items");
+        assert!(satisfies(&bare, "termination:scope", &declared).is_err());
+        assert!(satisfies(&widened, "termination:scope", &declared).is_err());
+        assert_eq!(
+            ProofSource::from("declared".to_owned()),
+            ProofSource::Declared
+        );
+        assert_eq!(String::from(ProofSource::Declared), "declared");
     }
 
     #[test]
