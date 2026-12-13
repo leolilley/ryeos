@@ -35,7 +35,6 @@ pub(super) fn require_terminal_executor_id(
 pub(super) fn enforce_runtime_caps(
     authorizer: &ryeos_runtime::authorizer::Authorizer,
     item_ref: &str,
-    required_caps: &[String],
     caller_scopes: &[String],
 ) -> Result<(), DispatchError> {
     if required_caps.is_empty() {

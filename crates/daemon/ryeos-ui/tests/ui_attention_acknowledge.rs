@@ -96,10 +96,6 @@ async fn queue(state: &Arc<AppState>, ctx: &HandlerContext) -> Value {
 fn the_service_requires_its_own_capability() {
     let descriptor = ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR;
     assert_eq!(descriptor.endpoint, "ui.ryeos.work.acknowledge");
-    assert_eq!(
-        descriptor.required_caps,
-        &["ryeos.execute.service.ui/ryeos-ui/work/acknowledge"]
-    );
 }
 
 #[tokio::test]

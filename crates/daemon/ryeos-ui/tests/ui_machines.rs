@@ -637,10 +637,6 @@ fn the_signed_service_and_the_node_service_name_the_same_capability() {
         NODE_CAPABILITY,
         ryeos_api::handlers::node_locality_groups::CAPABILITY
     );
-    assert_eq!(
-        ryeos_ui::handlers::ui_machines::MACHINES_DESCRIPTOR.required_caps,
-        &[NODE_CAPABILITY]
-    );
 }
 
 #[test]

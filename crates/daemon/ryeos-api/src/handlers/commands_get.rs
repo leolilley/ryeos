@@ -62,7 +62,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:commands/get",
     endpoint: "commands.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.commands/get"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -90,9 +89,5 @@ mod tests {
     fn descriptor_declares_its_cap_and_route() {
         assert_eq!(DESCRIPTOR.endpoint, "commands.get");
         assert_eq!(DESCRIPTOR.service_ref, "service:commands/get");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.commands/get"]
-        );
     }
 }

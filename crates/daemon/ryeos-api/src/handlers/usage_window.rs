@@ -322,7 +322,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/usage/window",
     endpoint: "threads.usage.window",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/usage/window"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

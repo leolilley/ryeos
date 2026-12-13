@@ -792,7 +792,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: REMOTE_FOLLOW_DELIVERY_SERVICE,
     endpoint: "federation.follow-terminal-deliver",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.federation/follow-terminal-deliver"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: RemoteFollowTerminalDeliveryRequest =

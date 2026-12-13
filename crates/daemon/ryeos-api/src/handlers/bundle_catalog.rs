@@ -381,7 +381,6 @@ macro_rules! descriptor {
             service_ref: $service,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            required_caps: &[$cap],
             handler: |params, ctx, state| Box::pin(async move {
                 let request: $request = crate::handler_error::parse_request(params)?;
                 descriptor!(@call $handler, request, ctx, state $(, $context)?)
@@ -461,11 +460,6 @@ mod tests {
             assert_eq!(
                 descriptor.service_ref,
                 format!("service:bundle-catalog/{name}")
-            );
-            assert_eq!(descriptor.required_caps.len(), 1);
-            assert_eq!(
-                descriptor.required_caps[0],
-                format!("ryeos.execute.service.bundle-catalog/{name}")
             );
         }
     }

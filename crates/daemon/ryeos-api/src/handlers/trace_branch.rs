@@ -216,7 +216,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trace/branch",
     endpoint: "trace.branch",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.trace/branch"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -305,9 +304,5 @@ mod tests {
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly
         ));
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.trace/branch"]
-        );
     }
 }
