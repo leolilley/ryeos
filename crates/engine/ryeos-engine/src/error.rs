@@ -35,6 +35,29 @@ impl std::fmt::Display for InterpreterRule {
     }
 }
 
+/// Why a launch was refused for lacking a digest-pinned executable. The
+/// codes are stable strings a caller can match without parsing a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutableNotPinnedReason {
+    /// The admitted identity's digest is not 64 lowercase hex characters.
+    InvalidDigest,
+    /// The admitted identity's source path is not absolute and normalized.
+    InvalidSourcePath,
+    /// The bytes opened for the executable do not hash to the admitted digest.
+    ContentMismatch,
+}
+
+impl ExecutableNotPinnedReason {
+    /// The stable code for this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidDigest => "executable_not_pinned_invalid_digest",
+            Self::InvalidSourcePath => "executable_not_pinned_invalid_source_path",
+            Self::ContentMismatch => "executable_not_pinned_content_mismatch",
+        }
+    }
+}
+
 /// Structured engine errors.
 ///
 /// Every resolution failure, trust failure, and planning failure is a
@@ -466,6 +489,14 @@ pub enum EngineError {
 
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
+
+    /// An executable whose digest the node did not verify was refused before
+    /// any process was created. `detail` names the executable and the mismatch.
+    #[error("executable refused ({}): {detail}", reason.code())]
+    ExecutableNotPinned {
+        reason: ExecutableNotPinnedReason,
+        detail: String,
+    },
 
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the

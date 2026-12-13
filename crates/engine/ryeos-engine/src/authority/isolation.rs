@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::EngineError;
+use crate::error::{EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -2589,10 +2589,13 @@ impl IsolationRuntime {
                     )
                 })
         {
-            return Err(refused(format!(
-                "admitted command source path must be absolute and normalized: {}",
-                identity.source_path.display()
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidSourcePath,
+                format!(
+                    "admitted command source path must be absolute and normalized: {}",
+                    identity.source_path.display()
+                ),
+            ));
         }
         if identity.content_hash.len() != 64
             || !identity
@@ -2600,10 +2603,13 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "admitted command has invalid SHA-256 digest `{}`",
-                identity.content_hash
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!(
+                    "admitted command has invalid SHA-256 digest `{}`",
+                    identity.content_hash
+                ),
+            ));
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -2640,11 +2646,14 @@ impl IsolationRuntime {
                     })?;
             let observed_hash = lillux::cas::sha256_hex(&content);
             if observed_hash != identity.content_hash {
-                return Err(refused(format!(
-                    "admitted command source {} failed its content check (expected {}, got {observed_hash})",
-                    identity.source_path.display(),
-                    identity.content_hash,
-                )));
+                return Err(not_pinned(
+                    ExecutableNotPinnedReason::ContentMismatch,
+                    format!(
+                        "admitted command source {} failed its content check (expected {}, got {observed_hash})",
+                        identity.source_path.display(),
+                        identity.content_hash,
+                    ),
+                ));
             }
             lillux::sealed_executable_memfd(c"ryeos-admitted-command", &content)
                 .map_err(|error| refused(format!("seal admitted command executable: {error}")))?
@@ -2697,9 +2706,10 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "realization-member command has invalid SHA-256 digest `{expected_hash}`"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!("realization-member command has invalid SHA-256 digest `{expected_hash}`"),
+            ));
         }
         let root = mount.source();
         let member = root
@@ -2733,9 +2743,12 @@ impl IsolationRuntime {
             .digest_regular_file_stable_exact(&observed)
             .map_err(|error| refused(format!("digest realization command member: {error}")))?;
         if observed_hash != expected_hash {
-            return Err(refused(format!(
-                "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::ContentMismatch,
+                format!(
+                    "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
+                ),
+            ));
         }
         let executable = member;
         let file_identity = descriptor_file_identity(&executable)?;
@@ -8319,6 +8332,10 @@ fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
 }
 
+fn not_pinned(reason: ExecutableNotPinnedReason, detail: String) -> EngineError {
+    EngineError::ExecutableNotPinned { reason, detail }
+}
+
 /// Open-file limit the target runs under: the caller's request, narrowed by
 /// the policy ceiling.
 fn target_open_files(policy: Option<u64>, requested: Option<u64>) -> Option<u64> {
@@ -9576,6 +9593,40 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("failed its content check"));
+        match error {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_content_mismatch");
+            }
+            other => panic!("an unpinned executable must be refused with its typed code: {other:?}"),
+        }
+
+        let malformed = IsolationVerifiedCode {
+            source_path: source_path.clone(),
+            content_hash: "not-a-digest".to_owned(),
+        };
+        match runtime
+            .bind_admitted_verified_command(malformed, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_digest");
+            }
+            other => panic!("a malformed digest must be refused with its typed code: {other:?}"),
+        }
+
+        let relative = IsolationVerifiedCode {
+            source_path: PathBuf::from("relative/cas-blob"),
+            content_hash: lillux::cas::sha256_hex(&bytes),
+        };
+        match runtime
+            .bind_admitted_verified_command(relative, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_source_path");
+            }
+            other => panic!("a relative source must be refused with its typed code: {other:?}"),
+        }
     }
 
     #[cfg(target_os = "linux")]
