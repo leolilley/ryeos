@@ -38,6 +38,8 @@ use ryeos_runtime::events::RuntimeEventType;
 use ryeos_runtime::{TerminalCompletion, ThreadTerminalStatus};
 
 mod request_context;
+#[cfg(test)]
+mod return_output_tests;
 
 /// The tools a launch offers the model on its first turn: the tools its
 /// capabilities admit, plus the lifecycle return tool when outputs are
@@ -735,23 +737,37 @@ fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> St
     .expect("fixed callback error envelope serializes")
 }
 
+/// Code of the result a `directive_return` gets when the schema built from the
+/// directive's own declared outputs does not compile. The directive's
+/// declaration is at fault, not the call, and nothing is accepted.
+const DIRECTIVE_OUTPUTS_UNCHECKABLE: &str = "directive_outputs_uncheckable";
+
+/// The `tool_arguments_invalid` result for a `directive_return` whose
+/// arguments do not fit the declared outputs (a missing or null one, or one
+/// whose JSON type is not the declared `type`), or `None` when they fit. The
+/// arguments are checked exactly as given, never coerced. A return is never
+/// accepted unchecked: if the schema does not compile, the result says so and
+/// is not retryable.
 fn directive_output_validation_error(
     outputs: Option<&[OutputSpec]>,
     arguments: &Value,
 ) -> Option<String> {
-    outputs.and_then(|outputs| {
-        outputs.iter().find_map(|output| {
-            arguments
-                .get(&output.name)
-                .is_none_or(Value::is_null)
-                .then(|| {
-                    format!(
-                        "directive_return: missing required output '{}'",
-                        output.name
-                    )
-                })
-        })
-    })
+    let schema = request_context::directive_return_schema(outputs?);
+    match ryeos_engine::runtime::config_schema::check_exact_params(&schema, arguments) {
+        Ok(faults) if faults.is_empty() => None,
+        Ok(faults) => Some(tool_arguments_invalid_error(&faults)),
+        Err(_) => Some(
+            serde_json::to_string(&json!({
+                "error": {
+                    "code": DIRECTIVE_OUTPUTS_UNCHECKABLE,
+                    "message": "The directive's declared outputs do not form a valid schema, \
+                                so no return can be accepted.",
+                    "retryable": false,
+                }
+            }))
+            .expect("fixed uncheckable-outputs envelope serializes"),
+        ),
+    }
 }
 
 fn recovered_return_nudge_seen(
@@ -6463,10 +6479,8 @@ impl Runner {
                                 &args,
                             );
 
-                            if let Some(err) = validation_error {
-                                serde_json::to_string(&json!({"error": err})).unwrap_or_else(|_| {
-                                    "{\"error\":\"output validation failed\"}".to_string()
-                                })
+                            if let Some(refusal) = validation_error {
+                                refusal
                             } else {
                                 // Publish outputs as artifact (non-fatal)
                                 record_callback_warning(
