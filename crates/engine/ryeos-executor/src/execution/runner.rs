@@ -58,6 +58,8 @@ use super::process_attachment::{
     ReleasedLaunch,
 };
 
+#[cfg(all(test, target_os = "linux"))]
+mod detached_input_checkout_tests;
 mod discarded_writes;
 mod external_direct;
 
@@ -12777,7 +12779,7 @@ mod tests {
         .unwrap();
     }
 
-    fn resume_record(
+    pub(super) fn resume_record(
         project_context: ProjectContext,
         pushed: Option<OriginalPushedHeadRef>,
     ) -> ResumeContext {
