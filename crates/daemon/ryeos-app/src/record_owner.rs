@@ -24,12 +24,6 @@ pub fn stamped_owner(
     state.state_store.thread_owner(chain_root_id, thread_id)
 }
 
-/// The identity the stored key `key` acts for on this node, or `None` when
-/// it acts for none any more (retired, revoked, unknown).
-pub fn key_owner(state: &AppState, key: &str) -> Option<PrincipalId> {
-    crate::project_owner::owner_principal(state, key).ok()
-}
-
 /// [`stamped_owner`] for a handler: a thread whose stamp cannot be read
 /// refuses the call as an internal error, never as "not the owner".
 pub fn thread_owner(

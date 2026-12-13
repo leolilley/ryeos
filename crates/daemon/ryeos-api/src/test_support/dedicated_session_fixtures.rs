@@ -424,6 +424,16 @@ pub fn seed_pending_turn_fixture_stamped(
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile_id,
             owner_principal: owner,
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .map(|resolved| resolved.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
             home_id: &format!("home-{root}"),
         })
         .unwrap();

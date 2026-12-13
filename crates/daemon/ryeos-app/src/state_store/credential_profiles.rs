@@ -23,6 +23,7 @@ pub(super) fn operational_credential_profile(
             .as_ref()
             .map(runtime_db::encode_slot_value_digests)
             .transpose()?,
+        owner_identity: profile.owner_identity.clone(),
     })
 }
 
