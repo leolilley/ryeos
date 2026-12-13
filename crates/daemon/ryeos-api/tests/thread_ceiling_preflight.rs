@@ -147,7 +147,7 @@ async fn call_under(
             thread_id,
             &ryeos_app::launch_metadata::RuntimeLaunchMetadata {
                 resume_context: Some(resume_context()),
-                ..Default::default()
+                ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted("policy:test")
             },
         )
         .unwrap();
