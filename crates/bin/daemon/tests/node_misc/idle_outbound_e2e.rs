@@ -270,12 +270,21 @@ fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixtur
     let mut command = Command::new("sudo");
     command.args(["-n", "-u", &fixture.account, "env"]);
     for (name, value) in std::env::vars() {
-        if name != "TMPDIR" && name != "SUDO_USER" {
+        if !matches!(
+            name.as_str(),
+            "TMPDIR" | "SUDO_USER" | "RYEOSD_TEST_STDERR_DIR"
+        ) {
             command.arg(format!("{name}={value}"));
         }
     }
     command
         .arg(format!("TMPDIR={}", fixture.scratch.display()))
+        // The gate points daemon logs at a directory the account cannot
+        // write, so they go to the scratch directory instead.
+        .arg(format!(
+            "RYEOSD_TEST_STDERR_DIR={}",
+            fixture.scratch.display()
+        ))
         .arg(format!("{INNER}=1"));
     if plant {
         command.arg(format!("{PLANT}=1"));
