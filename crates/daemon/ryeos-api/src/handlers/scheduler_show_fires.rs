@@ -45,10 +45,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
 
     let limit = req.limit.clamp(1, 500);
     let (fires, total) = db

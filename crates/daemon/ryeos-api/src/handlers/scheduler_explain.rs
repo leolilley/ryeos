@@ -45,14 +45,15 @@ pub async fn handle(
     // everyone else only their own. Mutation handlers keep their owner check.
     let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
     if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
+        && super::scheduler_list::visible_to(
+            &spec.execution,
+            ctx.acting_identity(&state.engine.trust_store).as_ref(),
+            true,
+        )
     {
         // visible
     } else {
-        ctx.require_owner(
-            &state.engine.trust_store,
-            ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
-        )?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     let last_fire = db

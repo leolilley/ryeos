@@ -189,6 +189,9 @@ fn member_schedule(
     principal_class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
 ) -> ryeos_scheduler_contract::ScheduleExecution {
     ryeos_scheduler_contract::ScheduleExecution {
+        owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Authenticated {
             principal_id: format!("fp:{}", node.member),
             principal_class,
