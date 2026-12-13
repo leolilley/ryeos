@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::execution::pinned_child_authority_tests::store_test_snapshot;
+use ryeos_app::launch_metadata::OriginalPushedHeadRef;
 use ryeos_state::objects::WorkspaceGenerationPair;
 
 #[test]
