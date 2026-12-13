@@ -778,6 +778,7 @@ fn load_node_config_two_phase_with_socket(
     // installed items declare are added by the same function the operator's
     // listing uses, and the report is signed and written again.
     let report = if daemon_socket.is_some() {
+        tracing::info!("listing the installed recording depths for the node capability report");
         match engine.installed_recording_depths() {
             Ok(depths) => {
                 let report = report.with_recording_depths(&depths);
