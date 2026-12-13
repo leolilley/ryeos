@@ -161,7 +161,14 @@ fn code_lines(text: &str) -> Vec<(usize, &str)> {
             continue;
         }
         if trimmed.starts_with("/*") {
-            in_block = !trimmed.contains("*/");
+            match trimmed.split_once("*/") {
+                // Code after a one-line block comment is code.
+                Some((_, rest)) if !rest.trim().is_empty() => {
+                    lines.push((index + 1, &trimmed[trimmed.len() - rest.len()..]));
+                }
+                Some(_) => {}
+                None => in_block = true,
+            }
             continue;
         }
         lines.push((index + 1, line));
@@ -394,4 +401,73 @@ fn attribute_writes_and_other_ways_to_move_or_open_are_seen_when_planted() {
         let problems = sink_mismatches(&planted(&format!("fn f() {{ {planted_code} }}\n")));
         assert!(!problems.is_empty(), "{planted_code} is not seen");
     }
+}
+
+#[test]
+fn code_after_a_one_line_block_comment_is_code() {
+    let hits = banned_hits("/* note */ x.innerHTML = y;\n/* only a note */\n");
+    assert_eq!(hits, [(1, "innerHTML")]);
+}
+
+/// Every link a view carries is built by the one same-origin helper: the
+/// helper is defined once, called once, and the only `.href(` that attaches an
+/// address to a view takes the address that call produced.
+#[test]
+fn every_href_a_view_carries_comes_from_the_one_same_origin_helper() {
+    let sources = shipped_sources();
+    let calls = |token: &str| -> BTreeMap<String, usize> {
+        sources
+            .iter()
+            .filter_map(|source| {
+                let n = count(&source.text, token);
+                (n > 0).then(|| (source.path.clone(), n))
+            })
+            .collect()
+    };
+    // Defined once in the web platform, called once, from the boot `link`.
+    assert_eq!(
+        calls("fn same_origin_url("),
+        BTreeMap::from([("clients/runtime/src/platform/web.rs".to_owned(), 1)])
+    );
+    assert_eq!(
+        calls(".same_origin_url("),
+        BTreeMap::from([("clients/rune/src/boot.rs".to_owned(), 1)])
+    );
+    // The only place a view takes an address is the shell's one `.href(`, and
+    // the value it takes is the `link` the boot built with the helper.
+    // `.href()` with no argument reads the page's address; only a call that
+    // takes one attaches an address to a view.
+    let mut attaching = calls(".href(");
+    for (path, reads) in calls(".href()") {
+        let n = attaching.get_mut(&path).unwrap();
+        *n -= reads;
+        if *n == 0 {
+            attaching.remove(&path);
+        }
+    }
+    assert_eq!(
+        attaching,
+        BTreeMap::from([("clients/rune/src/shell.rs".to_owned(), 1)])
+    );
+    let boot = sources
+        .iter()
+        .find(|source| source.path == "clients/rune/src/boot.rs")
+        .unwrap();
+    assert_eq!(count(&boot.text, "self.link("), 1);
+    let shell = sources
+        .iter()
+        .find(|source| source.path == "clients/rune/src/shell.rs")
+        .unwrap();
+    assert!(
+        shell.text.contains(".href(url.to_owned())")
+            && shell.text.contains("if let Some(url) = link"),
+        "the shell's href must take the offered link and nothing else"
+    );
+}
+
+#[test]
+fn a_second_helper_call_or_href_is_seen_when_planted() {
+    let two = "fn f() { a.same_origin_url(p); b.same_origin_url(q); }\n";
+    assert_eq!(count(two, ".same_origin_url("), 2);
+    assert_eq!(count("x.href(u); y.href(v);\n", ".href("), 2);
 }

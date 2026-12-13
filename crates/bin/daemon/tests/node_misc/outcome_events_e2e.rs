@@ -209,3 +209,65 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
         "{tail:#}"
     );
 }
+
+async fn usage_window_as(h: &DaemonHarness, key: &SigningKey) -> (StatusCode, Value) {
+    execute_as(
+        h,
+        key,
+        json!({
+            "item_ref": "service:threads/usage/window",
+            "ref_bindings": {},
+            "parameters": {"window": "today"},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_without_the_usage_capability_is_refused_and_one_that_holds_it_reads_usage() {
+    let without = SigningKey::from_bytes(&[0x74_u8; 32]);
+    let with = SigningKey::from_bytes(&[0x75_u8; 32]);
+    let (without_plant, with_plant) = (without.clone(), with.clone());
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        move |state_path, _user, fixture| {
+            write_authorized_key_with_scopes(
+                state_path,
+                &without_plant,
+                &fixture.node,
+                &["ryeos.execute.service.threads/tail"],
+            )?;
+            write_authorized_key_with_scopes(
+                state_path,
+                &with_plant,
+                &fixture.node,
+                &["ryeos.execute.service.threads/usage/window"],
+            )
+        },
+        |_| {},
+    )
+    .await
+    .expect("start a daemon with a key that lacks the capability and one that holds it");
+
+    let (status, refused) = usage_window_as(&h, &without).await;
+    assert_eq!(
+        status,
+        StatusCode::FORBIDDEN,
+        "a caller without `ryeos.execute.service.threads/usage/window` is refused: {refused:#}"
+    );
+    assert!(
+        refused.pointer("/result/totals").is_none(),
+        "a refused read carries no usage: {refused:#}"
+    );
+
+    let (status, allowed) = usage_window_as(&h, &with).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a caller that holds the capability reads usage: {allowed:#}"
+    );
+    assert!(
+        allowed.pointer("/result/totals").is_some(),
+        "the answer carries its totals: {allowed:#}"
+    );
+}
