@@ -250,39 +250,45 @@ fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
 }
 
 async fn bounded_thread_refused_above_its_ceiling() {
-    let (fixture, outcome, _project) = call_under(
-        ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
-            max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
-            workspace_access:
-                ryeos_state::objects::ThreadWorkspaceCeiling::ImmutableCurrentGeneration,
-        },
-        THREAD,
-    )
-    .await;
-    let error = outcome.expect_err("the tool is above the ceiling");
-    assert_eq!(
-        ceiling_code(&error),
-        Some("thread_ceiling_effect_class_exceeded"),
-        "{error:#}"
-    );
-    assert!(
-        fixture.state.threads.get_thread(THREAD).unwrap().is_some(),
-        "the caller's own thread is untouched"
-    );
+    {
+        let (fixture, outcome, _project) = call_under(
+            ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
+                max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
+                workspace_access:
+                    ryeos_state::objects::ThreadWorkspaceCeiling::ImmutableCurrentGeneration,
+            },
+            THREAD,
+        )
+        .await;
+        let error = outcome.expect_err("the tool is above the ceiling");
+        assert_eq!(
+            ceiling_code(&error),
+            Some("thread_ceiling_effect_class_exceeded"),
+            "{error:#}"
+        );
+        assert!(
+            fixture.state.threads.get_thread(THREAD).unwrap().is_some(),
+            "the caller's own thread is untouched"
+        );
+        // One test state at a time: this fixture drops before the next.
+    }
 
     // Positive control: the same call under the node-root ceiling passes the
     // ceiling check; whatever it meets next is not the ceiling's refusal.
-    let (_fixture2, unbounded, _project2) = call_under(
+    let (_fixture, unbounded, _project) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
         "T-unbounded-preflight",
     )
     .await;
-    if let Err(error) = &unbounded {
-        assert_ne!(
-            ceiling_code(error),
-            Some("thread_ceiling_effect_class_exceeded"),
-            "{error:#}"
-        );
-        eprintln!("unbounded control reached past preflight: {error:#}");
+    match &unbounded {
+        Ok(value) => eprintln!("unbounded control reached past preflight: {value}"),
+        Err(error) => {
+            assert_ne!(
+                ceiling_code(error),
+                Some("thread_ceiling_effect_class_exceeded"),
+                "{error:#}"
+            );
+            eprintln!("unbounded control reached past preflight: {error:#}");
+        }
     }
 }
