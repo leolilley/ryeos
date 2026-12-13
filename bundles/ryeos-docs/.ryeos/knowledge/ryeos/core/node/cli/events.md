@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-13T02:44:02Z:f204f6623643e052b3a7f02e596b8ca4d7766452e7a689cb2941a6f42cfca0d8:BQA9ANW+rqs/n1/IeCnhLnfjohevUnQuUniQPnfQ+0tcp7l5WjWGhQvbYZhARcdEssCOu1JS7Va483uuQmelDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T04:17:54Z:5be5d2a942a0de82837d2577c7e37ad2dcd0ed42a70ae43023f9650b98a240a3:+ktZVY8IKnC1oclgXsCuDj/Mq3b7pLfsC3oWxONst1vsL1JQAB+1UIMuf6gLHua3fqOpoIAbYYJKfidncoOkBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -106,4 +106,4 @@ holds as a secret is masked in `payload` before it is sent.
 
 A frame whose `storage_class` is `ephemeral` carries no SSE `id:`, so a
 reconnect never resumes from one; keep the `chain_seq` of the last durable
-frame you saw. The `data:` of `stream_started` is `{"chain_root_id": "<id>"}`.
+frame you saw. An ephemeral event is live only: the store refuses to persist one, so `events.chain_replay` and `events.replay` never return it, and catch-up does not repeat what the tail showed live. The `data:` of `stream_started` is `{"chain_root_id": "<id>"}`.
