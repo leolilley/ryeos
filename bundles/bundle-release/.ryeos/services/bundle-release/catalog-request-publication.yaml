@@ -4,7 +4,8 @@ name: catalog-request-publication
 version: "1.0.0"
 description: Authorize and compare-and-swap one exact catalog successor after verified closure upload.
 endpoint: bundle-release.catalog-request-publication
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/catalog-request-publication"]

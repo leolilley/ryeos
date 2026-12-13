@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:c5d5d5fb9e1cc183db6a641f70e8b2f3e96fe14706e1967541981a2b12ad11d9:iGFskDjOBe39V+0JuUUCrFE2ROkfbNFY9flWv899XwdLg4XxBUvQp7Fm2RpoaoCiFM1qPHREpsNU+IfaCcWlBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.project-status
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/project-status"]
 schema:

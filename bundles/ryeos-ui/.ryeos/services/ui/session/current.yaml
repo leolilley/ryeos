@@ -4,7 +4,8 @@ name: session-current
 version: "1.0.0"
 description: Returns the authenticated browser session's context fields.
 endpoint: ui.session.current
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 record_thread: false

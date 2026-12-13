@@ -2,7 +2,8 @@
 ---
 kind: service
 endpoint: identity.authorize-key
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
 required_caps: ["ryeos.execute.service.identity/authorize-key"]
 schema:

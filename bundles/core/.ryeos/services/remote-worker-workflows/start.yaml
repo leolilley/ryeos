@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:5b68fa7a23361a8c752c0dec39fcad07af09e92afff7b8a1afcdc343a3bfcfb2:MbMdEhfVbTKeG1NMS/pHQnzbY8n4dm413+wuKqVopPY+mPdblFzwE/GEaeBkCsXA9SfQpTzKTpuLo6Qf8pQeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.start
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: true

@@ -4,7 +4,8 @@ name: core-seed-build
 version: "1.0.0"
 description: Build the exact Core generation that will be bound into the first substrate release.
 endpoint: bundle-release.core-seed-build
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

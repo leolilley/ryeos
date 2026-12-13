@@ -3,7 +3,8 @@ category: worker-executions
 name: resolve-approval
 kind: service
 endpoint: worker-executions.resolve-approval
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 description: Resolve one digest- and worker-epoch-fenced execution approval.
 required_caps: ["ryeos.execute.service.worker-executions/resolve-approval"]

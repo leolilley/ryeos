@@ -3,7 +3,8 @@ category: worker-executions
 name: terminate
 kind: service
 endpoint: worker-executions.terminate
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 description: Stop, reap, and settle one owner-authorized session worker execution.
 required_caps: ["ryeos.execute.service.worker-executions/terminate"]

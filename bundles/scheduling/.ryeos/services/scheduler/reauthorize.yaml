@@ -3,7 +3,10 @@ category: "scheduler"
 name: "reauthorize"
 kind: service
 endpoint: scheduler.reauthorize
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
 issues_authority: true
 required_caps: ["ryeos.execute.service.scheduler/reauthorize"]
 description: "Re-pin a schedule to its owner's current grant generation"

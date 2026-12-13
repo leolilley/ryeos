@@ -5,7 +5,8 @@ name: session/surfaces/open
 version: "1.0.0"
 description: Admit an explicitly selected authored, reusable or composed Surface collection into a new Surface or exact existing Surface tab destination under fresh admission.
 endpoint: ui.session.surfaces.open
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

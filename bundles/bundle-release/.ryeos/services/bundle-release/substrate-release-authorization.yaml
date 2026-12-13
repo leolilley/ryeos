@@ -4,7 +4,8 @@ name: substrate-release-authorization
 version: "1.0.0"
 description: Ask the constrained publisher to re-verify and attest one retained substrate release.
 endpoint: bundle-release.substrate-release-authorization
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

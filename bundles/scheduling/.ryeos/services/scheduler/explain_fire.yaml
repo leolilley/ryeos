@@ -3,7 +3,10 @@ category: "scheduler"
 name: "explain_fire"
 kind: service
 endpoint: scheduler.explain_fire
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: fire_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: []
 description: "Explain one scheduler fire from its recorded history"

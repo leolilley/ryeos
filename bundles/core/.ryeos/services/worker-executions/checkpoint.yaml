@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:2f5ae33ab46d92ef8f28065a6164ad75ba23306272d7063f3d4bdf2e027c2c45:ZmxdHJsw0RHWVb3IMlLne98SKDYT8LoyW2NyNUIYcbK3ZnKgKnad6X/1EmzRsegzIYJSK91Z2iGejkeeuDX2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.checkpoint
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/checkpoint"]
 schema: {chain_root_id: string}

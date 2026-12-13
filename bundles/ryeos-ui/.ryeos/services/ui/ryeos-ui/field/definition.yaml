@@ -4,7 +4,8 @@ name: ryeos-ui/field/definition
 version: "1.0.0"
 description: Returns exact graph-definition facts proven by a thread's CAS-rooted admitted program.
 endpoint: ui.ryeos.field.definition
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

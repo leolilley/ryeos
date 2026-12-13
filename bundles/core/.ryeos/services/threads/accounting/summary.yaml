@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:052c17de5d679d02b2c56859f1ddbce8b5860e26d4a1e33e73e9953f23025299:rmO2BiKIp8uVL0teRvwM6J+uEAwPdIPNDopqGfMOopSla4LzPSHVgZk9sg9xH1vgOIpPSEY62h0P1wd5zKbaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.accounting.summary
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.threads/accounting/summary"]
 schema:

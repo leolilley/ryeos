@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:f5d0a77aeb6eeda37005f3a119044090bd37f42cf9c1465b8087df39199699bd:GY/qM21B3VguKz5CvXQ9zsRynFiUGbARnk+sl6kT21XHcHJ3Q/1YsFt1zC8mOq41GSrBUSVYR84npm7LXg5KCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.public_key
-class: node_public
+owner:
+  none: true
 issues_authority: false
 required_caps: []
 record_thread: false

@@ -3,7 +3,10 @@ category: "threads"
 name: "set_facet"
 kind: service
 endpoint: threads.set_facet
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.threads/set_facet"]
 schema:

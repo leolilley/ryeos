@@ -4,7 +4,8 @@ name: seat-append
 version: "1.0.0"
 description: Append seat.* events to the session's running seat braid
 endpoint: ui.seat.append
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.

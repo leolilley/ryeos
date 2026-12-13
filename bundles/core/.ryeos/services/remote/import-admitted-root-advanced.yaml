@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:2473e4b8c69a0d023b146f4f464101d1d2eb3f509782a4408a47f60ca6364656:UNURIHuEtCPTIqWUiHS3evkySUkQNGfPTojlCmC3jVxNi/zLtzqRs6wUHXMRQ95aWVkb4rpyXrkl4BAdY9Q/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.import-admitted-root-advanced
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:

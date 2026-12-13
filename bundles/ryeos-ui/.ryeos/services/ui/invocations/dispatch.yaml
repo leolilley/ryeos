@@ -4,7 +4,8 @@ name: invocations/dispatch
 version: "1.0.0"
 description: Resolve a session-bound signed UI coordinate and dispatch its compiled target.
 endpoint: ui.invocations.dispatch
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: []

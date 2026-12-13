@@ -3,7 +3,10 @@ category: "threads"
 name: "result"
 kind: service
 endpoint: threads.result
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
 required_caps: []

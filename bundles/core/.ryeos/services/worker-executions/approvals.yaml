@@ -3,7 +3,8 @@ category: worker-executions
 name: approvals
 kind: service
 endpoint: worker-executions.approvals
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 description: List pending owner-authorized worker execution approvals.
 required_caps: ["ryeos.execute.service.worker-executions/approvals"]

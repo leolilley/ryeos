@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:690acf1f8ae989a4511c7e959508b643965d41ce5711310b0fe224a461b0ec79:DkOxB20RtXz4cLQSzHGX/vFNhaL6tHC7duqRUAv8n9pJsOkXiBqbaaSF6uVY4aLsxP5OxvO9WcpuLde5lT6mDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.channel-attach
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

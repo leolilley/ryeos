@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:a0db9ffb0c3050ef5a0cb0738b0e781ee2ee58d09cabe3f26544b5edcc8c34e3:6tZ+X+BRIs5qkGCO7muWIJa0i+j6s6hx8MzOthaxXVm7jpd92jzHbCwLvHcCwhp8nIUbrNMzB+rhLHcYJVBCDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.status
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 state_access: read_only_existing
 record_thread: false

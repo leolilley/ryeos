@@ -4,7 +4,8 @@ name: seat-close
 version: "1.0.0"
 description: Finalize the session's seat thread; closed seats refuse further events
 endpoint: ui.seat.close
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.

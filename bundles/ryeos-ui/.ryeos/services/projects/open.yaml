@@ -5,7 +5,8 @@ name: projects/open
 version: "1.0.0"
 description: Open an explicitly selected Surface for a registered project in the current presentation.
 endpoint: projects.open
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

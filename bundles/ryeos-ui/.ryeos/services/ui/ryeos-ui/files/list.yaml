@@ -4,7 +4,8 @@ name: ryeos-ui/files/list
 version: "1.0.0"
 description: Safe scoped file listing for RyeOS UI — constrained to session project root or project .ryeos directory. No arbitrary path access.
 endpoint: ui.ryeos.files.list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

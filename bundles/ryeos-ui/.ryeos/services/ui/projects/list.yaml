@@ -4,7 +4,8 @@ name: projects/list
 version: "1.0.0"
 description: List registered project roots for the current UI operator.
 endpoint: ui.projects.list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:63ef75e53b233c0829c4af8a25e306f93302d62c0d1a01e54aeb8ace0a3cb598:1V7ePdsheDGlxEfnzgo+tS2onl1GADK9TqUPzRkCdmOHaKvfgEBgt1g+MXaKwXo4Lo4zAi19VEn5NG32iLN5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.settle-unknown-allocation
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/settle-unknown-allocation"]
 schema:

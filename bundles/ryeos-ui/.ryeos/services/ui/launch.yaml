@@ -4,7 +4,8 @@ name: launch
 version: "1.0.0"
 description: Consumes a launch token, establishes a browser session, sets a session cookie.
 endpoint: ui.launch
-class: node_public
+owner:
+  none: true
 issues_authority: false
 availability: both
 disclosure:

@@ -4,7 +4,8 @@ name: seat-touch
 version: "1.0.0"
 description: Refresh the runtime presence lease for the browser session seat
 endpoint: ui.seat.touch
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.

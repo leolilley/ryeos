@@ -3,7 +3,11 @@ category: "threads"
 name: "input"
 kind: service
 endpoint: threads.input
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: [target.thread_id]
+  when_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.threads/input"]
 schema:

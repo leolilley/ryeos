@@ -4,7 +4,8 @@ name: seat-replay
 version: "1.0.0"
 description: Resolve one exact retained seat-append receipt for idempotent retry; fixed-anchor cold history uses the authenticated seat stream
 endpoint: ui.seat.replay
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 # Lifecycle routes preserve the authenticated browser context directly.

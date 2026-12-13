@@ -5,7 +5,8 @@ name: ryeos-ui/work/acknowledge
 version: "1.0.0"
 description: Acknowledge one item of the principal's own attention queue. The item stays hidden until it has newer activity. A triage record on the item's chain; it decides nothing about the underlying work.
 endpoint: ui.ryeos.work.acknowledge
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

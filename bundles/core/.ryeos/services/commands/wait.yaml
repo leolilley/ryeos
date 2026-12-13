@@ -3,7 +3,8 @@ category: "commands"
 name: "wait"
 kind: service
 endpoint: commands.wait
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.commands/wait"]
 schema:

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:2184a483d847f014f31badd78eda2aedd93ef47bb4978e6e87758c9fc71eb7e4:XwMLTbn7OQZ4MybfqDwJIUzjPVNWv4ajxdkb0t8WtMfj3JfSFN1PKY/z1hxtydldz3F+upvmCA1z8PH+nXysBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.continue-runtime-snapshot-create
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/continue-runtime-snapshot-create"]
 schema:

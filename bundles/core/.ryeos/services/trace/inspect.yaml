@@ -4,7 +4,11 @@ name: "inspect"
 kind: service
 version: "1.0.0"
 endpoint: trace.inspect
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: [thread_id, chain_root_id]
+  when_absent: refused
+non_owner_refusal: not_found
 issues_authority: false
 availability: both
 required_caps: []

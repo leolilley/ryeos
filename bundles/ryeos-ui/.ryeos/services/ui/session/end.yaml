@@ -4,7 +4,8 @@ name: session-end
 version: "1.0.0"
 description: Ends the authenticated browser session and clears its cookie.
 endpoint: ui.session.end
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 record_thread: false
 availability: daemon_only

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:8a711b85f07760307cc8e62f8a9e9a212c400adc17beccd580b76ceb539e2454:MXF6aPtz62gmK/8MADGzzleDLfVZNtVB/4T6Vh+JX1Q9132bmjVzCNrvTBSTUyEroH5TKxL9sePKtK8Y1PM9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.freeze
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.publication/freeze"]
 schema:

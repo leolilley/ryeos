@@ -3,7 +3,8 @@ category: worker-executions
 name: start-candidate-evaluation
 kind: service
 endpoint: worker-executions.start-candidate-evaluation
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/start-candidate-evaluation"]
 schema: {chain_root_id: string, candidate_snapshot_hash: string, candidate_validation_hash: string, evaluator_item_ref: string, evaluator_parameters: object?, evaluator_ref_bindings: object?, evaluator_base_config_ref: string?, integration: object?, launch_id: string}

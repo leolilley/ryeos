@@ -3,7 +3,10 @@ category: "scheduler"
 name: "resume"
 kind: service
 endpoint: scheduler.resume
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.scheduler/resume"]
 description: "Resume a paused schedule"

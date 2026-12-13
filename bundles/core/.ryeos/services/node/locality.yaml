@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:e708ea47d831897c6fe1b42e9e26fa24ab1e325f3c49578490cb9948a385a7b2:wHt3NcjIM1CLz+cG1p41TgyvThQQCq91hoD419tfVo3Vy8cKMt1evp2dS+MG2E17cJTbrdg8cy0MHrUKEzW4AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.locality
-class: node_public
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

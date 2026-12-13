@@ -4,7 +4,8 @@ name: projects/resolve
 version: "1.0.0"
 description: Resolve one project registry entry by opaque local id.
 endpoint: projects.resolve
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

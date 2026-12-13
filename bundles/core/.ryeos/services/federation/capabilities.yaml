@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:48fef3857db93d05577cb93f360f212f74e4c4442229b6a747d61d3130d3c4c8:tE5B14nJB0FNk92fGSqz+xXRNkFwvFdyqpU0CaKxkVIadY6F03y0w/DL3OKyCYmVsXQf5KXYkB5CwJhX4T1YBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: federation.capabilities
-class: node_public
+owner:
+  none: true
 issues_authority: false
 required_caps: []
 schema: {}

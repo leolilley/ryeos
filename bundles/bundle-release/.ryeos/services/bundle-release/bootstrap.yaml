@@ -4,7 +4,8 @@ name: bootstrap
 version: "1.0.0"
 description: Start the first release of a catalog (Core, substrate release, first bundle set and catalog head) from an admitted RyeOS development project; accepted once per catalog.
 endpoint: bundle-release.bootstrap
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/bootstrap"]

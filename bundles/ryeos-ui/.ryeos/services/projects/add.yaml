@@ -5,7 +5,8 @@ name: projects/add
 version: "1.0.0"
 description: Add or update a canonical local project root in the project registry.
 endpoint: projects.add
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 ui_dispatch: session_local

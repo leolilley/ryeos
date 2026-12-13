@@ -4,7 +4,8 @@ name: launch-mint
 version: "1.0.0"
 description: Mints a launch token bound to a browser session. Requires a verified signed caller.
 endpoint: ui.launch.mint
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

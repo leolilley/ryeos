@@ -3,7 +3,8 @@ category: "commands"
 name: "dispatch"
 kind: service
 endpoint: commands.dispatch
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.commands/dispatch"]
 schema:

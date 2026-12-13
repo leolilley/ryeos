@@ -4,7 +4,8 @@ name: request-authorization
 version: "1.0.0"
 description: Ask the constrained publisher to authorize one exact verified generation for one catalog namespace.
 endpoint: bundle-release.request-authorization
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/request-authorization"]

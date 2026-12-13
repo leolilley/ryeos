@@ -5,7 +5,8 @@ name: ryeos-ui/config/update
 version: "1.0.0"
 description: Update principal-owned UI preferences and reusable/particular view-set and Surface libraries with independent expected revisions. Saved Surface records do not grant authority or resume live sessions.
 endpoint: ui.ryeos.config.update
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

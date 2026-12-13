@@ -4,7 +4,8 @@ name: sessions-list
 version: "1.0.0"
 description: Lists live browser sessions for the configured local operator. Never returns cookie values or launch tokens.
 endpoint: ui.sessions.list
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

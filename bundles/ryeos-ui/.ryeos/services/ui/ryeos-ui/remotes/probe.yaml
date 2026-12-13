@@ -4,7 +4,8 @@ name: ryeos-ui/remotes/probe
 version: "1.0.0"
 description: Probe a configured remote for the active RyeOS UI project session.
 endpoint: ui.ryeos.remotes.probe
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

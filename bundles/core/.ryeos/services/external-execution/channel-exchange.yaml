@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:5245e3f2ea59dcd4b1279fd35fd3613726cf70f7e6e3d40295f4e097c845e4a7:xlqn0JJYXtpEwUX5HH5uQR7QJarf4vaAbBcDkVNd53xVCm1wLLw3e1arrPP8nFYbTfw7YCf89QOggBAOQn7QCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.channel-exchange
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

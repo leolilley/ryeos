@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-05T12:49:52Z:9dc38933755c88fc8b26c992f89689392170bf58d38bf7a2be327cacc583202a:o7Gyz8BBZcdsj6LCeBFgOEtKzF+LdkAln3HVTIQgbKGtxBocA/xQ25aYpe6hScnUzCux3huXMKBO9bQGar/oDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: credential-profiles.list
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.credential-profiles/list"]
 state_access: read_only_existing

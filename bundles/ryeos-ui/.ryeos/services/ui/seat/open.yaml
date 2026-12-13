@@ -4,7 +4,8 @@ name: seat-open
 version: "1.0.0"
 description: Prepare an independent presentation seat, observe its retained writer without renewal, or explicitly claim a producer
 endpoint: ui.seat.open
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.

@@ -4,7 +4,8 @@ name: substrate-qualify
 version: "1.1.0"
 description: Independently qualify one retained substrate release receipt product.
 endpoint: bundle-release.substrate-qualify
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

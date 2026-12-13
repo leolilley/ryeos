@@ -4,7 +4,8 @@ name: ryeos-ui/field/comparison
 version: "1.0.0"
 description: Returns bounded exact-definition, execution-realization, and run-cost comparison facts for two authorized threads.
 endpoint: ui.ryeos.field.comparison
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

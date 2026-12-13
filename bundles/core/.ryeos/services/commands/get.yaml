@@ -3,7 +3,10 @@ category: "commands"
 name: "get"
 kind: service
 endpoint: commands.get
-class: owner_filtered
+owner:
+  record_kind: command
+  request_field: command_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.commands/get"]
 schema:

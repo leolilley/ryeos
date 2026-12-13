@@ -4,7 +4,8 @@ name: request-tree-signing
 version: "1.0.0"
 description: Ask the constrained publisher to perform only the ryeos_bundle_sign_v1 tree transformation.
 endpoint: bundle-release.request-tree-signing
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/request-tree-signing"]

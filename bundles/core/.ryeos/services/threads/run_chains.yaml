@@ -3,7 +3,8 @@ category: "threads"
 name: "run_chains"
 kind: service
 endpoint: threads.run_chains
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 record_thread: false
 required_caps: []

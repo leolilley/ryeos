@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:46d077da30ad6a1325d2537891badb553a347a5c5d1687531b557fac0e2daab3:9teG8j3TSpmyph8NpmN3CDRL43w1/QdBP3Guw+7NMAbgtWfEp1Q73hafGIdfV23Xb/xvebblAxr/YuPQktfcAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.terminate-runtime-snapshot-qualification
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/terminate-runtime-snapshot-qualification"]
 schema:

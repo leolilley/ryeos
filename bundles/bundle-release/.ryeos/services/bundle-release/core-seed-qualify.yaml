@@ -4,7 +4,8 @@ name: core-seed-qualify
 version: "1.1.0"
 description: Independently qualify the exact signed Core seed before substrate assembly.
 endpoint: bundle-release.core-seed-qualify
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

@@ -4,7 +4,8 @@ name: session-attachment-revise
 version: "1.0.0"
 description: Recompile one presentation-owned non-root binding attachment from its own origin and publish its successor beside it.
 endpoint: ui.session.attachments.revise
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 ui_dispatch: verified

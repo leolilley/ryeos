@@ -4,7 +4,8 @@ name: authority-measure
 version: "1.0.0"
 description: Re-admit exact retained qualification testimony and compose a reviewable bundle-publication policy candidate without installing policy or publishing content.
 endpoint: bundle-release.authority-measure
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

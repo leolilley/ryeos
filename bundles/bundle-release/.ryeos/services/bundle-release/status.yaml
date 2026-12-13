@@ -4,7 +4,8 @@ name: status
 version: "1.0.0"
 description: Read bounded status and immutable product coordinates for one native release operation.
 endpoint: bundle-release.status
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

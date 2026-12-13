@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:69b326476703ec84f90b14fadcf335bf0a24f7139ac5dbd18310601fb0858688:6s2eg7u0cOVH8jWkhHxKkKwHDFPCjEKxOVaJhmmt6Z5YqFwMxcV9gIY+mKkhNBnZQuKInlnA5m7YE+x8YCPnBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.receive-product
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/receive-product"]
 schema:

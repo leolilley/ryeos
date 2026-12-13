@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:38d6d423814083083cd7ab1b401420a9892e9ed985a3b562f0f700b106819f12:CAVYKM/BT1Kp8I62Z4KumxlCkVmZ2nEVAniNun8AvFqoDywTV8tyrZsstJ2oA7j9GAoVyudn3CvnpwtuvmV+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: tool.env-check
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.tool/env-check"]

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:b34cf8f46710b7f7371de3d255c657fd3943aed27a231a28a0c6b0fba3c27ffd:mptCXVYE/NWN6NtUC0yaWCz4+ZEdejhEokMB64AFrY8ZmVAH8Qs9aEORXAYHkDjEwqWZHfk0zMTs7zFaD7NxCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.sync-project-ai
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/sync-project-ai"]
 schema:

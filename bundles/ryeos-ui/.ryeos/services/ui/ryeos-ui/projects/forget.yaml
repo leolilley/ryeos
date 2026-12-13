@@ -4,7 +4,8 @@ name: ryeos-ui/projects/forget
 version: "1.0.0"
 description: Forget a local project registry entry and prune corresponding recent state.
 endpoint: ui.ryeos.projects.forget
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

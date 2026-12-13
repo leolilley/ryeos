@@ -4,7 +4,8 @@ name: generation-build
 version: "1.0.0"
 description: Build exactly the payloads selected by a verified release-input plan into a new clean tree.
 endpoint: bundle-release.generation-build
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

@@ -4,7 +4,8 @@ name: catalog-remote-publish
 version: "1.0.0"
 description: Transfer an exact publisher CAS closure to a named authenticated bundle-source remote and publish it.
 endpoint: bundle-release.catalog-remote-publish
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/catalog-remote-publish"]

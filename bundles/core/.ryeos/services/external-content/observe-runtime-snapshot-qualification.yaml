@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:1d9f3edca6d17c3be73a8bbcf91fcecc919b7156769136a7c72c4115717d88b9:Cbn2Pxg1Q4kgPYno5PaFwPn3f1IoHTkl0fkp6HVZfQPVZnfiPUbhn+eJ6uKzPaWOFxiq3oSkWnut0wpzHBJ1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.observe-runtime-snapshot-qualification
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/observe-runtime-snapshot-qualification"]
 schema:

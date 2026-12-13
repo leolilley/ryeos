@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:10Z:6d3c7cfb7f4a75a216cbf73b015e3ea121760e25dbf3e8c6861ac57d9ea83e59:TSDaHdvWzpM+rjmKKB+lsbmCdKwvkvxvNBoNcglcRl6V/A8neFZ38nXFoCa95o9sH/o1PreGEfwLlBwu9QiGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.profile-sign
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/bundle/profile-sign

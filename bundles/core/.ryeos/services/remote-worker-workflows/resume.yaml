@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:8334dc4f95fc8376cd8d3baf09d371e04a4b9e646338176476b83b18c1d7a430:1LPlV0tTbvlPVGPDuP5icXPi0RMCs9MTQ5jRlo+ifirayjtnWNcGU9ME0cpgdaPrMRHUMOHZx2qAu3CjzVDdCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.resume
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: true

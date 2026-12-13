@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:38d5e140dc81f6929c1d23f0f2886cfac0f2f9f74eeda58ecfd699b627b40438:j+rn/hT4BEY4Nx4zA2rXhLgR8xqZDRVGBLja1Kkc/0P1z57E3BoQt9jiUgYWHUlhnMd8Bq8i31RIUbuCNdjMBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.provider-inventory
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-execution/provider-inventory"]
 schema:

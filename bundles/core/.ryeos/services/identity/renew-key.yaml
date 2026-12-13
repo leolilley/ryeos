@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:62d2902c72f4bdc09303ebf558573cf0295d2794f0e2e03ecb7a80d44ded9a04:8tLpCHxHIONy0lXaOGm7ZweXU8rGhlvHziIk+UeDNHQku5UktUNwmxZEezsqdsPjOHCrwDKmo2gQYt4l4FhmDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.renew-key
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
 required_caps: ["ryeos.execute.service.identity/renew-key"]
 schema:

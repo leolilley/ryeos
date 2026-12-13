@@ -4,7 +4,8 @@ name: submit
 version: "1.0.0"
 description: Submit the canonical native release Graph from an admitted RyeOS development project.
 endpoint: bundle-release.submit
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/submit"]

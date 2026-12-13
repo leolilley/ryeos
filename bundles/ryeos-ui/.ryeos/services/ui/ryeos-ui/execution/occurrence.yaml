@@ -4,7 +4,8 @@ name: ryeos-ui/execution/occurrence
 version: "1.0.0"
 description: Bounded exact occurrence and directly connected retained evidence for an authorized execution thread.
 endpoint: ui.ryeos.execution.occurrence
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

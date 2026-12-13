@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:10Z:31f6f71eb5ebbcef621b7ff52b9ad9548109b7e85e5c7a21a4a5d7492f7aa7d6:+12J79K8oKfBqdRx3vnuseUnIIK3MO/CDUptUQtGac53aazD4vBqFrtlNkUQ5RmJsOIUIlD897D6xJXjn6ogAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bindings
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/bindings"]
 schema:

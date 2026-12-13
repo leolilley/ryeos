@@ -4,7 +4,8 @@ name: ryeos-ui/work/attention
 version: "1.0.0"
 description: Bounded principal/project attention items backed by exact domain projections.
 endpoint: ui.ryeos.work.attention
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

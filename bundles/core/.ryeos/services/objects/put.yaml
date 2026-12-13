@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:0bbb7ea662eb4804cb84d31098e9f439708ef53628576142825edb85def778bb:fUhBsjRS6TmJhR2QG/Bt9Ra/HM7vDf2PpE4NdZSbTiE0cKuc/Qa1T1CPQnCvwB97cVHo/9DmEVwaNPlpOd7WDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.put
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.objects/put"]
 schema:

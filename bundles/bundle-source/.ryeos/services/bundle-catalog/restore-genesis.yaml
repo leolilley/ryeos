@@ -4,7 +4,8 @@ name: restore-genesis
 version: "1.0.0"
 description: Restore an exact verified recovery export only when the native catalog head is absent.
 endpoint: bundle-catalog.restore-genesis
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/restore-genesis"]

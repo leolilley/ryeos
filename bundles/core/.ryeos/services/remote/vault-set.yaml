@@ -2,7 +2,8 @@
 ---
 kind: service
 endpoint: remote.vault-set
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:

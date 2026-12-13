@@ -7,7 +7,8 @@ description: >-
   member beneath it, with the wording from the signed machines config. It
   shows only what service:node/locality/groups shows its caller.
 endpoint: ui.ryeos.node.machines
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

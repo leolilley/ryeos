@@ -7,7 +7,8 @@ description: >-
   authenticated recent events with explicit coverage. Counts are not node-wide
   totals; scoped signed usage accounting is reported unavailable.
 endpoint: ui.ryeos.node.activity
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

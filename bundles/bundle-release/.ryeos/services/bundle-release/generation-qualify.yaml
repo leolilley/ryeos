@@ -4,7 +4,8 @@ name: generation-qualify
 version: "1.1.0"
 description: Qualify one exact captured signed tree and emit only evidence for checks actually run.
 endpoint: bundle-release.generation-qualify
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: true

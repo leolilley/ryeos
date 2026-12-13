@@ -4,7 +4,8 @@ name: authority-calibrate
 version: "1.1.0"
 description: Execute the fixed, operator-only portable, native, Core seed, and substrate calibration lanes and retain one node-authenticated calibration run; this service cannot finalize, authorize, compose, or publish a release.
 endpoint: bundle-release.authority-calibrate
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

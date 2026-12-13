@@ -4,7 +4,8 @@ name: genesis-set-compose
 version: "1.0.0"
 description: Verify and retain the first complete substrate-bound bundle set without a predecessor.
 endpoint: bundle-release.genesis-set-compose
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

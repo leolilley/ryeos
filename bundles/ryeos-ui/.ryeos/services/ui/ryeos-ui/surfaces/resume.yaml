@@ -5,7 +5,8 @@ name: ryeos-ui/surfaces/resume
 version: "1.0.0"
 description: Resume one principal-owned saved Surface with its explicit authored origin and all ordered particular tabs under fresh admission.
 endpoint: ui.ryeos.surfaces.resume
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false

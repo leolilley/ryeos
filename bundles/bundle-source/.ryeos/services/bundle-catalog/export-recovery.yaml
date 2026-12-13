@@ -4,7 +4,8 @@ name: export-recovery
 version: "1.0.0"
 description: Export one exact catalog checkpoint and its explicitly retained immutable closures for disaster recovery.
 endpoint: bundle-catalog.export-recovery
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/export-recovery"]

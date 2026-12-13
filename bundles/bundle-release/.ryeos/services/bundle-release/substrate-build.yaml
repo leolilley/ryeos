@@ -4,7 +4,8 @@ name: substrate-build
 version: "1.0.0"
 description: Materialize one exact substrate release receipt as a retained, signed product.
 endpoint: bundle-release.substrate-build
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: false
 state_access: read_write

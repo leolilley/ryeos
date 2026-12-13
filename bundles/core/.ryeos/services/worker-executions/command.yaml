@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:3bcf0ea212deef11d9a19484e7854b1cf7489ce742f604d68be69591d8d74850:BWyl5rvTb1uUbI04cA6DOQsrKVnoXdv/tUQRIeJ431vFsJMGbw5vdcOZfrnAKFm/+FZuwJHU/rVuvwNPjEwjDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.command
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/command"]
 result_retention: digest_only

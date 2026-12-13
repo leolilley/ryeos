@@ -4,7 +4,8 @@ name: ryeos-ui/gc/status
 version: "1.0.0"
 description: Read-only bounded node GC sidecar and log observations; live ownership is unknown, not inferred from file presence.
 endpoint: ui.ryeos.gc.status
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

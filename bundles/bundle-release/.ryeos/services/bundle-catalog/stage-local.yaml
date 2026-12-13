@@ -4,7 +4,8 @@ name: stage-local
 version: "1.0.0"
 description: Optional combined-node optimization that protects a complete publisher-authored catalog closure already present in a deliberately shared local CAS.
 endpoint: bundle-catalog.stage-local
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/stage-local"]

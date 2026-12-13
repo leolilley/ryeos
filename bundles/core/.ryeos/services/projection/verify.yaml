@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:7e0ef8aa306cf5f4e2d4cd788b5999938bff92d3e23d13f351ca5e2074eb119a:oJuA/QB1lTpOBtGQ6tFZpAxatx2qKhi3cqOai4vmaWY840MGSsW/+GeLjhQbFctcq6MW/6hm1oCS+Tk7WNMRAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: projection.verify
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: stopped_node
 record_thread: false

@@ -4,7 +4,8 @@ name: generation-finalize
 version: "1.0.0"
 description: Finalize a structurally and semantically verified immutable native generation.
 endpoint: bundle-release.generation-finalize
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/generation-finalize"]

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:1b787a31717dffa9ceeb2c0072976cc3656883083ef8d9694a434ce5ba568f18:4xZF33IqNZ74z1Y8wO2+SY+RYzbgyVdBvFo00uel3vUB8EVfZAZJp60KMFod+bPjgQsSlTpwyQb0tkC95bYZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.candidate-result
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/candidate-result"]
 state_access: read_only_existing

@@ -4,7 +4,8 @@ name: core-seed-inspect
 version: "1.0.0"
 description: Derive the exact initial Core release input from a verified source snapshot and signed ownership policy.
 endpoint: bundle-release.core-seed-inspect
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

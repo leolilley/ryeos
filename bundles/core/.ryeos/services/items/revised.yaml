@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:c1902231bb8c47d576cda83c7b1adf2c8ece41037cebb4d3187ad36daaecd69f:TE3uJGmoNlrMilxv0/BiwL6BxawNrTrWkJzyRenQMk44FuJ13CGod3wguQpjGV302P2bEO2LlzehcslGy2vxAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: items.revised
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.items/revised"]
 schema:

@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:6764dd84ca2fa2b97e5b7e291a3a5e6aaa751cd6d5946dd1e6e946ef0e030ac9:NKmKp0flVmS27D+ejGZtFAtxeBzO9UNdESm2JaHCMSsMy77X5aTjqEymr/ZSRQFefMPBJhQQtw8IsKpfdVJhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.admit
-class: operator_only
+owner:
+  none: true
 issues_authority: true
 required_caps: ["ryeos.execute.service.remote/admit"]
 schema:

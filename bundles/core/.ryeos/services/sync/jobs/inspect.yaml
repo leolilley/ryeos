@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:8c7c53f561a085e602f1e6906b07353f450715d8db71c463f80362e3d822ed27:NeIMiRB/XQU5/pdYjyxgAsKzgCvQS47I8gWRT7kv9ElkRSrSjYuflrluRoxi/xPWUYpWopR2DlmoK5ACK2h4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: sync.jobs.inspect
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.sync/jobs/inspect"]
 schema:

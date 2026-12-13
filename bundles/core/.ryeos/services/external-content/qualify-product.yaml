@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:11Z:0015a5a73f43e2364ec30a371e0c6d6dfc0a087721b97214bf74039410f94520:Y/2exzv6BUlSksM9wEHOQjpChGW/CMI1KF2LVwkh7iQtazVdWD24Z8+eB/tXidzsDAhLrpMXyWFeH/sUpiP5Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.qualify-product
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/qualify-product"]
 schema:

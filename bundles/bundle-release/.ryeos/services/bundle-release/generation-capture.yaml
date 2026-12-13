@@ -4,7 +4,8 @@ name: generation-capture
 version: "1.0.0"
 description: Capture the exact signed output tree without authoring or authorizing a generation.
 endpoint: bundle-release.generation-capture
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

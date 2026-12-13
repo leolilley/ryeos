@@ -4,7 +4,8 @@ name: upload
 version: "1.0.0"
 description: Receive bounded catalog closure batches from a remote release authority into a publisher-bound durable publication session.
 endpoint: bundle-catalog.upload
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-catalog/upload"]

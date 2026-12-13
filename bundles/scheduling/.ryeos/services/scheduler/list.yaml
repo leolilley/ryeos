@@ -3,7 +3,9 @@ category: "scheduler"
 name: "list"
 kind: service
 endpoint: scheduler.list
-class: owner_filtered
+owner:
+  record_kind: schedule
+  of: caller
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

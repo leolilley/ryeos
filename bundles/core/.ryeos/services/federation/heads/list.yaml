@@ -1,7 +1,11 @@
 # ryeos:signed:2026-12-01T23:40:11Z:3214269d9b27719057c808dd95082bf082a11003575538db33e7b46b56c3ede2:nlWOYFCFz7UekTL2oeq0MnuP38Ep0sI57LDToce9UkGxwD6X9UYMLx+vcElQHGqK+a3fhDtuz3LHD49ODOtNCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: federation.heads.list
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: [chain_root_id]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.federation/heads/list"]
 schema:

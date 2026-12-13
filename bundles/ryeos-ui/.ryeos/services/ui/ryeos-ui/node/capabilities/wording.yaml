@@ -6,7 +6,8 @@ description: >-
   The signed sentence and tone for each fact the node capability service can
   report, read as a Surface source so every client words the node the same way.
 endpoint: ui.ryeos.node.capabilities.wording
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

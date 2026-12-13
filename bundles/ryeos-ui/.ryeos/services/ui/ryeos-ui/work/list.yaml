@@ -4,7 +4,8 @@ name: ryeos-ui/work/list
 version: "1.0.0"
 description: Principal-scoped logical work summaries grouped by durable chain root.
 endpoint: ui.ryeos.work.list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

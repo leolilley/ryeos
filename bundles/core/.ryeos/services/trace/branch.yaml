@@ -4,7 +4,10 @@ name: "branch"
 kind: service
 version: "1.0.0"
 endpoint: trace.branch
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.trace/branch"]

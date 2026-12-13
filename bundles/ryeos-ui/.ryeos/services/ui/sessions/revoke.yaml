@@ -4,7 +4,8 @@ name: sessions-revoke
 version: "1.0.0"
 description: Revokes one live browser session for the configured local operator. The session's next request answers 401 browser_session_revoked.
 endpoint: ui.sessions.revoke
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

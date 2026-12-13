@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:4523024ec8e561db2700905d91eeb618c8b37b59837c5f7aa5c145ecbb4ca951:CHLab/tZFnXScBAAw0tB0QI0P387FCvtbyFw1oTFVCKqfBGxWEkSbh5Lt5hah1gEfAX3lHY2RsSNt47U1fI9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.handoff-preflight
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.worker-executions/handoff-preflight"]
 schema:

@@ -4,7 +4,8 @@ name: ryeos-ui/recent/list
 version: "1.0.0"
 description: List rebuildable RyeOS UI recent project state from per-principal state.
 endpoint: ui.ryeos.recent.list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

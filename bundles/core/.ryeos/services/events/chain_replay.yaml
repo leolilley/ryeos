@@ -3,7 +3,10 @@ category: "events"
 name: "chain_replay"
 kind: service
 endpoint: events.chain_replay
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

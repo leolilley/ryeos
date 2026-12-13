@@ -1,7 +1,8 @@
 # ryeos:signed:2026-12-01T23:40:12Z:c8f3a516df53b40b1d02e4fed714723a1a395cdcc5e23227625e0b178caa379a:OjAZX++z9PKYqU/CN8YffzEaQrv6FeBaFciAj1dmXA7w4qxM22TnT3K9SMoTIlPiKHzs0An6DbHl8p34i3gbCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.delegation-list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/delegation-list"]
 schema: {}

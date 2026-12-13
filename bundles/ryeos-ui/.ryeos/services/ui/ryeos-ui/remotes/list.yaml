@@ -4,7 +4,8 @@ name: ryeos-ui/remotes/list
 version: "1.0.0"
 description: List configured remotes for the active RyeOS UI project session.
 endpoint: ui.ryeos.remotes.list
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
