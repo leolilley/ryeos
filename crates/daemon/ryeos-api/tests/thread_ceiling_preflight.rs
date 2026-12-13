@@ -1,0 +1,213 @@
+//! A thread under a bounded workload ceiling cannot launch a signed tool
+//! whose declared effect class is above it. The refusal comes from the exact
+//! child preflight of `handle`, after the tool resolved from the live
+//! bundles, not from a route or spawn-mode gate before resolution.
+
+use std::sync::Arc;
+
+use ryeos_api::test_support as test_state;
+use ryeos_app::state::AppState;
+use ryeos_app::thread_lifecycle::ThreadCreateParams;
+use serde_json::{Value, json};
+
+/// A shipped signed tool that states no `effects`, which the tool kind reads
+/// as the widest class (live).
+const TOOL: &str = "tool:ryeos/core/fetch";
+const THREAD: &str = "T-ceilinged-preflight";
+
+fn create_params(thread_id: &str) -> ThreadCreateParams {
+    let hash = "a".repeat(64);
+    ThreadCreateParams {
+        thread_id: thread_id.to_string(),
+        chain_root_id: thread_id.to_string(),
+        kind: "system_task".to_string(),
+        item_ref: "directive:test/directive".to_string(),
+        executor_ref: "test/executor".to_string(),
+        launch_mode: "wait".to_string(),
+        current_site_id: "site:test".to_string(),
+        origin_site_id: "site:test".to_string(),
+        upstream_thread_id: None,
+        requested_by: Some("user:test".to_string()),
+        project_root: None,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        base_project_snapshot_hash: None,
+        usage_subject: None,
+        usage_subject_asserted_by: None,
+        captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+            retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+            canonical_item_ref: "directive:test/directive".to_string(),
+            item_content_hash: hash.clone(),
+            item_signer_fingerprint: Some(hash.clone()),
+            item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+            kind_schema_content_hash: hash,
+            resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                node_policy: ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(
+                ),
+            },
+        }),
+    }
+}
+
+fn provenance(
+    state: &AppState,
+    path: &std::path::Path,
+) -> ryeos_app::execution_provenance::ExecutionProvenance {
+    let authored_project_identity = format!("test:{}", path.display());
+    let authority_id = lillux::sha256_hex(
+        format!(
+            "live-project\0{authored_project_identity}\0{}",
+            path.display()
+        )
+        .as_bytes(),
+    );
+    let authority = ryeos_state::objects::ExecutionProjectAuthority::LiveProject {
+        authority_id: authority_id.clone(),
+        authored_project_identity,
+        canonical_root: path.to_path_buf(),
+        live_access: ryeos_state::objects::LiveAccessAuthority {
+            access: ryeos_state::objects::LiveProjectAccess::ReadWrite,
+            intent: ryeos_state::objects::LiveProjectIntent::Default,
+            authorized_write_namespaces: vec!["project".to_string()],
+            confinement: ryeos_state::objects::LiveFilesystemConfinement::standard_fixed_parents(),
+        },
+        environment: ryeos_state::objects::EnvironmentAuthority::None,
+        capability_ceiling: Vec::new(),
+        child_policy: ryeos_state::objects::ChildProjectAuthorityPolicy::Inherit,
+        signer_project: ryeos_state::project_identity::LogicalProject::Absent(
+            ryeos_state::project_identity::LogicalProjectAbsence::NotRegistered,
+        ),
+    };
+    ryeos_app::execution_provenance::ExecutionProvenance::root_live_fs(
+        path.to_path_buf(),
+        Arc::clone(&state.engine),
+        authority,
+    )
+    .expect("synthetic live authority is valid")
+}
+
+/// Call `handle` as the thread under `ceiling` for an inline launch of `TOOL`.
+async fn call_under(
+    ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
+    thread_id: &str,
+) -> (AppState, anyhow::Result<Value>, tempfile::TempDir) {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+    let project = tempfile::tempdir().unwrap();
+    state
+        .threads
+        .create_thread_for_test(&create_params(thread_id))
+        .unwrap();
+    state.threads.mark_running(thread_id).unwrap();
+    let capability = state.callback_tokens.generate_with_context(
+        thread_id,
+        project.path().to_path_buf(),
+        std::time::Duration::from_secs(300),
+        vec!["*".to_string()],
+        provenance(&state, project.path()),
+        None,
+        None,
+        "0".repeat(64),
+        Some("0".repeat(64)),
+        Value::Null,
+        0,
+        ceiling,
+    );
+    let claim = match state.state_store.get_launch_claim(thread_id).unwrap() {
+        Some(claim) => claim,
+        None => {
+            assert!(matches!(
+                state
+                    .state_store
+                    .claim_thread_launch(thread_id, "test-claim", "test-daemon-generation")
+                    .unwrap(),
+                ryeos_app::runtime_db::LaunchClaimOutcome::Claimed
+            ));
+            state
+                .state_store
+                .get_launch_claim(thread_id)
+                .unwrap()
+                .unwrap()
+        }
+    };
+    assert!(
+        state
+            .callback_tokens
+            .set_launch_owner(&capability.token, claim.claimed_by)
+    );
+    let thread_auth = state
+        .thread_auth
+        .mint(
+            thread_id,
+            "fp:server-authoritative-principal".to_string(),
+            vec!["execute".to_string()],
+            None,
+            state.threads.site_id(),
+            state.threads.site_id(),
+            std::time::Duration::from_secs(300),
+        )
+        .unwrap();
+    let outcome = ryeos_executor::execution::runtime_dispatch::handle(
+        &json!({
+            "callback_token": capability.token,
+            "thread_id": thread_id,
+            "thread_auth_token": thread_auth.token,
+            "action": {
+                "operation_id": "1".repeat(64),
+                "item_id": TOOL,
+                "ref_bindings": {},
+                "product_selections": [],
+                "thread": "inline",
+            },
+        }),
+        &state,
+    )
+    .await;
+    (state, outcome, project)
+}
+
+fn ceiling_code(error: &anyhow::Error) -> Option<&str> {
+    match error.downcast_ref::<ryeos_executor::dispatch_error::DispatchError>() {
+        Some(ryeos_executor::dispatch_error::DispatchError::LaunchPolicyForbidden {
+            code, ..
+        }) => Some(code.as_str()),
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
+    let (state, outcome, _project) = call_under(
+        ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
+            max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
+            workspace_access:
+                ryeos_state::objects::ThreadWorkspaceCeiling::ImmutableCurrentGeneration,
+        },
+        THREAD,
+    )
+    .await;
+    let error = outcome.expect_err("the tool is above the ceiling");
+    assert_eq!(
+        ceiling_code(&error),
+        Some("thread_ceiling_effect_class_exceeded"),
+        "{error:#}"
+    );
+    assert!(
+        state.threads.get_thread(THREAD).unwrap().is_some(),
+        "the caller's own thread is untouched"
+    );
+
+    // Positive control: the same call under the node-root ceiling passes the
+    // ceiling check; whatever it meets next is not the ceiling's refusal.
+    let (_state, unbounded, _project) = call_under(
+        ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+        "T-unbounded-preflight",
+    )
+    .await;
+    if let Err(error) = &unbounded {
+        assert_ne!(
+            ceiling_code(error),
+            Some("thread_ceiling_effect_class_exceeded"),
+            "{error:#}"
+        );
+        eprintln!("unbounded control reached past preflight: {error:#}");
+    }
+}
