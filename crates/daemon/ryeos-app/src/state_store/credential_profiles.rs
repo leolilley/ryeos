@@ -223,13 +223,13 @@ impl StateStore {
 
     pub fn list_credential_profiles_for_owner(
         &self,
-        owner_principal: &str,
+        owner_identity: &ryeos_state::principal_id::PrincipalId,
         after: Option<&str>,
         limit: usize,
     ) -> Result<runtime_db::CredentialProfilePage> {
         self.lock()?
             .runtime_db
-            .list_credential_profiles_for_owner(owner_principal, after, limit)
+            .list_credential_profiles_for_owner(owner_identity, after, limit)
     }
 
     pub fn acquire_credential_profile(
