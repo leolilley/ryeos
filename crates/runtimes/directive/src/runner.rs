@@ -38,6 +38,8 @@ use ryeos_runtime::events::RuntimeEventType;
 use ryeos_runtime::{TerminalCompletion, ThreadTerminalStatus};
 
 mod request_context;
+#[cfg(test)]
+mod return_output_tests;
 
 /// The tools a launch offers the model on its first turn: the tools its
 /// capabilities admit, plus the lifecycle return tool when outputs are
@@ -735,23 +737,20 @@ fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> St
     .expect("fixed callback error envelope serializes")
 }
 
+/// The `tool_arguments_invalid` result for a `directive_return` whose
+/// arguments do not fit the declared outputs (a missing or null one, or one
+/// whose JSON type is not the declared `type`), or `None` when they fit. The
+/// arguments are checked exactly as given, never coerced. A schema that does
+/// not compile is not a refusal of the model's call.
 fn directive_output_validation_error(
     outputs: Option<&[OutputSpec]>,
     arguments: &Value,
 ) -> Option<String> {
-    outputs.and_then(|outputs| {
-        outputs.iter().find_map(|output| {
-            arguments
-                .get(&output.name)
-                .is_none_or(Value::is_null)
-                .then(|| {
-                    format!(
-                        "directive_return: missing required output '{}'",
-                        output.name
-                    )
-                })
-        })
-    })
+    let schema = request_context::directive_return_schema(outputs?);
+    let faults = ryeos_engine::runtime::config_schema::check_exact_params(&schema, arguments)
+        .ok()
+        .filter(|faults| !faults.is_empty())?;
+    Some(tool_arguments_invalid_error(&faults))
 }
 
 fn recovered_return_nudge_seen(
@@ -6463,10 +6462,8 @@ impl Runner {
                                 &args,
                             );
 
-                            if let Some(err) = validation_error {
-                                serde_json::to_string(&json!({"error": err})).unwrap_or_else(|_| {
-                                    "{\"error\":\"output validation failed\"}".to_string()
-                                })
+                            if let Some(refusal) = validation_error {
+                                refusal
                             } else {
                                 // Publish outputs as artifact (non-fatal)
                                 record_callback_warning(
