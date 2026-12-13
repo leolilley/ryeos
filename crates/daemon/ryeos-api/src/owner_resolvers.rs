@@ -3,7 +3,7 @@
 //! (`owner: { record_kind: <kind>, request_field: <field> }`); the gate
 //! calls the resolver registered here for that kind.
 
-use ryeos_app::owner_resolvers::{OwnerResolvers, RecordOwner};
+use ryeos_app::owner_resolvers::{OwnerResolvers, RecordOwner, ResolveOwner};
 use ryeos_app::state::AppState;
 
 fn internal(error: impl std::fmt::Display) -> String {
@@ -39,6 +39,7 @@ fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     thread(state, &record.thread_id)
 }
 
+#[cfg(feature = "scheduling")]
 /// A schedule: the identity the stored key that registered it acts for now.
 fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> {
     let scheduler = crate::api_state::selected_scheduler(state).map_err(internal)?;
@@ -55,6 +56,7 @@ fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> 
     )
 }
 
+#[cfg(feature = "scheduling")]
 /// A fire: the owner of the schedule its id names.
 fn fire(state: &AppState, fire_id: &str) -> Result<RecordOwner, String> {
     match crate::handlers::scheduler_explain_fire::parse_fire_id(fire_id) {
@@ -65,12 +67,17 @@ fn fire(state: &AppState, fire_id: &str) -> Result<RecordOwner, String> {
 
 /// Every record kind a service item may name.
 pub fn registry() -> OwnerResolvers {
-    OwnerResolvers::new(&[
-        ("command", command),
-        ("fire", fire),
-        ("schedule", schedule),
-        ("thread", thread),
-    ])
+    #[allow(unused_mut)]
+    let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
+        ("command", command as ResolveOwner),
+        ("thread", thread as ResolveOwner),
+    ];
+    #[cfg(feature = "scheduling")]
+    entries.extend([
+        ("fire", fire as ResolveOwner),
+        ("schedule", schedule as ResolveOwner),
+    ]);
+    OwnerResolvers::new(&entries)
 }
 
 #[cfg(test)]
@@ -80,6 +87,10 @@ mod tests {
     #[test]
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
-        assert_eq!(kinds, ["command", "fire", "schedule", "thread"]);
+        if cfg!(feature = "scheduling") {
+            assert_eq!(kinds, ["command", "fire", "schedule", "thread"]);
+        } else {
+            assert_eq!(kinds, ["command", "thread"]);
+        }
     }
 }
