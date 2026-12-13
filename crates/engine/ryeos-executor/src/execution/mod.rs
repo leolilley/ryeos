@@ -2960,7 +2960,7 @@ mod head_advance_on_terminal_tests {
 }
 
 #[cfg(test)]
-mod pinned_child_authority_tests {
+pub(crate) mod pinned_child_authority_tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -3523,7 +3523,7 @@ mod pinned_child_authority_tests {
 
     /// Store one project snapshot of exactly these files and return its hash.
     #[cfg(target_os = "linux")]
-    fn store_test_snapshot(
+    pub(crate) fn store_test_snapshot(
         authority: &ryeos_state::PinnedStateAuthority,
         files: &[(&str, &str)],
     ) -> String {
