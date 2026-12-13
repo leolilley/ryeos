@@ -80,14 +80,15 @@ pub async fn handle(
     // not see the schedule learns nothing about its fires.
     let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
     if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
+        && super::scheduler_list::visible_to(
+            &spec.execution,
+            ctx.acting_identity(&state.engine.trust_store).as_ref(),
+            true,
+        )
     {
         // visible
     } else {
-        ctx.require_owner(
-            &state.engine.trust_store,
-            ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
-        )?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     let journal = read_fire_journal_entries(scheduler.app_root(), &schedule_id, &req.fire_id)

@@ -188,7 +188,7 @@ fn owned_session(
     }
     ctx.require_owner(
         &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
     )?;
     Ok(session)
 }
@@ -219,7 +219,7 @@ fn owned_session_placement(
     }
     ctx.require_owner(
         &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(state, &session.owner_principal).as_ref(),
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
     )?;
     Ok(session)
 }
@@ -257,7 +257,7 @@ async fn status(
         }
         ctx.require_owner(
             &state.engine.trust_store,
-            ryeos_app::record_owner::key_owner(&state, &session.owner_principal).as_ref(),
+            ryeos_app::record_owner::session_owner(&state, session)?.as_ref(),
         )?;
     }
     let handoff = state
@@ -267,7 +267,7 @@ async fn status(
     if let Some((_job, operation)) = &handoff {
         ctx.require_owner(
             &state.engine.trust_store,
-            ryeos_app::record_owner::key_owner(&state, &operation.owner_principal).as_ref(),
+            ryeos_app::record_owner::handoff_owner(&state, operation)?.as_ref(),
         )?;
     }
     if session.is_none() && handoff.is_none() {
@@ -4555,7 +4555,7 @@ async fn resume_committed_handoff_locked(
     {
         ctx.require_owner(
             &state.engine.trust_store,
-            ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
+            ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
         )?;
         if let Some(terminal) =
             fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
@@ -4674,7 +4674,7 @@ async fn resume_committed_handoff_locked(
     }
     ctx.require_owner(
         &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(state, &operation.owner_principal).as_ref(),
+        ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
     )?;
     if let Some(terminal) =
         fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?

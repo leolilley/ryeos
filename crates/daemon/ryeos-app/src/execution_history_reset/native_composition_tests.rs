@@ -58,6 +58,9 @@ fn history_reset_composes_replay_cutover_and_preserves_stable_credentials() {
         updated_at_ms: 2,
         activation_json: r#"{"kind":"ceremony"}"#.to_owned(),
         slot_value_digests_json: None,
+        owner_identity: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
     };
     let mut enrolling = profile.clone();
     enrolling.profile_id = "retired-enrollment".to_owned();

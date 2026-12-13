@@ -46,10 +46,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
 
     let yaml_path = super::scheduler_register::canonical_schedule_source_path(
         scheduler.app_root(),

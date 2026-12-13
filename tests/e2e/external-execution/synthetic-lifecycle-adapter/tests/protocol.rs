@@ -663,6 +663,16 @@ fn install_active_test_credential_profile(state: &ryeos_app::state::AppState) {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: &operator.principal_id(),
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(&operator.principal_id())
+                .map(|owner| owner.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
             home_id,
         })
         .unwrap();

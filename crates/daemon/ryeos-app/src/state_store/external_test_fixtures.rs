@@ -503,6 +503,10 @@ impl StateStore {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: &profile,
                 owner_principal,
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: credential_home_id,
             })?;
         g.runtime_db.acquire_credential_profile(

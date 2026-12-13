@@ -246,6 +246,14 @@ fn plant_codex_double(state_path: &Path, fixture: &FastFixture, control: &Path) 
         activation: CredentialActivation::Ceremony,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &owner_principal,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(
+                owner_principal
+                    .strip_prefix("fp:")
+                    .unwrap_or(&owner_principal),
+            )
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     let lock_id = "credential-enrollment:codex-session-double";
