@@ -2060,7 +2060,7 @@ mod tests {
             .downcast_ref::<NodePolicySectionSchemaStale>()
             .expect("the refusal is typed")
             .clone();
-        assert_eq!((stale.stored, stale.required), (5, 6));
+        assert_eq!((stale.stored, stale.required), (5, 7));
         assert!(stale.reset_section_needed);
         let filled = stale
             .clone()
@@ -2074,7 +2074,7 @@ mod tests {
         assert!(
             message.contains(&filled.cure_command())
                 && message.contains("schema 5")
-                && message.contains("schema 6"),
+                && message.contains("schema 7"),
             "{message}"
         );
 
