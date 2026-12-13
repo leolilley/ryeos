@@ -733,7 +733,7 @@ fn in_process_child_linked_without_its_event_is_not_given_one_by_reconcile() {
             !store
                 .child_lineage_event_recorded(parent_id, child_id)
                 .expect("read the lineage event"),
-            "reconcile reports this child and writes no event, the first time or the second"
+            "the store writes no event for this child, the first time or the second"
         );
         assert_eq!(
             store
