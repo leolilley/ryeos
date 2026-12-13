@@ -16,6 +16,15 @@ fn unix_now() -> u64 {
 
 /// A grant for `key` issued by the operator, requiring `conditions`.
 fn grant_requiring(state: &AppState, key: &SigningKey, conditions: Vec<Condition>) -> String {
+    grant_shaped(state, key, |content| content.conditions = conditions)
+}
+
+/// A grant for `key` issued by the operator, its content shaped by `shape`.
+fn grant_shaped(
+    state: &AppState,
+    key: &SigningKey,
+    shape: impl FnOnce(&mut ryeos_node_runtime::identity::GrantContent),
+) -> String {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -23,7 +32,7 @@ fn grant_requiring(state: &AppState, key: &SigningKey, conditions: Vec<Condition
     let fp = lillux::signature::compute_fingerprint(&vk);
     let mut content =
         ryeos_node_runtime::identity::GrantContent::for_tests("conditions", &[SCOPE.to_owned()]);
-    content.conditions = conditions;
+    shape(&mut content);
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
@@ -292,4 +301,32 @@ fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed
         }
         other => panic!("a retired key must be refused typed, got {other:?}"),
     }
+}
+
+#[test]
+fn a_key_acting_in_its_own_right_carries_its_whole_grant_and_hands_on_only_scope_any_names() {
+    const OWN: &str = "ryeos.execute.service.project/list";
+    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
+    crate::test_support::set_membership_classes(&mut state, &[]);
+    let key = SigningKey::from_bytes(&[131u8; 32]);
+    let fp = grant_shaped(&state, &key, |content| {
+        content
+            .capabilities
+            .push(ryeos_node_runtime::grant_body::GrantCapability {
+                name: OWN.to_owned(),
+                scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+                resources: None,
+            });
+    });
+    let principal = send(&state, Arrival::Network, &key, &fp, "nonce-whole-grant").unwrap();
+    assert_eq!(principal.scopes, [SCOPE]);
+    let grant = principal
+        .caller_grant
+        .expect("a key acting in its own right carries its grant");
+    assert_eq!(grant.identity, principal.identity);
+    assert!(
+        grant.entries.iter().any(|entry| entry.capability == OWN
+            && entry.scope == ryeos_runtime::grant_check::Scope::Own)
+    );
+    assert_eq!(grant.unnarrowed_names(), [SCOPE]);
 }

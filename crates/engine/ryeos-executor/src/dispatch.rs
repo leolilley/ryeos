@@ -3634,6 +3634,7 @@ async fn dispatch_via_method_executor(
     let exec_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: Some(ryeos_engine::method_call::MethodCall {
@@ -4105,6 +4106,7 @@ fn dispatch_daemon_owned_inner(
     let ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
@@ -6661,6 +6663,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 .principal_fingerprint
                                                 .clone(),
                                             caller_scopes: ctx.caller_scopes.clone(),
+                                            caller_grant: None,
                                             engine: ctx.engine.clone(),
                                             plan_ctx: ctx.plan_ctx.clone(),
                                             requested_call: Some(
@@ -6952,6 +6955,7 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
     let resolution_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: scope.request_engine().clone(),
         plan_ctx: scope
             .resolution_plan_context_for(&ctx.plan_ctx)
@@ -7688,6 +7692,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(build_test_engine_with_trust(
                 vec![bundle_root.clone()],
                 node_trust_store.clone(),
@@ -7721,6 +7726,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx: ryeos_engine::contracts::PlanContext {
                 logical_project: ryeos_engine::contracts::unestablished_project(&authority),
@@ -10165,6 +10171,7 @@ runtime_authority:
         let ctx = ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,

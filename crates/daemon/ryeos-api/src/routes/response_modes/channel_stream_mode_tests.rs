@@ -661,6 +661,7 @@ fn raw_route(auth: &str, methods: &[&str], path: &str) -> RawRouteSpec {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: ryeos_engine::route_raw::RawRequest::default(),
