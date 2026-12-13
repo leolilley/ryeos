@@ -343,7 +343,7 @@ async fn boot_and_idle(plant: Option<String>) {
             "sh".to_owned(),
             "-c".to_owned(),
             format!(
-                "(timeout 1 bash -c 'exec 3<>/dev/tcp/{address}/9' 2>/dev/null || true); exec \"$0\" \"$@\""
+                "(timeout 1 bash -c 'exec 3<>/dev/tcp/{address}/9' >\"$TMPDIR/plant.log\" 2>&1; echo status=$? >>\"$TMPDIR/plant.log\"); exec \"$0\" \"$@\""
             ),
         ];
         // SAFETY: one test thread runs, and this is set before any daemon starts.
@@ -397,12 +397,12 @@ async fn a_connection_planted_in_the_daemons_process_tree_is_refused() {
     assert!(
         outside.iter().any(|entry| entry.starts_with(&address)),
         "the planted connection to {address} was not found outside the allowed set: {outside:?}; \
-         the kernel log is {} bytes and holds {} lines tagged for this run: {:?}",
+         the kernel log is {} bytes and holds {} lines tagged for this run; the planted command said: {:?}",
         log.len(),
         log.lines()
             .filter(|line| line.contains(&fixture.tag))
             .count(),
-        destinations(&log, &fixture.tag).0
+        std::fs::read_to_string(fixture.scratch.join("plant.log")).unwrap_or_default()
     );
 }
 
