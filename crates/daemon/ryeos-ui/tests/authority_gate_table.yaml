@@ -1590,6 +1590,12 @@ sites:
   calls: 3
   callee: Authorizer::authorize
   changes_with: ''
+- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
+  function: require_tail_capability
+  term: .authorize(
+  calls: 1
+  callee: Authorizer::authorize
+  changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: .authorize(
