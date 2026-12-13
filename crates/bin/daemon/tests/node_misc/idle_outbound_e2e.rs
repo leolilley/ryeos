@@ -215,20 +215,55 @@ impl Fixture {
         // The prefix is passed with its quotes: nft reads the arguments as
         // one rule text, with no shell in between.
         let prefix = format!("\"{}\"", fixture.tag);
-        sudo_ok(&[
-            "nft",
-            "add",
-            "rule",
-            "inet",
-            &fixture.table,
-            "out",
-            "meta",
-            "skuid",
-            &uid,
-            "log",
-            "prefix",
-            &prefix,
-        ]);
+        // One rule counts every packet the account sends, so the test can
+        // show the recording saw traffic. The log rules skip only the
+        // destinations the allowed set admits on every port, so the kernel
+        // log's ring buffer holds the packets that matter rather than the
+        // daemon's loopback chatter; a destination admitted on one port only
+        // is still logged and judged by the test.
+        let rule = |extra: &[&str]| {
+            let mut arguments = vec![
+                "nft",
+                "add",
+                "rule",
+                "inet",
+                fixture.table.as_str(),
+                "out",
+                "meta",
+                "skuid",
+                uid.as_str(),
+            ];
+            arguments.extend_from_slice(extra);
+            sudo_ok(&arguments);
+        };
+        rule(&["counter"]);
+        let open: Vec<String> = allowed_set()
+            .allowed
+            .iter()
+            .filter(|entry| matches!(&entry.port, serde_yaml::Value::String(text) if text == "any"))
+            .map(|entry| entry.address.clone())
+            .collect();
+        for (family, field) in [("ip", "ip daddr"), ("ip6", "ip6 daddr")] {
+            let blocks: Vec<&str> = open
+                .iter()
+                .map(String::as_str)
+                .filter(|block| block.contains(':') == (family == "ip6"))
+                .collect();
+            let list = blocks.join(", ");
+            let mut extra: Vec<&str> = Vec::new();
+            if blocks.is_empty() {
+                extra.extend([
+                    "meta",
+                    "nfproto",
+                    if family == "ip" { "ipv4" } else { "ipv6" },
+                ]);
+            } else {
+                extra.extend(field.split(' '));
+                extra.extend(["!=", "{", &list, "}"]);
+            }
+            extra.extend(["log", "prefix", &prefix]);
+            rule(&extra);
+        }
         std::fs::create_dir_all(&fixture.scratch).ok();
         sudo_ok(&["chown", &fixture.account, fixture.scratch.to_str().unwrap()]);
         // The account must be able to reach the test binary, the daemon and
@@ -255,6 +290,17 @@ impl Fixture {
 
     fn kernel_log(&self) -> String {
         sudo_ok(&["dmesg"])
+    }
+
+    /// How many packets the account sent, from the counting rule.
+    fn packets_sent(&self) -> u64 {
+        let listing = sudo_ok(&["nft", "list", "table", "inet", &self.table]);
+        listing
+            .split("counter packets ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|count| count.parse().ok())
+            .unwrap_or(0)
     }
 }
 
@@ -369,10 +415,9 @@ async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
         None,
         false,
     );
-    let (found, _) = destinations(&log, &fixture.tag);
     assert!(
-        !found.is_empty(),
-        "the kernel log holds no packet from the account, so the recording is not working"
+        fixture.packets_sent() > 0,
+        "the account's packet counter is zero, so the recording is not working"
     );
     let outside = violations(&allowed_set(), &log, &fixture.tag);
     assert!(
