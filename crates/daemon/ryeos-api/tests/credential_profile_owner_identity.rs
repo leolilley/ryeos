@@ -219,7 +219,7 @@ async fn every_key_of_the_owning_identity_owns_a_profile_and_no_other_identity_d
 }
 
 #[tokio::test]
-async fn creating_a_profile_is_refused_typed_when_the_key_acts_for_no_identity() {
+async fn creating_a_profile_is_refused_typed_when_the_node_resolves_no_identity() {
     let (_tmp, _store_owner, mut state) = test_state::build_test_state();
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -240,7 +240,10 @@ async fn creating_a_profile_is_refused_typed_when_the_key_acts_for_no_identity()
     match extract_handler_error(&refused) {
         Some(HandlerError::Structured { code, status, .. }) => {
             assert_eq!(code, "owner_resolution_unavailable");
-            assert_eq!(status, 403);
+            assert_eq!(
+                status, 503,
+                "a node that cannot resolve owners is the node's cause"
+            );
         }
         other => panic!("expected a typed refusal, got {other:?}: {refused:#}"),
     }

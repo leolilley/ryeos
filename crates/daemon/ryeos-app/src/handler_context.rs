@@ -1001,6 +1001,42 @@ impl HandlerContext {
             .map(|owner| owner.principal)
     }
 
+    /// The identity this caller acts for, which a record it creates is owned
+    /// by; refused, typed by cause, when it has none. An unverified caller is
+    /// refused as unverified. A node that cannot resolve owners (no registry,
+    /// damaged succession records) answers 503 with the resolver's code: the
+    /// cause is the node's, not the caller's. A key the node resolves to no
+    /// identity (retired or revoked, not a key, conflicting records) answers
+    /// 403 with the resolver's code.
+    pub fn require_acting_identity(
+        &self,
+        trust: &ryeos_engine::trust::TrustStore,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+        self.require_verified()?;
+        if let Some(identity) = self.acting_identity(trust) {
+            return Ok(identity);
+        }
+        use ryeos_engine::trust::OwnerRefusal;
+        let (code, status, message) = match trust.owner_for(&self.fingerprint) {
+            Ok(_) | Err(OwnerRefusal::Unavailable) => (
+                "owner_resolution_unavailable",
+                503,
+                "this node cannot resolve which identity the calling key acts for",
+            ),
+            Err(refusal @ OwnerRefusal::ChainCorrupt { .. }) => (
+                refusal.code(),
+                503,
+                "this node's succession records are damaged, so the calling key's identity cannot be resolved",
+            ),
+            Err(refusal) => (
+                refusal.code(),
+                403,
+                "the calling key acts for no identity on this node",
+            ),
+        };
+        Err(crate::handler_error::typed_refusal(code, status, message))
+    }
+
     /// Returns true when the caller is verified and acts for `owner`, the
     /// identity that owns a stored record (`crate::record_owner`). A caller
     /// with no identity owns nothing, and a record with no owner is nobody's.
@@ -1498,6 +1534,43 @@ mod tests {
         assert!(!unverified.is_owner(&trust, Some(&owner)));
         let stated = HandlerContext::new(key(), vec![], true).with_identity(Some(identity('c')));
         assert!(!stated.is_owner(&trust, Some(&owner)));
+    }
+
+    /// The acting identity is refused by cause: unverified as unverified, a
+    /// node that cannot resolve owners as the node's (503), a key with no
+    /// identity as the caller's (403).
+    #[test]
+    fn a_missing_acting_identity_is_refused_by_its_cause() {
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        let caller = HandlerContext::new(key(), vec![], true);
+        assert_eq!(
+            caller.require_acting_identity(&trust).unwrap(),
+            trust.owner_for(&key()).unwrap().principal
+        );
+
+        let unverified = HandlerContext::new(key(), vec![], false);
+        assert!(matches!(
+            unverified.require_acting_identity(&trust),
+            Err(HandlerError::BadRequest(_))
+        ));
+
+        let no_registry = ryeos_engine::trust::TrustStore::empty();
+        match caller.require_acting_identity(&no_registry) {
+            Err(HandlerError::Structured { code, status, .. }) => {
+                assert_eq!(code, "owner_resolution_unavailable");
+                assert_eq!(status, 503);
+            }
+            other => panic!("expected a node refusal, got {other:?}"),
+        }
+
+        let not_a_key = HandlerContext::new("user:someone".to_owned(), vec![], true);
+        match not_a_key.require_acting_identity(&trust) {
+            Err(HandlerError::Structured { code, status, .. }) => {
+                assert_eq!(code, "owner_not_a_key_fingerprint");
+                assert_eq!(status, 403);
+            }
+            other => panic!("expected a caller refusal, got {other:?}"),
+        }
     }
 
     #[test]

@@ -13,22 +13,13 @@ pub const SCHEDULED_AUTHORITY_REFUSED: &str = "scheduled_authority_refused";
 pub const SCHEDULE_POLICY_CAPABILITY_NOT_COVERED: &str = "schedule_policy_capability_not_covered";
 
 /// The identity a registration is owned by: the one the caller acts for,
-/// refused with the owner resolver's code when its key acts for none.
+/// refused by cause when it has none.
 pub(crate) fn registering_owner(
     ctx: &ryeos_app::handler_context::HandlerContext,
     trust: &ryeos_engine::trust::TrustStore,
 ) -> Result<ryeos_state::principal_id::PrincipalId> {
-    ctx.acting_identity(trust).ok_or_else(|| {
-        let code = trust
-            .owner_for(&ctx.fingerprint)
-            .err()
-            .map_or("owner_resolution_unavailable", |refusal| refusal.code());
-        anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
-            code,
-            403,
-            "the registering key acts for no identity on this node",
-        ))
-    })
+    ctx.require_acting_identity(trust)
+        .map_err(anyhow::Error::new)
 }
 
 pub(crate) fn structured_refusal(

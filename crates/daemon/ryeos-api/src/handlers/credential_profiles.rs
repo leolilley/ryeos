@@ -25,26 +25,6 @@ fn require_operator<'a>(
     Ok(&ctx.fingerprint)
 }
 
-/// The identity the caller acts for, which owns the profiles it creates and
-/// lists; refused, typed, when its key acts for none on this node.
-fn acting_owner(
-    state: &AppState,
-    ctx: &HandlerContext,
-) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
-    let trust = &state.engine.trust_store;
-    ctx.acting_identity(trust).ok_or_else(|| {
-        let code = trust
-            .owner_for(&ctx.fingerprint)
-            .err()
-            .map_or("owner_resolution_unavailable", |refusal| refusal.code());
-        ryeos_app::handler_error::typed_refusal(
-            code,
-            403,
-            "the calling key acts for no identity on this node",
-        )
-    })
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRequest {
@@ -70,7 +50,7 @@ async fn create(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let owner = require_operator(&state, &ctx)?.to_owned();
-    let owner_identity = acting_owner(&state, &ctx)?;
+    let owner_identity = ctx.require_acting_identity(&state.engine.trust_store)?;
     let activation = match req.activation {
         ryeos_app::runtime_db::CredentialActivation::DeliveredSecret { names } => {
             ryeos_app::runtime_db::CredentialActivation::delivered_secret(names)
@@ -189,7 +169,7 @@ async fn list(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     require_operator(&state, &ctx)?;
-    let owner = acting_owner(&state, &ctx)?;
+    let owner = ctx.require_acting_identity(&state.engine.trust_store)?;
     let max_limit = ryeos_app::runtime_db::CREDENTIAL_PROFILE_LIST_MAX_LIMIT;
     if !(1..=max_limit).contains(&req.limit) {
         return Err(HandlerError::BadRequest(format!(
