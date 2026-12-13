@@ -146,6 +146,7 @@ async fn call_under(
         .seed_launch_metadata(
             thread_id,
             &ryeos_app::launch_metadata::RuntimeLaunchMetadata {
+                launch_driver: Some(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime),
                 resume_context: Some(resume_context()),
                 ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted("policy:test")
             },
