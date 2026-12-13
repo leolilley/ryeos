@@ -196,6 +196,10 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and the key no longer acts for an
     /// identity on this node (retired, revoked, or its records conflict).
     Owner(ryeos_engine::trust::OwnerRefusal),
+    /// The caller proved it holds the key, and the node could not read what
+    /// it needed to tell (an issuer's grants, a role): the node's cause, not
+    /// the grant's.
+    Machine(String),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -216,6 +220,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Role(refusal) => write!(formatter, "{refusal}"),
             Self::Condition(unmet) => write!(formatter, "{unmet}"),
             Self::Owner(refusal) => write!(formatter, "{}: {refusal}", refusal.code()),
+            Self::Machine(cause) => write!(formatter, "authority unavailable: {cause}"),
         }
     }
 }
@@ -920,7 +925,7 @@ fn judge_issuer_chain(
         ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
             .map_err(|refusal| refusal.to_string())
     };
-    let presented = held_grant(grant, read_role).map_err(RequestAuthError::Refused)?;
+    let presented = held_grant(grant, read_role).map_err(RequestAuthError::Machine)?;
     let mut source = DirectoryIssuerGrants::new(
         &state.config.authorized_keys_dir,
         &state.identity,
@@ -935,11 +940,11 @@ fn judge_issuer_chain(
         },
         read_role,
     )
-    .map_err(RequestAuthError::Refused)?;
+    .map_err(RequestAuthError::Machine)?;
     match judge_grant(&presented, &mut source) {
         Ok((_, dead)) => mark_broken(&mut caller_grant.entries, &dead),
         Err(refusal @ IssuerRefusal::Store(_)) => {
-            return Err(RequestAuthError::Refused(format!(
+            return Err(RequestAuthError::Machine(format!(
                 "{}: {refusal:?}",
                 refusal.code()
             )));

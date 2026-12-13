@@ -109,6 +109,15 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                     }),
                     thread_id: None,
                 },
+                crate::auth::RequestAuthError::Machine(cause) => RouteDispatchError::Structured {
+                    code: "authority_unavailable".to_owned(),
+                    status: 503,
+                    body: serde_json::json!({
+                        "error": format!("authority unavailable: {cause}"),
+                        "error_code": "authority_unavailable",
+                    }),
+                    thread_id: None,
+                },
                 crate::auth::RequestAuthError::Refused(_) => RouteDispatchError::Unauthorized,
             }
         })?;
