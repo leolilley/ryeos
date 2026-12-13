@@ -5,7 +5,7 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
 **owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests of `crates/daemon/ryeos-ui/tests/ui_stream_policy.rs` and `ui_launch.rs`, `crates/daemon/ryeos-app/src/state_store/tests/workspace_release_tests.rs` and `crates/daemon/ryeos-app/src/execution_history_reset.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
-`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`, and `crates/daemon/ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs`. every other file under `crates/bin/daemon/tests` with a sleep (piece 8; `handoff_crash_recovery_e2e.rs` is piece 7). Not yet swept: every other file with a
+`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`, and `crates/daemon/ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs`. every other file under `crates/bin/daemon/tests` with a sleep (piece 8; `handoff_crash_recovery_e2e.rs` is piece 7). For piece 10, `launch/` and `directive_runs/` under `crates/bin/daemon/tests` (every `sleep(` site there). Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
 | File:line | What | Class | Reason |
@@ -99,4 +99,15 @@ sleep or a sub-second deadline.
 | bin/daemon/tests/launch_trust_scheduler_e2e.rs:140, 161, 296 | 200 ms polls under 10 to 60 s deadlines; the 10 s one (l.148) is now 30 s | fixed | the dispatch-failure log line wait was a 10 s upper bound on a scheduler's progress |
 | bin/daemon/tests/detached_birth_refusal_e2e.rs:198, 259, 285 | polls under 60 and 120 s deadlines; a 5 s sleep before checking no child was born | safe | the sleep is a negative check a stall can only make pass |
 | bin/daemon/tests/resume_grant_revoked_e2e.rs, live_root_resume_e2e.rs, job_memory_limit_e2e.rs, execution_history_reset_scheduler_e2e.rs, directive_compaction_crash_e2e.rs, project_schedule_deploy_e2e.rs, leased_session_startup_e2e.rs (their sleeps) | 50 ms to 2 s polls under 30 to 240 s deadlines | safe | observation waits; the asserted bounds are 60 s and 120 s |
+| bin/daemon/tests/directive_runs/directive_runtime_e2e.rs:655-664 | wait for a listed thread: 40 polls of 50 ms (2 s), now 600 (30 s) | fixed | a 2 s upper bound on a daemon's listing |
+| bin/daemon/tests/directive_runs/directive_runtime_e2e.rs:954-966, 2363-2373 | `poll_thread` and the rebind first-thread wait: 120 polls of 100 ms, now 300 | fixed | 12 s upper bounds on progress |
+| bin/daemon/tests/directive_runs/directive_runtime_e2e.rs:2151, 2535, 2811, 2957, 2997, 3302 | 100 to 500 ms polls under 30 s to 60 s bounds; `QUIET` is a lower-bound quiet window | safe | observation waits and a lower bound |
+| bin/daemon/tests/launch/cancel_follow_e2e.rs:450, 467 | wait for a follow stream and the cancel outcome: 10 s and 20 s, now 30 s | fixed | upper bounds on processes under load |
+| bin/daemon/tests/launch/cancel_running_tool_e2e.rs:408-410 | killed tool group exits: 15 s, now 30 s | fixed | an upper bound on a process exit |
+| bin/daemon/tests/launch/cancel_running_tool_e2e.rs:216, 392, 424 | polls under 30 to 60 s bounds | safe | observation waits |
+| bin/daemon/tests/launch/vault_provider_narrow_e2e.rs:661, 712, 757 | pid appears, exec, outcome: 15 s each, now 30 s | fixed | upper bounds on processes under load |
+| bin/daemon/tests/launch/ (codex_session, launch_refusal, capability_provider, worker_session_on_pushed_head, live_project_sourced_runtime; other vault_provider_narrow sleeps) | 50 ms to 500 ms polls under 60 to 120 s bounds or 60 s `for` loops | safe | observation waits |
+| bin/daemon/tests/directive_runs/ (directive_pushed_head, delegate, finish_check, plan_tool, issued_attempt_kill, restart_resume_retry, run_deadline) | 20 ms to 500 ms polls under 60 to 120 s bounds | safe | observation waits |
+| bin/daemon/tests/directive_runs/restart_resume_retry_e2e.rs:185 | 3 s dwell so a stream's fragments are recorded before a kill | safe | a lower bound; more time only records more |
+| bin/daemon/tests/directive_runs/run_deadline_e2e.rs:691, 696, 708 | 8 s dwell before killing the node (run timeout 40 s), stay down until 50 s, 3 s dwell then no model call | safe | the first leaves 32 s of margin; the others are lower bounds or a negative check |
 

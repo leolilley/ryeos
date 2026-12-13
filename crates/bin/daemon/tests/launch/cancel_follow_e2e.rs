@@ -447,7 +447,7 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
     );
     assert_eq!(body["status"], "cancelled", "body={body}");
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let alive: Vec<i32> = child_ids
             .iter()
@@ -464,7 +464,7 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let all = loop {
         let all = run.h.list_threads(200).await.expect("list threads");
         let unsettled: Vec<(String, String)> = all

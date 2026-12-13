@@ -405,7 +405,7 @@ async fn run_probe(emit_frames: bool) {
         "cancel returned {cancel_status}: {cancel_body}"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline && (pid_alive(pids[0]) || pid_alive(pids[1])) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
