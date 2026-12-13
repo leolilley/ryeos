@@ -13,6 +13,9 @@ use ryeos_state::objects::WorkspaceGenerationPair;
 fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input() {
     let (_temp, _store_owner, state) =
         crate::augmentations::compose_context_positions::tests::bound_runtime_children_fixture();
+    // The daemon arms the node-owned copy allowance at start-up; the test
+    // arms it the same way, with the production function.
+    crate::execution::arm_private_materialization_copy_limit(32 * 1024 * 1024).unwrap();
     let authority = crate::execution::pinned_state_authority(&state).unwrap();
     let base = store_test_snapshot(&authority, &[("data/a.txt", "base\n")]);
     let input = store_test_snapshot(&authority, &[("data/a.txt", "input at detach\n")]);
