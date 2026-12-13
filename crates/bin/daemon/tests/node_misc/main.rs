@@ -23,6 +23,7 @@ mod large_object_quarantine_e2e;
 mod node_journal_e2e;
 mod node_start_failure_e2e;
 mod node_status_exit_e2e;
+mod outcome_events_e2e;
 mod pinned_advance_head_e2e;
 mod records_read_e2e;
 mod respawn_taken_port_e2e;
