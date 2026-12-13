@@ -13,7 +13,8 @@
 //!   in the request: every field present names a record, and each record's
 //!   owner must be the same; none present is what `when_absent` declares,
 //!   `collection` (the caller's own records) or `node_wide` (data no owner
-//!   holds; only a scope-any capability admits it). `when_absent` is
+//!   holds; only a scope-any capability admits it) or `refused` (the request
+//!   must name a record). `when_absent` is
 //!   required beside a list and refused beside a single field.
 //! - `owner: { record_kind: <kind>, of: caller }`: a collection of the
 //!   caller's own records of that kind; the handler returns only records the
@@ -44,6 +45,8 @@ pub enum WhenAbsent {
     Collection,
     /// Node-wide data no owner holds.
     NodeWide,
+    /// The request is refused, typed: it must name a record.
+    Refused,
 }
 
 /// What a service acts on, as its item declares it.
@@ -122,7 +125,7 @@ impl std::fmt::Display for ServiceOwnerRefusal {
             ),
             Self::WhenAbsentMissing => write!(
                 f,
-                "a service whose `request_field` is a list must declare `when_absent: collection | node_wide`"
+                "a service whose `request_field` is a list must declare `when_absent: collection | node_wide | refused`"
             ),
             Self::WhenAbsentNotAllowed => write!(
                 f,
@@ -130,7 +133,7 @@ impl std::fmt::Display for ServiceOwnerRefusal {
             ),
             Self::WhenAbsentUnknown(value) => write!(
                 f,
-                "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide"
+                "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide | refused"
             ),
             Self::RefusalUnknown(value) => write!(
                 f,
@@ -231,6 +234,7 @@ pub fn extract_service_owner(
         Some(Value::String(value)) => Some(match value.as_str() {
             "collection" => WhenAbsent::Collection,
             "node_wide" => WhenAbsent::NodeWide,
+            "refused" => WhenAbsent::Refused,
             other => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_owned())),
         }),
         Some(other) => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_string())),

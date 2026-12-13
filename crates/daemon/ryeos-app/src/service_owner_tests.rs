@@ -171,3 +171,19 @@ fn a_list_needs_when_absent_and_one_field_refuses_it() {
     .unwrap_err();
     assert_eq!(none_with.code(), "service_when_absent_not_allowed");
 }
+
+#[test]
+fn a_request_that_must_name_a_record_declares_refused() {
+    let owner = extract_service_owner(&item(
+        json!({"record_kind": "thread", "request_field": ["thread_id", "chain_root_id"], "when_absent": "refused"}),
+        Some("not_found"),
+    ))
+    .unwrap();
+    assert!(matches!(
+        owner,
+        ServiceOwner::Record {
+            when_absent: Some(WhenAbsent::Refused),
+            ..
+        }
+    ));
+}
