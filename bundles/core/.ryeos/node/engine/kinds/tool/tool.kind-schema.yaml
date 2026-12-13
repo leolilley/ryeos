@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T01:13:46Z:4f62d588a5e0ee15cfd6833a5f3b361dade75d326ea233c84c0e4381e8a7326f:pmQGq3d7/ugqSLRX/k9VIx/ot2QFxqk9ToFNzqn4sQqf8myoBd3xRHUsJz095VKpTECQwiOBMjtQuM0AlxYxBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T10:03:14Z:849c28c60e315acdf00865e3afd6fcfa38e5ba97b9d3ed62e625f7eb7c13918c:u9AfRiHTmCPzyUSggx9pc7ypNi6TS8sjVpKMHPST79Ev5gYnn+HitkHVOiSIrSJI9b7P6HZLA5TqYIjRZdvVBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/tool"
 # Items of this kind act only when a caller invokes them, under that caller's own grants.
 activation: invoked
@@ -163,7 +163,7 @@ formats:
 # extracted via metadata.rules from kind-specific keys in parser_config,
 # not enforced at the kind-level shape.
 # Identity composer — this kind has no multi-document composition (no extends chain, no inheritance). Items are loaded as-is.
-inventory_schema_keys: [input_schema, parameters, config_schema]
+inventory_schema_keys: [config_schema]
 inventory_policy:
   admission:
     capability_template: "ryeos.execute.{kind}.{bare_id}"
@@ -316,10 +316,6 @@ runtime:
     - supported_target
     - execution_endpoint
     - resource_authority
-    # Public invocation schemas are inventory metadata consumed before plan
-    # compilation. They are not executable runtime-handler blocks.
-    - input_schema
-    - parameters
     # `config_schema` is validated as a pre-pass against the user's
     # ROOT tool item (see plan_builder.rs::build_plan and
     # runtime/config_schema.rs). Wrapper / runtime YAMLs may declare
