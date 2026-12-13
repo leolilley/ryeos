@@ -1,0 +1,95 @@
+<!-- ryeos:signed:2026-12-12T23:04:19Z:c3cf61a7830b2ad84d22f6b8313c3b2b0d55fea260bf0a6990ef47a04ee7a618:HuSkQYdYrmWG+ylDJsj+7XL9zFIJq9BWjz1YRGgA4wwXIpjn3fgzHYofEalIFTj4pu6NHbeZbNdVmBD+XQU+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+---
+category: ryeos/core/node/cli
+tags: [reference, cli, events, usage, outcome]
+version: "1.0.0"
+description: >
+  Reference: the usage and outcome events an application embedding ryeos reads, the services that carry them, their fields, the capability and scope each is read under, and the resume rule.
+---
+
+# Usage and outcome events
+
+Part of the [CLI reference](../cli-reference.md).
+
+An application that embeds ryeos reads what a run cost and how it ended from
+records the node already keeps. There is one source and one set of read
+services; nothing here is a second store.
+
+## Events
+
+Each event belongs to one chain and one thread and has `event_hash` (its content
+hash), `chain_seq` (the chain's order, part of the signed event), `thread_seq`,
+`event_type`, `ts`, `thread_id` and `chain_root_id`. `event_id` is a
+node-local row number that a projection rebuild renumbers: never key on it; key on `chain_seq`.
+
+### `thread_usage`
+
+Written at each settled turn. The figures are **cumulative** for the thread, so
+the latest event is the thread's total; a later event never lowers a field.
+
+| Payload field | Type | Meaning |
+|---|---|---|
+| `completed_turns` | integer | turns settled so far |
+| `input_tokens`, `output_tokens` | integer | tokens |
+| `spend_usd` | decimal string | exact USD; a JSON number is refused |
+| `spawns_used` | integer | child launches used |
+| `started_at`, `settled_at` | RFC 3339 string | thread start and this settlement |
+| `last_settled_turn_seq` | integer | the last turn counted |
+| `elapsed_ms` | integer | run time so far |
+| `usage_status` | string, may be absent | `partial` or `unavailable` when a turn could not be fully measured; absent means complete |
+
+### Outcome
+
+One terminal event ends a thread: `thread_completed`, `thread_failed`,
+`thread_cancelled`, `thread_killed` or `thread_timed_out`. `thread_continued` is
+not the end of the run: the run goes on in a successor thread of the same
+chain, and its outcome is that successor's terminal event. The `thread_continued`
+payload names no successor; read the chain's later events in `chain_seq` order
+(or list the chain's threads with `threads.chain`).
+The event is a bounded lifecycle fact; the full result and error stay on the
+thread (`threads.get`, `threads.result`). Payload fields:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `outcome_code` | string or null | the run's typed outcome code |
+| `result_present` | boolean | the thread has a result |
+| `result_size_bytes`, `result_digest` | integer, string or null | size and digest of the result; the digest is null when there is none |
+| `has_error` | boolean | the thread has an error |
+| `error_size_bytes`, `error_digest` | integer, string or null | size and digest of the error; the digest is null when there is no error |
+| `process_settlement_witness_digest` | string, may be absent | present on a completed run whose process tree settled cleanly |
+| `error` | object, may be absent | the error itself when it is small; otherwise `error_omitted: true` and `error_preview` |
+| `artifact_count` | integer | artifacts published |
+| `result_project_snapshot_hash`, `result_workspace_output_capture_hash` | string or null | retained result generations |
+
+## Services and capabilities
+
+Each read is a capability, held through a grant, with a scope: `own` (the
+caller's own threads) by default, and `any` for a caller whose grant says so.
+
+| Service | Use | Capability |
+|---|---|---|
+| `threads.tail` | live: an SSE stream that follows the whole chain | `ryeos.execute.service.threads/tail` |
+| `events.chain_replay` | catch-up for a chain, in `chain_seq` order | `ryeos.execute.service.events/chain_replay` |
+| `events.replay` | catch-up for one thread | `ryeos.execute.service.events/replay` |
+| `threads.usage.window` | totals for `last_hour`, `today` or `last_7d` | `ryeos.execute.service.threads/usage/window` |
+| `threads.usage.summary` | rows by namespace, subject, provider, model | `ryeos.execute.service.threads/usage/summary` |
+
+A read of a chain that is not the caller's is answered `404 not_found`, the
+same as a chain that does not exist.
+
+Today the two usage services require their capability. The tail and replay
+services are limited to the caller's own threads by an owner filter and do not
+yet require their capability; the capabilities above are the names they will
+require.
+
+## Resuming
+
+Replay pages are ordered by `chain_seq`. Events are not removed one by one from a chain, and a rebuild of the node's projection replays them with the same `chain_seq` and `event_hash`, so a cursor is never "too old". A terminal chain can be retired as a whole under the node's thread-history retention; a retired chain answers `not_found`. A cursor at or past the last event returns an empty page with no `next_cursor`, and a chain id that is unknown, retired or not the caller's returns `not_found` (the cases are not told apart). Pass the last `chain_seq` you read as
+`after_chain_seq` to get the events after it; `next_cursor` is set when more
+remain. Open `threads.tail` first, then catch up with `events.chain_replay`
+from the last `chain_seq` you hold, so no event falls between the two. An event
+can then arrive on both: key events by `chain_seq` within a chain (the key both reads carry) and
+drop one you already hold, so a usage or outcome is counted once. A tail frame
+puts the `chain_seq` in its SSE `id:` field and the event type in `event:`; the
+synthetic `stream_started` frame has no `id` and is not an event of the chain.
+Reconnecting a tail with `Last-Event-ID: <chain_seq>` resumes after that event.
