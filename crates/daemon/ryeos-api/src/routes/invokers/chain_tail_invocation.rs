@@ -83,6 +83,7 @@ impl CompiledRouteInvocation for CompiledChainTailInvocation {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        require_tail_capability(&ctx)?;
         let floor = caller_floor(&ctx.state, ctx.principal.as_ref())?;
         self.invoke_with_floor(ctx, floor).await
     }
