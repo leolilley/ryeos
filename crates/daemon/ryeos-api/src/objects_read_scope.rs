@@ -365,7 +365,11 @@ fn resolve_placement(
         .dedicated_session(placement_id)
         .map_err(internal)?
     {
-        let owner = ryeos_app::record_owner::key_owner(state, &session.owner_principal);
+        let owner = ryeos_app::record_owner::thread_owner(
+            state,
+            &session.chain_root_id,
+            &session.placement_thread_id,
+        )?;
         if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
             return Err(refuse());
         }
