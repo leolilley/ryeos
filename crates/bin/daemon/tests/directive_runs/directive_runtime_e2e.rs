@@ -319,6 +319,103 @@ async fn e2e_directive_runtime_hello_world_succeeds() {
     drop(mock);
 }
 
+/// An application reads a run's usage from its chain: the `thread_usage`
+/// events a real run under the mock provider records carry the fields the
+/// shipped reference names, and their figures never decrease.
+#[tokio::test(flavor = "multi_thread")]
+async fn e2e_a_directive_run_records_thread_usage_events_with_the_documented_fields() {
+    let mock = MockProvider::start(vec![MockResponse::Text("hello World".into())]).await;
+    let mock_url = mock.base_url.clone();
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, fixture)
+    };
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start daemon with mock provider + workflow bundles");
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive(
+        project.path(),
+        "test/usage",
+        "Say hello.",
+        &[],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let (status, body) = h
+        .post_execute(
+            "directive:test/usage",
+            project.path().to_str().unwrap(),
+            serde_json::json!({}),
+        )
+        .await
+        .expect("post /execute");
+    assert_eq!(status, reqwest::StatusCode::OK, "{body:#}");
+    let thread = body
+        .pointer("/thread/thread_id")
+        .and_then(|v| v.as_str())
+        .expect("the launch names its thread")
+        .to_owned();
+    let chain = body
+        .pointer("/thread/chain_root_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| thread.clone());
+    let events = h
+        .chain_events(&chain)
+        .await
+        .expect("events/chain_replay")
+        .expect("the chain is known");
+    let usage: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|(_, ty, _)| ty == "thread_usage")
+        .map(|(_, _, payload)| payload)
+        .collect();
+    assert!(
+        !usage.is_empty(),
+        "the run recorded no thread_usage: {events:#?}"
+    );
+    let mut last_in = 0;
+    let mut last_out = 0;
+    for payload in &usage {
+        for field in [
+            "completed_turns",
+            "input_tokens",
+            "output_tokens",
+            "spawns_used",
+            "last_settled_turn_seq",
+            "elapsed_ms",
+        ] {
+            assert!(
+                payload[field].is_u64(),
+                "`{field}` is not an integer: {payload}"
+            );
+        }
+        for field in ["spend_usd", "started_at", "settled_at"] {
+            assert!(
+                payload[field].is_string(),
+                "`{field}` is not a string: {payload}"
+            );
+        }
+        let (input, output) = (
+            payload["input_tokens"].as_u64().unwrap(),
+            payload["output_tokens"].as_u64().unwrap(),
+        );
+        assert!(
+            input >= last_in && output >= last_out,
+            "usage is cumulative: {usage:#?}"
+        );
+        (last_in, last_out) = (input, output);
+    }
+    assert!(
+        last_in > 0 && last_out > 0,
+        "the mock's usage was recorded: {usage:#?}"
+    );
+    drop(project);
+    drop(mock);
+}
+
 // ── P3b.3: root semantics pin against the REAL directive-runtime spawn ─
 //
 // P1.6 already pinned the root/runtime split using a fixture runtime

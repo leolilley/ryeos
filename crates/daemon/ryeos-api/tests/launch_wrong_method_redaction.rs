@@ -34,6 +34,7 @@ async fn wrong_method_on_a_launch_url_does_not_echo_the_token() {
     raw.response.mode = "json".to_owned();
     raw.response.source = Some("service:admission/claim".to_owned());
     raw.response.source_config = serde_json::Value::Null;
+    raw.response.frame_policy = false;
     let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
     let table = ryeos_api::routes::build_route_table(&[raw], &modes)
         .unwrap_or_else(|errors| panic!("launch route does not compile: {errors:?}"));

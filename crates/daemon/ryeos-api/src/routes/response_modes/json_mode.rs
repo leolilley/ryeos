@@ -397,6 +397,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -602,6 +603,7 @@ mod tests {
                 status: Some(200),
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -643,6 +645,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: Some(RawExecute {
                 item_ref: "tool:x/y".into(),
