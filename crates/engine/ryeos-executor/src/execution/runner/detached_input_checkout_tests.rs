@@ -26,7 +26,7 @@ fn a_resumed_detached_child_checks_out_its_pinned_base_and_re_attaches_its_input
         },
         Some(OriginalPushedHeadRef {
             snapshot_hash: base,
-            original_project_path: PathBuf::from("/laptop/proj"),
+            original_project_path: stale.path().to_path_buf(),
         }),
     );
     let pair = WorkspaceGenerationPair {
