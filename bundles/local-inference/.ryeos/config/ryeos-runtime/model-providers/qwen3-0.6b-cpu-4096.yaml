@@ -1,4 +1,5 @@
-# ryeos:signed:2026-12-13T20:52:26Z:4e0b1b79816361b2025a1f7900c6256e9cc3637ebccb368fd644bf7fd5eb8b30:l9C+JjwVYdlEwn+CVz1IXL8FqBU7Gyb9XiBP48YWf8u+dj/Rvn+if+7IhVqTKSEAiX64TBx5bHlbP8TdJ0rYCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T23:08:07Z:c9ec2f8c81871e4510d6409de11a7f328baf34fcc1acec8ef3960a17e9e93847:5x/cemrOqA9uOWCzYZnLi5h7qM0hfAgBtt/9soQXlEndWNpfqS3QrR5SHRYKleQgPeX3+vXyx+xcZZQjv/FSBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Contract fixture only: a 0.6B CPU route that exercises the provider contract; it is not a usable model.
 category: "ryeos-runtime/model-providers"
 family: chat_completions
 capabilities: {seed: true, temperature: true}
