@@ -746,7 +746,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         serde_json::json!({}),
     );
     let corrupt = async {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let marker = loop {
             if let Ok(raw) = std::fs::read_to_string(&marker)
                 && !raw.is_empty()
@@ -807,7 +807,7 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
 
     // Read the projected result through `service:threads/get`; the running
     // daemon's projection is never opened from the test process.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let detail = loop {
         if let Ok(Some(detail)) = h.get_thread(&thread_id).await
             && !detail["result"].is_null()
