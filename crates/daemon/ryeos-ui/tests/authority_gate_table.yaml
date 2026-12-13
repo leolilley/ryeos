@@ -569,7 +569,7 @@ probes:
   changes_with: AR-4c
 - callee: service_gate::judge
   probe: none
-  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate; no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
+  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator''s stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
   today: {}
   after: {}
   differs: false
@@ -1588,6 +1588,12 @@ sites:
   function: CompiledGatewayStreamInvocation::invoke
   term: .authorize(
   calls: 3
+  callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
+  function: require_tail_capability
+  term: .authorize(
+  calls: 1
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
