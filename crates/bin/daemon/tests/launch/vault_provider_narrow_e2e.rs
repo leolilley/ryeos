@@ -791,7 +791,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
         if std::time::Instant::now() > outcome_deadline {
             let stderr = h.drain_stderr_nonblocking().await;
             panic!(
-                "thread {thread_id} did not get a replacement PID within 15s. \
+                "thread {thread_id} did not get a replacement PID within its bound. \
                  Last known state: {last_observed:?}; last read error: {last_read_error:?}. \
                  Daemon stderr (tail):\n{}",
                 &stderr[stderr.len().saturating_sub(2000)..]

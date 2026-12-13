@@ -15,6 +15,8 @@
 
 pub mod config_schema;
 pub mod handlers;
+#[cfg(test)]
+mod shipped_tool_schema_tests;
 
 pub use handlers::runtime_config::{LiteralRuntimeArgument, RuntimeArgument};
 

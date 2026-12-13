@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:30Z:f0343688cc3aaefffc59d13f720e74e1fbfc4b7b500eae09deea969e4368719a:5f6I6pnQxLKBMqjyJKAH/6Tdizf2/RBJ1OcnOKeDaTW9A7RfCnQD713+h6QlPSzQXDQJvujNgw/rsSl+oHgxAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T10:03:14Z:5b4372162d9fc0aa9dbbe9926e4125898bc596133ba7dc0c483225632c45cb04:eBOfbFim6fDQXEzf0PCtE15XjyjY/ZO5W4qXWDGz7/P8pczJ6WTgEu7uGCThLAawBpkGsGaRUGQ39iqAdSZxCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tool_type: mcp
 executor_id: rye/core/runtimes/mcp/http
 category: mcp/context7
@@ -18,7 +18,7 @@ config:
   server: mcp/servers/context7
   server_config_path: '${project_path}/.ryeos/tools/mcp/servers/context7.yaml'
   tool_name: query-docs
-input_schema:
+config_schema:
   type: object
   properties:
     libraryId:
