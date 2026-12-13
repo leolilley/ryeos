@@ -435,8 +435,18 @@ fn every_href_a_view_carries_comes_from_the_one_same_origin_helper() {
     );
     // The only place a view takes an address is the shell's one `.href(`, and
     // the value it takes is the `link` the boot built with the helper.
+    // `.href()` with no argument reads the page's address; only a call that
+    // takes one attaches an address to a view.
+    let mut attaching = calls(".href(");
+    for (path, reads) in calls(".href()") {
+        let n = attaching.get_mut(&path).unwrap();
+        *n -= reads;
+        if *n == 0 {
+            attaching.remove(&path);
+        }
+    }
     assert_eq!(
-        calls(".href("),
+        attaching,
         BTreeMap::from([("clients/rune/src/shell.rs".to_owned(), 1)])
     );
     let boot = sources
