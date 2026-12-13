@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 const TOOL: &str = "tool:ryeos/core/fetch";
 const THREAD: &str = "T-ceilinged-preflight";
 
-fn create_params(thread_id: &str) -> ThreadCreateParams {
+fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
     let hash = "a".repeat(64);
     ThreadCreateParams {
         thread_id: thread_id.to_string(),
@@ -24,8 +24,8 @@ fn create_params(thread_id: &str) -> ThreadCreateParams {
         item_ref: "directive:test/directive".to_string(),
         executor_ref: "test/executor".to_string(),
         launch_mode: "wait".to_string(),
-        current_site_id: "site:test".to_string(),
-        origin_site_id: "site:test".to_string(),
+        current_site_id: site.to_string(),
+        origin_site_id: site.to_string(),
         upstream_thread_id: None,
         requested_by: Some("user:test".to_string()),
         project_root: None,
@@ -48,7 +48,7 @@ fn create_params(thread_id: &str) -> ThreadCreateParams {
     }
 }
 
-fn resume_context() -> ryeos_app::launch_metadata::ResumeContext {
+fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
     use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal, ProjectContext};
     ryeos_app::launch_metadata::ResumeContext {
         kind: "graph".into(),
@@ -65,8 +65,8 @@ fn resume_context() -> ryeos_app::launch_metadata::ResumeContext {
         original_snapshot_hash: None,
         original_pushed_head_ref: None,
         state_root: None,
-        current_site_id: "site:test".into(),
-        origin_site_id: "site:test".into(),
+        current_site_id: site.into(),
+        origin_site_id: site.into(),
         requested_by: EffectivePrincipal::Local(Principal {
             fingerprint: "fp:test".into(),
             scopes: vec!["execute".into()],
@@ -136,7 +136,7 @@ async fn call_under(
     let project = tempfile::tempdir().unwrap();
     state
         .threads
-        .create_thread_for_test(&create_params(thread_id))
+        .create_thread_for_test(&create_params(thread_id, state.threads.site_id()))
         .unwrap();
     state.threads.mark_running(thread_id).unwrap();
     // The callback's parent carries the sealed lifecycle authority a real
@@ -147,7 +147,7 @@ async fn call_under(
             thread_id,
             &ryeos_app::launch_metadata::RuntimeLaunchMetadata {
                 launch_driver: Some(ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime),
-                resume_context: Some(resume_context()),
+                resume_context: Some(resume_context(state.threads.site_id())),
                 ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted("policy:test")
             },
         )
