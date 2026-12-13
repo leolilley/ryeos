@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T23:04:19Z:c3cf61a7830b2ad84d22f6b8313c3b2b0d55fea260bf0a6990ef47a04ee7a618:HuSkQYdYrmWG+ylDJsj+7XL9zFIJq9BWjz1YRGgA4wwXIpjn3fgzHYofEalIFTj4pu6NHbeZbNdVmBD+XQU+AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T02:44:02Z:f204f6623643e052b3a7f02e596b8ca4d7766452e7a689cb2941a6f42cfca0d8:BQA9ANW+rqs/n1/IeCnhLnfjohevUnQuUniQPnfQ+0tcp7l5WjWGhQvbYZhARcdEssCOu1JS7Va483uuQmelDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -93,3 +93,17 @@ drop one you already hold, so a usage or outcome is counted once. A tail frame
 puts the `chain_seq` in its SSE `id:` field and the event type in `event:`; the
 synthetic `stream_started` frame has no `id` and is not an event of the chain.
 Reconnecting a tail with `Last-Event-ID: <chain_seq>` resumes after that event.
+
+## The tail frame's data
+
+The `data:` of an event frame is one JSON object: the same event record a replay
+page returns, with `event_id`, `chain_root_id`, `chain_seq`, `thread_id`,
+`thread_seq`, `event_type`, `storage_class`, `ts` and `payload`, plus
+`event_hash`, `prev_chain_event_hash` and `prev_thread_event_hash` when the
+event is durable (they are left out, not null, on an ephemeral one). Read
+usage and outcomes from `payload`, with the fields above. Any value the run
+holds as a secret is masked in `payload` before it is sent.
+
+A frame whose `storage_class` is `ephemeral` carries no SSE `id:`, so a
+reconnect never resumes from one; keep the `chain_seq` of the last durable
+frame you saw. The `data:` of `stream_started` is `{"chain_root_id": "<id>"}`.
