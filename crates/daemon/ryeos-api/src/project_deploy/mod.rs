@@ -65,10 +65,8 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
             ryeos_app::project_owner::owner_for_in(&self.engine.trust_store, owner_fingerprint)
                 .ok()
                 .map(|owner| owner.principal);
-        if self
-            .caller
-            .is_owner(&self.engine.trust_store, owner.as_ref())
-        {
+        let (caller, trust) = (&self.caller, &self.engine.trust_store);
+        if caller.is_owner(trust, owner.as_ref()) {
             return Ok(());
         }
         if !self.caller.is_present() {

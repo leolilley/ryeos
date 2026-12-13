@@ -48,7 +48,7 @@ const BETWEEN_TURNS_POLL_MS: u64 = 1500;
 /// is not the caller's.
 struct ThreadOwners {
     state: AppState,
-    caller: ryeos_app::handler_context::HandlerContext,
+    caller: Option<ryeos_state::principal_id::PrincipalId>,
     seen: HashMap<String, bool>,
 }
 
@@ -64,8 +64,7 @@ impl ThreadOwners {
                 &detail.thread_id,
             )
             .is_ok_and(|owner| {
-                self.caller
-                    .is_owner(&self.state.engine.trust_store, owner.as_ref())
+                ryeos_runtime::grant_check::is_own(self.caller.as_ref(), owner.as_ref())
             }),
             _ => false,
         };
@@ -113,7 +112,19 @@ impl CompiledChainTailInvocation {
             .principal
             .as_ref()
             .ok_or(RouteDispatchError::Unauthorized)?;
-        let caller = principal.handler_context();
+        // The route admits only a principal its verifier accepted: a signed
+        // request (which states the identity) or a browser session the UI
+        // adapter restored to its user's key (which then acts for the
+        // identity that key acts for). As before, the stream belongs to the
+        // chain's owner whichever verifier admitted the caller.
+        let caller = principal.handler_context().identity.or_else(|| {
+            ctx.state
+                .engine
+                .trust_store
+                .owner_for(&principal.id)
+                .ok()
+                .map(|owner| owner.principal)
+        });
         let root_detail = ctx
             .state
             .state_store
@@ -126,7 +137,7 @@ impl CompiledChainTailInvocation {
             &root_detail.thread_id,
         )
         .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
-        if !caller.is_owner(&ctx.state.engine.trust_store, root_owner.as_ref()) {
+        if !ryeos_runtime::grant_check::is_own(caller.as_ref(), root_owner.as_ref()) {
             return Err(RouteDispatchError::NotFound);
         }
         let mut owners = ThreadOwners {

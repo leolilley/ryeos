@@ -1463,7 +1463,7 @@ rows:
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: stopped:internal
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
     g08_class: stopped:not_found
@@ -3891,7 +3891,7 @@ rows:
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: stopped:thread_has_no_model_binding
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
     g08_class: stopped:not_found
@@ -4177,7 +4177,7 @@ rows:
     g02_exact: refuse:object_not_in_scope
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
+    g05_second_key: stopped:object_closure_roots_required
     g06_remote_principal: refuse:object_not_in_scope
     g07_remote_node: refuse:object_not_in_scope
     g08_class: refuse:object_not_in_scope
@@ -4210,7 +4210,7 @@ rows:
     g02_exact: refuse:object_not_in_scope
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
+    g05_second_key: stopped:object_closure_roots_required
     g06_remote_principal: refuse:object_not_in_scope
     g07_remote_node: refuse:object_not_in_scope
     g08_class: refuse:object_not_in_scope
@@ -4242,7 +4242,7 @@ rows:
     g02_exact: refuse:object_not_in_scope
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
+    g05_second_key: stopped:objects_get_request_empty
     g06_remote_principal: refuse:object_not_in_scope
     g07_remote_node: refuse:object_not_in_scope
     g08_class: refuse:object_not_in_scope
@@ -4304,7 +4304,7 @@ rows:
     g02_exact: refuse:object_not_in_scope
     g03_none: refuse:missing_required_capability
     g04_other: refuse:object_not_in_scope
-    g05_second_key: refuse:object_not_in_scope
+    g05_second_key: admit
     g06_remote_principal: refuse:object_not_in_scope
     g07_remote_node: refuse:object_not_in_scope
     g08_class: refuse:object_not_in_scope
@@ -6611,7 +6611,7 @@ rows:
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
     g08_class: stopped:not_found
@@ -6756,7 +6756,7 @@ rows:
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: admit
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
     g08_class: stopped:not_found
@@ -6900,7 +6900,7 @@ rows:
     g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: stopped:not_found
+    g05_second_key: stopped:internal
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
     g08_class: stopped:not_found

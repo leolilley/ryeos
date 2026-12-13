@@ -105,7 +105,7 @@ probes:
     g02_exact: refuse:not_found
     g03_none: refuse:not_found
     g04_other: refuse:not_found
-    g05_second_key: refuse:not_found
+    g05_second_key: admit
     g06_remote_principal: refuse:not_found
     g07_remote_node: refuse:not_found
     g08_class: refuse:not_found
@@ -133,7 +133,7 @@ probes:
     g02_exact: refuse:false
     g03_none: refuse:false
     g04_other: refuse:false
-    g05_second_key: refuse:false
+    g05_second_key: admit
     g06_remote_principal: refuse:false
     g07_remote_node: refuse:false
     g08_class: refuse:false
