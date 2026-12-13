@@ -183,6 +183,14 @@ Detector: `ryeos node doctor` (the `ui_browser_sessions` check) and the daemon's
 Operator steps:
 - Re-run `ryeos init` for the profile, or edit the installed `ui_browser_sessions` section to schema 7 with `frame_ancestors: []` (or the origins that may frame the UI) and re-sign it.
 
+## Opening a thread's or chain's live stream needs the tail capability
+
+`GET /chains/{chain}/events/stream` and `GET /threads/{thread}/events/stream` now refuse a caller whose grant lacks `ryeos.execute.service.threads/tail` with 403 `missing required capability`. They checked only that the caller owned the thread. A caller that reaches the stream through `ryeos thread tail` already needs that capability to be handed the stream's address, so it is unaffected, and so is any grant that holds `ryeos.execute.*` or `*`. The browser UI's own chain feed does not use these routes.
+
+Detector: none: a refused request names the capability it lacks.
+Operator steps:
+- If a custom grant opens these stream routes directly, add `ryeos.execute.service.threads/tail` to it.
+
 ## Cuts
 
 ### clean-cut

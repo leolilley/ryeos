@@ -34,6 +34,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        require_tail_capability(&ctx)?;
         // Thread ID comes from input (mode interpolates from captures).
         let thread_id = ctx
             .input
