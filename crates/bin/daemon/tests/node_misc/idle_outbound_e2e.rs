@@ -143,6 +143,7 @@ async fn record(trace: &Path, plant: bool) -> String {
         "-f",
         "-qq",
         "--kill-on-exit",
+        "--seccomp-bpf",
         "-e",
         "trace=%network",
         "-o",
