@@ -9,12 +9,17 @@
 //!   owner before the handler runs. `non_owner_refusal` is then required and
 //!   says whether a caller the owner check turns away is answered `not_found`
 //!   (existence hidden) or `forbidden`.
+//! - A request field is a name, or a dotted path of named struct fields
+//!   (`target.thread_id`), never an index or a wildcard. A path through a
+//!   tagged enum resolves only in the variant that has the field and is
+//!   absent in the others.
 //! - `request_field` may instead be a non-empty list of fields, each optional
 //!   in the request: every field present names a record, and each record's
 //!   owner must be the same; none present is what `when_absent` declares,
 //!   `collection` (the caller's own records) or `node_wide` (data no owner
 //!   holds; only a scope-any capability admits it) or `refused` (the request
-//!   must name a record). `when_absent` is
+//!   must name a record) or `creates` (the request makes a record the caller
+//!   will own). `when_absent` is
 //!   required beside a list and refused beside a single field.
 //! - `owner: { record_kind: <kind>, of: caller }`: a collection of the
 //!   caller's own records of that kind; the handler returns only records the
@@ -47,6 +52,9 @@ pub enum WhenAbsent {
     NodeWide,
     /// The request is refused, typed: it must name a record.
     Refused,
+    /// The request creates a record the caller will own; a capability at
+    /// scope own admits it.
+    Creates,
 }
 
 /// What a service acts on, as its item declares it.
@@ -125,7 +133,7 @@ impl std::fmt::Display for ServiceOwnerRefusal {
             ),
             Self::WhenAbsentMissing => write!(
                 f,
-                "a service whose `request_field` is a list must declare `when_absent: collection | node_wide | refused`"
+                "a service whose `request_field` is a list must declare `when_absent: collection | node_wide | refused | creates`"
             ),
             Self::WhenAbsentNotAllowed => write!(
                 f,
@@ -133,7 +141,7 @@ impl std::fmt::Display for ServiceOwnerRefusal {
             ),
             Self::WhenAbsentUnknown(value) => write!(
                 f,
-                "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide | refused"
+                "service field 'when_absent' has invalid value '{value}'; expected collection | node_wide | refused | creates"
             ),
             Self::RefusalUnknown(value) => write!(
                 f,
@@ -160,6 +168,17 @@ fn text<'a>(
     }
 }
 
+/// Whether `path` is one or more named struct fields joined by dots.
+fn is_field_path(path: &str) -> bool {
+    path.split('.').all(|segment| {
+        let mut chars = segment.chars();
+        chars
+            .next()
+            .is_some_and(|first| first.is_ascii_lowercase() || first == '_')
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    })
+}
+
 /// The `request_field` declaration: one field name, or a non-empty list of
 /// names (each distinct); the flag says it was a list.
 fn request_fields(
@@ -167,7 +186,7 @@ fn request_fields(
 ) -> Result<Option<(Vec<String>, bool)>, ServiceOwnerRefusal> {
     match map.get("request_field") {
         None => Ok(None),
-        Some(Value::String(value)) if !value.trim().is_empty() => {
+        Some(Value::String(value)) if is_field_path(value) => {
             Ok(Some((vec![value.clone()], false)))
         }
         Some(Value::Array(items)) if !items.is_empty() => {
@@ -179,7 +198,7 @@ fn request_fields(
                     }
                     _ => {
                         return Err(ServiceOwnerRefusal::Invalid(
-                            "`request_field` entries must be distinct non-empty strings".to_owned(),
+                            "`request_field` entries must be distinct field paths".to_owned(),
                         ));
                     }
                 }
@@ -187,7 +206,7 @@ fn request_fields(
             Ok(Some((fields, true)))
         }
         Some(_) => Err(ServiceOwnerRefusal::Invalid(
-            "`request_field` must be a non-empty string or a non-empty list of strings".to_owned(),
+            "`request_field` must be a field path or a non-empty list of field paths".to_owned(),
         )),
     }
 }
@@ -235,6 +254,7 @@ pub fn extract_service_owner(
             "collection" => WhenAbsent::Collection,
             "node_wide" => WhenAbsent::NodeWide,
             "refused" => WhenAbsent::Refused,
+            "creates" => WhenAbsent::Creates,
             other => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_owned())),
         }),
         Some(other) => return Err(ServiceOwnerRefusal::WhenAbsentUnknown(other.to_string())),

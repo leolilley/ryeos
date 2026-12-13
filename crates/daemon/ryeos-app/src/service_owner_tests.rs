@@ -187,3 +187,27 @@ fn a_request_that_must_name_a_record_declares_refused() {
         }
     ));
 }
+
+#[test]
+fn a_field_is_a_name_or_a_dotted_path_of_named_fields() {
+    let owner = extract_service_owner(&item(
+        json!({"record_kind": "thread", "request_field": ["target.thread_id"], "when_absent": "creates"}),
+        Some("not_found"),
+    ))
+    .unwrap();
+    assert!(matches!(
+        owner,
+        ServiceOwner::Record {
+            ref request_fields,
+            when_absent: Some(WhenAbsent::Creates),
+            ..
+        } if request_fields == &["target.thread_id".to_owned()]
+    ));
+    for path in ["a..b", ".a", "a.", "a[0]", "a.*", "A.b", "a b", "1a"] {
+        let refused = extract_service_owner(&item(
+            json!({"record_kind": "thread", "request_field": path}),
+            Some("not_found"),
+        ));
+        assert!(refused.is_err(), "{path}");
+    }
+}
