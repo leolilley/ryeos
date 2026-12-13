@@ -1,6 +1,9 @@
 //! A node with no configured peers reaches nothing beyond its own host at
 //! boot or while idle.
 //!
+//! Limit: the log is matched on the account's uid, so packets sent by a
+//! process the daemon runs under another uid are not recorded.
+//!
 //! The test makes a throwaway account, adds a kernel packet-log rule that
 //! logs every packet that account sends (IPv4 and IPv6, every protocol, from
 //! the first packet), and runs the daemon and the test's own harness as that
