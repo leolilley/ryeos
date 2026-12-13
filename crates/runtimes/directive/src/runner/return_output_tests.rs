@@ -49,9 +49,13 @@ fn a_missing_or_null_output_is_refused_with_the_same_code() {
 }
 
 #[test]
-fn an_undeclared_type_name_is_not_this_call_s_refusal() {
-    let outputs = [spec("x", Some("list"))];
-    assert!(refusal(&outputs, json!({"x": []})).is_none());
+fn an_undeclared_type_name_never_lets_a_return_through() {
+    let outputs = [spec("answer", None), spec("x", Some("list"))];
+    for arguments in [json!({}), json!({"answer": "yes", "x": []})] {
+        let body = refusal(&outputs, arguments).expect("not accepted");
+        assert_eq!(body["error"]["code"], DIRECTIVE_OUTPUTS_UNCHECKABLE);
+        assert_eq!(body["error"]["retryable"], false);
+    }
 }
 
 #[test]
