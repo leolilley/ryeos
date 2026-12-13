@@ -169,7 +169,9 @@ impl Fixture {
         let mut fixture = Self {
             table: format!("ryeosidle_{unique}"),
             tag: format!("RYEOSIDLE{unique}:"),
-            scratch: PathBuf::from(format!("/tmp/{account}")),
+            // Under the test temporary directory: the node refuses an app root
+            // that is not on a volume it can call durable.
+            scratch: std::env::temp_dir().join(&account),
             account,
             opened: Vec::new(),
         };
@@ -214,7 +216,11 @@ impl Fixture {
         // The account must be able to reach the test binary, the daemon and
         // the sources: open each directory above them that is closed to it.
         let exe = std::env::current_exe().expect("test executable");
-        for start in [exe.as_path(), common::workspace_root().as_path()] {
+        for start in [
+            exe.as_path(),
+            common::workspace_root().as_path(),
+            fixture.scratch.as_path(),
+        ] {
             for directory in start.ancestors().skip(1) {
                 let mode = sudo_ok(&["stat", "-c", "%a", directory.to_str().unwrap()])
                     .trim()
