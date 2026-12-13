@@ -187,3 +187,24 @@ fn a_caller_turned_away_by_scope_is_told_no_such_record_when_the_item_hides_it()
     .unwrap_err();
     assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
 }
+
+#[test]
+fn a_grant_narrowed_to_one_resource_does_not_reach_another_record_in_the_request() {
+    let a = pid('a');
+    let narrowed = CallerGrant {
+        identity: Some(a.clone()),
+        entries: vec![GrantEntry {
+            capability: LIST.to_owned(),
+            scope: Scope::Own,
+            resources: Some(vec!["T-1".to_owned()]),
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    let at = |resource: &str| Target {
+        owner: Owner::Known(a.clone()),
+        resource: Some(resource.to_owned()),
+    };
+    gate(Some(&narrowed), &[], &at("T-1")).unwrap();
+    assert!(gate(Some(&narrowed), &[], &at("T-2")).is_err());
+}

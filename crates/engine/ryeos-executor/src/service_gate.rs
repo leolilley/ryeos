@@ -21,6 +21,9 @@ use crate::executor::ExecutionContext;
 /// answered, as the service's signed item declares them.
 pub(crate) struct Acts {
     pub target: Target,
+    /// The targets of the other records a request names, each judged too, so
+    /// a grant narrowed to one record's resource id does not reach another's.
+    pub more: Vec<Target>,
     pub non_owner: Option<NonOwnerRefusal>,
 }
 
@@ -86,6 +89,7 @@ pub(crate) fn target_of(
         ServiceOwner::None => {
             return Ok(Acts {
                 target: Target::undeclared(),
+                more: Vec::new(),
                 non_owner: None,
             });
         }
@@ -95,6 +99,7 @@ pub(crate) fn target_of(
                     owner: caller_owner(ctx),
                     resource: None,
                 },
+                more: Vec::new(),
                 non_owner: None,
             });
         }
@@ -130,6 +135,7 @@ pub(crate) fn target_of(
                 owner,
                 resource: None,
             },
+            more: Vec::new(),
             non_owner: Some(non_owner),
         });
     }
@@ -149,6 +155,7 @@ pub(crate) fn target_of(
                         owner: Owner::Unresolved { cause },
                         resource: None,
                     },
+                    more: Vec::new(),
                     non_owner: Some(non_owner),
                 });
             }
@@ -161,11 +168,15 @@ pub(crate) fn target_of(
             Some(_) => Owner::NoneDeclared,
         });
     }
+    let owner = owner.unwrap_or(Owner::NoneDeclared);
+    let mut targets = ids.into_iter().map(|id| Target {
+        owner: owner.clone(),
+        resource: Some(id),
+    });
+    let target = targets.next().expect("at least one record id");
     Ok(Acts {
-        target: Target {
-            owner: owner.unwrap_or(Owner::NoneDeclared),
-            resource: ids.first().cloned(),
-        },
+        target,
+        more: targets.collect(),
         non_owner: Some(non_owner),
     })
 }
@@ -178,15 +189,20 @@ pub(crate) fn judge(
     required_caps: &[String],
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
-    judge_grant(
-        authorizer,
-        ctx.caller_grant.as_ref(),
-        &ctx.caller_scopes,
-        service_ref,
-        required_caps,
-        &acts.target,
-        acts.non_owner,
-    )
+    let mut proof = Proof::default();
+    for target in std::iter::once(&acts.target).chain(&acts.more) {
+        let judged = judge_grant(
+            authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.caller_scopes,
+            service_ref,
+            required_caps,
+            target,
+            acts.non_owner,
+        )?;
+        proof.clauses.extend(judged.clauses);
+    }
+    Ok(proof)
 }
 
 /// [`judge`] over the context's two authority fields, so the gate's rule is
