@@ -48,6 +48,42 @@ fn create_params(thread_id: &str) -> ThreadCreateParams {
     }
 }
 
+fn resume_context() -> ryeos_app::launch_metadata::ResumeContext {
+    use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal, ProjectContext};
+    ryeos_app::launch_metadata::ResumeContext {
+        kind: "graph".into(),
+        item_ref: "graph:test/item".into(),
+        ref_bindings: std::collections::BTreeMap::new(),
+        product_selections: Vec::new(),
+        launch_mode: "wait".into(),
+        parameters: json!({}),
+        project_context: ProjectContext::None,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        lifecycle_authority: ryeos_state::objects::ExecutionLifecycleAuthority::DAEMON_RESTARTABLE,
+        stable_project_identity: None,
+        local_overlay_root: None,
+        original_snapshot_hash: None,
+        original_pushed_head_ref: None,
+        state_root: None,
+        current_site_id: "site:test".into(),
+        origin_site_id: "site:test".into(),
+        requested_by: EffectivePrincipal::Local(Principal {
+            fingerprint: "fp:test".into(),
+            scopes: vec!["execute".into()],
+        }),
+        execution_hints: ExecutionHints::default(),
+        scheduled_fire: None,
+        effective_caps: Vec::new(),
+        parent_delegation_caps: None,
+        thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+        workspace_input: None,
+        evaluator_origin_chain: None,
+        executor_ref: None,
+        runtime_ref: None,
+        live_root_identity: None,
+    }
+}
+
 fn provenance(
     state: &AppState,
     path: &std::path::Path,
@@ -103,6 +139,18 @@ async fn call_under(
         .create_thread_for_test(&create_params(thread_id))
         .unwrap();
     state.threads.mark_running(thread_id).unwrap();
+    // The callback's parent carries the sealed lifecycle authority a real
+    // launch records; the handler reads it before it judges the callee.
+    state
+        .state_store
+        .seed_launch_metadata(
+            thread_id,
+            &ryeos_app::launch_metadata::RuntimeLaunchMetadata {
+                resume_context: Some(resume_context()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let capability = state.callback_tokens.generate_with_context(
         thread_id,
         project.path().to_path_buf(),
