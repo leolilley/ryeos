@@ -173,8 +173,28 @@ fn ceiling_code(error: &anyhow::Error) -> Option<&str> {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
+/// The dispatch future is large: run it on the stack size the daemon gives
+/// its worker threads.
+const WORKER_STACK_BYTES: usize = 64 * 1024 * 1024;
+
+#[test]
+fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
+    std::thread::Builder::new()
+        .name("ceiling-preflight-test".to_owned())
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(bounded_thread_refused_above_its_ceiling()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn bounded_thread_refused_above_its_ceiling() {
     let (state, outcome, _project) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
             max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
