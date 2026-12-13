@@ -64,7 +64,10 @@ pub async fn handle(
         .get_spec(&req.schedule_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(spec.execution.principal_id()))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::key_owner(&state, spec.execution.principal_id()).as_ref(),
+    )?;
 
     let ScheduleExecutionAuthority::Authenticated {
         principal_class,

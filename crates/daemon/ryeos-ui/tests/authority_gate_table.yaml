@@ -99,13 +99,13 @@ probes:
   changes_with: AR-16c
 - callee: HandlerContext::require_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'owner: the operator''s key as the verifier names it (fp:<fingerprint>)'
+  setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
     g02_exact: refuse:not_found
     g03_none: refuse:not_found
     g04_other: refuse:not_found
-    g05_second_key: refuse:not_found
+    g05_second_key: admit
     g06_remote_principal: refuse:not_found
     g07_remote_node: refuse:not_found
     g08_class: refuse:not_found
@@ -127,13 +127,13 @@ probes:
   changes_with: AR-7d, AR-9
 - callee: HandlerContext::is_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'owner: the operator''s key as the verifier names it (fp:<fingerprint>)'
+  setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
     g02_exact: refuse:false
     g03_none: refuse:false
     g04_other: refuse:false
-    g05_second_key: refuse:false
+    g05_second_key: admit
     g06_remote_principal: refuse:false
     g07_remote_node: refuse:false
     g08_class: refuse:false

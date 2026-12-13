@@ -63,7 +63,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(identity(owner)),
         })
         .unwrap();
 }
@@ -91,8 +91,15 @@ fn complete(state: &AppState, thread_id: &str, body: Value) {
 const OWNER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
 const OTHER: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 
+/// The identity a test key acts for: its digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn ctx(key: &str) -> HandlerContext {
-    HandlerContext::new(key.to_owned(), Vec::new(), true)
+    HandlerContext::new(key.to_owned(), Vec::new(), true).with_identity(Some(identity(key)))
 }
 
 async fn result(state: Arc<AppState>, id: &str, key: &str) -> Result<Value, HandlerError> {
