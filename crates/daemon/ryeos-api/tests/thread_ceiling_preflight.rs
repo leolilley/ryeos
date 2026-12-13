@@ -89,8 +89,14 @@ fn provenance(
 async fn call_under(
     ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
     thread_id: &str,
-) -> (AppState, anyhow::Result<Value>, tempfile::TempDir) {
-    let (_tmp, _owner, state) = test_state::build_test_state_with_bundles();
+) -> (
+    tempfile::TempDir,
+    ryeos_app::test_support::TestStateStore,
+    AppState,
+    anyhow::Result<Value>,
+    tempfile::TempDir,
+) {
+    let (tmp, owner, state) = test_state::build_test_state_with_bundles();
     let project = tempfile::tempdir().unwrap();
     state
         .threads
@@ -161,7 +167,7 @@ async fn call_under(
         &state,
     )
     .await;
-    (state, outcome, project)
+    (tmp, owner, state, outcome, project)
 }
 
 fn ceiling_code(error: &anyhow::Error) -> Option<&str> {
@@ -195,7 +201,7 @@ fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
 }
 
 async fn bounded_thread_refused_above_its_ceiling() {
-    let (state, outcome, _project) = call_under(
+    let (_tmp, _owner, state, outcome, _project) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
             max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
             workspace_access:
@@ -217,7 +223,7 @@ async fn bounded_thread_refused_above_its_ceiling() {
 
     // Positive control: the same call under the node-root ceiling passes the
     // ceiling check; whatever it meets next is not the ceiling's refusal.
-    let (_state, unbounded, _project) = call_under(
+    let (_tmp2, _owner2, _state2, unbounded, _project2) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
         "T-unbounded-preflight",
     )
