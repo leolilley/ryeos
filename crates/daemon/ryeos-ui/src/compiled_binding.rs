@@ -309,6 +309,10 @@ pub enum UiViewShapeRefusal {
         view_ref: String,
         reason: String,
     },
+    InvalidForm {
+        view_ref: String,
+        reason: String,
+    },
 }
 
 /// The keys a view's affordance may name: Enter, Esc, a digit or a letter.
