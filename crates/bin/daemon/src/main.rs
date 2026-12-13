@@ -5865,7 +5865,7 @@ async fn run(
             bootstrap::record_installed_recording_depths(
                 &app_state.engine,
                 &config.app_root,
-                identity.signing_key(),
+                app_state.identity.signing_key(),
             );
 
             let recovery_release_for_ready = recovery_execution_release.clone();
