@@ -2247,8 +2247,8 @@ pub struct KindSchema {
     /// order) the engine should probe in a parsed item's body to fill
     /// `ItemDescriptor.schema`. The first key whose value is non-null
     /// wins. Empty when this kind has no schema field (e.g. `config`,
-    /// `directive`, `parser`). Tools typically declare
-    /// `inventory_schema_keys: [input_schema, parameters, config_schema]`.
+    /// `directive`, `parser`). The tool kind declares
+    /// `inventory_schema_keys: [config_schema]`.
     pub inventory_schema_keys: Vec<String>,
     /// Inventoried-side admission and projection policy. The engine applies
     /// these declarations generically; kind-specific capability and metadata
