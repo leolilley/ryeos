@@ -225,7 +225,8 @@ async fn usage_window_as(h: &DaemonHarness, key: &SigningKey) -> (StatusCode, Va
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_caller_without_the_usage_capability_is_refused_and_one_that_holds_it_reads_usage() {
+async fn a_caller_without_the_capability_is_refused_every_event_read_and_one_that_holds_it_reads_usage()
+ {
     let without = SigningKey::from_bytes(&[0x74_u8; 32]);
     let with = SigningKey::from_bytes(&[0x75_u8; 32]);
     let (without_plant, with_plant) = (without.clone(), with.clone());
@@ -235,7 +236,7 @@ async fn a_caller_without_the_usage_capability_is_refused_and_one_that_holds_it_
                 state_path,
                 &without_plant,
                 &fixture.node,
-                &["ryeos.execute.service.threads/tail"],
+                &["ryeos.execute.service.threads/usage/summary"],
             )?;
             write_authorized_key_with_scopes(
                 state_path,
@@ -259,6 +260,49 @@ async fn a_caller_without_the_usage_capability_is_refused_and_one_that_holds_it_
         refused.pointer("/result/totals").is_none(),
         "a refused read carries no usage: {refused:#}"
     );
+
+    // The three event reads refuse the same caller, and so does opening the
+    // live stream's address directly.
+    let chain = "T-00000000-0000-0000-0000-00000000dead";
+    for (item_ref, parameters) in [
+        ("service:threads/tail", json!({"thread_id": chain})),
+        ("service:events/replay", json!({"thread_id": chain})),
+        (
+            "service:events/chain_replay",
+            json!({"chain_root_id": chain}),
+        ),
+    ] {
+        let (status, body) = execute_as(
+            &h,
+            &without,
+            json!({
+                "item_ref": item_ref,
+                "ref_bindings": {},
+                "parameters": parameters,
+                "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{item_ref}: {body:#}");
+    }
+    let node_key = h.node_key.as_ref().expect("fast fixture node key");
+    for path in [
+        format!("/chains/{chain}/events/stream"),
+        format!("/threads/{chain}/events/stream"),
+    ] {
+        let mut request = reqwest::Client::new().get(format!("http://{}{path}", h.bind));
+        for (name, value) in
+            common::build_signed_headers_for_bytes(&without, node_key, "GET", &path, &[])
+        {
+            request = request.header(name, value);
+        }
+        let response = request.send().await.expect("stream request");
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{path} opened without the tail capability"
+        );
+    }
 
     let (status, allowed) = usage_window_as(&h, &with).await;
     assert_eq!(

@@ -50,6 +50,7 @@ async fn create(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let owner = require_operator(&state, &ctx)?.to_owned();
+    let owner_identity = ctx.require_acting_identity(&state.engine.trust_store)?;
     let activation = match req.activation {
         ryeos_app::runtime_db::CredentialActivation::DeliveredSecret { names } => {
             ryeos_app::runtime_db::CredentialActivation::delivered_secret(names)
@@ -67,7 +68,9 @@ async fn create(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
     {
-        if existing.owner_principal != owner || existing.home_id != home_id {
+        // Any key of the owning identity sees its own profile; the home stays
+        // the one the creating key named.
+        if existing.owner_identity != owner_identity {
             return Err(HandlerError::BadRequest(
                 "credential profile identity conflicts with existing ownership".into(),
             ));
@@ -103,6 +106,7 @@ async fn create(
         .create_credential_profile(NewCredentialProfile {
             profile_id: &req.profile_id,
             owner_principal: &owner,
+            owner_identity: &owner_identity,
             home_id: &home_id,
             activation: activation.clone(),
         })
@@ -164,7 +168,8 @@ async fn list(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?;
+    require_operator(&state, &ctx)?;
+    let owner = ctx.require_acting_identity(&state.engine.trust_store)?;
     let max_limit = ryeos_app::runtime_db::CREDENTIAL_PROFILE_LIST_MAX_LIMIT;
     if !(1..=max_limit).contains(&req.limit) {
         return Err(HandlerError::BadRequest(format!(
@@ -184,7 +189,7 @@ async fn list(
     }
     let page = state
         .state_store
-        .list_credential_profiles_for_owner(owner, req.after.as_deref(), req.limit)
+        .list_credential_profiles_for_owner(&owner, req.after.as_deref(), req.limit)
         .map_err(internal)?;
     serde_json::to_value(page).map_err(internal)
 }
@@ -194,19 +199,13 @@ async fn get(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?;
+    require_operator(&state, &ctx)?;
     let profile = state
         .state_store
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
-    )?;
-    if profile.owner_principal != owner {
-        return Err(HandlerError::NotFound);
-    }
+    ctx.require_owner(&state.engine.trust_store, Some(&profile.owner_identity))?;
     let account_digest = profile
         .sanitized_account
         .as_ref()
@@ -244,7 +243,7 @@ async fn confirm(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?.to_owned();
+    require_operator(&state, &ctx)?;
     let _operation_guard =
         ryeos_app::hosted_operation::acquire_credential_profile_operation(&req.profile_id)
             .await
@@ -254,10 +253,10 @@ async fn confirm(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&profile.owner_identity))?;
+    // The profile's execution key stays the creating key; any key of the
+    // owning identity acts on it under that key.
+    let owner = profile.owner_principal.clone();
     let generation = state
         .state_store
         .confirm_credential_enrollment(
@@ -289,7 +288,7 @@ async fn abandon_login(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?.to_owned();
+    require_operator(&state, &ctx)?;
     let _operation_guard =
         ryeos_app::hosted_operation::acquire_credential_profile_operation(&req.profile_id)
             .await
@@ -299,10 +298,10 @@ async fn abandon_login(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&profile.owner_identity))?;
+    // The profile's execution key stays the creating key; any key of the
+    // owning identity acts on it under that key.
+    let owner = profile.owner_principal.clone();
     let authority_revision = state
         .state_store
         .abandon_credential_enrollment(&req.profile_id, &owner, req.login_epoch)
@@ -334,7 +333,7 @@ async fn revoke(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?.to_owned();
+    require_operator(&state, &ctx)?;
     let initial_profile = state
         .state_store
         .credential_profile(&req.profile_id)
@@ -342,7 +341,7 @@ async fn revoke(
         .ok_or(HandlerError::NotFound)?;
     ctx.require_owner(
         &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &initial_profile.owner_principal).as_ref(),
+        Some(&initial_profile.owner_identity),
     )?;
     let mut placement_thread_ids = state
         .state_store
@@ -375,10 +374,10 @@ async fn revoke(
         .credential_profile(&req.profile_id)
         .map_err(internal)?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&profile.owner_identity))?;
+    // The profile's execution key stays the creating key; any key of the
+    // owning identity acts on it under that key.
+    let owner = profile.owner_principal.clone();
     let generation = if matches!(profile.state.as_str(), "revoking" | "revoked") {
         if profile.credential_generation != req.credential_generation.saturating_add(1) {
             return Err(HandlerError::BadRequest(
@@ -566,7 +565,7 @@ async fn delete(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    let owner = require_operator(&state, &ctx)?.to_owned();
+    require_operator(&state, &ctx)?;
     let _operation_guard =
         ryeos_app::hosted_operation::acquire_credential_profile_operation(&req.profile_id)
             .await
@@ -582,10 +581,10 @@ async fn delete(
             "idempotent":true,
         }));
     };
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::key_owner(&state, &profile.owner_principal).as_ref(),
-    )?;
+    ctx.require_owner(&state.engine.trust_store, Some(&profile.owner_identity))?;
+    // The profile's execution key stays the creating key; any key of the
+    // owning identity acts on it under that key.
+    let owner = profile.owner_principal.clone();
     if profile.lock_owner.is_some() {
         return Err(HandlerError::BadRequest(
             "credential deletion requires the profile worker fence to be released".into(),

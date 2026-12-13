@@ -230,6 +230,10 @@ fn workspace_capture_refuses_pending_and_identity_unknown_worker_start() {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: "P-capture",
                 owner_principal: "fp:operator",
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: "home-capture",
             })
             .unwrap();
@@ -699,6 +703,10 @@ fn handoff_reservation_fences_the_exact_project_head_until_adoption() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-project-fence",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-project-fence",
         })
         .expect("credential profile");
@@ -1333,6 +1341,10 @@ fn credential_authority_reconciles_a_runtime_commit_gap_on_reopen() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "profile-gap",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-gap",
         })
         .unwrap();
@@ -1388,6 +1400,9 @@ fn recreated_credential_profile_persists_its_advanced_generation() {
         activation: crate::runtime_db::CredentialActivation::Ceremony,
         profile_id: "profile-recreated",
         owner_principal: "fp:operator",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: "credential-recreated",
     };
     store.create_credential_profile(profile.clone()).unwrap();
@@ -1485,6 +1500,10 @@ fn terminal_credential_cancellation_folds_stable_authority_and_reopens() {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-terminal-profile",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-terminal-profile",
         })
         .unwrap();
@@ -2494,6 +2513,10 @@ fn concurrent_slot_fences_on_one_profile_bump_the_generation_once() {
         .create_credential_profile(NewCredentialProfile {
             profile_id: "profile-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "credential-slot",
             activation: CredentialActivation::delivered_secret(["SLOT_KEY"]).unwrap(),
         })

@@ -5874,6 +5874,14 @@ async fn run(
             let projection = serde_json::to_value(projection_snapshot)
                 .context("serialize final projection readiness snapshot")?;
 
+            // The depths installed items declare join the recorded capability
+            // report now that the node is built, before readiness is published.
+            bootstrap::record_installed_recording_depths(
+                &app_state.engine,
+                &config.app_root,
+                app_state.identity.signing_key(),
+            );
+
             let recovery_release_for_ready = recovery_execution_release.clone();
             startup.ready(projection, move || {
                 recovery_release_for_ready.open();

@@ -399,6 +399,10 @@ covers = ["ryeos-engine", "ryeos-executor", "ryeos-tracing"]
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 
+[tests.idle_outbound_e2e]
+covers = ["ryeos-http-egress", "ryeos-node"]
+paths = ["bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml"]
+
 [tests.image_input_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
@@ -687,6 +691,10 @@ paths = ["crates/daemon/ryeos-app/src/scheduled_execution_authority.rs", "crates
 [tests.scheduler_e2e]
 covers = ["ryeos-effect-contract", "ryeos-expression", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
 paths = ["crates/daemon/ryeos-app/src/scheduler_boundary.rs"]
+
+[tests.scheduler_owner_identity_e2e]
+covers = ["ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service"]
+paths = ["crates/daemon/ryeos-api/src/handlers/scheduler_*.rs", "crates/daemon/ryeos-app/src/handler_context.rs", "crates/engine/ryeos-engine/src/authority/trust/**"]
 
 [tests.secret_floor_every_sink_e2e]
 covers = ["ryeos-api", "ryeos-directive-runtime", "ryeos-vault"]

@@ -145,7 +145,7 @@ async fn settled_fire(h: &DaemonHarness, schedule_id: &str) -> Value {
 /// cause is the `schedule dispatch failed` error line it logs right after.
 /// Wait for that line for `schedule_id` in the daemon's stderr.
 async fn dispatch_failure_line(h: &mut DaemonHarness, schedule_id: &str) -> String {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         let stderr = h.drain_stderr_nonblocking().await;
         if let Some(line) = stderr

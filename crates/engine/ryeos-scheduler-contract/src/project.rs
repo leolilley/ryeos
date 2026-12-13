@@ -26,7 +26,16 @@ pub struct ScheduleRecoveryBeforeImage {
 /// Adapter to the caller's existing verified registration authority.
 pub trait ProjectScheduleCaller: Send + Sync {
     fn require_registration(&self) -> Result<()>;
-    fn require_owner(&self, schedule_id: &str, owner_fingerprint: &str) -> Result<()>;
+    /// Refuse unless the caller acts for `owner`, the identity that owns the
+    /// existing schedule `schedule_id`.
+    fn require_owner(
+        &self,
+        schedule_id: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
+    ) -> Result<()>;
+    /// The identity a schedule this caller registers is owned by: the one the
+    /// caller acts for. Refused when the caller's key acts for none.
+    fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId>;
     fn require_capability(&self, capability: &str) -> Result<()>;
     fn authenticated_execution_authority(
         &self,

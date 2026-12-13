@@ -606,7 +606,7 @@ impl StateStore {
     /// and admission is open. `Record` records a child that already exists:
     /// it refuses only a terminal parent.
     #[allow(clippy::too_many_arguments)]
-    fn append_child_lineage_locked(
+    pub(super) fn append_child_lineage_locked(
         &self,
         g: &StateStoreGuard<'_>,
         permit: &StateMutationPermit,
@@ -923,7 +923,7 @@ impl BirthKind<'_> {
 
 /// How a child-lineage append judges its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineageAppendMode {
+pub(super) enum LineageAppendMode {
     /// Admitting a new child: the parent must be running, with no stop intent,
     /// and admission open.
     Admission,

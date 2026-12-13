@@ -170,6 +170,10 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
         ])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &operator,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(operator.strip_prefix("fp:").unwrap_or(&operator))
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     Ok(())

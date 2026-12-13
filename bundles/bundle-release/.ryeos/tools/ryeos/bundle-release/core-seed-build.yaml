@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:6dad4842b2084dbdaa3a851b714f8781bf37a7fb26e1f31ab1fb3b4470f173c1:H7JnAJW9qeAUl56SI2dzGZNvXdiRCyBJYi9GdegGN9DVSZgrk1olJJGVtsEsymk4czggEYHUq4158VeY3klQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T10:03:14Z:14be172d025fb12ddfa6674855c48e55715c9aa2b6c6e644463e528acf50243d:jGFRIbJ1z+cD7qZHfvzMhzIXcQ4HZP1lXEPTiEFj7MqoqXX+sju1v9zA4WUDk6dLLBpEqumzgyO/CXU+gbwDCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: core-seed-build
 version: "1.0.2"
@@ -24,7 +24,7 @@ config:
   args: ["-I", "-B", {source_member: "lib/core-seed-build.py"}]
   input_data: "${params_json}"
   timeout_secs: 7200
-input_schema:
+config_schema:
   type: object
   additionalProperties: false
   required: [release_input]

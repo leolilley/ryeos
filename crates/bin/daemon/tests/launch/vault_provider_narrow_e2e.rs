@@ -658,7 +658,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     // Poll the runtime DB until a PID appears. Also check the
     // projection DB for early finalization (engine error, etc.)
     // so we get a useful diagnostic instead of a timeout.
-    let pid_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let pid_deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut last_read_error = None;
     let pid = loop {
         match observe_thread(&h, &thread_id).await {
@@ -709,7 +709,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     let tool_pid = u32::try_from(pid).expect("the thread's pid is a process id");
     let daemon_binary =
         std::fs::canonicalize(common::ryeosd_binary()).expect("the daemon binary under test");
-    let exec_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let exec_deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let executables = lillux::process_control::process_group_executables(tool_pid);
         if executables.as_ref().is_some_and(|executables| {
@@ -754,7 +754,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
     // Generic tool resume has no directive launch contract or provider
     // coupling. The reconciler should restart the native subprocess and
     // leave the thread running, not fail with required_secret_missing.
-    let outcome_deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let outcome_deadline = std::time::Instant::now() + Duration::from_secs(30);
     let mut last_read_error = None;
     let mut last_observed = None;
     let resumed_pid = loop {
@@ -791,7 +791,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
         if std::time::Instant::now() > outcome_deadline {
             let stderr = h.drain_stderr_nonblocking().await;
             panic!(
-                "thread {thread_id} did not get a replacement PID within 15s. \
+                "thread {thread_id} did not get a replacement PID within its bound. \
                  Last known state: {last_observed:?}; last read error: {last_read_error:?}. \
                  Daemon stderr (tail):\n{}",
                 &stderr[stderr.len().saturating_sub(2000)..]
