@@ -159,7 +159,7 @@ async fn record(trace: &Path, plant: bool) -> String {
         prefix.extend([
             "sh".into(),
             "-c".into(),
-            format!("(bash -c 'exec 3<>/dev/tcp/{PLANTED_ADDRESS}/9' 2>/dev/null || true); exec \"$0\" \"$@\""),
+            format!("(timeout 1 bash -c 'exec 3<>/dev/tcp/{PLANTED_ADDRESS}/9' 2>/dev/null || true); exec \"$0\" \"$@\""),
         ]);
     }
     // SAFETY: the test runs with one test thread and sets this before any
@@ -178,10 +178,11 @@ async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
     let file = tempfile::NamedTempFile::new().expect("trace file");
     let trace = record(file.path(), false).await;
     let allowed = allowed_set();
-    let (found, _) = destinations(&trace);
+    // The daemon makes no connection of its own, so the recording is shown
+    // to work by the socket calls it does make.
     assert!(
-        !found.is_empty(),
-        "the trace holds no loopback connection at all, so the recording is not working:\n{trace}"
+        trace.contains("socket"),
+        "the trace holds no socket call at all, so the recording is not working:\n{trace}"
     );
     let outside = violations(&allowed, &trace);
     assert!(
