@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 
 /// Fields drop in declaration order: the application, then the owner that
 /// closes its Store, then the directory.
-struct Fixture {
-    state: ryeos_app::state::AppState,
+pub(super) struct Fixture {
+    pub(super) state: ryeos_app::state::AppState,
     _store_owner: ryeos_app::test_support::TestStateStore,
     _root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
         let (store_owner, mut state) = ryeos_app::state::test_support::build(root.path())?;
         let bundle = root.path().join("evaluator-bundle");

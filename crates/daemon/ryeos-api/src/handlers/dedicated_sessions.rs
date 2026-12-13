@@ -12512,6 +12512,9 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
+#[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
+mod ceiling_preflight_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
 

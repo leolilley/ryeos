@@ -1,18 +1,18 @@
 //! A thread under a bounded workload ceiling cannot launch a signed tool
 //! whose declared effect class is above it. The refusal comes from the exact
-//! child preflight of `handle`, after the tool resolved from the live
-//! bundles, not from a route or spawn-mode gate before resolution.
+//! child preflight of `handle`, after the tool resolved from a signed bundle
+//! under the live core bundles' registries, not from a route or spawn-mode
+//! gate before resolution.
 
 use std::sync::Arc;
 
-use ryeos_api::test_support as test_state;
+use super::evaluator_contract_tests::Fixture;
 use ryeos_app::state::AppState;
 use ryeos_app::thread_lifecycle::ThreadCreateParams;
 use serde_json::{Value, json};
 
-/// A shipped signed tool that states no `effects`, which the tool kind reads
-/// as the widest class (live).
-const TOOL: &str = "tool:ryeos/core/fetch";
+/// The fixture's signed tool: it declares `effects: live`, the widest class.
+const TOOL: &str = "tool:evaluator-fixture/check";
 const THREAD: &str = "T-ceilinged-preflight";
 
 fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
@@ -125,14 +125,9 @@ fn provenance(
 async fn call_under(
     ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
     thread_id: &str,
-) -> (
-    tempfile::TempDir,
-    ryeos_app::test_support::TestStateStore,
-    AppState,
-    anyhow::Result<Value>,
-    tempfile::TempDir,
-) {
-    let (tmp, owner, state) = test_state::build_test_state_with_bundles();
+) -> (Fixture, anyhow::Result<Value>, tempfile::TempDir) {
+    let fixture = Fixture::new().unwrap();
+    let state = &fixture.state;
     let project = tempfile::tempdir().unwrap();
     state
         .threads
@@ -157,7 +152,7 @@ async fn call_under(
         project.path().to_path_buf(),
         std::time::Duration::from_secs(300),
         vec!["*".to_string()],
-        provenance(&state, project.path()),
+        provenance(state, project.path()),
         None,
         None,
         "0".repeat(64),
@@ -213,10 +208,10 @@ async fn call_under(
                 "thread": "inline",
             },
         }),
-        &state,
+        state,
     )
     .await;
-    (tmp, owner, state, outcome, project)
+    (fixture, outcome, project)
 }
 
 fn ceiling_code(error: &anyhow::Error) -> Option<&str> {
@@ -250,7 +245,7 @@ fn a_bounded_thread_cannot_launch_a_signed_tool_above_its_effect_ceiling() {
 }
 
 async fn bounded_thread_refused_above_its_ceiling() {
-    let (_tmp, _owner, state, outcome, _project) = call_under(
+    let (fixture, outcome, _project) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
             max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
             workspace_access:
@@ -266,13 +261,13 @@ async fn bounded_thread_refused_above_its_ceiling() {
         "{error:#}"
     );
     assert!(
-        state.threads.get_thread(THREAD).unwrap().is_some(),
+        fixture.state.threads.get_thread(THREAD).unwrap().is_some(),
         "the caller's own thread is untouched"
     );
 
     // Positive control: the same call under the node-root ceiling passes the
     // ceiling check; whatever it meets next is not the ceiling's refusal.
-    let (_tmp2, _owner2, _state2, unbounded, _project2) = call_under(
+    let (_fixture2, unbounded, _project2) = call_under(
         ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
         "T-unbounded-preflight",
     )
