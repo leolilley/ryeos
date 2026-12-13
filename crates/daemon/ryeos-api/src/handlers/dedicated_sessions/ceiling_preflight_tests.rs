@@ -11,8 +11,9 @@ use ryeos_app::state::AppState;
 use ryeos_app::thread_lifecycle::ThreadCreateParams;
 use serde_json::{Value, json};
 
-/// The fixture's signed tool: it declares `effects: live`, the widest class.
-const TOOL: &str = "tool:evaluator-fixture/check";
+/// The fixture's signed tool: it declares `effects: live`, the widest class,
+/// and a read-only workspace.
+const TOOL: &str = "tool:evaluator-fixture/declared";
 const THREAD: &str = "T-ceilinged-preflight";
 
 fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {

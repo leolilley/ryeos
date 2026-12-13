@@ -66,6 +66,23 @@ config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#,
         )?;
+        // A second tool that also states the workspace access a bounded
+        // thread's ceiling judges (`effects: live`, read-only workspace).
+        write(
+            ".ryeos/tools/evaluator-fixture/declared.yaml",
+            r#"version: '1.0.0'
+category: evaluator-fixture
+description: Flat tool declaring effects and workspace access
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+workspace_access: immutable_current_generation
+filesystem_authority: node_policy
+network_authority: node_policy
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#,
+        )?;
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let mut roots = vec![core.clone()];
