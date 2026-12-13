@@ -1727,10 +1727,7 @@ mod deploy_recovery_tests {
         }
 
         fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
-            Ok(
-                "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
-                    .parse()?,
-            )
+            "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e".parse()
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {
