@@ -9597,7 +9597,9 @@ mod tests {
             EngineError::ExecutableNotPinned { reason, .. } => {
                 assert_eq!(reason.code(), "executable_not_pinned_content_mismatch");
             }
-            other => panic!("an unpinned executable must be refused with its typed code: {other:?}"),
+            other => {
+                panic!("an unpinned executable must be refused with its typed code: {other:?}")
+            }
         }
 
         let malformed = IsolationVerifiedCode {
