@@ -721,7 +721,8 @@ schedules:
                     label: None,
                 })
                 .collect(),
-        );
+        )
+        .with_succession_chain(&[]);
         let policy = policy(POLICY);
         let body = maintenance_spec_body(
             &policy.schedules[0],
@@ -760,7 +761,7 @@ schedules:
             ("enabled", serde_json::json!("false")),
             ("registered_at", serde_json::json!(-1)),
             ("schedule_id", serde_json::json!("different-id")),
-            ("spec_version", serde_json::json!(3)),
+            ("spec_version", serde_json::json!(2)),
             (
                 "managed_by",
                 serde_json::json!({
