@@ -1,22 +1,24 @@
 //! A node with no configured peers reaches nothing beyond its own host at
 //! boot or while idle.
 //!
-//! The daemon runs under `strace -f`, so every IPv4 and IPv6 destination of a
-//! `connect`, `sendto`, `sendmsg` or `sendmmsg` made by the daemon or any of
-//! its children is recorded, including a connection that opens and closes
-//! between two looks. The destinations are compared with the allowed set the
-//! core bundle ships. The test fails, and does not skip, when `strace` is
-//! missing.
+//! The test makes a throwaway account, adds a kernel packet-log rule that
+//! logs every packet that account sends (IPv4 and IPv6, every protocol, from
+//! the first packet), and runs the daemon and the test's own harness as that
+//! account. The kernel log is read afterwards and every destination is
+//! compared with the allowed set the core bundle ships. A packet is logged
+//! when it is sent, so a connection that opens and closes between two looks
+//! is still seen, and DNS is seen. The account, the rule and the permission
+//! changes are removed on every exit, including a failed one. The test fails,
+//! and does not skip, when the runner cannot make the account or the rule.
 //!
-//! The daemon is not put in a network namespace: making one that the daemon
-//! accepts needs root, and under the CI runner's root the daemon's own
-//! process-group handling ended the runner's job, so the trace alone is the
-//! evidence.
+//! The account is only a test fixture: nothing in the shipped daemon runs as
+//! it or knows of it.
 
 use ryeosd::test_support as common;
 
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::PathBuf;
+use std::process::{Command, Output};
 use std::time::Duration;
 
 use common::DaemonHarness;
@@ -24,7 +26,8 @@ use common::launcher::{PREFIX_VARIABLE, SEPARATOR};
 use serde::Deserialize;
 
 const ALLOWED_ITEM: &str = "bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml";
-const SYSCALLS: &[&str] = &["connect(", "sendto(", "sendmsg(", "sendmmsg("];
+const INNER: &str = "RYEOS_IDLE_OUTBOUND_INNER";
+const PLANT: &str = "RYEOS_IDLE_OUTBOUND_PLANT";
 /// The address a planted connection tries; reserved for documentation, so it
 /// is never a real host.
 const PLANTED_ADDRESS: &str = "192.0.2.1";
@@ -72,41 +75,37 @@ impl Allowed {
     }
 }
 
-/// One destination read from a trace line.
+/// One destination read from a kernel log line.
 #[derive(Debug, PartialEq)]
 struct Destination {
     address: IpAddr,
     port: Option<u16>,
 }
 
-/// The destinations the trace's network calls name, and the lines naming an
-/// internet address that could not be read (those count as violations).
-fn destinations(trace: &str) -> (Vec<Destination>, Vec<String>) {
+/// The destinations the log lines carrying `tag` name, and those lines that
+/// carry no readable destination (a violation: something was sent that the
+/// test cannot place).
+fn destinations(log: &str, tag: &str) -> (Vec<Destination>, Vec<String>) {
     let mut found = Vec::new();
     let mut unreadable = Vec::new();
-    for line in trace.lines() {
-        if !SYSCALLS.iter().any(|call| line.contains(call)) || !line.contains("AF_INET") {
-            continue;
-        }
-        let address = line
-            .split_once("inet_addr(\"")
-            .or_else(|| line.split_once("inet_pton(AF_INET6, \""))
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .and_then(|(text, _)| text.parse::<IpAddr>().ok());
-        let port = line
-            .split_once("port=htons(")
-            .and_then(|(_, rest)| rest.split_once(')'))
-            .and_then(|(text, _)| text.parse::<u16>().ok());
-        match address {
-            Some(address) => found.push(Destination { address, port }),
+    for line in log.lines().filter(|line| line.contains(tag)) {
+        let field = |name: &str| {
+            line.split_whitespace()
+                .find_map(|word| word.strip_prefix(name))
+        };
+        match field("DST=").and_then(|text| text.parse::<IpAddr>().ok()) {
+            Some(address) => found.push(Destination {
+                address,
+                port: field("DPT=").and_then(|text| text.parse().ok()),
+            }),
             None => unreadable.push(line.to_owned()),
         }
     }
     (found, unreadable)
 }
 
-fn violations(allowed: &AllowedSet, trace: &str) -> Vec<String> {
-    let (found, unreadable) = destinations(trace);
+fn violations(allowed: &AllowedSet, log: &str, tag: &str) -> Vec<String> {
+    let (found, unreadable) = destinations(log, tag);
     let mut out: Vec<String> = found
         .iter()
         .filter(|destination| {
@@ -134,57 +133,205 @@ fn allowed_set() -> AllowedSet {
     serde_yaml::from_str(&body).expect("the shipped allowed set parses")
 }
 
-/// Start the daemon under strace, let it idle for the shipped window, and
-/// return the trace.
-async fn record(trace: &Path, plant: bool) -> String {
-    let allowed = allowed_set();
-    let mut prefix = vec![
-        "strace",
-        "-f",
-        "-qq",
-        "--kill-on-exit",
-        "--seccomp-bpf",
-        "-e",
-        "trace=%network",
-        "-o",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<Vec<_>>();
-    prefix.push(trace.display().to_string());
-    prefix.push("--".into());
-    if plant {
-        // A child of the traced command, started before the daemon, so the
-        // trace shows that children are followed.
-        prefix.extend([
-            "sh".into(),
-            "-c".into(),
-            format!("(timeout 1 bash -c 'exec 3<>/dev/tcp/{PLANTED_ADDRESS}/9' 2>/dev/null || true); exec \"$0\" \"$@\""),
+fn sudo(arguments: &[&str]) -> Output {
+    Command::new("sudo")
+        .arg("-n")
+        .args(arguments)
+        .output()
+        .expect("run sudo; the runner needs passwordless sudo")
+}
+
+fn sudo_ok(arguments: &[&str]) -> String {
+    let output = sudo(arguments);
+    assert!(
+        output.status.success(),
+        "`sudo {}` failed: {}",
+        arguments.join(" "),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// The throwaway account, its packet-log rule and the directory permissions
+/// it needed. Dropping it removes all of them, on a pass and on a failure.
+struct Fixture {
+    account: String,
+    table: String,
+    tag: String,
+    scratch: PathBuf,
+    opened: Vec<(PathBuf, String)>,
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let unique = format!("{}{}", label, std::process::id());
+        let account = format!("ryeosidle{unique}");
+        let mut fixture = Self {
+            table: format!("ryeosidle_{unique}"),
+            tag: format!("RYEOSIDLE{unique}:"),
+            scratch: PathBuf::from(format!("/tmp/{account}")),
+            account,
+            opened: Vec::new(),
+        };
+        sudo_ok(&[
+            "useradd",
+            "-M",
+            "-r",
+            "-s",
+            "/usr/sbin/nologin",
+            &fixture.account,
         ]);
+        let uid = sudo_ok(&["id", "-u", &fixture.account]).trim().to_owned();
+        sudo_ok(&["nft", "add", "table", "inet", &fixture.table]);
+        sudo_ok(&[
+            "nft",
+            "add",
+            "chain",
+            "inet",
+            &fixture.table,
+            "out",
+            "{ type filter hook output priority 0; policy accept; }",
+        ]);
+        // The prefix is passed with its quotes: nft reads the arguments as
+        // one rule text, with no shell in between.
+        let prefix = format!("\"{}\"", fixture.tag);
+        sudo_ok(&[
+            "nft",
+            "add",
+            "rule",
+            "inet",
+            &fixture.table,
+            "out",
+            "meta",
+            "skuid",
+            &uid,
+            "log",
+            "prefix",
+            &prefix,
+        ]);
+        std::fs::create_dir_all(&fixture.scratch).ok();
+        sudo_ok(&["chown", &fixture.account, fixture.scratch.to_str().unwrap()]);
+        // The account must be able to reach the test binary, the daemon and
+        // the sources: open each directory above them that is closed to it.
+        let exe = std::env::current_exe().expect("test executable");
+        for start in [exe.as_path(), common::workspace_root().as_path()] {
+            for directory in start.ancestors().skip(1) {
+                let mode = sudo_ok(&["stat", "-c", "%a", directory.to_str().unwrap()])
+                    .trim()
+                    .to_owned();
+                let others: u32 = mode.chars().last().unwrap().to_digit(8).unwrap();
+                if others & 1 == 0 && !fixture.opened.iter().any(|(path, _)| path == directory) {
+                    sudo_ok(&["chmod", "o+x", directory.to_str().unwrap()]);
+                    fixture.opened.push((directory.to_path_buf(), mode));
+                }
+            }
+        }
+        fixture
     }
-    // SAFETY: the test runs with one test thread and sets this before any
-    // daemon starts.
-    unsafe { std::env::set_var(PREFIX_VARIABLE, prefix.join(&SEPARATOR.to_string())) };
-    let mut harness = DaemonHarness::start()
-        .await
-        .expect("the daemon starts under strace");
+
+    fn kernel_log(&self) -> String {
+        sudo_ok(&["dmesg"])
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = sudo(&["nft", "delete", "table", "inet", &self.table]);
+        for (directory, mode) in self.opened.iter().rev() {
+            let _ = sudo(&["chmod", mode, directory.to_str().unwrap()]);
+        }
+        let _ = sudo(&["rm", "-rf", self.scratch.to_str().unwrap()]);
+        let _ = sudo(&["userdel", &self.account]);
+    }
+}
+
+/// The nft table and the account still exist, which a finished test must
+/// have removed.
+fn left_behind(fixture_names: (&str, &str)) -> bool {
+    let table = sudo(&["nft", "list", "table", "inet", fixture_names.0]);
+    let account = Command::new("id").arg(fixture_names.1).output().unwrap();
+    table.status.success() || account.status.success()
+}
+
+/// Run this test again as the throwaway account with the packet log on, then
+/// return the kernel log's lines.
+fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixture, String, bool) {
+    let fixture = Fixture::new(if plant { "p" } else { "h" });
+    let exe = std::env::current_exe().expect("test executable");
+    let module = module_path!().split_once("::").map_or("", |(_, rest)| rest);
+    let mut command = Command::new("sudo");
+    command
+        .args(["-n", "-E", "-u", &fixture.account, "env"])
+        .arg(format!("TMPDIR={}", fixture.scratch.display()))
+        .arg(format!("{INNER}=1"))
+        .arg(&exe)
+        .args([
+            "--exact",
+            &format!("{module}::{function}"),
+            "--nocapture",
+            "--test-threads=1",
+        ]);
+    if plant {
+        command.env(PLANT, "1");
+    }
+    if fail_on_purpose {
+        command.env("RYEOS_IDLE_OUTBOUND_FAIL", "1");
+    }
+    let output = command.output().expect("run the test as the account");
+    if !output.status.success() && !fail_on_purpose {
+        panic!(
+            "the run as the throwaway account failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let log = fixture.kernel_log();
+    (fixture, log, output.status.success())
+}
+
+/// In the account's process: start the daemon, let it idle for the shipped
+/// window, and stop it.
+async fn boot_and_idle(plant: bool) {
+    let allowed = allowed_set();
+    if plant {
+        // A child started before the daemon, in the same process tree and
+        // as the same account, opens a connection to a documentation address.
+        let prefix = [
+            "sh".to_owned(),
+            "-c".to_owned(),
+            format!(
+                "(timeout 1 bash -c 'exec 3<>/dev/tcp/{PLANTED_ADDRESS}/9' 2>/dev/null || true); exec \"$0\" \"$@\""
+            ),
+        ];
+        // SAFETY: one test thread runs, and this is set before any daemon starts.
+        unsafe { std::env::set_var(PREFIX_VARIABLE, prefix.join(&SEPARATOR.to_string())) };
+    }
+    let mut harness = DaemonHarness::start().await.expect("the daemon starts");
     tokio::time::sleep(Duration::from_secs(allowed.idle_seconds)).await;
     harness.kill_daemon().await.expect("stop the daemon");
-    std::fs::read_to_string(trace).expect("read the strace output")
+    assert!(
+        std::env::var_os("RYEOS_IDLE_OUTBOUND_FAIL").is_none(),
+        "failing on purpose, to show the account and rule are removed"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
-    let file = tempfile::NamedTempFile::new().expect("trace file");
-    let trace = record(file.path(), false).await;
-    let allowed = allowed_set();
-    // The daemon makes no connection of its own, so the recording is shown
-    // to work by the socket calls it does make.
-    assert!(
-        trace.contains("socket"),
-        "the trace holds no socket call at all, so the recording is not working:\n{trace}"
+    if std::env::var_os(INNER).is_some() {
+        boot_and_idle(false).await;
+        return;
+    }
+    let (fixture, log, _) = run_as_account(
+        "a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle",
+        false,
+        false,
     );
-    let outside = violations(&allowed, &trace);
+    let (found, _) = destinations(&log, &fixture.tag);
+    assert!(
+        !found.is_empty(),
+        "the kernel log holds no packet from the account, so the recording is not working"
+    );
+    let outside = violations(&allowed_set(), &log, &fixture.tag);
     assert!(
         outside.is_empty(),
         "the node reached destinations outside the allowed set: {outside:?}"
@@ -192,32 +339,58 @@ async fn a_node_with_no_peers_makes_no_outbound_connection_at_boot_or_idle() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_connection_planted_in_a_child_of_the_traced_command_is_refused() {
-    let file = tempfile::NamedTempFile::new().expect("trace file");
-    let trace = record(file.path(), true).await;
-    let outside = violations(&allowed_set(), &trace);
+async fn a_connection_planted_in_the_daemons_process_tree_is_refused() {
+    if std::env::var_os(INNER).is_some() {
+        boot_and_idle(true).await;
+        return;
+    }
+    let (fixture, log, _) = run_as_account(
+        "a_connection_planted_in_the_daemons_process_tree_is_refused",
+        true,
+        false,
+    );
+    let outside = violations(&allowed_set(), &log, &fixture.tag);
     assert!(
         outside
             .iter()
             .any(|entry| entry.starts_with(PLANTED_ADDRESS)),
-        "the planted connection to {PLANTED_ADDRESS} was not found outside the allowed set: {outside:?}\n{trace}"
+        "the planted connection to {PLANTED_ADDRESS} was not found outside the allowed set: {outside:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_run_removes_its_account_and_packet_rule() {
+    if std::env::var_os(INNER).is_some() {
+        boot_and_idle(false).await;
+        return;
+    }
+    let (fixture, _, passed) = run_as_account(
+        "a_failed_run_removes_its_account_and_packet_rule",
+        false,
+        true,
+    );
+    assert!(!passed, "the run was meant to fail");
+    let names = (fixture.table.clone(), fixture.account.clone());
+    drop(fixture);
+    assert!(
+        !left_behind((&names.0, &names.1)),
+        "a failed run left its packet rule or account behind"
     );
 }
 
 #[test]
 fn the_allowed_set_admits_loopback_and_nothing_else() {
     let allowed = allowed_set();
-    let trace = "100 connect(3, {sa_family=AF_INET, sin_port=htons(8080), sin_addr=inet_addr(\"127.0.0.1\")}, 16) = 0\n\
-        101 connect(4, {sa_family=AF_INET6, sin6_port=htons(443), sin6_addr=inet_pton(AF_INET6, \"::1\")}, 28) = 0\n\
-        102 sendto(5, \"x\", 1, 0, {sa_family=AF_INET, sin_port=htons(53), sin_addr=inet_addr(\"1.1.1.1\")}, 16) = 1\n\
-        103 socket(AF_INET, SOCK_STREAM, IPPROTO_IP) = 6\n\
-        104 connect(7, {sa_family=AF_UNIX, sun_path=\"/run/x\"}, 110) = 0\n\
-        105 connect(8, {sa_family=AF_INET, sin_port=htons(80)}, 16) = -1 EINVAL\n";
+    let log = "[1] TAGX: IN= OUT=lo SRC=127.0.0.1 DST=127.0.0.1 PROTO=TCP SPT=40000 DPT=8080\n\
+        [2] TAGX: IN= OUT=lo SRC=::1 DST=::1 PROTO=TCP SPT=40001 DPT=443\n\
+        [3] TAGX: IN= OUT=eth0 SRC=10.0.0.4 DST=1.1.1.1 PROTO=UDP SPT=5000 DPT=53\n\
+        [4] OTHER: IN= OUT=eth0 SRC=10.0.0.4 DST=8.8.8.8 PROTO=UDP SPT=5000 DPT=53\n\
+        [5] TAGX: IN= OUT=eth0 PROTO=UDP\n";
     assert_eq!(
-        violations(&allowed, trace),
+        violations(&allowed, log, "TAGX:"),
         vec![
             "1.1.1.1:Some(53)".to_owned(),
-            "105 connect(8, {sa_family=AF_INET, sin_port=htons(80)}, 16) = -1 EINVAL".to_owned(),
+            "[5] TAGX: IN= OUT=eth0 PROTO=UDP".to_owned(),
         ]
     );
 }
