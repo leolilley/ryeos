@@ -31,6 +31,7 @@ mod kernel_floor;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
+mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
@@ -9161,10 +9162,13 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -9312,8 +9316,18 @@ async fn run_service_standalone(
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&config.app_root)
             .context("load configured local operator identity for standalone service")?;
     let standalone_principal = standalone_operator.principal_id();
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    // The gate judges the operator's stored grant here as it does live.
+    let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
+        &config.authorized_keys_dir,
+        &engine,
+        &identity,
+        standalone_operator.fingerprint(),
+    )?;
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -9321,7 +9335,9 @@ async fn run_service_standalone(
         requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
             ryeos_engine::contracts::Principal {
                 fingerprint: standalone_principal.clone(),
-                scopes: vec![],
+                // The names the operator's grant hands on, as the execution
+                // context below carries them.
+                scopes: operator_caller.scopes.clone(),
             },
         ),
         project_context: ryeos_engine::contracts::ProjectContext::None,
@@ -9785,9 +9801,9 @@ async fn run_service_standalone(
 
     let ctx = ExecutionContext {
         principal_fingerprint: standalone_principal,
-        caller_scopes: vec![], // standalone: operator authority, no caps
+        caller_scopes: operator_caller.scopes,
         engine,
-        caller_grant: None,
+        caller_grant: operator_caller.grant,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
@@ -10413,18 +10429,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]

@@ -43,6 +43,9 @@ struct ProjectScheduleCallerAdapter {
     // would create an extensions -> session -> AppState strong-reference cycle.
     site_id: String,
     authority: ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts,
+    // The engine, not AppState, for the same reason: a stored registrant
+    // key's owner is resolved against the node registry it carries.
+    engine: Arc<ryeos_engine::engine::Engine>,
 }
 
 impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
@@ -58,7 +61,12 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        if self.caller.is_owner(Some(owner_fingerprint)) {
+        let owner =
+            ryeos_app::project_owner::owner_for_in(&self.engine.trust_store, owner_fingerprint)
+                .ok()
+                .map(|owner| owner.principal);
+        let (caller, trust) = (&self.caller, &self.engine.trust_store);
+        if caller.is_owner(trust, owner.as_ref()) {
             return Ok(());
         }
         if !self.caller.is_present() {
@@ -427,6 +435,7 @@ pub fn plan(
             authority: ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(
                 ctx.state,
             ),
+            engine: ctx.state.engine.clone(),
         }),
     };
     let schedules = session.plan(request)?;

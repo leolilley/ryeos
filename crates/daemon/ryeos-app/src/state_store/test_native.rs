@@ -138,11 +138,14 @@ const DEEP_STACK_BYTES: usize = 64 * 1024 * 1024;
 fn close_on_deep_stack(
     store: Arc<StateStore>,
     factory: Arc<lillux_sqlite::OriginalNativeFactory>,
+    wait: Option<std::time::Duration>,
 ) -> Result<StateStoreCensus> {
     on_deep_stack("test-store-close", move || {
-        store
-            .close_in_process_census(factory)
-            .map_err(|failure| anyhow!("{failure:#}"))
+        match wait {
+            Some(wait) => store.close_in_process_census_within(factory, wait),
+            None => store.close_in_process_census(factory),
+        }
+        .map_err(|failure| anyhow!("{failure:#}"))
     })?
 }
 
@@ -423,10 +426,64 @@ impl TestStateStore {
     /// owners, in-process handlers and selected invocations. Their durable
     /// rows remain for the next opening's rebuild.
     pub fn close(mut self) -> Result<()> {
-        self.close_inner()
+        self.close_inner(None)
     }
 
-    fn close_inner(&mut self) -> Result<()> {
+    /// [`Self::close`] waiting up to `wait` for holders of a Store clone.
+    #[cfg(test)]
+    pub(crate) fn close_within(mut self, wait: std::time::Duration) -> Result<()> {
+        self.close_inner(Some(wait))
+    }
+
+    /// Close while a holder still has a clone and require the close to be
+    /// refused within `wait`; return the refusal's text. Then run `release`,
+    /// which lets every holder go, retry the retained close and record its
+    /// census, so the host is released as for any other test.
+    #[cfg(test)]
+    pub(crate) fn refused_then_released_close(
+        mut self,
+        wait: std::time::Duration,
+        release: impl FnOnce() + Send,
+    ) -> Result<String> {
+        let store = self
+            .store
+            .take()
+            .context("test StateStore already closed")?;
+        let factory = self
+            .factory
+            .take()
+            .context("test StateStore factory alias absent")?;
+        end_process_registries(&store)?;
+        let close_factory = Arc::clone(&factory);
+        let (refusal, census) = on_deep_stack("test-store-refused-close", move || {
+            let failure = match store.close_live_within(Arc::clone(&close_factory), wait) {
+                Ok(_) => anyhow::bail!("the close was not refused while a holder remained"),
+                Err(failure) => failure,
+            };
+            let refusal = failure.to_string();
+            release();
+            let closed = failure
+                .retry()
+                .map_err(|failure| anyhow!("retry after release refused: {failure:#}"))?;
+            let census = closed
+                .into_census(close_factory)
+                .map_err(|failure| anyhow!("{failure:#}"))?;
+            Ok::<_, anyhow::Error>((refusal, census))
+        })??;
+        drop(factory);
+        with_shared_host_release(|host| {
+            let StateStoreCensus {
+                terminals,
+                leases,
+                lease_retirements,
+                prior_refusal: _,
+            } = census;
+            record_census(host, terminals, leases, lease_retirements);
+        });
+        Ok(refusal)
+    }
+
+    fn close_inner(&mut self, wait: Option<std::time::Duration>) -> Result<()> {
         let store = self
             .store
             .take()
@@ -439,7 +496,7 @@ impl TestStateStore {
         // A refused close keeps every native owner inside its failure; the
         // host then reports its arena as leaked when it is released.
         let census = match prepared {
-            Ok(()) => close_on_deep_stack(store, Arc::clone(&factory)),
+            Ok(()) => close_on_deep_stack(store, Arc::clone(&factory), wait),
             Err(error) => {
                 drop(store);
                 Err(error)
@@ -578,7 +635,7 @@ impl Drop for TestStateStore {
         // A failed test still closes its Store into the census so the arena
         // is released for the tests after it; a refused close is reported
         // unless the test is already panicking.
-        if let Err(error) = self.close_inner() {
+        if let Err(error) = self.close_inner(None) {
             if std::thread::panicking() {
                 eprintln!("test StateStore close refused while unwinding: {error:#}");
             } else {

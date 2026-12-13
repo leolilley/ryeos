@@ -59,6 +59,19 @@ const UNREVIEWED_SINKS: &[&str] = &[
     "window.location =",
     ".src =",
     ".href =",
+    // Attribute writes that set an address or source, and the spellings that
+    // move the page or open a window other than the reviewed ones. Calls whose
+    // names are shared with ordinary string and writer methods (`.replace(`,
+    // `.write(`) are matched only in the forms that reach the browser; a
+    // sink spelled through a bound variable is caught by `.set_href(`-style
+    // tokens above or by the web-sys feature list a reviewer reads with it.
+    ".set_attribute(",
+    "setAttribute(",
+    "window.open(",
+    "location.replace(",
+    "location().replace(",
+    ".writeln(",
+    ".document().write(",
 ];
 
 /// The events the web platform listens for, by file.
@@ -132,14 +145,35 @@ fn shipped_sources() -> Vec<Source> {
 /// The lines of `text` that are code: comment-only lines are dropped, so a
 /// sentence about `innerHTML` is not a use of it.
 fn code_lines(text: &str) -> Vec<(usize, &str)> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| {
-            let line = line.trim_start();
-            !(line.starts_with("//") || line.starts_with("/*") || line.starts_with('*'))
-        })
-        .map(|(index, line)| (index + 1, line))
-        .collect()
+    // A line starting with `*` is a comment only inside a `/* ... */` block;
+    // elsewhere it is code, such as an assignment through a dereference.
+    let mut in_block = false;
+    let mut lines = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if in_block {
+            if trimmed.contains("*/") {
+                in_block = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            match trimmed.split_once("*/") {
+                // Code after a one-line block comment is code.
+                Some((_, rest)) if !rest.trim().is_empty() => {
+                    lines.push((index + 1, &trimmed[trimmed.len() - rest.len()..]));
+                }
+                Some(_) => {}
+                None => in_block = true,
+            }
+            continue;
+        }
+        lines.push((index + 1, line));
+    }
+    lines
 }
 
 /// `(line, token)` for each banned token in the code of `text`.
@@ -325,9 +359,115 @@ fn a_new_href_src_or_location_assignment_is_seen_when_planted() {
             "{token} is not seen: {problems:?}"
         );
     }
+    // `open_with_url` also matches the `_and_target` spelling, so a second
+    // window open in either form is a new site.
+    let problems = sink_mismatches(&planted(
+        "l.assign(&a);\nw.open_with_url(u);\nw.open_with_url_and_target(u, t);\ns.replace_state_with_url(a);\nh.set_hash(x);\n",
+    ));
+    assert_eq!(problems.len(), 1, "{problems:?}");
     // A second `.assign(` beside the reviewed one is a new site.
     let problems = sink_mismatches(&planted(
         "l.assign(&a);\nw.open_with_url(u);\ns.replace_state_with_url(a);\nh.set_hash(x);\nm.assign(&b);\n",
     ));
     assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[test]
+fn a_star_line_is_a_comment_only_inside_a_block_comment() {
+    // A deref assignment is code and its sink is seen.
+    let hits = banned_hits("fn f() {\n    *x.innerHTML = 1;\n}\n");
+    assert_eq!(hits, [(2, "innerHTML")]);
+    // Inside a block comment, starred lines are prose.
+    let prose =
+        "/*\n * innerHTML is never used\n * eval( neither\n */\nfn f() {}\n/* postMessage */\n";
+    assert!(banned_hits(prose).is_empty(), "{:?}", banned_hits(prose));
+    // Code after the block is code again.
+    let after = "/*\n * note\n */\nlet _ = x.eval(y);\n";
+    assert_eq!(banned_hits(after), [(4, "eval(")]);
+}
+
+#[test]
+fn attribute_writes_and_other_ways_to_move_or_open_are_seen_when_planted() {
+    for planted_code in [
+        "e.set_attribute(\"href\", &u);",
+        "e.set_attribute(\"src\", &u);",
+        "e.setAttribute('href', u);",
+        "window.open(u);",
+        "window.location.replace(u);",
+        "w.location().replace(&u);",
+        "d.writeln(&a);",
+        "w.document().write(&a);",
+    ] {
+        let problems = sink_mismatches(&planted(&format!("fn f() {{ {planted_code} }}\n")));
+        assert!(!problems.is_empty(), "{planted_code} is not seen");
+    }
+}
+
+#[test]
+fn code_after_a_one_line_block_comment_is_code() {
+    let hits = banned_hits("/* note */ x.innerHTML = y;\n/* only a note */\n");
+    assert_eq!(hits, [(1, "innerHTML")]);
+}
+
+/// Every link a view carries is built by the one same-origin helper: the
+/// helper is defined once, called once, and the only `.href(` that attaches an
+/// address to a view takes the address that call produced.
+#[test]
+fn every_href_a_view_carries_comes_from_the_one_same_origin_helper() {
+    let sources = shipped_sources();
+    let calls = |token: &str| -> BTreeMap<String, usize> {
+        sources
+            .iter()
+            .filter_map(|source| {
+                let n = count(&source.text, token);
+                (n > 0).then(|| (source.path.clone(), n))
+            })
+            .collect()
+    };
+    // Defined once in the web platform, called once, from the boot `link`.
+    assert_eq!(
+        calls("fn same_origin_url("),
+        BTreeMap::from([("clients/runtime/src/platform/web.rs".to_owned(), 1)])
+    );
+    assert_eq!(
+        calls(".same_origin_url("),
+        BTreeMap::from([("clients/rune/src/boot.rs".to_owned(), 1)])
+    );
+    // The only place a view takes an address is the shell's one `.href(`, and
+    // the value it takes is the `link` the boot built with the helper.
+    // `.href()` with no argument reads the page's address; only a call that
+    // takes one attaches an address to a view.
+    let mut attaching = calls(".href(");
+    for (path, reads) in calls(".href()") {
+        let n = attaching.get_mut(&path).unwrap();
+        *n -= reads;
+        if *n == 0 {
+            attaching.remove(&path);
+        }
+    }
+    assert_eq!(
+        attaching,
+        BTreeMap::from([("clients/rune/src/shell.rs".to_owned(), 1)])
+    );
+    let boot = sources
+        .iter()
+        .find(|source| source.path == "clients/rune/src/boot.rs")
+        .unwrap();
+    assert_eq!(count(&boot.text, "self.link("), 1);
+    let shell = sources
+        .iter()
+        .find(|source| source.path == "clients/rune/src/shell.rs")
+        .unwrap();
+    assert!(
+        shell.text.contains(".href(url.to_owned())")
+            && shell.text.contains("if let Some(url) = link"),
+        "the shell's href must take the offered link and nothing else"
+    );
+}
+
+#[test]
+fn a_second_helper_call_or_href_is_seen_when_planted() {
+    let two = "fn f() { a.same_origin_url(p); b.same_origin_url(q); }\n";
+    assert_eq!(count(two, ".same_origin_url("), 2);
+    assert_eq!(count("x.href(u); y.href(v);\n", ".href("), 2);
 }

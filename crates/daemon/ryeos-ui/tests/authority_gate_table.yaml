@@ -99,13 +99,13 @@ probes:
   changes_with: AR-16c
 - callee: HandlerContext::require_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'owner: the operator''s key as the verifier names it (fp:<fingerprint>)'
+  setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
     g02_exact: refuse:not_found
     g03_none: refuse:not_found
     g04_other: refuse:not_found
-    g05_second_key: refuse:not_found
+    g05_second_key: admit
     g06_remote_principal: refuse:not_found
     g07_remote_node: refuse:not_found
     g08_class: refuse:not_found
@@ -127,13 +127,13 @@ probes:
   changes_with: AR-7d, AR-9
 - callee: HandlerContext::is_owner
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'owner: the operator''s key as the verifier names it (fp:<fingerprint>)'
+  setup: 'owner: the identity the operator''s key acts for'
   today:
     g01_full: admit
     g02_exact: refuse:false
     g03_none: refuse:false
     g04_other: refuse:false
-    g05_second_key: refuse:false
+    g05_second_key: admit
     g06_remote_principal: refuse:false
     g07_remote_node: refuse:false
     g08_class: refuse:false
@@ -569,7 +569,7 @@ probes:
   changes_with: AR-4c
 - callee: service_gate::judge
   probe: none
-  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate; no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
+  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator''s stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
   today: {}
   after: {}
   differs: false
@@ -1588,6 +1588,12 @@ sites:
   function: CompiledGatewayStreamInvocation::invoke
   term: .authorize(
   calls: 3
+  callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
+  function: require_tail_capability
+  term: .authorize(
+  calls: 1
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
