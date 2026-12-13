@@ -370,6 +370,7 @@ pub(crate) fn compile_session_binding(
             )?;
             let project_authoring = load_project_authoring_config(generation)?;
             let seat_reads = state.node_policy.require::<ReadDisclosurePolicy>()?;
+            let forms = crate::compiled_binding::kind_forms(&prepared.exec_ctx.engine.kinds)?;
             let binding = SessionCompiledUiBinding::compile(
                 BindingCompileContext {
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION,
@@ -381,6 +382,7 @@ pub(crate) fn compile_session_binding(
                     identities: composition.identities.clone(),
                     project_source_ceiling: &project_authoring.sources,
                     seat_reads,
+                    forms: &forms,
                 },
                 &composition.compile_body,
                 |target_ref| compile_target(generation, &prepared, target_ref),

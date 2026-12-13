@@ -168,6 +168,10 @@ pub struct CompiledUiBinding {
     /// installed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_source_ceiling_digest: String,
+    /// The form each `form` view draws, resolved from its kind's signed
+    /// schema when the binding compiled, keyed by the view's coordinate.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub forms: BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
 }
 
 /// Digest of a project-authoring source list, independent of its order.
@@ -234,6 +238,10 @@ pub struct BindingCompileContext<'a> {
     pub project_source_ceiling: &'a [String],
     /// The node's signed seat read policy.
     pub seat_reads: &'a ReadDisclosurePolicy,
+    /// The `form` block of each loaded kind schema, by kind name. The caller
+    /// builds it from the engine's kind registry; a view's `form` names a
+    /// kind in it.
+    pub forms: &'a BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
 }
 
 /// Name of the refusal for a source a project-authored item binds outside
@@ -301,6 +309,10 @@ pub enum UiViewShapeRefusal {
         view_ref: String,
         reason: String,
     },
+    InvalidForm {
+        view_ref: String,
+        reason: String,
+    },
 }
 
 /// The keys a view's affordance may name: Enter, Esc, a digit or a letter.
@@ -318,6 +330,7 @@ impl UiViewShapeRefusal {
     pub const KEY_OUTSIDE_SET_CODE: &'static str = "ui_view_key_outside_set";
     pub const DUPLICATE_KEY_CODE: &'static str = "ui_view_duplicate_key";
     pub const INVALID_HERO_CODE: &'static str = "ui_view_invalid_hero";
+    pub const INVALID_FORM_CODE: &'static str = "ui_view_invalid_form";
 
     pub fn code(&self) -> &'static str {
         match self {
@@ -325,6 +338,7 @@ impl UiViewShapeRefusal {
             Self::KeyOutsideSet { .. } => Self::KEY_OUTSIDE_SET_CODE,
             Self::DuplicateKey { .. } => Self::DUPLICATE_KEY_CODE,
             Self::InvalidHero { .. } => Self::INVALID_HERO_CODE,
+            Self::InvalidForm { .. } => Self::INVALID_FORM_CODE,
         }
     }
 }
@@ -351,7 +365,7 @@ impl std::fmt::Display for UiViewShapeRefusal {
                 "{}: view {view_ref} names key `{key}` on more than one affordance",
                 self.code()
             ),
-            Self::InvalidHero { view_ref, reason } => {
+            Self::InvalidHero { view_ref, reason } | Self::InvalidForm { view_ref, reason } => {
                 write!(f, "{}: view {view_ref}: {reason}", self.code())
             }
         }
@@ -384,7 +398,7 @@ impl UiViewShapeRefusal {
             Self::DuplicateKey { view_ref, key } => {
                 serde_json::json!({"view_ref": view_ref, "key": key})
             }
-            Self::InvalidHero { view_ref, reason } => {
+            Self::InvalidHero { view_ref, reason } | Self::InvalidForm { view_ref, reason } => {
                 serde_json::json!({"view_ref": view_ref, "reason": reason})
             }
         };
@@ -409,8 +423,30 @@ pub fn view_shape_refusal_to_handler(error: anyhow::Error) -> anyhow::Error {
     }
 }
 
+/// The forms the loaded kind schemas declare, by kind name, in the shape a
+/// view draws. The kind registry is the node's signed schemas; a view's
+/// `form` block resolves against what this returns.
+pub fn kind_forms(
+    kinds: &ryeos_engine::kind_registry::KindRegistry,
+) -> Result<BTreeMap<String, ryeos_client_base::ui::form::FormSpec>> {
+    let mut forms = BTreeMap::new();
+    for kind in kinds.kinds() {
+        let Some(declared) = kinds.get(kind).and_then(|schema| schema.form.as_ref()) else {
+            continue;
+        };
+        let spec = serde_json::from_value(serde_json::to_value(declared)?)
+            .with_context(|| format!("kind `{kind}`: form does not fit the client's form"))?;
+        forms.insert(kind.to_owned(), spec);
+    }
+    Ok(forms)
+}
+
 /// The page-level rules a view's own affordances and hero block must meet.
-fn check_view_shape(view_ref: &str, view: &serde_json::Map<String, Value>) -> Result<()> {
+fn check_view_shape(
+    view_ref: &str,
+    view: &serde_json::Map<String, Value>,
+    forms: &BTreeMap<String, ryeos_client_base::ui::form::FormSpec>,
+) -> Result<Option<ryeos_client_base::ui::form::FormSpec>> {
     let affordances = view
         .get("affordances")
         .and_then(Value::as_array)
@@ -464,7 +500,37 @@ fn check_view_shape(view_ref: &str, view: &serde_json::Map<String, Value>) -> Re
             .collect();
         spec.validate(&ids).map_err(invalid)?;
     }
-    Ok(())
+    let Some(form) = view.get("form") else {
+        return Ok(None);
+    };
+    let invalid = |reason: String| UiViewShapeRefusal::InvalidForm {
+        view_ref: view_ref.to_string(),
+        reason,
+    };
+    let block = form
+        .as_object()
+        .ok_or_else(|| invalid("form block is not a map".into()))?;
+    if let Some(key) = block.keys().find(|key| key.as_str() != "kind") {
+        return Err(invalid(format!("form block names `{key}`; it holds only `kind`")).into());
+    }
+    let kind = block
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| invalid("form block names no `kind`".into()))?;
+    let declared = forms
+        .get(kind)
+        .ok_or_else(|| invalid(format!("kind `{kind}` is unknown or declares no form")))?;
+    if !affordances
+        .iter()
+        .any(|affordance| affordance.get("id").and_then(Value::as_str) == Some(&declared.action))
+    {
+        return Err(invalid(format!(
+            "the form of kind `{kind}` submits through affordance `{}`, which this view does not declare",
+            declared.action
+        ))
+        .into());
+    }
+    Ok(Some(declared.clone()))
 }
 
 /// Who authored a surface or view, as far as binding authority goes. Read
@@ -662,6 +728,7 @@ impl SessionCompiledUiBinding {
         let mut sources = BTreeMap::new();
         let mut affordances = BTreeMap::new();
         let mut art = BTreeMap::new();
+        let mut view_forms = BTreeMap::new();
         if surface_authority == Authority::Node {
             compile_art(
                 effective_surface.pointer("/chip/art"),
@@ -780,7 +847,9 @@ impl SessionCompiledUiBinding {
                 }
             }
 
-            check_view_shape(&coordinate_view_ref, view)?;
+            if let Some(form) = check_view_shape(&coordinate_view_ref, view, context.forms)? {
+                view_forms.insert(coordinate_view_ref.clone(), form);
+            }
             let input_submit = view
                 .get("input")
                 .and_then(|value| value.get("submit"))
@@ -857,6 +926,7 @@ impl SessionCompiledUiBinding {
             surface_route,
             attenuated,
             art,
+            forms: view_forms,
         };
         let binding_digest = ryeos_state::objects::canonical_value_digest(
             &serde_json::to_value(&binding).context("serialize compiled UI binding")?,
@@ -946,6 +1016,9 @@ impl SessionCompiledUiBinding {
                     drop_unlisted_art(fields, "picture", &self.binding.art);
                 } else {
                     fields.remove("picture");
+                }
+                if let Some(form) = self.binding.forms.get(view_ref) {
+                    fields.insert("form".to_string(), serde_json::to_value(form)?);
                 }
                 mark_authorship(fields, identity, self.binding.sources.get(view_ref));
                 sanitize_sources(fields, self.binding.sources.get(view_ref));
@@ -1714,6 +1787,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1791,6 +1865,7 @@ mod tests {
     fn each_distinct_target_is_resolved_once_with_the_same_binding() {
         let view_ref = "view:test/input";
         let scopes: [String; 2] = ["cap.read".into(), "cap.write".into()];
+        let no_forms = BTreeMap::new();
         let context = || BindingCompileContext {
             contract_revision: "test.v1",
             principal_id: "principal:test",
@@ -1800,6 +1875,7 @@ mod tests {
             node_policy_generation_digest: "policy:test",
             project_source_ceiling: &[],
             seat_reads: test_seat_reads(),
+            forms: &no_forms,
             identities: EmbeddedSurfaceIdentity {
                 view_sets: Default::default(),
                 request_engine_generation_identity: "engine:test".into(),
@@ -1914,6 +1990,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -1995,6 +2072,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2147,6 +2225,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling,
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -2771,6 +2850,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3002,6 +3082,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3295,6 +3376,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: test_seat_reads(),
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets,
                     request_engine_generation_identity: "engine:test".into(),
@@ -3411,6 +3493,7 @@ mod tests {
                 node_policy_generation_digest: "policy:test",
                 project_source_ceiling: &[],
                 seat_reads: policy,
+                forms: &BTreeMap::new(),
                 identities: EmbeddedSurfaceIdentity {
                     view_sets: Default::default(),
                     request_engine_generation_identity: "engine:test".into(),
@@ -3532,7 +3615,13 @@ mod tests {
     }
 
     fn shape(view: Value) -> std::result::Result<(), UiViewShapeRefusal> {
-        check_view_shape("view:test/page", view.as_object().unwrap()).map_err(|error| {
+        check_view_shape(
+            "view:test/page",
+            view.as_object().unwrap(),
+            &BTreeMap::new(),
+        )
+        .map(drop)
+        .map_err(|error| {
             error
                 .downcast::<UiViewShapeRefusal>()
                 .expect("a shape refusal is typed")
@@ -3568,6 +3657,84 @@ mod tests {
         ]}))
         .unwrap_err();
         assert_eq!(twice.code(), UiViewShapeRefusal::DUPLICATE_KEY_CODE);
+    }
+
+    const PLANTED_KIND_FORM: &str = "
+action: create
+fields:
+  - { key: kind, label: Kind, type: choice, required: true, options: [a, b] }
+  - { key: steps, label: Steps, type: list, of: text }
+  - { key: members, label: Members, type: list, of: ref, of_kind: directive }
+  - { key: parent, label: Parent, type: ref, of_kind: directive }
+  - { key: count, label: Count, type: number, min: 1, max: 9 }
+  - { key: tags, label: Tags, type: choices, options: [x, y] }
+  - { key: name, label: Name, type: text }
+";
+
+    /// The engine's declaration, as the node copies it into a binding, must
+    /// be what the client's mirror reads back.
+    fn planted_forms() -> BTreeMap<String, ryeos_client_base::ui::form::FormSpec> {
+        let declared: ryeos_engine::kind_registry::form::FormDecl =
+            serde_yaml::from_str(PLANTED_KIND_FORM).unwrap();
+        let spec = serde_json::from_value(serde_json::to_value(&declared).unwrap()).unwrap();
+        BTreeMap::from([("thing".to_owned(), spec)])
+    }
+
+    fn form_shape(view: Value) -> std::result::Result<Option<Value>, UiViewShapeRefusal> {
+        check_view_shape(
+            "view:test/form",
+            view.as_object().unwrap(),
+            &planted_forms(),
+        )
+        .map(|form| form.map(|form| serde_json::to_value(form).unwrap()))
+        .map_err(|error| error.downcast::<UiViewShapeRefusal>().expect("typed"))
+    }
+
+    #[test]
+    fn a_form_view_resolves_its_kinds_declared_form() {
+        let resolved = form_shape(json!({
+            "widget": "form",
+            "form": {"kind": "thing"},
+            "affordances": [{"id": "create", "primary": true}]
+        }))
+        .unwrap()
+        .expect("a form");
+        assert_eq!(resolved["action"], "create");
+        assert_eq!(resolved["fields"].as_array().unwrap().len(), 7);
+        assert_eq!(resolved["fields"][2]["of"], "ref");
+        assert_eq!(resolved["fields"][2]["of_kind"], "directive");
+        assert!(form_shape(json!({"widget": "table"})).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_form_view_is_refused_when_it_does_not_fit() {
+        let affordances = json!([{"id": "create"}]);
+        for (form, affordances, why) in [
+            (json!({"kind": "nosuch"}), affordances.clone(), "unknown"),
+            (
+                json!({"kind": "thing", "action": "x"}),
+                affordances.clone(),
+                "holds only",
+            ),
+            (json!({}), affordances.clone(), "no `kind`"),
+            (json!("thing"), affordances.clone(), "not a map"),
+            (
+                json!({"kind": "thing"}),
+                json!([{"id": "other"}]),
+                "does not declare",
+            ),
+        ] {
+            let refused = form_shape(json!({
+                "widget": "form", "form": form, "affordances": affordances
+            }))
+            .unwrap_err();
+            assert_eq!(
+                refused.code(),
+                UiViewShapeRefusal::INVALID_FORM_CODE,
+                "{why}"
+            );
+            assert!(refused.to_string().contains(why), "{why}: {refused}");
+        }
     }
 
     #[test]
