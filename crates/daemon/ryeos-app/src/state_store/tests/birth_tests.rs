@@ -313,6 +313,12 @@ fn in_process_child_birth_links_the_child_to_its_live_parent() {
             .expect("child runtime row names its chain"),
         parent_id
     );
+    // The birth wrote the parent's lineage event in the same hold as the link.
+    assert!(
+        store
+            .child_lineage_event_recorded(parent_id, child_id)
+            .expect("read the lineage event")
+    );
     // The birth's own link is replayed exactly, with no stop to inherit.
     assert_eq!(
         store
@@ -611,6 +617,11 @@ fn in_process_child_birth_refuses_a_terminal_parent_before_any_write() {
             .is_empty()
     );
     assert!(
+        !store
+            .child_lineage_event_recorded(parent_id, child_id)
+            .expect("read the lineage event")
+    );
+    assert!(
         store
             .unregister_in_process_handler(child_id, &owner)
             .expect("unregister in-process child owner")
@@ -684,6 +695,54 @@ fn in_process_child_interrupted_before_its_link_is_relinked_by_reconcile() {
             .stop_intent,
         Some(StopIntent::Kill)
     );
+}
+
+#[test]
+fn in_process_child_linked_without_its_event_is_not_given_one_by_reconcile() {
+    let store = test_store();
+    let parent_id = "T-in-process-parent-link-only";
+    let child_id = "T-in-process-child-link-only";
+    store
+        .create_thread_for_test(&thread_record(parent_id, parent_id))
+        .expect("parent thread");
+    let owner = store
+        .register_in_process_handler(child_id)
+        .expect("register in-process child owner");
+    store
+        .fixture_create_in_process_child_interrupted_before_link(
+            &in_process_child_record(child_id, parent_id),
+            in_process_child_birth_events(),
+            &in_process_launch_metadata(),
+            &owner,
+        )
+        .expect("publish in-process child without its link");
+    // The crash window: the row and its link are committed, the event is not.
+    store
+        .record_child_link(parent_id, child_id, "dispatch")
+        .expect("link without an event");
+    assert!(
+        !store
+            .child_lineage_event_recorded(parent_id, child_id)
+            .expect("read the lineage event")
+    );
+    for _ in 0..2 {
+        store
+            .reconcile_in_process_handler_birth_running(child_id)
+            .expect("reconcile the published pending birth");
+        assert!(
+            !store
+                .child_lineage_event_recorded(parent_id, child_id)
+                .expect("read the lineage event"),
+            "reconcile reports this child and writes no event, the first time or the second"
+        );
+        assert_eq!(
+            store
+                .child_link_relation(child_id)
+                .expect("link")
+                .as_deref(),
+            Some("dispatch")
+        );
+    }
 }
 
 #[test]
