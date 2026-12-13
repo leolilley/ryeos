@@ -4285,6 +4285,14 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The shipped idle-outbound allowed set, read from the installed core
+    // bundle. It is printed, never measured here.
+    checks.push(if initialized {
+        crate::doctor_idle_outbound::check(&config.app_root)
+    } else {
+        crate::doctor_idle_outbound::not_checked("the node is not initialized")
+    });
+
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
     checks.push(if initialized {

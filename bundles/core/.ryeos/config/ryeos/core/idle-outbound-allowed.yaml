@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-12T21:30:24Z:d8d02a95042c855e4b8b20140af88d670c104e60faeb475559a8968ee5663318:QFEDVtRRG1yOdXz3fiL4FwjNWtPlxQPOn/GJ7cwX+gWiD4xk5IsQaav8PBU0j5nr9iKkEoArTHMcf7TP3WBJDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T20:02:29Z:83916a44dc1b968cb969763e448e1b5b49b5b168c0546a89bdf4b30ec87bf366:CGDPWvfNutQKHiJJcjxhZGSoVvvCoW4yu4S7JCzNhH0pymsPf5W9GzEEK2y7/WoN1ckc9OQtlzwqB1irkCy6BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/core
 version: "1.0.0"
-description: "The network destinations a node with no configured peers may reach at boot and while idle: nothing beyond its own host. The idle-outbound test runs the daemon in a namespace that has only loopback, records every IPv4 and IPv6 connection attempt it and its children make, and fails on any whose destination is not listed here. `ryeos node doctor` prints this list."
+description: "The network destinations a node with no configured peers may reach at boot and while idle: nothing beyond its own host. The idle-outbound test runs the daemon under a throwaway account, logs every IPv4 and IPv6 packet that account sends, and fails on any whose destination is not listed here. `ryeos node doctor` prints this list."
 
 # How long the daemon runs idle after it reports ready, before the recording is read.
 idle_seconds: 30
