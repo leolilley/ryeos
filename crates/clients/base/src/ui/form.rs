@@ -24,6 +24,14 @@ pub enum FormFieldType {
 }
 
 /// One declared field.
+/// What a `list` field holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormListOf {
+    Text,
+    Ref,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormFieldSpec {
@@ -35,6 +43,13 @@ pub struct FormFieldSpec {
     pub required: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// What a `list` holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<FormListOf>,
+    /// The kind a `ref`, or a `list` of `ref`, points at; the picker offers
+    /// items of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,10 +128,16 @@ fn check(field: &FormFieldSpec, value: Option<&FormValue>) -> Option<FormError> 
         (FormFieldType::Choice, FormValue::One(one)) => {
             (!field.options.contains(one)).then_some(FormError::NotAnOption)
         }
-        (FormFieldType::Choices, FormValue::Many(many)) => many
-            .iter()
-            .any(|one| !field.options.contains(one))
-            .then_some(FormError::NotAnOption),
+        (FormFieldType::Choices, FormValue::Many(many)) => {
+            let mut seen = std::collections::BTreeSet::new();
+            if many.iter().any(|one| !field.options.contains(one)) {
+                Some(FormError::NotAnOption)
+            } else if many.iter().any(|one| !seen.insert(one)) {
+                Some(FormError::WrongShape)
+            } else {
+                None
+            }
+        }
         (FormFieldType::Ref, FormValue::One(one)) => {
             one.trim().is_empty().then_some(FormError::EmptyEntry)
         }
@@ -130,7 +151,7 @@ fn check(field: &FormFieldSpec, value: Option<&FormValue>) -> Option<FormError> 
 
 fn is_blank(value: &FormValue) -> bool {
     match value {
-        FormValue::Text(text) | FormValue::One(text) => text.is_empty(),
+        FormValue::Text(text) | FormValue::One(text) => text.trim().is_empty(),
         FormValue::Many(many) => many.is_empty(),
         FormValue::Number(_) => false,
     }

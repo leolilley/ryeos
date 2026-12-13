@@ -7,6 +7,8 @@ fn field(key: &str, field_type: FormFieldType) -> FormFieldSpec {
         field_type,
         required: false,
         options: Vec::new(),
+        of: None,
+        of_kind: None,
         min: None,
         max: None,
     }
@@ -110,6 +112,59 @@ fn a_list_and_a_ref_refuse_empty_entries_and_a_wrong_shape_is_refused() {
     );
     assert_eq!(
         one(&fields, "parent", FormValue::Number(1.0)),
+        Some(FormError::WrongShape)
+    );
+}
+
+/// The same block as the engine's `PLANTED_FORM` in
+/// `registry/kind_registry.rs` tests: a field the engine adds and this
+/// mirror lacks fails here.
+const PLANTED_FORM: &str = "
+- { key: kind, label: Kind, type: choice, required: true, options: [a, b] }
+- { key: tags, label: Tags, type: choices, options: [x, y] }
+- { key: name, label: Name, type: text }
+- { key: count, label: Count, type: number, min: 1, max: 9 }
+- { key: steps, label: Steps, type: list, of: text }
+- { key: members, label: Members, type: list, of: ref, of_kind: directive }
+- { key: parent, label: Parent, type: ref, of_kind: directive }
+";
+
+#[test]
+fn the_engines_planted_form_deserializes_with_all_six_types() {
+    let fields: Vec<FormFieldSpec> = serde_yaml::from_str(PLANTED_FORM).unwrap();
+    let types: Vec<_> = fields.iter().map(|field| field.field_type).collect();
+    assert_eq!(
+        types,
+        [
+            FormFieldType::Choice,
+            FormFieldType::Choices,
+            FormFieldType::Text,
+            FormFieldType::Number,
+            FormFieldType::List,
+            FormFieldType::List,
+            FormFieldType::Ref,
+        ]
+    );
+    assert_eq!(fields[5].of, Some(FormListOf::Ref));
+    assert_eq!(fields[5].of_kind.as_deref(), Some("directive"));
+}
+
+#[test]
+fn a_blank_text_value_is_absent_and_a_repeated_choice_is_refused() {
+    let mut name = field("name", FormFieldType::Text);
+    name.required = true;
+    assert_eq!(
+        one(&[name], "name", FormValue::Text("  ".into())),
+        Some(FormError::Required)
+    );
+    let mut tags = field("tags", FormFieldType::Choices);
+    tags.options = vec!["x".into()];
+    assert_eq!(
+        one(
+            &[tags],
+            "tags",
+            FormValue::Many(vec!["x".into(), "x".into()])
+        ),
         Some(FormError::WrongShape)
     );
 }
