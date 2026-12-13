@@ -5219,6 +5219,7 @@ async fn run(
                     ext.insert(Arc::new(
                         ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
                     ));
+                    ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);
@@ -9635,6 +9636,7 @@ async fn run_service_standalone(
             extensions.insert(Arc::new(
                 ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
             ));
+            extensions.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
             // This is the stopped-node invocation's actual exclusion guard,
             // retained through service completion. Never install the running
             // daemon's lifecycle lock as standalone authority in extensions.

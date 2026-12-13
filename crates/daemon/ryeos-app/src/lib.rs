@@ -93,6 +93,7 @@ pub mod operator_authority;
 pub mod operator_external_content;
 pub mod operator_guest_runtime_materialization;
 pub mod operator_runtime_snapshot;
+pub mod owner_resolvers;
 pub mod persistent_session;
 pub mod persistent_session_admission;
 pub mod prepared_evidence_attachment;

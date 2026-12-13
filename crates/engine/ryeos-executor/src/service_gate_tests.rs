@@ -45,6 +45,7 @@ fn gate(
         SERVICE,
         &[LIST.to_owned()],
         target,
+        None,
     )
 }
 
@@ -123,6 +124,7 @@ fn a_stopped_node_call_is_judged_from_the_stored_grant_like_a_live_one() {
             "service:projection/rebuild",
             &[REBUILD.to_owned()],
             &Target::undeclared(),
+            None,
         )
     };
     let operator = CallerGrant {
@@ -141,4 +143,47 @@ fn a_stopped_node_call_is_judged_from_the_stored_grant_like_a_live_one() {
     assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
     assert_eq!(refused.code(), "service_cap_denied");
     assert!(refused.to_string().contains(REBUILD), "{refused}");
+}
+
+#[test]
+fn a_caller_turned_away_by_scope_is_told_no_such_record_when_the_item_hides_it() {
+    let grant = holding_own(pid('a'));
+    let judged = |non_owner| {
+        judge_grant(
+            &Authorizer::new(),
+            Some(&grant),
+            &[],
+            SERVICE,
+            &[LIST.to_owned()],
+            &owned_by(pid('b')),
+            non_owner,
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        judged(Some(NonOwnerRefusal::NotFound)).http_status(),
+        StatusCode::NOT_FOUND
+    );
+    let forbidden = judged(Some(NonOwnerRefusal::Forbidden));
+    assert_eq!(forbidden.http_status(), StatusCode::FORBIDDEN);
+    assert_eq!(forbidden.code(), "service_cap_denied");
+    assert_eq!(judged(None).http_status(), StatusCode::FORBIDDEN);
+
+    // A caller who lacks the capability altogether is told so: that reveals
+    // nothing about the record.
+    let nothing = CallerGrant {
+        identity: Some(pid('a')),
+        entries: Vec::new(),
+    };
+    let refused = judge_grant(
+        &Authorizer::new(),
+        Some(&nothing),
+        &[],
+        SERVICE,
+        &[LIST.to_owned()],
+        &owned_by(pid('b')),
+        Some(NonOwnerRefusal::NotFound),
+    )
+    .unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
 }

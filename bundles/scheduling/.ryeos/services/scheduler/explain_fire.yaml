@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-13T08:01:13Z:b2b38e292c473d2555d8dd5ffb3115b3749d462225527d09d1b94813f9b77740:AruWq+l+UoLh3eatDkmrZ2+i6Ui1+sVGldGrIG0Vuhgpd6l0wNoPka3viB0zkZI4/5ocH7fok8nehpayPUbxAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:04:35Z:d730cbb5ad5fca98467cd4e19770d317064d7b9fcc929ef1cd2486bc9514e751:8Ga1aUQoZJgEsSaOdgyTEyovyA0y/qbdWDqqUjIglrjkIxhzDgMdUYjn0V1m8mUtAeVMY8Yf2oNBj/Lr429fBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "explain_fire"
 kind: service
 endpoint: scheduler.explain_fire
 owner:
-  record_kind: schedule
+  record_kind: fire
   request_field: fire_id
 non_owner_refusal: not_found
 issues_authority: false
