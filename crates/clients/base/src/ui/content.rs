@@ -94,6 +94,9 @@ pub struct ViewBinding {
     /// The `hero` widget's authored block; absent for every other widget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hero: Option<super::hero::HeroSpec>,
+    /// The `form` widget's resolved form; absent for every other widget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<super::form::FormSpec>,
     #[serde(default)]
     pub refresh: Value,
     /// Shared renderer-neutral field controls. The complete mapping composes

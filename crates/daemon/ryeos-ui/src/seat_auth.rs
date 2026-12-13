@@ -579,6 +579,7 @@ mod tests {
                     attenuated: Vec::new(),
                     art: Default::default(),
                     project_source_ceiling_digest: String::new(),
+                    forms: Default::default(),
                 },
             }),
             presentation:
