@@ -79,3 +79,14 @@ sleep or a sub-second deadline.
 | ryeos-app/src/callback_token.rs:2446-2451, 2498-2503, 2733-2734, 2760-2761 | a token minted with a zero lifetime, then a 10 ms sleep | safe | a zero lifetime is expired at mint; the sleep is a lower bound |
 | lillux-sqlite/src/lib.rs:5176 | a reader probe child holds a transaction, 20 s fallback sleep | safe | a fallback if the supervising parent dies; the parent kills it earlier |
 | lillux-sqlite/src/lib.rs:5215-5226, 6435-6445, 6718-6730 | 10 ms and 20 ms polls for a child's ready file or exit, 10 s deadline | safe | observation waits bounded at 10 s |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:3837-3860 | first command's completed turn: 120 polls of 250 ms | safe | an observation wait bounded at 30 s |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:3900-3922, 3936-3955, 7476-7498, 7521-7543 | wait for the first command's acceptance and for the frozen state: 120 polls of 100 ms, now 300 (30 s) | fixed | the 12 s bound was an upper bound on a daemon's progress under shard load |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:4548-4560 | restarted source thread settles: 60 polls of 1 s with a stable count | safe | an observation wait bounded at 60 s |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:4803-4811 | state lock release after teardown: 25 ms polls, bound 5 s now 30 s | fixed | an upper bound on a process's teardown |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:3639-3647 | 5 s timeouts on the driving request after the target is killed; the result is ignored | safe | the outcome is read from the durable state afterwards, not from the timeout |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:6596-6603 | killed worker group exits: 50 ms polls, 10 s bound | safe | observation of a SIGKILL'd process; a kill is delivered at once |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:6764, 6962 | settlement waits: 25 ms polls, bound 20 s | safe | observation waits with a margin of tens of seconds |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:7037 | 250 ms dwell before killing the respawned source | safe | a lower bound; a stall only lengthens it |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:7676-7700 | the lost-ACK worker reaches its command cut: up to 120 attempts of 100 ms, now 300 | fixed | an upper bound on progress under load |
+| bin/daemon/tests/handoff_crash_recovery_e2e.rs:5482-5489 | three respawns, each followed by a 15 s idle dwell for the target's startup recovery to finish | open | the dwell stands for an event no test observes; the loop tolerates a slow recovery by comparing the projection, but a recovery slower than 15 s would be reported as a replay. Needs the recovery's own completion marker: row X-24 piece 7b |
+
