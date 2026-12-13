@@ -773,6 +773,43 @@ fn load_node_config_two_phase_with_socket(
     )?;
     let engine = Arc::new(engine);
 
+    // The report above is already written, so a node whose engine failed to
+    // build still leaves one. Once the engine exists, the recording depths
+    // installed items declare are added by the same function the operator's
+    // listing uses, and the report is signed and written again.
+    let report = if daemon_socket.is_some() {
+        match engine.installed_recording_depths() {
+            Ok(depths) => {
+                let report = report.with_recording_depths(&depths);
+                match report
+                    .clone()
+                    .sign(node_identity.signing_key())
+                    .and_then(|signed| signed.write(app_root))
+                {
+                    Ok(path) => tracing::info!(
+                        report = %path.display(),
+                        recording_depths = depths.declared.len(),
+                        "node capability report recorded again with the installed recording depths"
+                    ),
+                    Err(error) => tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "the node capability report could not be written again with the recording depths; the earlier report stands"
+                    ),
+                }
+                report
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "the installed recording depths could not be listed; the node capability report carries none"
+                );
+                report
+            }
+        }
+    } else {
+        report
+    };
+
     tracing::info!(
         bundle_count = snapshot.bundles.len(),
         route_count = snapshot.routes.len(),

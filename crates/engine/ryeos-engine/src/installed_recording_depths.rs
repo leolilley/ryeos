@@ -2,11 +2,12 @@
 //!
 //! A runtime or a worker states, in its own signed `recording_depths`, the
 //! depth it records for each protocol it runs under. This module lists those
-//! declarations across the installed bundles for display only: it is a list of
+//! declarations across the installed bundles for display and for the report's `declared` entries: it is a list of
 //! what installed items declare, never a measurement and never a guarantee,
 //! and nothing admits a launch from it (admission judges the one executor
-//! resolved for the launch, in the protocols module). No signed node fact
-//! carries it.
+//! resolved for the launch, in the protocols module). The node capability
+//! report carries one `declared` entry per listed depth, from this same
+//! function, and no floor accepts that grade.
 //!
 //! Every declaration is read through [`crate::protocols::item_recording_depths`],
 //! the one reader of an item's `recording_depths`, from an item the engine's

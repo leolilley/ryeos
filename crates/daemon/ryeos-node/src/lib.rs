@@ -9,6 +9,7 @@ pub mod bundle_set_apply;
 pub mod bundle_set_update;
 pub mod bundle_staging;
 pub mod capability_report;
+pub mod capability_report_depths;
 mod control;
 pub mod credential_backup;
 pub mod daemon_identity;
