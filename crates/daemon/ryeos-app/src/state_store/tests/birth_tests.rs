@@ -293,6 +293,7 @@ fn in_process_child_birth_links_the_child_to_its_live_parent() {
             in_process_child_birth_events(),
             &in_process_launch_metadata(),
             &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
         )
         .expect("publish in-process child");
 
@@ -510,6 +511,7 @@ fn in_process_child_born_under_a_stopped_parent_inherits_the_stop() {
             in_process_child_birth_events(),
             &in_process_launch_metadata(),
             &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
         )
         .expect("a live parent with a stop still births its child");
 
@@ -591,6 +593,7 @@ fn in_process_child_birth_refuses_a_terminal_parent_before_any_write() {
             in_process_child_birth_events(),
             &in_process_launch_metadata(),
             &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
         )
         .expect_err("a terminal parent cannot acquire a live child");
     assert!(

@@ -12991,6 +12991,7 @@ mod tests {
                 }],
                 &metadata,
                 &owner,
+                serde_json::json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
             )
             .expect("publish in-process child");
         owner
