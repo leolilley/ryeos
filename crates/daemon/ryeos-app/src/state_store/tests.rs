@@ -1247,6 +1247,7 @@ pub(super) fn birth_unspawned_in_process_child(
             in_process_child_birth_events(),
             &in_process_launch_metadata(),
             &owner,
+            json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
         )
         .expect("publish in-process child");
     (owner, unspawned)
