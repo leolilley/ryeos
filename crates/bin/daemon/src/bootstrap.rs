@@ -773,44 +773,6 @@ fn load_node_config_two_phase_with_socket(
     )?;
     let engine = Arc::new(engine);
 
-    // The report above is already written, so a node whose engine failed to
-    // build still leaves one. Once the engine exists, the recording depths
-    // installed items declare are added by the same function the operator's
-    // listing uses, and the report is signed and written again.
-    let report = if daemon_socket.is_some() {
-        tracing::info!("listing the installed recording depths for the node capability report");
-        match engine.installed_recording_depths() {
-            Ok(depths) => {
-                let report = report.with_recording_depths(&depths);
-                match report
-                    .clone()
-                    .sign(node_identity.signing_key())
-                    .and_then(|signed| signed.write(app_root))
-                {
-                    Ok(path) => tracing::info!(
-                        report = %path.display(),
-                        recording_depths = depths.declared.len(),
-                        "node capability report recorded again with the installed recording depths"
-                    ),
-                    Err(error) => tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "the node capability report could not be written again with the recording depths; the earlier report stands"
-                    ),
-                }
-                report
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = %format!("{error:#}"),
-                    "the installed recording depths could not be listed; the node capability report carries none"
-                );
-                report
-            }
-        }
-    } else {
-        report
-    };
-
     tracing::info!(
         bundle_count = snapshot.bundles.len(),
         route_count = snapshot.routes.len(),
@@ -908,5 +870,52 @@ mod runtime_socket_pin_tests {
         assert_eq!(source.matches(&control).count(), 1);
         let withheld = format!("daemon_socket,{control}node_policy");
         assert!(source.contains(&withheld));
+    }
+}
+
+/// Add the recording depths installed items declare to the recorded node
+/// capability report, and record it again.
+///
+/// The report is written first by startup without them, so a node whose
+/// start fails still leaves one. The depths come from the same function the
+/// operator's listing uses, which resolves installed items through the
+/// engine's registered bundle generation; that generation is not open while
+/// the node configuration loads, so this runs once the node is built. A
+/// failure to list or to write keeps the earlier report.
+pub fn record_installed_recording_depths(
+    engine: &Engine,
+    app_root: &Path,
+    signing_key: &lillux::crypto::SigningKey,
+) {
+    let depths = match engine.installed_recording_depths() {
+        Ok(depths) => depths,
+        Err(error) => {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "the installed recording depths could not be listed; the node capability report carries none"
+            );
+            return;
+        }
+    };
+    let recorded =
+        ryeos_node::capability_report::SignedNodeCapabilityReport::read_verified(app_root)
+            .and_then(|signed| signed.ok_or_else(|| anyhow::anyhow!("no recorded report")))
+            .and_then(|signed| {
+                signed
+                    .report
+                    .with_recording_depths(&depths)
+                    .sign(signing_key)
+            })
+            .and_then(|signed| signed.write(app_root));
+    match recorded {
+        Ok(path) => tracing::info!(
+            report = %path.display(),
+            recording_depths = depths.declared.len(),
+            "node capability report recorded again with the installed recording depths"
+        ),
+        Err(error) => tracing::warn!(
+            error = %format!("{error:#}"),
+            "the node capability report could not be written again with the recording depths; the earlier report stands"
+        ),
     }
 }
