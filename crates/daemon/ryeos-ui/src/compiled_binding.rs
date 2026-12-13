@@ -1865,6 +1865,7 @@ mod tests {
     fn each_distinct_target_is_resolved_once_with_the_same_binding() {
         let view_ref = "view:test/input";
         let scopes: [String; 2] = ["cap.read".into(), "cap.write".into()];
+        let no_forms = BTreeMap::new();
         let context = || BindingCompileContext {
             contract_revision: "test.v1",
             principal_id: "principal:test",
@@ -1874,7 +1875,7 @@ mod tests {
             node_policy_generation_digest: "policy:test",
             project_source_ceiling: &[],
             seat_reads: test_seat_reads(),
-            forms: &BTreeMap::new(),
+            forms: &no_forms,
             identities: EmbeddedSurfaceIdentity {
                 view_sets: Default::default(),
                 request_engine_generation_identity: "engine:test".into(),
