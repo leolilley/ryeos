@@ -5,7 +5,7 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
 **owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests of `crates/daemon/ryeos-ui/tests/ui_stream_policy.rs` and `ui_launch.rs`, `crates/daemon/ryeos-app/src/state_store/tests/workspace_release_tests.rs` and `crates/daemon/ryeos-app/src/execution_history_reset.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
-`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`, and `crates/daemon/ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs`. Not yet swept: every other file with a
+`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`, and `crates/daemon/ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs`. every other file under `crates/bin/daemon/tests` with a sleep (piece 8; `handoff_crash_recovery_e2e.rs` is piece 7). Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
 | File:line | What | Class | Reason |
@@ -86,4 +86,17 @@ sleep or a sub-second deadline.
 | ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:934-960 | exchange deadline 800 ms against a 3 s owner delay; elapsed bound 2.5 s now 4.5 s | fixed | the ambiguous outcome is the proof (a late reply would be a success); the bound stays under the 5 s read bound |
 | ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:986-1006 | 20 ms deadline inside the redial wait; elapsed bound 500 ms now 5 s | fixed | the "waiting to redial" message is the proof; the bound only rules out a hang |
 | ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:277, 420-427 | owner exchange delay (3 s test only); 10 ms polls of the slot occupancy for 2 s | safe | a delay the test asks for; an observation wait |
+| bin/daemon/tests/stub_probes_e2e.rs (whole file) | substrate probes that print timings; 9 sleeps and many `Instant` reads | safe | every test is `#[ignore = "measurement"]` and asserts nothing about elapsed time; polls end at 180 to 300 s deadlines |
+| bin/daemon/tests/directive_crash_recovery_e2e.rs:490, 520, 555, 1685, 1748, 1765, 2036, 2094 | 50 and 100 ms polls under 45 s to 120 s deadlines | safe | observation waits; the 5 s and 60 s `timeout`s wrap child exits |
+| bin/daemon/tests/scheduler_authority_e2e.rs:89, 313, 510, 788 | 200 and 250 ms polls under 30 s and 45 s deadlines | safe | observation waits |
+| bin/daemon/tests/scheduler_authority_e2e.rs:410, 559 | 1.1 s sleep so a grant's second-resolution stamp differs | safe | a lower bound; a stall only lengthens it |
+| bin/daemon/tests/scheduler_authority_e2e.rs:673 | 7 s sleep, then no fire may exist after a revocation | safe | a negative check a stall can only make pass |
+| bin/daemon/tests/external_adapter_restart_e2e.rs:1560, 2141, 2344, 2629, 3341, 3607 | 100 and 250 ms polls for a terminal root under 90 to 330 s timeouts | safe | observation waits |
+| bin/daemon/tests/external_adapter_restart_e2e.rs:288, 336 | fixture TLS connection serve bound 10 s, client TLS connect bound 5 s; now 30 s each | fixed | upper bounds on a handshake under shard load |
+| bin/daemon/tests/session_secret_delivery_e2e.rs:647, 740, 835, 1120, 1212 | 100 and 250 ms polls, 240 to 300 attempts (60 to 30 s) | safe | observation waits |
+| bin/daemon/tests/claude_code_worker_follow_e2e.rs:478, 511, 1337, 1375, 1397 | 200 ms to 2 s polls under 60 to 150 s deadlines | safe | observation waits |
+| bin/daemon/tests/graph_crash_recovery_e2e.rs:135, 168, 375, 584 | 50 and 100 ms polls under 30 to 60 s deadlines | safe | observation waits |
+| bin/daemon/tests/launch_trust_scheduler_e2e.rs:140, 161, 296 | 200 ms polls under 10 to 60 s deadlines; the 10 s one (l.148) is now 30 s | fixed | the dispatch-failure log line wait was a 10 s upper bound on a scheduler's progress |
+| bin/daemon/tests/detached_birth_refusal_e2e.rs:198, 259, 285 | polls under 60 and 120 s deadlines; a 5 s sleep before checking no child was born | safe | the sleep is a negative check a stall can only make pass |
+| bin/daemon/tests/resume_grant_revoked_e2e.rs, live_root_resume_e2e.rs, job_memory_limit_e2e.rs, execution_history_reset_scheduler_e2e.rs, directive_compaction_crash_e2e.rs, project_schedule_deploy_e2e.rs, leased_session_startup_e2e.rs (their sleeps) | 50 ms to 2 s polls under 30 to 240 s deadlines | safe | observation waits; the asserted bounds are 60 s and 120 s |
 
