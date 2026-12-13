@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T02:33:52Z:90e8e9da7efeac281e92f691c6e27f436562808ab0b2997ada29ad5d5f33f58d:aXIQ68aCUOS/SoL9U1YsTej5TPDi78aCT6pTBcCLMHk8Xyf/LzZxI4aVtU2oZSHHNXPxzqnJqwYdy1FCumFmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T14:44:19Z:27d5737d7f731fea04afd849b8ee7187e5a45c30ff70f6f093c3b808234a732f:O0+adEBWK1HU5t6VQ34Qb8wloXbGQ+1qKRLJf+yJD+kGDYL+C6alMrHCUG3S/0ADUaWFWQhGYW5tr6C9BC2JCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -93,5 +93,6 @@ set there is no local check, and the HTTP status decides.
 | [Node maintenance verbs](cli/maintenance.md) | capacity repair, bundle-release records, execution-history reset, host access |
 | [External execution verbs](cli/external-execution.md) | `node external-execution` and `external-content` verbs |
 | [Operator and endorsement verbs](cli/operator.md) | other operator verbs and endorsement verbs |
+| [Usage and outcome events](cli/events.md) | the events an embedding application reads, their fields, capabilities and resume rule |
 | [Trust verbs](cli/trust.md) | pinning, scoping, retiring and revoking signers; project registrations; key rotation |
 | [Daemon-backed verbs](cli/daemon-verbs.md) | core daemon-backed verbs, bundle management, workflow verbs, remote operations, aliases |

@@ -619,6 +619,7 @@ impl AppSchedulerContext {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: spec.execution.principal_id().to_owned(),
             caller_scopes: spec.execution.capabilities.clone(),
+            caller_grant: None,
             engine: provenance.request_engine().clone(),
             plan_ctx,
             requested_call: None,

@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use crate::env_contract::BASE_ALLOWLIST_NAMES;
 
 /// Poll interval (ms) when waiting for a process group to exit after SIGTERM.
-const KILL_POLL_INTERVAL_MS: u64 = 100;
+pub(crate) const KILL_POLL_INTERVAL_MS: u64 = 100;
 
 /// Workload-authored cancellation policy cannot control daemon availability.
 /// Grace remains cooperative, but the node owns this hard upper bound before

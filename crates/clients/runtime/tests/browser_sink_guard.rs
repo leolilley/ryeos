@@ -59,6 +59,19 @@ const UNREVIEWED_SINKS: &[&str] = &[
     "window.location =",
     ".src =",
     ".href =",
+    // Attribute writes that set an address or source, and the spellings that
+    // move the page or open a window other than the reviewed ones. Calls whose
+    // names are shared with ordinary string and writer methods (`.replace(`,
+    // `.write(`) are matched only in the forms that reach the browser; a
+    // sink spelled through a bound variable is caught by `.set_href(`-style
+    // tokens above or by the web-sys feature list a reviewer reads with it.
+    ".set_attribute(",
+    "setAttribute(",
+    "window.open(",
+    "location.replace(",
+    "location().replace(",
+    ".writeln(",
+    ".document().write(",
 ];
 
 /// The events the web platform listens for, by file.
@@ -132,14 +145,28 @@ fn shipped_sources() -> Vec<Source> {
 /// The lines of `text` that are code: comment-only lines are dropped, so a
 /// sentence about `innerHTML` is not a use of it.
 fn code_lines(text: &str) -> Vec<(usize, &str)> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| {
-            let line = line.trim_start();
-            !(line.starts_with("//") || line.starts_with("/*") || line.starts_with('*'))
-        })
-        .map(|(index, line)| (index + 1, line))
-        .collect()
+    // A line starting with `*` is a comment only inside a `/* ... */` block;
+    // elsewhere it is code, such as an assignment through a dereference.
+    let mut in_block = false;
+    let mut lines = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if in_block {
+            if trimmed.contains("*/") {
+                in_block = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            in_block = !trimmed.contains("*/");
+            continue;
+        }
+        lines.push((index + 1, line));
+    }
+    lines
 }
 
 /// `(line, token)` for each banned token in the code of `text`.
@@ -325,9 +352,46 @@ fn a_new_href_src_or_location_assignment_is_seen_when_planted() {
             "{token} is not seen: {problems:?}"
         );
     }
+    // `open_with_url` also matches the `_and_target` spelling, so a second
+    // window open in either form is a new site.
+    let problems = sink_mismatches(&planted(
+        "l.assign(&a);\nw.open_with_url(u);\nw.open_with_url_and_target(u, t);\ns.replace_state_with_url(a);\nh.set_hash(x);\n",
+    ));
+    assert_eq!(problems.len(), 1, "{problems:?}");
     // A second `.assign(` beside the reviewed one is a new site.
     let problems = sink_mismatches(&planted(
         "l.assign(&a);\nw.open_with_url(u);\ns.replace_state_with_url(a);\nh.set_hash(x);\nm.assign(&b);\n",
     ));
     assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[test]
+fn a_star_line_is_a_comment_only_inside_a_block_comment() {
+    // A deref assignment is code and its sink is seen.
+    let hits = banned_hits("fn f() {\n    *x.innerHTML = 1;\n}\n");
+    assert_eq!(hits, [(2, "innerHTML")]);
+    // Inside a block comment, starred lines are prose.
+    let prose =
+        "/*\n * innerHTML is never used\n * eval( neither\n */\nfn f() {}\n/* postMessage */\n";
+    assert!(banned_hits(prose).is_empty(), "{:?}", banned_hits(prose));
+    // Code after the block is code again.
+    let after = "/*\n * note\n */\nlet _ = x.eval(y);\n";
+    assert_eq!(banned_hits(after), [(4, "eval(")]);
+}
+
+#[test]
+fn attribute_writes_and_other_ways_to_move_or_open_are_seen_when_planted() {
+    for planted_code in [
+        "e.set_attribute(\"href\", &u);",
+        "e.set_attribute(\"src\", &u);",
+        "e.setAttribute('href', u);",
+        "window.open(u);",
+        "window.location.replace(u);",
+        "w.location().replace(&u);",
+        "d.writeln(&a);",
+        "w.document().write(&a);",
+    ] {
+        let problems = sink_mismatches(&planted(&format!("fn f() {{ {planted_code} }}\n")));
+        assert!(!problems.is_empty(), "{planted_code} is not seen");
+    }
 }

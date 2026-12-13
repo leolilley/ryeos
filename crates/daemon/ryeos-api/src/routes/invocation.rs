@@ -81,6 +81,11 @@ pub(crate) const IDENTITY_METADATA_KEY: &str = "identity";
 /// verified facts of the request.
 pub(crate) const REQUEST_FACTS_METADATA_KEY: &str = "request_facts";
 
+/// Metadata key under which the `ryeos_signed` verifier records the caller's
+/// grant as the one authority check reads it, when the key acts on this node
+/// in its own right.
+pub(crate) const CALLER_GRANT_METADATA_KEY: &str = "caller_grant";
+
 impl RoutePrincipal {
     /// The browser session whose cookie admitted this principal. Only the
     /// session verifier sets it, so the principal string is never read for it.
@@ -156,6 +161,11 @@ impl RoutePrincipal {
                     .get(REQUEST_FACTS_METADATA_KEY)
                     .and_then(|encoded| serde_json::from_str(encoded).ok())
                     .unwrap_or_default(),
+            )
+            .with_caller_grant(
+                self.metadata
+                    .get(CALLER_GRANT_METADATA_KEY)
+                    .and_then(|encoded| serde_json::from_str(encoded).ok()),
             )
     }
 }

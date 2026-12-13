@@ -240,6 +240,7 @@ async fn run_entry(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx,
         requested_call: None,
