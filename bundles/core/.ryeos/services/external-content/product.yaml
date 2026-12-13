@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:11Z:8278bcdacd5df88ab6af986b551e71e00d7f254dac9c09080b64c32d6be5e6e6:MlLdswGdQ6MEsqeqXAPmztlivvxsO1A7ncs5IEWIenQhajQofxCuhEoUmA1/kLiFUejm/pwDzQ1UUq70m2dMDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:9f501cf2aa2e8f7240fd8fff7fbf95508cf4f5d152ea9d657470191de1f492e9:fl3sS8UTVUnNzXYqaK6dTxA9TOVj8wQiEepNoknra7BMZBAPbYe1YBmjKlDy4KwFolCG2GiLtOnjwrcDqlPHDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/product"]
 schema:

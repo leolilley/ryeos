@@ -30,7 +30,7 @@ pub struct Request {
 
 /// Split a fire id into its schedule id and scheduled time. The id is
 /// accepted only when it is exactly the canonical id of that pair.
-fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
+pub(crate) fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
     let malformed = || HandlerError::BadRequest(format!("malformed fire_id: {fire_id}"));
     let (schedule_id, scheduled_at) = fire_id.rsplit_once('@').ok_or_else(malformed)?;
     ryeos_scheduler_contract::validate_schedule_id(schedule_id).map_err(|_| malformed())?;

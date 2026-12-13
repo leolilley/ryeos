@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:551677448ea2a7d542c349fdd8717b00e75edb7e697459ca84fc2e1208beb881:tFGxziYtKqgmoH8EgiTuEaLNhosbpqOMLpb2ifLbG+SzqHwyPF05oWGXKNBa9Cq44afxHhQT1xCWX57R7AjNDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:c355cd602a302e15a62eb443517e7d92216c8ced9b8f0c2d258771bafb50b593:R/u4Kz0zYsSBI5nVAzosdCL3vHVAxaNNJ7NBqDihJuM8hnvrty9yDpgeH2oBr6bMRtmOvJZSrHfBeHAUfuRwCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/coverage/wording
 version: "1.0.0"
@@ -6,7 +6,8 @@ description: >-
   The signed sentence and tone for each coverage state and reason a table can
   report, read as a Surface source so every client words coverage the same way.
 endpoint: ui.ryeos.coverage.wording
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

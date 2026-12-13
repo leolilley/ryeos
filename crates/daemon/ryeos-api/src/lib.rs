@@ -20,6 +20,7 @@ pub mod machine_declaration;
 pub mod maintenance;
 pub mod objects_read_scope;
 pub mod operator_socket;
+pub mod owner_resolvers;
 pub mod project_deploy;
 pub(crate) mod project_namespace;
 pub mod published;

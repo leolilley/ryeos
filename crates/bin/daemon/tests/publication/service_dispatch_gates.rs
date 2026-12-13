@@ -315,55 +315,6 @@ fn gate_cap_consistency() {
     }
 }
 
-/// Gate 5: Cap enforcement logic — intersection of caller scopes ∩ required_caps.
-/// All required caps must be present in caller scopes (AND semantics).
-#[test]
-fn gate_cap_enforcement_logic() {
-    // Simulate the cap enforcement from execute.rs
-    fn enforce(caller_scopes: &[&str], required_caps: &[&str]) -> (bool, Vec<String>) {
-        let caller_set: std::collections::HashSet<&str> = caller_scopes.iter().copied().collect();
-        let effective: Vec<String> = required_caps
-            .iter()
-            .filter(|cap| caller_set.contains(**cap))
-            .map(|s| s.to_string())
-            .collect();
-
-        // Allowed only if: no caps required, OR all required caps are satisfied
-        let allowed = required_caps.is_empty() || effective.len() == required_caps.len();
-        (allowed, effective)
-    }
-
-    // Public service (empty required_caps) always passes
-    let (ok, eff) = enforce(&["read"], &[]);
-    assert!(ok);
-    assert!(eff.is_empty());
-
-    // Cap-sensitive with matching scope passes
-    let (ok, eff) = enforce(&["commands.submit", "read"], &["commands.submit"]);
-    assert!(ok);
-    assert_eq!(eff, vec!["commands.submit"]);
-
-    // Cap-sensitive with no matching scope fails
-    let (ok, eff) = enforce(&["read"], &["commands.submit"]);
-    assert!(!ok);
-    assert!(eff.is_empty());
-
-    // Multiple required caps, partial match fails
-    let (ok, _) = enforce(
-        &["commands.submit"],
-        &["commands.submit", "node.maintenance"],
-    );
-    assert!(!ok);
-
-    // Multiple required caps, full match passes
-    let (ok, eff) = enforce(
-        &["commands.submit", "node.maintenance"],
-        &["commands.submit", "node.maintenance"],
-    );
-    assert!(ok);
-    assert_eq!(eff.len(), 2);
-}
-
 /// Gate 6: the live bundle contains a signed kind selecting the Services
 /// in-process registry. The concrete kind name is deliberately irrelevant.
 #[test]
