@@ -126,7 +126,11 @@ async fn call_under(
     ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
     thread_id: &str,
 ) -> (Fixture, anyhow::Result<Value>, tempfile::TempDir) {
-    let fixture = Fixture::new().unwrap();
+    let mut fixture = Fixture::new().unwrap();
+    // The handler judges the callee under the node's thread-history policy.
+    fixture.state.node_policy = Arc::new((*fixture.state.node_policy).clone().with_test_record(
+        Arc::new(ryeos_engine::history_policy::ResolvedNodeThreadHistoryPolicy::test_policy()),
+    ));
     let state = &fixture.state;
     let project = tempfile::tempdir().unwrap();
     state
