@@ -447,7 +447,12 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
     );
     assert_eq!(body["status"], "cancelled", "body={body}");
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The cancel's own kill: the graceful-shutdown grace plus a margin for a
+    // loaded runner. A bound much past this would also pass if something
+    // else removed the processes later.
+    let cancel_bound =
+        Duration::from_secs(ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS + 10);
+    let deadline = Instant::now() + cancel_bound;
     loop {
         let alive: Vec<i32> = child_ids
             .iter()
@@ -459,7 +464,7 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
         }
         assert!(
             Instant::now() < deadline,
-            "processes still alive 10s after the cancel: {alive:?}; cancel body={body}"
+            "processes still alive {cancel_bound:?} after the cancel: {alive:?}; cancel body={body}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
