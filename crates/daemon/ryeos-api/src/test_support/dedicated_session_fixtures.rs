@@ -324,6 +324,26 @@ pub fn seed_pending_turn_fixture_owned_by(
     schema: Value,
     owner: &str,
 ) -> PendingTurnFixture {
+    let stamp = state
+        .engine
+        .trust_store
+        .owner_for(owner)
+        .ok()
+        .map(|resolved| resolved.principal);
+    seed_pending_turn_fixture_stamped(state, root, early_progress, schema, owner, stamp)
+}
+
+/// As [`seed_pending_turn_fixture_owned_by`], with the root thread's birth
+/// stamped with `stamp` instead of the identity `owner` acts for (`None`
+/// leaves the session's thread unstamped).
+pub fn seed_pending_turn_fixture_stamped(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    early_progress: bool,
+    schema: Value,
+    owner: &str,
+    stamp: Option<ryeos_state::principal_id::PrincipalId>,
+) -> PendingTurnFixture {
     let (capsule_hash, protocol_profile_hash, protocol_schema_hashes) =
         store_structured_session_capsule_with_schema(state, schema);
     let launch_owner = format!("claim-{root}");
@@ -335,12 +355,7 @@ pub fn seed_pending_turn_fixture_owned_by(
     state
         .state_store
         .create_thread_for_test(&NewThreadRecord {
-            owner: state
-                .engine
-                .trust_store
-                .owner_for(owner)
-                .ok()
-                .map(|resolved| resolved.principal),
+            owner: stamp,
             ..root_thread(root, owner)
         })
         .unwrap();
