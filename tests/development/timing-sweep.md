@@ -4,9 +4,8 @@ The sweep record for row X-24: every test whose outcome depends on wall time, wi
 (lines as of the commit that adds this record; a later sweep diffs against them).
 Classes: **safe** (the wait is a lower bound, a negative check a stall can only make pass, or an upper bound with a
 margin of tens of seconds), **fixed** (waits by observation with a bound of seconds, or its bound raised to seconds),
-**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
-
-`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`. Not yet swept: every other file with a
+**owned** (another row owns it). Swept so far: the tests of `crates/daemon/ryeos-app/src/engine_cache.rs` and `callback_token.rs`, the polls in `crates/kernel/lillux-sqlite/src/lib.rs`, the tests of `crates/daemon/ryeos-ui/tests/ui_stream_policy.rs` and `ui_launch.rs`, `crates/daemon/ryeos-app/src/state_store/tests/workspace_release_tests.rs` and `crates/daemon/ryeos-app/src/execution_history_reset.rs`, the tests module of `crates/kernel/lillux/src/network.rs`, `crates/daemon/ryeos-app/src/process.rs` (tests module) and `crates/kernel/lillux/tests` (`attachment_process.rs`,
+`process_primitives.rs`) and the sleeps in `crates/kernel/lillux/src/exec.rs`, and `crates/daemon/ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs`. Not yet swept: every other file with a
 sleep or a sub-second deadline.
 
 | File:line | What | Class | Reason |
@@ -66,9 +65,25 @@ sleep or a sub-second deadline.
 | lillux/src/network.rs:868-890 | stalled write: accept 30 s, peer write timeout 30 s, settle wait 30 s | fixed | were 2 s |
 | lillux/src/network.rs:914-926 | write prefill deadline 10 s | fixed | was 1 s |
 | lillux/src/network.rs:944-974 | cancel after 30 ms or deadline narrowed to 80 ms after prefill; elapsed < 30 s | fixed | narrowing happens after the stream exists and the prefill is done; the bound was 2 s |
+| ryeos-app/src/execution_history_reset.rs:3620-6064 | the tests module | safe | its only time is a 60 s lock timeout (line 3754); the sleeps at 2203-3150 are production retry and drain code |
+| ryeos-ui/tests/ui_launch.rs:115-141 | 1 ms token lifetimes then a 5 ms or 10 ms sleep | safe | lower bounds on an expiry |
+| ryeos-ui/tests/ui_stream_policy.rs:252-268, 376, 443, 519 | `drain`: frames until the stream is quiet for 400 ms or ends | safe | used where every event is published before or while the drain is already receiving; the stream was opened before the publishes |
+| ryeos-ui/tests/ui_stream_policy.rs:583, 635, 665 (now removed) | drain task spawned, 100 ms sleep, then the publishes; `drain`'s first wait was the same 400 ms | fixed | a stall over 300 ms between spawn and publish returned an empty drain; these tests use `drain_after_first`, which waits up to 30 s for the first frame or the end and applies the 400 ms quiet window only after it; the sleeps are gone |
+| ryeos-ui/tests/ui_stream_policy.rs:715-735 | standing interval 50 ms; `next_frame` waits 5 s | safe | observation wait bounded at 5 s; the 50 ms interval is the thing under test and only shortens the wait |
+| ryeos-ui/tests/ui_stream_policy.rs:808, 827 | `advance_clock_for_test` by two hours | safe | a test clock; no wall time |
+| ryeos-app/src/state_store/tests/workspace_release_tests.rs:29-38 | wait for the workspace state, 10 s of 20 ms polls | safe | observation wait bounded at 10 s |
+| ryeos-app/src/state_store/tests/workspace_release_tests.rs:69, 115 | 300 ms sleep, then nothing may have been released | safe | negative checks; a stall only gives a wrongly early release less time to show |
 | ryeos-app/src/engine_cache.rs:559-569, 583-593 | idle threshold 1 ms, sleep 5 ms, then sweep (in-use entry survives; idle entry is evicted) | safe | the sleep is a lower bound past the threshold; a stall only adds idle time, and the in-use entry survives whatever the time |
 | ryeos-app/src/engine_cache.rs:775-791 | four threads race one key; the builder sleeps so the others become waiters; one build expected | fixed | builder sleep 50 ms to 1 s: a thread delayed up to a second still finds the slot building |
 | ryeos-app/src/engine_cache.rs:916-979 | builder fails after a 1 s hold; the waiter must find the building slot | fixed | waits by observation: the builder's closure signals on a channel once it is inside the build, and the waiter starts only after that signal (it was a 10 ms delay after a barrier, which a descheduled builder could miss); the builder's 1 s hold is the window the waiter has to call in |
 | ryeos-app/src/callback_token.rs:2446-2451, 2498-2503, 2733-2734, 2760-2761 | a token minted with a zero lifetime, then a 10 ms sleep | safe | a zero lifetime is expired at mint; the sleep is a lower bound |
 | lillux-sqlite/src/lib.rs:5176 | a reader probe child holds a transaction, 20 s fallback sleep | safe | a fallback if the supervising parent dies; the parent kills it earlier |
 | lillux-sqlite/src/lib.rs:5215-5226, 6435-6445, 6718-6730 | 10 ms and 20 ms polls for a child's ready file or exit, 10 s deadline | safe | observation waits bounded at 10 s |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:310-311 | the shared policy's pre-auth deadline was 400 ms, now 30 s | fixed | a stalled runner could expire a place a test meant to keep; the deadline test sets 400 ms itself (l.520) |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:520-530 | silent socket closed at a 400 ms pre-auth deadline | safe | waits for the close by observation (10 s read bound); a stall only delays it |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:637-651 | idle deadline 300 ms, then the close is awaited | safe | the reply is already queued before the idle close; the close is read with a 10 s bound |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:802-835 | guest resume test: idle 400 ms with a 900 ms sleep, now idle 2 s and the close observed through the slot occupancy (30 s bound) | fixed | the early exchanges no longer race a 400 ms idle close; no sleep stands for the close |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:934-960 | exchange deadline 800 ms against a 3 s owner delay; elapsed bound 2.5 s now 4.5 s | fixed | the ambiguous outcome is the proof (a late reply would be a success); the bound stays under the 5 s read bound |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:986-1006 | 20 ms deadline inside the redial wait; elapsed bound 500 ms now 5 s | fixed | the "waiting to redial" message is the proof; the bound only rules out a hang |
+| ryeos-api/src/routes/response_modes/channel_stream_mode_tests.rs:277, 420-427 | owner exchange delay (3 s test only); 10 ms polls of the slot occupancy for 2 s | safe | a delay the test asks for; an observation wait |
+

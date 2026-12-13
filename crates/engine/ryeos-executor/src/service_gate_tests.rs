@@ -106,3 +106,39 @@ fn no_service_names_an_owner_yet_so_own_does_not_admit_at_the_gate() {
     let grant = holding_own(a);
     assert!(gate(Some(&grant), &[], &Target::undeclared()).is_err());
 }
+
+/// The gate has no mode: a stopped-node call is judged from the operator's
+/// stored grant as a live call is. The operator's stored grant (every
+/// capability at scope any) admits a stopped-node service; a caller with no
+/// stored grant, which is what a stopped-node call carried before it was
+/// judged, holds nothing and is refused with the check's typed reason.
+#[test]
+fn a_stopped_node_call_is_judged_from_the_stored_grant_like_a_live_one() {
+    const REBUILD: &str = "ryeos.execute.service.projection/rebuild";
+    let judge = |grant: Option<&CallerGrant>, scopes: &[String]| {
+        judge_grant(
+            &Authorizer::new(),
+            grant,
+            scopes,
+            "service:projection/rebuild",
+            &[REBUILD.to_owned()],
+            &Target::undeclared(),
+        )
+    };
+    let operator = CallerGrant {
+        identity: Some(pid('a')),
+        entries: vec![GrantEntry {
+            capability: "*".to_owned(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    judge(Some(&operator), &operator.unnarrowed_names()).unwrap();
+
+    let refused = judge(None, &[]).unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+    assert_eq!(refused.code(), "service_cap_denied");
+    assert!(refused.to_string().contains(REBUILD), "{refused}");
+}

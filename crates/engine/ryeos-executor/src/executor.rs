@@ -7,8 +7,8 @@
 //! 3. Extract endpoint + required_caps from verified metadata.
 //! 4. Check availability for this mode (DaemonOnly + Standalone → error,
 //!    StoppedNodeOnly + Live → error).
-//! 5. **Live mode only:** enforce caps (AND semantics — all required caps
-//!    must be in caller scopes).
+//! 5. Enforce caps in every mode through the service gate's one check
+//!    (all required caps must be held by the caller's grant).
 //! 6. Dispatch to handler in the registry.
 //! 7. Emit audit record. Create record BEFORE dispatch, finalize on success
 //!    or failure so failures are captured.
@@ -144,7 +144,7 @@ pub struct ServiceExecutionResult {
     pub endpoint: String,
     /// The trust class of the verified service YAML.
     pub trust_class: ryeos_engine::contracts::TrustClass,
-    /// Effective caps after enforcement (live mode only; empty in standalone).
+    /// Effective caps after enforcement, in every mode.
     pub effective_caps: Vec<String>,
     /// Correlation ID for this invocation. It is retrievable as a durable
     /// thread only when `recorded` is true.
@@ -898,7 +898,7 @@ pub fn resolve_and_verify(
 /// 2. Verify trust chain (signature + content hash).
 /// 3. Extract endpoint + required_caps from verified metadata.
 /// 4. Check availability for this mode.
-/// 5. **Live mode only:** enforce caps (AND semantics).
+/// 5. Enforce caps in every mode through the service gate (AND semantics).
 /// 6. Create audit record BEFORE dispatch.
 /// 7. Dispatch to handler.
 /// 8. Finalize audit with success or failure.
@@ -1089,19 +1089,16 @@ pub async fn execute_service_verified(
         _ => {}
     }
 
-    // 5. Cap enforcement (live mode only)
-    let effective_caps = if mode == ExecutionMode::Live {
-        crate::service_gate::judge(
-            &state.authorizer,
-            ctx,
-            service_ref,
-            &required_caps,
-            &crate::service_gate::target_of(&verified),
-        )?;
-        required_caps.clone()
-    } else {
-        Vec::new()
-    };
+    // 5. Cap enforcement, in every mode: a stopped-node call is judged by
+    // the same check as a live one, from the caller's stored grant.
+    crate::service_gate::judge(
+        &state.authorizer,
+        ctx,
+        service_ref,
+        &required_caps,
+        &crate::service_gate::target_of(&verified),
+    )?;
+    let effective_caps = required_caps.clone();
 
     // 5b. Disclosure: a caller other than the operator receives only the
     // tiers the service item declares. Parsed here so a malformed block

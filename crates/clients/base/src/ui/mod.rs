@@ -25,6 +25,7 @@ pub mod effect;
 pub mod event;
 pub mod field;
 pub mod field_layout;
+pub mod form;
 pub mod hero;
 pub mod keymap;
 pub mod layout_preferences;
