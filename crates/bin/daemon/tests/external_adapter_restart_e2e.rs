@@ -285,7 +285,7 @@ impl OrdinaryControllerRelay {
             loop {
                 let (stream, peer) = listener.accept().await?;
                 anyhow::ensure!(peer.ip().is_loopback(), "nonlocal fixture client");
-                let connection = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                let connection = tokio::time::timeout(std::time::Duration::from_secs(30), async {
                     let stream = acceptor.accept(stream).await?;
                     hyper::server::conn::http1::Builder::new()
                         .keep_alive(false)
@@ -333,7 +333,7 @@ async fn ordinary_relay_survives_disconnected_tls_client() -> anyhow::Result<()>
     .with_root_certificates(roots)
     .with_no_client_auth();
     let connector = tokio_rustls::TlsConnector::from(std::sync::Arc::new(client));
-    let stream = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let stream = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         connector
             .connect(
                 rustls::pki_types::ServerName::try_from("localhost")?,

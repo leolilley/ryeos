@@ -19,6 +19,13 @@ use ryeos_state::objects::{
 };
 use serde_json::{Value, json};
 
+/// The identity a test key acts for: its digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
     let hash = "a".repeat(64);
     let base = "b".repeat(64);
@@ -64,7 +71,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(identity(owner)),
         })
         .unwrap();
 }
@@ -202,7 +209,8 @@ async fn only_the_operator_reads_a_launch_failure_reason() {
         threads_get::Request {
             thread_id: "T-fail".to_owned(),
         },
-        HandlerContext::new(MEMBER.to_owned(), Vec::new(), true),
+        HandlerContext::new(MEMBER.to_owned(), Vec::new(), true)
+            .with_identity(Some(identity(MEMBER))),
         state,
     )
     .await

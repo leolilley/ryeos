@@ -72,6 +72,7 @@ fn plant_session(state: &AppState, thread: &str, owner: &str) {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile,
             owner_principal: owner,
+            owner_identity: &state.engine.trust_store.owner_for(owner).unwrap().principal,
             home_id: &format!("home-{thread}"),
         })
         .unwrap();

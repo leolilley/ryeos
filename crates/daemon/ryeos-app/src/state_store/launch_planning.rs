@@ -478,6 +478,11 @@ impl StateStore {
         if snapshot.thread_id.as_str() != thread_id || snapshot.chain_root_id != row.chain_root_id {
             bail!("thread {thread_id} authoritative subject identity is inconsistent");
         }
+        let owner = super::thread_queries::thread_owner_in(
+            g.state_db.projection(),
+            &row.chain_root_id,
+            thread_id,
+        )?;
         let subject = AuthoritativeThreadSubject {
             thread_id: snapshot.thread_id,
             chain_root_id: snapshot.chain_root_id,
@@ -495,6 +500,7 @@ impl StateStore {
             finished_at: snapshot.finished_at,
             status: snapshot.status,
             requested_by: snapshot.requested_by,
+            owner,
             project_authority: snapshot.project_authority,
             admitted_launch_capsule_hash: snapshot.admitted_launch_capsule_hash,
             result_project_snapshot_hash: snapshot.result_project_snapshot_hash,

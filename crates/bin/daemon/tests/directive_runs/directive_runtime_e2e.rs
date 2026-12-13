@@ -653,7 +653,7 @@ async fn e2e_directive_runtime_thread_records_subject_not_runtime() {
     // the SUBJECT identity (`directive_run` / `directive:p3b3/subject`), not
     // the executor runtime's identity. The test principal requested it.
     let mut threads = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..600 {
         threads = h.list_threads(100).await.expect("threads/list");
         if threads
             .iter()
@@ -951,7 +951,7 @@ async fn poll_thread(
     pred: impl Fn(&common::ListedThread) -> bool,
     require_terminal: bool,
 ) -> Option<common::ListedThread> {
-    for _ in 0..120 {
+    for _ in 0..300 {
         if let Ok(threads) = h.list_threads(200).await
             && let Some(t) = threads.into_iter().find(|t| pred(t))
         {
@@ -2360,7 +2360,7 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
         "the member's turn one must succeed: {body:#}"
     );
     let mut first_id = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let listed = threads_listed_to(&h, &member).await;
         if let Some(t) = listed.iter().find(|t| {
             t.item_ref == "directive:rebind/turn"

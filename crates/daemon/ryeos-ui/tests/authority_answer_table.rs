@@ -273,7 +273,12 @@ fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
                     node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
 }

@@ -46,7 +46,11 @@ pub async fn handle(
         .get_thread(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
+            .as_ref(),
+    )?;
 
     // Derive requested_by from verified caller context.
     // Only cryptographically verified callers get recorded.
@@ -133,6 +137,12 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 mod tests {
     use super::*;
 
+    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
     #[test]
     fn request_deserializes_without_requested_by() {
         let req: Request = serde_json::from_value(serde_json::json!({
@@ -163,9 +173,10 @@ mod tests {
         // The ownership guard the handler applies before submitting:
         // a verified caller whose fingerprint differs from the thread's
         // owner gets NotFound (never 403 — no existence leak).
-        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true);
+        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
+            .with_identity(Some(pid('b')));
         let err = ctx
-            .require_owner(Some("fp:owner"))
+            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
             .expect_err("non-owner must be rejected");
         assert!(
             matches!(err, HandlerError::NotFound),
@@ -175,15 +186,23 @@ mod tests {
 
     #[test]
     fn require_owner_allows_matching_owner() {
-        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), true);
-        assert!(ctx.require_owner(Some("fp:owner")).is_ok());
+        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
+            .with_identity(Some(pid('a')));
+        assert!(
+            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
+                .is_ok()
+        );
     }
 
     #[test]
     fn require_owner_rejects_unverified_caller() {
         // Even a fingerprint match must fail when the caller is not
         // cryptographically verified (fail-closed).
-        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), false);
-        assert!(ctx.require_owner(Some("fp:owner")).is_err());
+        let ctx = HandlerContext::new("fp:owner".to_string(), Vec::new(), false)
+            .with_identity(Some(pid('a')));
+        assert!(
+            ctx.require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&pid('a')))
+                .is_err()
+        );
     }
 }

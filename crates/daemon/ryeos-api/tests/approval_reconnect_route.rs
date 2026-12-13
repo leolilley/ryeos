@@ -1,7 +1,10 @@
 //! A pending approval through the registered `worker-executions` routes: it is
 //! still there when a client reads again, a decision bound to a stale request
 //! or option set is refused typed, a second decision on a decided approval is
-//! refused typed, and none of the refusals reaches the worker.
+//! refused typed, and none of the refusals reaches the worker. Every contact
+//! with the worker is recorded on the root chain before it is made, so the
+//! count of those records is the count of messages the worker could have
+//! received.
 
 use ryeos_api::registry::build_service_registry;
 use ryeos_api::test_support as test_state;
@@ -222,4 +225,90 @@ async fn a_second_decision_on_a_decided_approval_is_refused_typed_and_reaches_no
         )
         .unwrap_err();
     assert!(again.downcast_ref::<ApprovalDecisionLostCas>().is_some());
+}
+
+/// How many times the daemon recorded that it was about to contact the worker
+/// with a decision. The record is appended before the contact, so a contact
+/// without a record is not possible.
+fn contacts_recorded(seed: &Seeded) -> usize {
+    seed.state
+        .state_store
+        .replay_events_of_types(
+            seed.root,
+            None,
+            None,
+            1000,
+            16 * 1024 * 1024,
+            Some(&["hosted_approval.delivery_contacting".to_owned()]),
+        )
+        .unwrap()
+        .events
+        .len()
+}
+
+#[tokio::test]
+async fn a_reconnect_and_every_refusal_send_the_worker_nothing() {
+    let seed = seeded("T-approval-no-resend");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    assert_eq!(contacts_recorded(&seed), 0);
+    // A client reads, reconnects and reads again.
+    let _ = listed(&seed).await;
+    let _ = listed(&seed).await;
+    // A decision on a stale request, and on another option set, is refused.
+    for (field, value) in [
+        ("request_digest", "f".repeat(64)),
+        ("option_set_digest", "e".repeat(64)),
+    ] {
+        let mut params = resolve_params(&seed, &approval);
+        params[field] = json!(value);
+        call(
+            &seed.state,
+            &seed.owner,
+            "worker-executions.resolve-approval",
+            params,
+        )
+        .await
+        .unwrap_err();
+    }
+    assert_eq!(
+        contacts_recorded(&seed),
+        0,
+        "nothing the client did before deciding reached the worker"
+    );
+    assert_eq!(stored_state(&seed, &approval.approval_id), "pending");
+}
+
+#[tokio::test]
+async fn a_second_decision_after_the_first_adds_no_contact() {
+    let seed = seeded("T-approval-no-second-contact");
+    let approval = create_pending_approval(&seed.state, seed.root, &seed.pending, "request-one");
+    // The first decision reaches the point of contact: its record is written
+    // before the worker is addressed. The fixture's session has no attached
+    // worker, so the contact itself fails; the count is what is asked here.
+    let _ = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        resolve_params(&seed, &approval),
+    )
+    .await;
+    let after_first = contacts_recorded(&seed);
+    assert_eq!(after_first, 1, "the counter sees a decision's contact");
+    // A reconnecting client reads again and decides again; the approval is no
+    // longer pending, so the second decision is refused before any contact.
+    let _ = listed(&seed).await;
+    let error = call(
+        &seed.state,
+        &seed.owner,
+        "worker-executions.resolve-approval",
+        resolve_params(&seed, &approval),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal(&error), ("approval_not_pending", 409));
+    assert_eq!(
+        contacts_recorded(&seed),
+        after_first,
+        "the second decision added no message to the worker"
+    );
 }

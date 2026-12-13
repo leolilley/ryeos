@@ -155,6 +155,17 @@ pub fn check_caller_params(schema: &Value, params: &Value) -> Result<ParamCheck,
     }
 }
 
+/// The faults of `params` against `schema` exactly as given: no coercion, so
+/// a string that parses as a number is still a string. `Err` is a schema that
+/// does not compile.
+pub fn check_exact_params(schema: &Value, params: &Value) -> Result<Vec<ParamFault>, String> {
+    let validator = validator_for_cached(schema)?;
+    Ok(validator
+        .iter_errors(params)
+        .map(|err| param_fault(schema, &err))
+        .collect())
+}
+
 /// The one coercion-then-validation pass both entry points share. Each
 /// validation error is handed to `on_error`; the coerced params come back.
 fn coerce_and_validate(

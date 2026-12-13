@@ -405,13 +405,18 @@ async fn run_probe(emit_frames: bool) {
         "cancel returned {cancel_status}: {cancel_body}"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // The cancel's own kill: the graceful-shutdown grace plus a margin for a
+    // loaded runner. A bound much past this would also pass if something
+    // else removed the processes later.
+    let cancel_bound =
+        Duration::from_secs(ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS + 10);
+    let deadline = Instant::now() + cancel_bound;
     while Instant::now() < deadline && (pid_alive(pids[0]) || pid_alive(pids[1])) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(
         !pid_alive(pids[0]) && !pid_alive(pids[1]),
-        "tool pid {} alive={} / child pid {} alive={} 15s after cancel",
+        "tool pid {} alive={} / child pid {} alive={} {cancel_bound:?} after cancel",
         pids[0],
         pid_alive(pids[0]),
         pids[1],
