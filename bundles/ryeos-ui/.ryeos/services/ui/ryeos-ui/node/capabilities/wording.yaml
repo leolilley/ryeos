@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:21b627e4c9e1815f24fb452d4fbf2fb8b56575893d82839f5a94db3834b791cf:Bpt0ZwQ5GQpL3BnWIJoojp1bY8cC4QWjK5yr2tUdeTHU1p9Y3Ow3ag76ztaUe3f8z9LLwEStBROIxsRGiLsAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:1675cffac556d0ee7ebf237822447a32b49b5e89da89bb21901bec8743c1a2a1:9pYiyh6CCh7UvyMgT1pyNR/2nLRsycmjkKdV5JugncEPSwXs/BHr/09mZpY/81+3o1UcsoPPDlLMBihnlSzJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/capabilities/wording
 version: "1.0.0"

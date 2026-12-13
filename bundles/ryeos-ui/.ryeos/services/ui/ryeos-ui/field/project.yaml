@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:84e28818a2ebe2ff139205c93fe91fd2ae799f59f78aa4cc3f49d17267f792ef:ZLd/a6Ox3Z6btD+NVlgb8hXsucbk99qOyOU+bV8NKLp2NyLGDj7kZXCo3iOVnLvBQPVse4zFoSaLYpjrEeaJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:927340f59e0b1e1cfa9f580d11c1d5dcfc5088f7568814721675fa73f63210fd:0ECtrqWmWC/2pnjtf04W0cki7D+yPjp6IZyva4YdsDda1x/p1h2VttZx9C3ALnW0KWPalTHkbq/VJAyGfbF8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/field/project
 version: "1.0.0"

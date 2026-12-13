@@ -210,6 +210,8 @@ impl SelfEnrolmentRecord {
         Ok(Some(AdmittedSelfEnrolment {
             policy: policy.clone(),
             subjects,
+            #[cfg(any(test, feature = "test-support"))]
+            unchecked: false,
         }))
     }
 }
@@ -394,9 +396,22 @@ fn check_scopes(
 pub struct AdmittedSelfEnrolment {
     policy: SelfEnrolmentPolicy,
     subjects: BTreeMap<String, ScopeSubject>,
+    #[cfg(any(test, feature = "test-support"))]
+    unchecked: bool,
 }
 
 impl AdmittedSelfEnrolment {
+    /// A policy kept as admitted without judging its scopes, so a test can
+    /// exercise the issue path over a scope the node's rules would refuse.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unchecked_for_tests(policy: SelfEnrolmentPolicy) -> Self {
+        Self {
+            policy,
+            subjects: BTreeMap::new(),
+            unchecked: true,
+        }
+    }
+
     pub fn policy(&self) -> &SelfEnrolmentPolicy {
         &self.policy
     }
@@ -404,6 +419,10 @@ impl AdmittedSelfEnrolment {
     /// Judge the scopes again against `facts`. Called at every issue and
     /// renewal.
     pub fn recheck(&self, facts: &AdmissionFacts<'_>) -> Result<(), SelfEnrolmentRefusal> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.unchecked {
+            return Ok(());
+        }
         check_scopes(&self.policy.scopes, &self.subjects, facts)
     }
 }

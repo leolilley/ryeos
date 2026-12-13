@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:e2938091a1be490d49180bc929af5224b2c766496700a7c96dda2e5934b2e2e1:rC6icB4UVKSf9tLd1K74S4G7Lzjov/A3AhtcRa+dq4MsJHliaxpZTuetwhxiRh3by4UArcBlPVQOH1CS9ABcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:9ba41ac7fd0a6a1f1f07d2d198dddb2f6117567f7f1dbf663af61b41f1e5e7ff:6fPKSk3SoJ3B8OOffo5Ve1rCcIUs1i4OWo9gHoL9ghkaWyYHBVDagsPSaBtjiPtYuvxWbwm2bUKLa4RO52X0Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: invocations/dispatch
 version: "1.0.0"

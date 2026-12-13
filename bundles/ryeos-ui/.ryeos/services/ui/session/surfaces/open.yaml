@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:89a0be0a6d29f45efe82deeb1ce0a31803979a733da986de4a0d53b5fd52a54e:CkcY19FRgrC7Nwu+S9cB9y5So6tlNlGMoVF6gawgyKgUm7Dxz8fwOz56M6C+W9Lj0zGOQTAG9qMJV2VBuhqDDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:13Z:0d5d31f5674a02ed71497a4bc9caf6dabd22582f40288fd935bbb2000e0f4191:hyNrqRgMhVapq2qulpsvdqC/7F58wOTFsddN8tFpgFCCdOYGf7y5M8uhqqusv/ds8HZSZPGPsjh4gBpOeiyeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/session/surfaces/open"]
 name: session/surfaces/open

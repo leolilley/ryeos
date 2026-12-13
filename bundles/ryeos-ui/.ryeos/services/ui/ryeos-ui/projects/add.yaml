@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T01:31:13Z:ded018ee59afed512364139866e3141b298cf7c65f40a870e53f960d5a346107:Xephy99WVfr2V2xzRS86tvesXasIdHL0fzrJ9Z/YDmeuCgUNV6bis0AKv9/c1PaoKoJY60qo2TgW/CcZ9/aNAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:693c4c18185c7670014b301acdf13f937f2b8c9e804e98b7028cc6835e6ca1cf:tg3Aqz3OQvtdrbS6/s3qa1OH/jcdb3pEITfUBUBR9ftixOGQHiVUS5d/E7KSMz3bIOOF5lMzlCt3p8ouVTkcAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.projects/add"]
 name: ryeos-ui/projects/add

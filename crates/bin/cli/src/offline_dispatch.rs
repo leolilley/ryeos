@@ -1561,7 +1561,7 @@ mod tests {
                     .join("services")
                     .join("custom.yaml"),
                 &format!(
-                    "kind: service\nendpoint: custom\nclass: operator_only\nissues_authority: false\navailability: local\n{local_execute_line}schema:\n  name: string?\n  project_path: string?\n"
+                    "kind: service\nendpoint: custom\nowner: {none: true}\nissues_authority: false\navailability: local\n{local_execute_line}schema:\n  name: string?\n  project_path: string?\n"
                 ),
             );
             self.write_signed(

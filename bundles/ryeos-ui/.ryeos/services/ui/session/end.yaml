@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:7fbcea9f9d4f24146145beabe2f2c97e69915e5e8c9ff51c36650af8ea4bb344:V7+F7Dtftk3JMGpdCG2w9/H0auGDs1is4nq8G5wMt72fXHf68k3PVWvgwIEOWIETxgK6lVAfp94aIVoGx8g8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:13Z:83d140a3a5436ad30878d25a783d5bc73444e72f63ed509d5a2fe08460c7ad7e:d2XYVa4uuNCmHmvkq46TX2yxD69vTJcbYZloQ4kjkHDKdAuBZ3Gg4hgNdGyht5GKoQtl8avtI31cWprqdAvQBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: session-end
 version: "1.0.0"

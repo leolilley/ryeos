@@ -48,7 +48,7 @@
 rows:
 - kind: service
   id: admission/attestations-for-subject
-  gap: gap-list
+  gap: none
   params:
     subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
@@ -106,7 +106,7 @@ rows:
   changes_with: ''
 - kind: service
   id: admission/status
-  gap: gap-list
+  gap: none
   params:
     policy: answer-table
     subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -137,7 +137,7 @@ rows:
   changes_with: ''
 - kind: service
   id: admission/submit
-  gap: gap-list
+  gap: none
   params:
     policy: local-node-v2
     subject_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -169,7 +169,7 @@ rows:
   not_reached: no caller check in the handler (admission_submit.rs) past the generic capability gate; the admission closure needs submitted objects the table does not stage, so every call stops `admission closure incomplete`, an answer an owner could act on, typed `internal` (a product defect)
 - kind: service
   id: bundle-catalog/export-recovery
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:internal
     g02_exact: stopped:service_failed
@@ -1051,7 +1051,7 @@ rows:
   changes_with: AR-14
 - kind: service
   id: bundle/export
-  gap: gap-list
+  gap: none
   params:
     bundle_name: core
   today:
@@ -1280,7 +1280,7 @@ rows:
   not_reached: 'none on this path: the item runs only with the node stopped (`ryeosd run-service`), and the live route stops every call before the handler'
 - kind: service
   id: bundle/smoke
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: refuse:live_project_not_registered_to_caller
@@ -1364,7 +1364,7 @@ rows:
   changes_with: AR-14
 - kind: service
   id: commands/dispatch
-  gap: gap-list
+  gap: none
   params:
     ref_bindings: {}
     tokens:
@@ -1543,7 +1543,7 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/confirm
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -1571,7 +1571,7 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/create
-  gap: gap-list
+  gap: none
   params:
     activation:
       kind: ceremony
@@ -1659,7 +1659,7 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/list
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -1687,7 +1687,7 @@ rows:
   changes_with: AR-11a
 - kind: service
   id: credential-profiles/revoke
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -2604,7 +2604,7 @@ rows:
   changes_with: AR-15
 - kind: service
   id: external-content/qualify-content
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -2750,7 +2750,7 @@ rows:
   changes_with: AR-15
 - kind: service
   id: external-content/run-product-qualification-worker
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
@@ -3942,7 +3942,7 @@ rows:
   changes_with: ''
 - kind: service
   id: node/journal
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -3998,7 +3998,7 @@ rows:
   changes_with: ''
 - kind: service
   id: node/locality/groups
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -4138,7 +4138,7 @@ rows:
   changes_with: AR-13
 - kind: service
   id: node/status
-  gap: empty-caps+gap-list
+  gap: empty-caps
   today:
     g01_full: admit
     g02_exact: refuse:missing_required_capability
@@ -4264,7 +4264,7 @@ rows:
   changes_with: AR-10
 - kind: service
   id: objects/get-any
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:objects_get_request_empty
     g02_exact: refuse:operator_required
@@ -4358,7 +4358,7 @@ rows:
   changes_with: ''
 - kind: service
   id: objects/stage-chunk
-  gap: gap-list
+  gap: none
   params:
     data: AA==
     hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -4421,7 +4421,7 @@ rows:
   changes_with: ''
 - kind: service
   id: offline-operations/status
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -4934,7 +4934,7 @@ rows:
   changes_with: AR-14
 - kind: service
   id: records/get
-  gap: gap-list
+  gap: none
   params:
     include_unverified: true
     record_kind: capability_report
@@ -4965,7 +4965,7 @@ rows:
   changes_with: ''
 - kind: service
   id: records/kinds
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -4993,7 +4993,7 @@ rows:
   changes_with: ''
 - kind: service
   id: records/list
-  gap: gap-list
+  gap: none
   params:
     record_kind: capability_report
   today:
@@ -5107,7 +5107,7 @@ rows:
   changes_with: ''
 - kind: service
   id: remote/admit
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: stopped:remote_not_found
@@ -5221,7 +5221,7 @@ rows:
   changes_with: AR-12a
 - kind: service
   id: remote/bundle-install
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: refuse:missing_required_capability
@@ -5363,7 +5363,7 @@ rows:
   not_reached: require_local_configured_operator and the caller's-grant check (remote_delegation.rs) run after the remote is resolved; the test node configures no remote, so every call stops typed `method_invalid_arg` (remote not found; not a defect); the gate probe of require_local_configured_operator carries the check
 - kind: service
   id: remote/descriptor
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:internal
     g02_exact: refuse:operator_key_required
@@ -5447,7 +5447,7 @@ rows:
   changes_with: ''
 - kind: service
   id: remote/import-admitted-head
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: stopped:remote_not_found
@@ -5476,7 +5476,7 @@ rows:
   not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/import-admitted-root-advanced
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: refuse:missing_required_capability
@@ -5504,7 +5504,7 @@ rows:
   changes_with: ''
 - kind: service
   id: remote/list
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -5647,7 +5647,7 @@ rows:
   changes_with: AR-12a
 - kind: service
   id: remote/project-status
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: refuse:operator_key_required
@@ -5852,7 +5852,7 @@ rows:
   changes_with: ''
 - kind: service
   id: remote/status
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: stopped:remote_not_found
@@ -5881,7 +5881,7 @@ rows:
   not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/sync-admitted-heads
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: stopped:remote_not_found
@@ -5910,7 +5910,7 @@ rows:
   not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only that the request is verified, which every reaching shape is
 - kind: service
   id: remote/sync-project-ai
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: refuse:operator_key_required
@@ -5966,7 +5966,7 @@ rows:
   changes_with: ''
 - kind: service
   id: remote/threads
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:remote_not_found
     g02_exact: refuse:missing_required_capability
@@ -6519,7 +6519,7 @@ rows:
   not_reached: no caller check in push_head.rs past the generic capability gate; the test state opens no durable CAS upload lock (a harness gap), so every call stops `durable CAS upload lock is absent`, a missing node resource typed `internal` (a product defect)
 - kind: service
   id: system/routes
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -6547,7 +6547,7 @@ rows:
   changes_with: ''
 - kind: service
   id: threads/accounting/summary
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -7151,7 +7151,7 @@ rows:
   changes_with: ''
 - kind: service
   id: trust/list
-  gap: gap-list
+  gap: none
   today:
     g01_full: admit
     g02_exact: admit
@@ -7263,7 +7263,7 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/launch/mint
-  gap: gap-list
+  gap: none
   params:
     root_ref: answer-table
     ui_binding_contract_revision: $ui_binding_contract_revision
@@ -8106,7 +8106,7 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/remotes/list
-  gap: no-caps+gap-list
+  gap: no-caps
   today:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
     g02_exact: refuse:missing_required_capability
@@ -8134,7 +8134,7 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/remotes/probe
-  gap: no-caps+gap-list
+  gap: no-caps
   today:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
     g02_exact: refuse:missing_required_capability
@@ -8807,7 +8807,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: ui/sessions/revoke
-  gap: gap-list
+  gap: none
   params:
     session_id: answer-table
   today:
@@ -8949,7 +8949,7 @@ rows:
   changes_with: ''
 - kind: service
   id: worker-executions/approvals
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9008,7 +9008,7 @@ rows:
   not_reached: the input is a nested document (launch, witness, coordinate or signed record) this table does not build, so the input parse stops every call; the handler's own operator check (operator_authority::require_admitted_operator and require_owner on the session (dedicated_sessions.rs)) runs after the parse, and its answer is carried by that check's own gate probe
 - kind: service
   id: worker-executions/checkpoint
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9064,7 +9064,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/command-observation
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9120,7 +9120,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/handoff
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9148,7 +9148,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/handoff-preflight
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9232,7 +9232,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/resolve-approval
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9260,7 +9260,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/resume
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request
@@ -9288,7 +9288,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/start-candidate-evaluation
-  gap: gap-list
+  gap: none
   params:
     candidate_snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     candidate_validation_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -9378,7 +9378,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/terminate
-  gap: gap-list
+  gap: none
   params:
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
     reason: cancelled
@@ -9409,7 +9409,7 @@ rows:
   changes_with: unassigned
 - kind: service
   id: worker-executions/validate-candidate-closure-and-base
-  gap: gap-list
+  gap: none
   today:
     g01_full: stopped:not_found
     g02_exact: refuse:service_refused/the_service_refused_the_request

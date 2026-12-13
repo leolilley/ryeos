@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:13Z:50d8d0703acdc92d093d1626666b1138a380d21b9fb420e668b9b62689dc4b8b:5gNBYGu6eYgMEt+N6rIVw1qLE2paFlAZPRXYdupUmsQcbxlbK3MCx/tw8OD5Hdct3jZ5jpnOSMM0OJ8f+V/1CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:0743210f1d1fd4ce5a261498feef95cca446a4a7377416c32cfada6e7283ce65:xgdTNtS9g9ppp510oKneMwAL/vQD3nL3KTIFukfAkIlK02VJ1BzkptRfnjj0chFAK9pGkcEpAT5ZrhzUnX+oBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/resolve
 version: "1.0.0"

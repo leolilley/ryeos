@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:90eeaa07eaa303e735b1e75ed28b87bb750162b9b0020fe56cfa3d796c5438f7:XTB+kiptukRMKPKAMGQTkjWU0h2vRiyrC1UILbCUIHhRwcNO+h+CfSX7kDyJQ6vpCvtegYYoCGgbmjxKqNvwCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:01Z:6e8fbab7e6787f294040adb2c1d80a79556621d36968ac4ef2afef4443140bd9:kHrMovUyHpM7GiT6bwZueCvmJnSr/7CRzNUHaekE4jXNZvcrJppcqUtedhIEQEbpoBDLgvOS81BqI+3XKV++Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: request-authorization
 version: "1.0.0"

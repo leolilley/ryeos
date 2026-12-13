@@ -3660,7 +3660,7 @@ fn check_service_catalog_entry(
         return ServiceCatalogCheck::Failed(message);
     }
     if let Err(refusal) =
-        ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
+        ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra)
     {
         let message = format!("{}: {refusal}", refusal.code());
         tracing::error!(service = desc.service_ref, %message);

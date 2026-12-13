@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:bbeb172fbca68b29667052dbbfb64786e9c6e7878c9ef1b1ed02f94e116d8893:IBD+89QSCzMqIig+9Q8rjIsNzeVwshf8cpZXhwwdstvxaMbLv20k9Dc+2+/YWLd4Gj89L64tJJYKRHKPkfWVBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:f8be8e6f25d8fba29447a869a16f79b3f4ccc094f98b9c2fee6604e03dd71767:qZSBzk3hIjSaNSIcVHMlWngu9Ut+RkxD09irXPe5uNJv0qIssGj+USzwO32aHMQYKD1rUULLsYFB58g+BOgnBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: vault.delete
 owner:

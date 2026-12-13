@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:5358ef1160ad7e4f98eda80a1a660778013b968818cbb8ace0bc02150f30f33c:BQxqsNW8+N3+FsKdKT/G6OvKyExhWSqcXgVsWTs/sC3FFhJFRLiKP0elg001/PNOIdx28GBGpH8ssRpXRU5CCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:b8328f84d88a3e6652e99c56501ece428b87c1e3b8a6f036ae1e1b2200caa996:AVuj8OYwnxt6Cfht+/sCZqN5/BGc2dd15wT/miGQ7I91eNBkuKEJmFjcMvvA8kJIVnHxuTXSSEnt2JWsbwxKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.resume
 owner:

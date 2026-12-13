@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:9cca18760fcbe11093e8c8aeafe91f4829b49aad91ed6a23df21a8a0edceeebc:axQOdwsBJavVGwEIxR2fsOuRKss0XHIOXKCWKT4+WQ88PLWso59dB+G7e2G+r79Rfq+ay0CcRpLHx6OuPDsyDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:05Z:daf935d0132ef2cb00852fdacd40c70a48dff1631e58aadc705865c857298f7e:E0nfw/ZD4Pn1kRTpULnzjUY9GG8tJppaQCSU+Qe+PyZaAZtZJBFsTaZcMTypr6n5FAW5LiqjVyXjF93/ABX4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: revisions.get
 owner:

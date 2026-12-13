@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:12Z:3a77e3f7070fbddcf46c957762f14a6be55b8ce2db44e88badae2a7c1678ed6b:QkCc9WieOBGb1Yo8yBog/nnJKO/rs2T+qWES3d9LbtnZiGiqZdgEzs0tx3jwUYvZVL7CGnqfLUSDaun1+OOxCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:07Z:9bcc415775b4a6268fccb1b9f3fd3fd2925c2e370f214a4acd1c5d825c2852bd:Qw+BUpjxHYQhphHP4lqf/zldACRYkG5tfD6UdIrlb8EuYkPd0dYEsDbKfmjz7hGG/uTgYMjZ0X2nWdCXpMJqCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.status
 owner:

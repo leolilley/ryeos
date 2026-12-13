@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:603c8dfeaa8cd9d86f3a1d885db547ab6302eb76a2970660e5a5e01b10177132:IksMC+sJ9HXp4Wx2zq/xbrwSrq5rUUdKd0W1w+iQt1XfkvoSSvoERXtnE3dBwqJAJLad/oy1SLgPXf9hrH3vAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:04Z:9a944fc0e1bae9ea3a8e0cc8125b531cdd863ec69c038b189ec99d83930a6268:wACtIF03vnqHmXmQbA8XkOgekCCwRjqslU64aHr/NqISVQ2TDx6zGfskSRw0HuMzLSWcVde6JC5j6bcTJz6gAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: node.status
 owner:

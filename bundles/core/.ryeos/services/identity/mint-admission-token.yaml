@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:11Z:ec82b0dbc4394e217bde619b7ef0eb6295a6cdf2cee192b6b20443494dbefc9f:0Cwhp125IVqpqPQJsowPJImI79Fw5TZTnJqdz/oAevzqn1xRv7n5za/YC9iS+d74J/nXDrDSR8XG7SEfR8PlBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:e404a5e3be0a2c48298b6d138784e971442ef3027dfdcbc6392edd8a01963ba5:a71q1y2qJURJ4mg7bij+SvjrDwVVa3JJVGGCuB1pNjUFvnyU9Uw6GVGLksCBKfq12QW20Px+JpI/7SBnde/qCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.mint-admission-token
 owner:

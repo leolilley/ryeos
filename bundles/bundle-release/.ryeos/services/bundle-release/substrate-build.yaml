@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:a901d7b5380a171d19466e4edffada13beb0dc2ad55260f1b170de7799f09726:ZtJF/Goa7USI1z8nIESDPg3brMHvQ6/BAnmU8jWVgzdfiACx1evuNXWN1uvm4vg2FOM7XPJgW7nBVI41p7cBDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:01Z:df648365f5da4633a088156d65e5862bad385f122b45b2f37e39199c9e169f13:svAtyaGKonuA+r67U1XTcOoJxLSeJ9f+bMsGyH1kxh6LVt8faEii1jDjaocFDo2WpywX9n262tbgyAzeEb4mCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: substrate-build
 version: "1.0.0"

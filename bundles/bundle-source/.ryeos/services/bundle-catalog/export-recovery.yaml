@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T23:40:10Z:f5fc0b863fa1d7f8234364dee741bc3e7678ab764de50e7769821b818b7fd79f:X8udmXjYUidvO0K0Rw5LGNy2rBINhpduQuBohWrg3okrhM6QyWcsTSQS1cYeLtUCGkKohc9uf9E41Heov//kDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:01Z:9a888e6525b514dce9a61451577e6463978385a27eeb05f32d11d9992865cac2:HzAgBDg2WT+tjqopWgHFCHvIZULa2mYky21PspIGGMfhaa66JwxQNfcdjEj1Dr7homnTL08EoOH3LTqpZF8mCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: export-recovery
 version: "1.0.0"
