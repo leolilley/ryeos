@@ -138,9 +138,7 @@ fn check(field: &FormFieldSpec, value: Option<&FormValue>) -> Option<FormError> 
                 None
             }
         }
-        (FormFieldType::Ref, FormValue::One(one)) => {
-            one.trim().is_empty().then_some(FormError::EmptyEntry)
-        }
+        (FormFieldType::Ref, FormValue::One(_)) => None,
         (FormFieldType::List, FormValue::Many(many)) => many
             .iter()
             .any(|entry| entry.trim().is_empty())

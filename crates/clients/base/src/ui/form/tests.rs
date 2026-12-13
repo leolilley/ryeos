@@ -106,9 +106,12 @@ fn a_list_and_a_ref_refuse_empty_entries_and_a_wrong_shape_is_refused() {
         one(&fields, "steps", FormValue::Many(vec!["a".into()])),
         None
     );
+    assert_eq!(one(&fields, "parent", FormValue::One(" ".into())), None);
+    let mut required = field("parent", FormFieldType::Ref);
+    required.required = true;
     assert_eq!(
-        one(&fields, "parent", FormValue::One(" ".into())),
-        Some(FormError::EmptyEntry)
+        one(&[required], "parent", FormValue::One(" ".into())),
+        Some(FormError::Required)
     );
     assert_eq!(
         one(&fields, "parent", FormValue::Number(1.0)),
