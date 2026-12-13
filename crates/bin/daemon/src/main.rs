@@ -9154,10 +9154,13 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -9313,8 +9316,10 @@ async fn run_service_standalone(
         &identity,
         standalone_operator.fingerprint(),
     )?;
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -10416,18 +10421,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]
