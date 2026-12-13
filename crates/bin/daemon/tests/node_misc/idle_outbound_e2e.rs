@@ -259,24 +259,30 @@ fn run_as_account(function: &str, plant: bool, fail_on_purpose: bool) -> (Fixtur
     let fixture = Fixture::new(if plant { "p" } else { "h" });
     let exe = std::env::current_exe().expect("test executable");
     let module = module_path!().split_once("::").map_or("", |(_, rest)| rest);
+    // `sudo -E` is refused on the runner, so the environment is passed on
+    // explicitly through `env`.
     let mut command = Command::new("sudo");
+    command.args(["-n", "-u", &fixture.account, "env"]);
+    for (name, value) in std::env::vars() {
+        if name != "TMPDIR" && name != "SUDO_USER" {
+            command.arg(format!("{name}={value}"));
+        }
+    }
     command
-        .args(["-n", "-E", "-u", &fixture.account, "env"])
         .arg(format!("TMPDIR={}", fixture.scratch.display()))
-        .arg(format!("{INNER}=1"))
-        .arg(&exe)
-        .args([
-            "--exact",
-            &format!("{module}::{function}"),
-            "--nocapture",
-            "--test-threads=1",
-        ]);
+        .arg(format!("{INNER}=1"));
     if plant {
-        command.env(PLANT, "1");
+        command.arg(format!("{PLANT}=1"));
     }
     if fail_on_purpose {
-        command.env("RYEOS_IDLE_OUTBOUND_FAIL", "1");
+        command.arg("RYEOS_IDLE_OUTBOUND_FAIL=1");
     }
+    command.arg(&exe).args([
+        "--exact",
+        &format!("{module}::{function}"),
+        "--nocapture",
+        "--test-threads=1",
+    ]);
     let output = command.output().expect("run the test as the account");
     if !output.status.success() && !fail_on_purpose {
         panic!(
