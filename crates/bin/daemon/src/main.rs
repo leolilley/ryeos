@@ -31,6 +31,7 @@ mod kernel_floor;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
+mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
@@ -3641,28 +3642,10 @@ fn check_service_catalog_entry(
         );
         return ServiceCatalogCheck::Failed(message);
     }
-    let mut signed_caps =
-        ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    signed_caps.sort();
-    signed_caps.dedup();
-    let mut compiled_caps = desc
-        .required_caps
-        .iter()
-        .map(|value| (*value).to_owned())
-        .collect::<Vec<_>>();
-    compiled_caps.sort();
-    compiled_caps.dedup();
-    if signed_caps != compiled_caps {
-        let message = format!(
-            "signed capability requirements {signed_caps:?} differ from compiled descriptor assertion {compiled_caps:?}"
-        );
-        tracing::error!(service = desc.service_ref, %message);
-        return ServiceCatalogCheck::Failed(message);
-    }
-    if let Err(refusal) =
-        ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
-    {
-        let message = format!("{}: {refusal}", refusal.code());
+    if let Err(message) = ryeosd::service_owner_check::check_service_owner(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+    ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
@@ -5218,6 +5201,7 @@ async fn run(
                     ext.insert(Arc::new(
                         ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
                     ));
+                    ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);
@@ -5859,6 +5843,14 @@ async fn run(
             }
             let projection = serde_json::to_value(projection_snapshot)
                 .context("serialize final projection readiness snapshot")?;
+
+            // The depths installed items declare join the recorded capability
+            // report now that the node is built, before readiness is published.
+            bootstrap::record_installed_recording_depths(
+                &app_state.engine,
+                &config.app_root,
+                app_state.identity.signing_key(),
+            );
 
             let recovery_release_for_ready = recovery_execution_release.clone();
             startup.ready(projection, move || {
@@ -9153,10 +9145,13 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -9304,8 +9299,18 @@ async fn run_service_standalone(
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&config.app_root)
             .context("load configured local operator identity for standalone service")?;
     let standalone_principal = standalone_operator.principal_id();
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    // The gate judges the operator's stored grant here as it does live.
+    let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
+        &config.authorized_keys_dir,
+        &engine,
+        &identity,
+        standalone_operator.fingerprint(),
+    )?;
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -9313,7 +9318,9 @@ async fn run_service_standalone(
         requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
             ryeos_engine::contracts::Principal {
                 fingerprint: standalone_principal.clone(),
-                scopes: vec![],
+                // The names the operator's grant hands on, as the execution
+                // context below carries them.
+                scopes: operator_caller.scopes.clone(),
             },
         ),
         project_context: ryeos_engine::contracts::ProjectContext::None,
@@ -9619,6 +9626,7 @@ async fn run_service_standalone(
             extensions.insert(Arc::new(
                 ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
             ));
+            extensions.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
             // This is the stopped-node invocation's actual exclusion guard,
             // retained through service completion. Never install the running
             // daemon's lifecycle lock as standalone authority in extensions.
@@ -9777,9 +9785,9 @@ async fn run_service_standalone(
 
     let ctx = ExecutionContext {
         principal_fingerprint: standalone_principal,
-        caller_scopes: vec![], // standalone: operator authority, no caps
+        caller_scopes: operator_caller.scopes,
         engine,
-        caller_grant: None,
+        caller_grant: operator_caller.grant,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
@@ -10405,18 +10413,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]

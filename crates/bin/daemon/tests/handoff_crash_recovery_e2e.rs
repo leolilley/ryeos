@@ -626,6 +626,7 @@ requires:
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: PORTABLE_CREDENTIAL_PROFILE_ID,
         owner_principal,
+        owner_identity: &fixture_key_principal(owner_principal),
         home_id: "handoff-portable-fixture",
     })?;
     let lock_id = "credential-enrollment:handoff-portable-fixture";
@@ -3313,6 +3314,7 @@ fn plant_target_abort_state(
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: TARGET_CREDENTIAL_PROFILE_ID,
         owner_principal: &source.operation.owner_principal,
+        owner_identity: &fixture_key_principal(&source.operation.owner_principal),
         home_id: "home:handoff-target-fixture",
     })?;
     let enrollment_lock = "credential-enrollment:handoff-target-fixture";

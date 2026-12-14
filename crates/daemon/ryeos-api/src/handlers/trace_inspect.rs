@@ -113,7 +113,15 @@ pub async fn handle(
                 .get_thread(chain_root_id)
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
             match root {
-                Some(detail) => ctx.require_owner(detail.requested_by.as_deref())?,
+                Some(detail) => ctx.require_owner(
+                    &state.engine.trust_store,
+                    ryeos_app::record_owner::thread_owner(
+                        &state,
+                        &detail.chain_root_id,
+                        &detail.thread_id,
+                    )?
+                    .as_ref(),
+                )?,
                 None => return Err(HandlerError::NotFound),
             }
             (chain_root_id.clone(), None)
@@ -125,7 +133,15 @@ pub async fn handle(
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
             match thread {
                 Some(detail) => {
-                    ctx.require_owner(detail.requested_by.as_deref())?;
+                    ctx.require_owner(
+                        &state.engine.trust_store,
+                        ryeos_app::record_owner::thread_owner(
+                            &state,
+                            &detail.chain_root_id,
+                            &detail.thread_id,
+                        )?
+                        .as_ref(),
+                    )?;
                     (detail.chain_root_id, Some(thread_id.clone()))
                 }
                 None => return Err(HandlerError::NotFound),
@@ -193,7 +209,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trace/inspect",
     endpoint: "trace.inspect",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

@@ -40,7 +40,7 @@ use ryeos_scheduler_contract::{NodeMaintenancePolicy, NodeMaintenanceSchedulePol
 /// Both fields must match before reconciliation may mutate or remove a spec.
 const MANAGED_BY_TYPE: &str = "node_maintenance_policy";
 const MANAGED_BY_SOURCE: &str = ryeos_scheduler::types::NODE_MAINTENANCE_POLICY_SOURCE;
-const MANAGED_SPEC_VERSION: u32 = 2;
+const MANAGED_SPEC_VERSION: u32 = ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION;
 
 /// Materialize the mandatory node maintenance policy as signed schedule specs.
 pub fn ensure_maintenance_schedule(state: &AppState) -> Result<()> {
@@ -68,6 +68,8 @@ fn apply_maintenance_schedules(
     policy: &NodeMaintenancePolicy,
 ) -> Result<()> {
     let declarations = &policy.schedules;
+    // The node's own schedules are owned by the identity its key acts for.
+    let owner = ryeos_node_runtime::identity::identity_of_key(trust_store, identity.fingerprint())?;
     let declared_ids = declarations
         .iter()
         .map(|schedule| schedule.schedule_id.clone())
@@ -188,7 +190,7 @@ fn apply_maintenance_schedules(
             .as_ref()
             .map(|managed| (managed.enabled, managed.registered_at))
             .unwrap_or((initial_enabled, initial_registered_at));
-        let desired_body = maintenance_spec_body(decl, enabled, registered_at, identity);
+        let desired_body = maintenance_spec_body(decl, enabled, registered_at, identity, &owner);
         let desired: ryeos_scheduler::types::ScheduleSourceRecord =
             serde_json::from_value(desired_body.clone())?;
         desired.validate(Some(&decl.schedule_id))?;
@@ -415,6 +417,7 @@ fn maintenance_spec_body(
     enabled: bool,
     registered_at: i64,
     identity: &NodeIdentity,
+    owner: &ryeos_state::principal_id::PrincipalId,
 ) -> Value {
     // The node is both signer and acting principal for its own maintenance.
     serde_json::json!({
@@ -438,6 +441,7 @@ fn maintenance_spec_body(
                 "principal_id": identity.principal_id(),
                 "effective_origin_site_id": identity.site_id(),
             },
+            "owner": owner,
             "capabilities": decl.capabilities,
             "policy": ryeos_engine::execution_contract::ExecutionPolicy::projectless(
                 ryeos_engine::execution_contract::ExecutionResponse::Accepted,
@@ -493,6 +497,15 @@ mod tests {
             verifying_key: *identity.verifying_key(),
             label: Some("test".into()),
         }])
+        .with_succession_chain(&[])
+    }
+
+    fn node_owner(identity: &NodeIdentity) -> ryeos_state::principal_id::PrincipalId {
+        ryeos_node_runtime::identity::identity_of_key(
+            &trust_store(identity),
+            identity.fingerprint(),
+        )
+        .unwrap()
     }
 
     fn policy(body: &str) -> NodeMaintenancePolicy {
@@ -511,7 +524,7 @@ mod tests {
             "schedules",
             schedule_id,
             &serde_json::json!({
-                "spec_version": 2,
+                "spec_version": MANAGED_SPEC_VERSION,
                 "schedule_id": schedule_id,
                 "item_ref": "service:operator/task",
                 "ref_bindings": {},
@@ -531,6 +544,7 @@ mod tests {
                         "principal_id": identity.principal_id(),
                         "effective_origin_site_id": identity.site_id(),
                     },
+                    "owner": node_owner(identity),
                     "capabilities": ["ryeos.execute.service.operator/task"],
                     "policy": ryeos_engine::execution_contract::ExecutionPolicy::projectless(
                         ryeos_engine::execution_contract::ExecutionResponse::Accepted,
@@ -674,7 +688,8 @@ schedules:
         let id = identity();
         let trust = trust_store(&id);
         let policy = policy(POLICY);
-        let mut body = maintenance_spec_body(&policy.schedules[0], false, 1234, &id);
+        let mut body =
+            maintenance_spec_body(&policy.schedules[0], false, 1234, &id, &node_owner(&id));
         body["spec_version"] = serde_json::json!(1);
         let path =
             node_document::write_signed_item(&node_dir, "schedules", "maintenance-gc", &body, &id)
@@ -706,9 +721,16 @@ schedules:
                     label: None,
                 })
                 .collect(),
-        );
+        )
+        .with_succession_chain(&[]);
         let policy = policy(POLICY);
-        let body = maintenance_spec_body(&policy.schedules[0], false, 1234, &other);
+        let body = maintenance_spec_body(
+            &policy.schedules[0],
+            false,
+            1234,
+            &other,
+            &node_owner(&other),
+        );
         let path = node_document::write_signed_item(
             &node_dir,
             "schedules",
@@ -739,7 +761,7 @@ schedules:
             ("enabled", serde_json::json!("false")),
             ("registered_at", serde_json::json!(-1)),
             ("schedule_id", serde_json::json!("different-id")),
-            ("spec_version", serde_json::json!(3)),
+            ("spec_version", serde_json::json!(2)),
             (
                 "managed_by",
                 serde_json::json!({
@@ -747,7 +769,8 @@ schedules:
                 }),
             ),
         ] {
-            let mut body = maintenance_spec_body(&policy.schedules[0], false, 1234, &id);
+            let mut body =
+                maintenance_spec_body(&policy.schedules[0], false, 1234, &id, &node_owner(&id));
             body[field] = value;
             let path = node_document::write_signed_item(
                 &node_dir,
@@ -764,7 +787,7 @@ schedules:
             );
             assert_eq!(std::fs::read(&path).unwrap(), before);
         }
-        let body = maintenance_spec_body(&policy.schedules[0], false, 1234, &id);
+        let body = maintenance_spec_body(&policy.schedules[0], false, 1234, &id, &node_owner(&id));
         let path =
             node_document::write_signed_item(&node_dir, "schedules", "maintenance-gc", &body, &id)
                 .unwrap();

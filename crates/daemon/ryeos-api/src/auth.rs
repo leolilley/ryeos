@@ -940,34 +940,15 @@ fn request_facts(
     }
 }
 
-/// Where the key `fingerprint` (bare hex) is held. The node finds it itself
-/// only among the key files its own config names: its node key, and the
-/// configured operator's key file. Any other custody is what the key's
-/// principal record states, labelled as stated by the device.
+/// Where the key `fingerprint` (bare hex) is held, worked out by the one
+/// custody rule ([`ryeos_node_runtime::condition::key_custody`]).
 fn key_custody(state: &AppState, fingerprint: &str) -> Option<(KeyCustody, CustodyProof)> {
-    if fingerprint == state.identity.fingerprint() || operator_key_on_volume(state, fingerprint) {
-        return Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode));
-    }
-    state
-        .engine
-        .trust_store
-        .stated_custody(fingerprint)
-        .map(|stated| (stated, CustodyProof::StatedByDevice))
-}
-
-/// Whether `fingerprint` is the configured operator's, by the operator's
-/// public identity, and the operator's key file is present on this node's
-/// volume at the path the node's layout names. No private key is read.
-fn operator_key_on_volume(state: &AppState, fingerprint: &str) -> bool {
-    let Ok(operator) = OperatorPublicIdentity::load(&state.config.app_root) else {
-        return false;
-    };
-    if operator.fingerprint() != fingerprint {
-        return false;
-    }
-    let path = ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
-        .operator_signing_key_path();
-    fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_file())
+    ryeos_node_runtime::condition::key_custody(
+        &state.config.app_root,
+        state.identity.fingerprint(),
+        &state.engine.trust_store,
+        fingerprint,
+    )
 }
 
 /// The facts of a request whose primary signer is a forwarding node acting

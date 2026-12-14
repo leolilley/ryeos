@@ -377,7 +377,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/get",
     endpoint: "objects.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/get"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -390,7 +389,6 @@ pub const ANY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/get-any",
     endpoint: "objects.get-any",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/get-any"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

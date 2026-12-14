@@ -305,7 +305,11 @@ fn build_app_state(
         callback_tokens: Arc::new(ryeos_app::callback_token::CallbackCapabilityStore::new()),
         thread_auth: Arc::new(ryeos_app::callback_token::ThreadAuthStore::new()),
         controller_lifetime,
-        extensions: Arc::new(ryeos_app::extension_state::ExtensionState::new()),
+        extensions: {
+            let extensions = ryeos_app::extension_state::ExtensionState::new();
+            extensions.insert(Arc::new(crate::owner_resolvers::registry()));
+            Arc::new(extensions)
+        },
         write_barrier: Arc::new(write_barrier),
         state_tasks: Default::default(),
         started_at: std::time::Instant::now(),

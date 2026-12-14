@@ -106,100 +106,6 @@ fn settle(state: &crate::state::AppState, thread_id: &str) {
 }
 
 #[test]
-fn dispatched_child_gets_exactly_one_generic_lineage_event() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "c".repeat(64);
-    dispatched_child(&state, "T-parent", "T-child", &operation);
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
-    );
-    assert_eq!(
-        spawned_events(&state, "T-parent"),
-        vec![json!({
-            "child_thread_id": "T-child",
-            "item_id": "directive:test/T-child",
-            "operation_id": operation,
-            "spawn_reason": "dispatch",
-        })]
-    );
-
-    // A repeated drive (a retry, or the reconcile pass) writes nothing more.
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::AlreadyPresent)
-    );
-    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
-}
-
-#[test]
-fn child_without_an_action_intent_is_owed_no_event() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let store = &state.state_store;
-    store
-        .create_thread_for_test(&thread_record("T-parent"))
-        .unwrap();
-    store.mark_thread_running("T-parent", None).unwrap();
-    store
-        .create_thread_for_test(&thread_record("T-child"))
-        .unwrap();
-    store
-        .record_child_link("T-parent", "T-child", "dispatch")
-        .unwrap();
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::NotOwed
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
-}
-
-#[test]
-fn a_child_with_an_upstream_and_no_action_intent_is_refused() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let store = &state.state_store;
-    store
-        .create_thread_for_test(&thread_record("T-parent"))
-        .unwrap();
-    store.mark_thread_running("T-parent", None).unwrap();
-    let mut member = thread_record("T-member");
-    member.chain_root_id = "T-parent".to_string();
-    member.upstream_thread_id = Some("T-parent".to_string());
-    member.captured_history_policy = None;
-    store.create_thread_for_test(&member).unwrap();
-
-    let error = state
-        .threads
-        .record_dispatch_child_lineage("T-member")
-        .expect_err("an upstream child with no intent has no event to prove it");
-    assert!(
-        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
-        "{error:#}"
-    );
-    assert!(
-        state
-            .threads
-            .require_dispatch_child_lineage("T-member")
-            .is_err(),
-        "the birth that requires the lineage is refused"
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
-}
-
-#[test]
 fn a_tree_edge_with_no_signed_parent_event_is_refused_whatever_it_claims() {
     let root = tempfile::tempdir().expect("tempdir");
     let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
@@ -361,33 +267,6 @@ fn a_signed_continued_edge_verifies() {
         .expect("a continuation edge the parent signed verifies");
 }
 
-#[test]
-fn parent_settling_before_the_append_writes_nothing_and_requires_fails_closed() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    dispatched_child(&state, "T-parent", "T-child", &"d".repeat(64));
-
-    // The window between creating and linking the child and recording its
-    // lineage: the parent settles inside it.
-    settle(&state, "T-parent");
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::ParentSettled)
-    );
-    assert!(
-        state
-            .threads
-            .require_dispatch_child_lineage("T-child")
-            .is_err(),
-        "a live dispatch site must refuse a child whose parent cannot author its lineage"
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
-}
-
 fn append_batch(
     state: &crate::state::AppState,
     thread_id: &str,
@@ -411,57 +290,6 @@ fn append_batch(
         &ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy::as_shipped(),
         &ryeos_node_runtime::node_policy::sections::thread_attachments::ThreadAttachmentsPolicy::as_shipped(),
     )
-}
-
-#[test]
-fn an_inline_dispatched_child_gets_its_lineage_from_the_daemon_and_a_runtime_cannot_write_it() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "e".repeat(64);
-    dispatched_child_in_mode(
-        &state,
-        "T-parent",
-        "T-child",
-        &operation,
-        RuntimeActionMode::Inline,
-    );
-
-    // The parent's own runtime append of the lineage event is refused, whole
-    // batch included, and writes nothing.
-    let forged = json!({
-        "child_thread_id": "T-child",
-        "node": "n",
-        "step": 0,
-        "item_id": "directive:test/T-child",
-        "spawn_reason": "dispatch",
-    });
-    let error = append_batch(
-        &state,
-        "T-parent",
-        vec![("observation", json!({})), ("child_thread_spawned", forged)],
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("daemon-authored"), "{error:#}");
-    assert!(spawned_events(&state, "T-parent").is_empty());
-
-    // The daemon writes it from the retained action intent: the parent is the
-    // intent's first caller, and the payload names the occurrence.
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
-    );
-    assert_eq!(
-        spawned_events(&state, "T-parent"),
-        vec![json!({
-            "child_thread_id": "T-child",
-            "item_id": "directive:test/T-child",
-            "operation_id": operation,
-            "spawn_reason": "dispatch",
-        })]
-    );
 }
 
 fn usage_payload(completed_turns: u32, input_tokens: u64, spend_nanos: i64) -> Value {
@@ -592,52 +420,6 @@ fn racing_lineage_appends_leave_exactly_one_event() {
         "the other finds the event written: {outcomes:?}"
     );
     assert_eq!(spawned_events(&state, "T-parent"), vec![payload]);
-}
-
-/// A same-chain child (its `upstream_thread_id` is the parent) already has an
-/// edge derived from that field, and still owes the daemon-written event.
-#[test]
-fn same_chain_child_with_a_derived_edge_still_gets_its_lineage_event() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "9".repeat(64);
-    let store = &state.state_store;
-    store
-        .create_thread_for_test(&thread_record("T-parent"))
-        .expect("parent thread");
-    store
-        .mark_thread_running("T-parent", None)
-        .expect("start parent");
-    store
-        .reserve_runtime_action_intent(
-            &operation,
-            "T-parent",
-            RuntimeActionMode::Inline,
-            &"b".repeat(64),
-            "T-child",
-            None,
-        )
-        .expect("reserve action intent");
-    let mut child = thread_record("T-child");
-    child.chain_root_id = "T-parent".to_string();
-    child.upstream_thread_id = Some("T-parent".to_string());
-    // A non-root thread carries no captured history policy of its own.
-    child.captured_history_policy = None;
-    store
-        .create_thread_for_test(&child)
-        .expect("same-chain child");
-    store
-        .record_child_link("T-parent", "T-child", "dispatch")
-        .expect("link child");
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
-    );
-    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
 }
 
 /// Admit `child` under `parent` with a fresh birth, as a follow spawn does.
@@ -993,4 +775,95 @@ fn a_chain_member_under_closed_admission_leaves_no_row_and_no_link() {
     ));
     assert_nothing_written(&state, "T-member");
     assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn an_in_process_child_with_no_retained_intent_has_no_lineage_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("no intent, no author for the event");
+    assert!(
+        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
+        "{error:#}"
+    );
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(store.child_link_relation("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_another_thread_is_refused_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    for thread in ["T-parent", "T-other"] {
+        store
+            .create_thread_for_test(&thread_record(thread))
+            .unwrap();
+        store.mark_thread_running(thread, None).unwrap();
+    }
+    store
+        .reserve_runtime_action_intent(
+            &"0".repeat(64),
+            "T-other",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("reserved by another thread");
+    assert!(error.to_string().contains("not by its parent"), "{error:#}");
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+    assert!(spawned_events(&state, "T-other").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_its_parent_gets_the_dispatch_payload() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    let operation = "0".repeat(64);
+    store
+        .reserve_runtime_action_intent(
+            &operation,
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let payload = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect("a reserved child has its author");
+    assert_eq!(
+        payload,
+        json!({
+            "child_thread_id": "T-child",
+            "item_id": "service:test/echo",
+            "operation_id": operation,
+            "spawn_reason": "dispatch",
+        })
+    );
 }

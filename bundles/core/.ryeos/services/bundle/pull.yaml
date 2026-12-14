@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-02T02:33:24Z:fc3337832dccde51dfa14524d5cada902c046fcbf7f45b72fe21954b12957c9d:OdloB2lKFR18tgFl6ztW2IrOTW1584/4oZjhMJc6ojFw8vb1dMQS2BBr2AZcZSgYOaUCF3Jchx9KMScHboXEDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:02Z:e2bef9777b6b4880306cc95376a2aff94b2b4b33f96a6270f7d2b2dfcee002ef:MUf9/QFQot+f1pivQRUfCl+N81IKNTCSsIuvGHFAzG+kgpZShnUI6b4mkThI5267/y7NbplqstWDQapcOOvmBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.pull
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.bundle/pull"]
 schema:

@@ -30,7 +30,7 @@ pub struct Request {
 
 /// Split a fire id into its schedule id and scheduled time. The id is
 /// accepted only when it is exactly the canonical id of that pair.
-fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
+pub(crate) fn parse_fire_id(fire_id: &str) -> Result<(String, i64), HandlerError> {
     let malformed = || HandlerError::BadRequest(format!("malformed fire_id: {fire_id}"));
     let (schedule_id, scheduled_at) = fire_id.rsplit_once('@').ok_or_else(malformed)?;
     ryeos_scheduler_contract::validate_schedule_id(schedule_id).map_err(|_| malformed())?;
@@ -80,11 +80,15 @@ pub async fn handle(
     // not see the schedule learns nothing about its fires.
     let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
     if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
+        && super::scheduler_list::visible_to(
+            &spec.execution,
+            ctx.acting_identity(&state.engine.trust_store).as_ref(),
+            true,
+        )
     {
         // visible
     } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     let journal = read_fire_journal_entries(scheduler.app_root(), &schedule_id, &req.fire_id)
@@ -149,7 +153,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/explain_fire",
     endpoint: "scheduler.explain_fire",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

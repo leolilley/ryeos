@@ -129,7 +129,6 @@ pub const REMOTES_LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/remotes/list",
     endpoint: "ui.ryeos.remotes.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_remotes_list(params, ctx, state).await })
     },
@@ -139,7 +138,6 @@ pub const REMOTES_PROBE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/remotes/probe",
     endpoint: "ui.ryeos.remotes.probe",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_remotes_probe(params, ctx, state).await })
     },

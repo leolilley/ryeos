@@ -324,6 +324,26 @@ pub fn seed_pending_turn_fixture_owned_by(
     schema: Value,
     owner: &str,
 ) -> PendingTurnFixture {
+    let stamp = state
+        .engine
+        .trust_store
+        .owner_for(owner)
+        .ok()
+        .map(|resolved| resolved.principal);
+    seed_pending_turn_fixture_stamped(state, root, early_progress, schema, owner, stamp)
+}
+
+/// As [`seed_pending_turn_fixture_owned_by`], with the root thread's birth
+/// stamped with `stamp` instead of the identity `owner` acts for (`None`
+/// leaves the session's thread unstamped).
+pub fn seed_pending_turn_fixture_stamped(
+    state: &ryeos_app::state::AppState,
+    root: &str,
+    early_progress: bool,
+    schema: Value,
+    owner: &str,
+    stamp: Option<ryeos_state::principal_id::PrincipalId>,
+) -> PendingTurnFixture {
     let (capsule_hash, protocol_profile_hash, protocol_schema_hashes) =
         store_structured_session_capsule_with_schema(state, schema);
     let launch_owner = format!("claim-{root}");
@@ -334,7 +354,10 @@ pub fn seed_pending_turn_fixture_owned_by(
         .unwrap();
     state
         .state_store
-        .create_thread_for_test(&root_thread(root, owner))
+        .create_thread_for_test(&NewThreadRecord {
+            owner: stamp,
+            ..root_thread(root, owner)
+        })
         .unwrap();
     state.state_store.mark_thread_running(root, None).unwrap();
     let workspace_id = format!("W-{root}");
@@ -401,6 +424,16 @@ pub fn seed_pending_turn_fixture_owned_by(
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile_id,
             owner_principal: owner,
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .map(|resolved| resolved.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
             home_id: &format!("home-{root}"),
         })
         .unwrap();

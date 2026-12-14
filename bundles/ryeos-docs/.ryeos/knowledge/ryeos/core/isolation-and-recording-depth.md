@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T06:25:47Z:cbb634b7a12c46494ecfdda316536fad131f35c5ee2f25766173a51bf2fb1f41:7ePTRWeXUj8QQCHXlKKgxuw6L6UdWko8n3ZbsA302rFBuOcUthKw3cvBY8KYCOpngQM9foGYGtNXEvYJl/3cBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T04:18:03Z:ca5988ffe1af71fdff5507011455355f95af976cfa2a3eeea21ee8b5163c2a49:EkKx+PfxUvevX6tupGtOShukT0OnN9otyfuV++rweGkl7ys4EUGbL/vGtHp4a8NJg0fUS/FAL9tLMsGbXDTsDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, getting-started, isolation, recording, host-class, security]
@@ -194,9 +194,13 @@ declaration names a protocol it does not run under contributes nothing to any
 entry or count, and the operator sees it listed as refused, typed
 (`recording_depth_foreign_protocol`); an item that does not verify as trusted
 installed content is counted, with the reason, as unverified, and also
-contributes nothing. The signed node capability report does not list recording
-depths: it states what the host proves, and a declaration by an installed item
-is not that.
+contributes nothing. The signed node capability report lists one entry per
+installed recording depth, named `recording_depth:<protocol>:<depth>`, from the
+same function, with the grade `declared`: a signed installed item says it
+records that depth and nothing measured it. No capability floor accepts that
+grade, so the entries never meet or change a floor, and nothing admits a launch
+from them. The report is written first without them and again once the engine
+has been built, so a node whose engine fails to build still leaves a report.
 
 Not yet enforced: no client display of declared against observed is built (the
 thread read carries both on the settled record; a screen showing them is not),

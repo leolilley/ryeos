@@ -167,11 +167,13 @@ pub async fn handle(
     // Check if schedule already exists (for preserving registered_at on update)
     let existing_spec = scheduler_db.get_spec(&req.schedule_id)?;
 
-    // Ownership check on update: the caller must be the existing
-    // requester. On create, no ownership check needed —
-    // the caller becomes the owner.
+    // The schedule is owned by the identity the registering key acts for.
+    // On update the caller must act for the existing owner; on create the
+    // caller's identity becomes the owner. A key that acts for no identity
+    // registers nothing.
+    let owner = crate::schedule_admission::registering_owner(&ctx, &state.engine.trust_store)?;
     if let Some(ref existing) = existing_spec {
-        ctx.require_owner(Some(existing.execution.principal_id()))
+        ctx.require_owner(&state.engine.trust_store, Some(&existing.execution.owner))
             .map_err(|e| -> anyhow::Error { e.into() })?;
     }
 
@@ -309,7 +311,7 @@ pub async fn handle(
     );
 
     let source_record = ScheduleSourceRecord {
-        spec_version: 2,
+        spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
         schedule_id: req.schedule_id.clone(),
         item_ref: req.item_ref.clone(),
         ref_bindings: req.ref_bindings.clone(),
@@ -325,6 +327,7 @@ pub async fn handle(
         registered_at,
         execution: ScheduleExecution {
             authority,
+            owner,
             capabilities,
             policy: req.execution_policy.clone(),
             limits: req.limits.clone(),
@@ -777,7 +780,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/register",
     endpoint: "scheduler.register",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/register"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

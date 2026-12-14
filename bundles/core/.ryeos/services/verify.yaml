@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:12Z:13e4a6e177705974a7bcd03eb9ca1a4ab82db85b99379e2e98b0457a36897ad5:cLEJKeBldzGOv/kmDsqFA0P5wCSwN0bTUygs0OQqTIEMNhMEQhS/iIgQdd8ZJBcr51+PcIqpAvfkS1dJWq7RDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:2762a45069b9b359933300d8fffaa38a450c7ae16daac0b58df967fff98a599b:oBMHtZNedrbz3FVL8GgK8x11o7tdRsFO6FV39XRx4d1wa1UegQhjvB2Z6IByQihdXwaJdr9rdBNGKPlG0I56AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: verify
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: local
 local_execute: tool:ryeos/core/verify

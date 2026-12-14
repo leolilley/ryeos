@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T14:44:19Z:27d5737d7f731fea04afd849b8ee7187e5a45c30ff70f6f093c3b808234a732f:O0+adEBWK1HU5t6VQ34Qb8wloXbGQ+1qKRLJf+yJD+kGDYL+C6alMrHCUG3S/0ADUaWFWQhGYW5tr6C9BC2JCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-14T06:58:54Z:9955608116467da172ff6eb71c63fc044f626e2bea2666f639c38d3c5b7eae2d:qFASc+eMt8LMiBpQVPHYG8pN2MBMjvagGsRrJA9lhKTKEktDoXMkUCIazXqgpp98WPebT8TY3lz5kOx0I0t9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -76,6 +76,7 @@ A program that runs `ryeos` can tell these apart without reading the message.
 | 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
 | 70 | Internal: local input or output failed, or a response could not be decoded. |
 | 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 76 | A streamed run finished and the read of its final result then failed. The run is not to be repeated: read its record (`ryeos thread tail <thread>`, or `GET /threads/<thread>`). |
 | 77 | The node refused the caller (HTTP 401 or 403). |
 | 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
 
@@ -94,5 +95,6 @@ set there is no local check, and the HTTP status decides.
 | [External execution verbs](cli/external-execution.md) | `node external-execution` and `external-content` verbs |
 | [Operator and endorsement verbs](cli/operator.md) | other operator verbs and endorsement verbs |
 | [Usage and outcome events](cli/events.md) | the events an embedding application reads, their fields, capabilities and resume rule |
+| [The client contract](cli/client-contract.md) | what any client of the node does: typed errors, cancel, reconnect, lost acknowledgement, exact integers, and the CLI's exit for a lost final result |
 | [Trust verbs](cli/trust.md) | pinning, scoping, retiring and revoking signers; project registrations; key rotation |
 | [Daemon-backed verbs](cli/daemon-verbs.md) | core daemon-backed verbs, bundle management, workflow verbs, remote operations, aliases |

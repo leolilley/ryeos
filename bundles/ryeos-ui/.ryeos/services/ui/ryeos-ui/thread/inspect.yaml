@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:13Z:40a969b01d492a1b1de0e830e9df490336fbe674131eab356aac735aee8045b7:9+AGa1QBzI8QwUblUErk3n5RWkrEr71SfL7XjjrL55XiGOqD5RGbMA0xz2gCQMHLryzUJcy+h7i7BMFOMxdJAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:13Z:5ab68cd82aaff61c9df726e6e0dff110b743a2283628c7e5d5c3a4cf251e89e2:9ugricub5DN3Wj+V1/KE6/oLhR991duRMwKzSDEjPjViYAE4LY2EqcjG0V8h8ZaGxZ6StUYj9Bp58eRRBgFtAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/thread/inspect
 version: "1.0.0"
 description: Inspect one thread for RyeOS UI — returns detail, result, artifacts, children, facets, and recent events.
 endpoint: ui.ryeos.thread.inspect
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

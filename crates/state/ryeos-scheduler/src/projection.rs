@@ -636,7 +636,7 @@ mod tests {
 
     fn test_source(schedule_id: &str) -> ScheduleSourceRecord {
         ScheduleSourceRecord {
-            spec_version: 2,
+            spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
             schedule_id: schedule_id.to_owned(),
             item_ref: "directive:test/hello".to_owned(),
             ref_bindings: std::collections::BTreeMap::new(),
@@ -651,6 +651,9 @@ mod tests {
             project_root: None,
             registered_at: 1_700_000_000_000,
             execution: ryeos_scheduler_contract::ScheduleExecution {
+                owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
                 authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
                     principal_id: format!("fp:{}", "33".repeat(32)),
                     effective_origin_site_id: "site:test".to_owned(),

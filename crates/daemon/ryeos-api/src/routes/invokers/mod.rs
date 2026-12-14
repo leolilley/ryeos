@@ -526,7 +526,6 @@ mod tests {
             service_ref: "service:ui/session/current",
             endpoint: "ui.session.current",
             availability: ServiceAvailability::Both,
-            required_caps: &[],
             handler: fake_handler,
         };
         let descriptors = &[ext_descriptor];

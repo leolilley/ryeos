@@ -2770,7 +2770,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:project/apply-snapshot",
     endpoint: "project.apply-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.project/apply-snapshot"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -3846,8 +3845,12 @@ schedules:
             Ok(())
         }
 
-        fn require_owner(&self, _: &str, _: &str) -> Result<()> {
+        fn require_owner(&self, _: &str, _: &ryeos_state::principal_id::PrincipalId) -> Result<()> {
             Ok(())
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e".parse()
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {

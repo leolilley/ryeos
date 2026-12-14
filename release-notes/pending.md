@@ -95,7 +95,8 @@ Nothing in a newer release reaches an existing node by itself: at start the node
    Add the `--trust-file` arguments you gave at first init. If it refuses with `replacement_strands_bindings`, it names each binding the new bundles would strand; add `--invalidate-binding <section>/<id>` for each and rerun.
 5. Re-issue the node's grants (this release changes the grant format and the admission token format; the re-init keeps the old grants, which this release refuses): with the node still stopped, `ryeos node reset authorization --confirm`, which writes the grant for the node's first holder. Every other key the node admitted (clients, remote nodes, token-admitted members) is admitted again once the node runs, with `ryeos authorize-client` or a new admission token; an admission token minted before this release and not yet claimed is refused as an unknown token, so mint it again. The grant and token entries under `## Cuts` carry the same step.
 6. If the node has a host service, rebuild its binding (this release changes the binding schema): `ryeos node host retire --confirm`, then `ryeos node host setup --confirm --node-memory-bytes <N> --node-processes <N> --controller-reserve-bytes <N> --controller-oom-score-adj <N>`. Use the values you chose at setup; the node does not print the old ones. Without this, start refuses `host_service_binding_stale`.
-7. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157`, which is `--schema-cut-from 152 --schema-cut-to 157` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+7. Reset the runtime store to this release's epoch (the runtime store changes with this release): `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 158`, which is `--schema-cut-from 152 --schema-cut-to 158` for an rc.1 node. Nothing is migrated: the older execution history is cleared, not read. Without this, start refuses the older store. The epoch entry under `## Cuts` carries the same step.
+   Then start a fresh operational store (its schema changes with this release): remove `state/operational.sqlite3`, its `-wal` and `-shm` sidecars and `state/operational.initialized`. Credential profiles, sync jobs, replay records and the CAS entry and admission-attestation indexes are lost; the operational store entry under `## Cuts` lists what to redo. Move `<app>/.ryeos/node/schedules/*.yaml` aside too, and register your own schedules again after start (the schedule entry under `## Cuts`).
 8. `ryeos start`, then `ryeos node doctor`.
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the five refusals (old bundles, substrate identity, host binding, grant format, runtime epoch) appear one at a time.
@@ -121,7 +122,7 @@ Operator steps: none
 
 ## Sourced runs that write discarded files
 
-A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. Under enforced isolation the writes land in the isolation backend's own layer and are not detected by this check.
+A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. The same check applies under enforced isolation.
 
 Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
 Operator steps: none
@@ -175,6 +176,19 @@ Operator steps:
 
 The route `worker-executions.resolve-approval` now refuses a decision with typed 409 codes: `approval_not_pending` (the approval was already decided, expired or unknown; it was a 404), `approval_request_stale` (the decision names another request digest than the approval records; it was a 400) and `approval_decision_lost` (another decision or an expiry won the reservation first; it was a 500). The only client that reads this route, the timeline, does not match on those statuses.
 
+## Stopped-node services are judged by the operator's grant
+
+`ryeosd run-service` (and `ryeos` falling back to it while the daemon is
+down) is now judged by the same capability check as a call to the running
+daemon, from the local operator's stored grant: the node-signed grant the
+node wrote for the operator's key at its first start. A stopped-node service
+whose capability that grant does not hold is refused with
+`service_cap_denied`, naming the capability; before, a stopped-node call was
+not checked at all. A node whose operator grant file is missing gets it back
+by starting the daemon once (`ryeos start`, then `ryeos stop`), which writes
+it; an operator whose grant was narrowed is given the capability with a new
+grant.
+
 ## The UI's pages refuse to be framed
 
 The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. A route declares that its pages carry the policy with `frame_policy: true` in its response (the UI bundle's index, assets and launch routes do; a route that is not a static or launch response refuses it). The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.
@@ -182,6 +196,31 @@ The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirec
 Detector: `ryeos node doctor` (the `ui_browser_sessions` check) and the daemon's policy load, which refuse the section at schema 6.
 Operator steps:
 - Re-run `ryeos init` for the profile, or edit the installed `ui_browser_sessions` section to schema 7 with `frame_ancestors: []` (or the origins that may frame the UI) and re-sign it.
+
+## Opening a thread's or chain's live stream needs the tail capability
+
+`GET /chains/{chain}/events/stream` and `GET /threads/{thread}/events/stream` now refuse a caller whose grant lacks `ryeos.execute.service.threads/tail` with 403 `missing required capability`. They checked only that the caller owned the thread. A caller that reaches the stream through `ryeos thread tail` already needs that capability to be handed the stream's address, so it is unaffected, and so is any grant that holds `ryeos.execute.*` or `*`. The browser UI's own chain feed does not use these routes.
+
+Detector: none: a refused request names the capability it lacks.
+Operator steps:
+- If a custom grant opens these stream routes directly, add `ryeos.execute.service.threads/tail` to it.
+
+## A streamed run whose final result cannot be read exits 76
+
+When `ryeos` runs a command through the node's stream, reaches the run's terminal event, and the read of its final result then fails, it now exits 76 (`result_fetch_lost`). It exited 1. The run finished: the record is on the node. A program that treated 1 as "failed, run it again" must read the thread (`ryeos thread tail <thread>`) on 76 instead.
+
+Detector: none: the exit status is the signal.
+Operator steps:
+- If a script branches on this command's exit status, add 76 as "finished, result not read".
+
+## A directive's return is checked against its declared outputs
+
+A directive's `directive_return` call is refused `tool_arguments_invalid` when the returned values do not fit the output types the directive declares; the run keeps going and the model may retry. An output `type` that is not a JSON Schema type (`string`, `number`, `integer`, `boolean`, `array`, `object`, `null`) no longer loads, and a directive whose declared outputs cannot be compiled into a check fails its return with `directive_outputs_uncheckable` instead of accepting an unchecked return. A run whose return settled under the old, looser check fails on resume.
+
+Detector: none: the refusal codes are the signal.
+Operator steps:
+- Correct any directive whose `outputs` name a type outside the JSON Schema types.
+- Re-launch a run that fails on resume for a return it settled before this change.
 
 ## Cuts
 
@@ -399,11 +438,32 @@ Operator steps:
 - Covered by the single runtime operator epoch reset in the epoch entry below. Nothing is migrated; older snapshots are cleared.
 
 ### version crates/daemon/ryeos-app/src/runtime_db.rs::RUNTIME_OPERATOR_SCHEMA_EPOCH
-Runtime operator epoch 157 covers launch capsule schema 44 and thread snapshot schema 16 above, thread inputs recorded with origin `input` (a store holding the old `operator` origin is cleared, not read), and the replay index epoch 23: a store whose replay index is at epoch 22 is refused typed at open (`ReplayIndexActivationRequired`, naming `ryeos node reset replay-indexes --confirm`), and the execution-history reset below clears those rows too.
+Runtime operator epoch 158 covers launch capsule schema 44 and thread snapshot schema 16 above, thread inputs recorded with origin `input` (a store holding the old `operator` origin is cleared, not read), credential profiles that record their owner identity (see the operational store entry below), and the replay index epoch 23: a store whose replay index is at epoch 22 is refused typed at open (`ReplayIndexActivationRequired`, naming `ryeos node reset replay-indexes --confirm`), and the execution-history reset below clears those rows too.
 
 Detector: D6
 Operator steps:
-- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` once on the next upgrade (a node at epoch 156 uses `--schema-cut-from 156`; a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 157 first, the numbers in this entry move to the next free epoch.
+- Run `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 158` once on the next upgrade (a node at epoch 157 uses `--schema-cut-from 157`; a node at epoch 156 uses `--schema-cut-from 156`; a node at epoch 155 uses `--schema-cut-from 155`; a node at 154 uses `--schema-cut-from 154`; a node at 153 uses `--schema-cut-from 153`; a node at 152 uses `--schema-cut-from 152`). The reset accepts any earlier epoch in one step. If another change takes 158 first, the numbers in this entry move to the next free epoch.
+
+### version crates/state/ryeos-state/src/operational.rs::OPERATIONAL_SCHEMA_VERSION
+The operational store (`state/operational.sqlite3`) is schema 8: a credential profile records the identity its creating key acts for, and every key of that identity owns it: it reads, lists, confirms, revokes and deletes the profile. A key of another identity sees no such profile. Creating a profile is refused, typed with the owner resolver's code, when the creating key acts for no identity on the node: 403 when the cause is the key (retired or revoked, not a key, conflicting records), 503 when it is the node (no registry, damaged succession records). A schema 7 store has no owner identity to recover, so it is refused at open with an error that says there is no migration. Nothing is converted.
+
+Detector: none: `ryeos node upgrade` does not read the operational store; daemon start refuses a schema 7 store with the step below
+Operator steps:
+- With the node stopped, preserve `state/operational.sqlite3` if you want to keep a copy, then remove it, its `-wal` and `-shm` sidecars and `state/operational.initialized`. The next start creates a fresh store. Everything the store held is lost: credential profiles (each owner creates and logs in to them again), sync jobs and their attempts, replay records and the replay index epoch, the CAS entry index, and the admission-attestation index (the attestations stay in CAS; owners admit again what they import from peers). Do this together with the execution-history reset in the epoch entry above.
+
+### version crates/engine/ryeos-scheduler-contract/src/execution.rs::SCHEDULE_SPEC_VERSION
+A schedule source is spec version 3: its sealed execution names the identity that owns the schedule, and every key of that identity may update, pause, resume and remove it, while a key of another identity cannot. Registering a schedule is refused the same way, typed by cause (403 for the key, 503 for the node), when the registering key acts for no identity on the node. A schedule source below version 3 names no owner identity, so it is refused and the scheduler does not start over one. Nothing is converted.
+
+Detector: none: `ryeos node upgrade` does not read schedule sources; the scheduler refuses an older source at start with its file named
+Operator steps:
+- With the node stopped, move `<app>/.ryeos/node/schedules/*.yaml` aside and start the node. Its maintenance schedules are written again from its policy. Register each other schedule again with `ryeos scheduler register`; a project's schedules come back on its next sync.
+
+### version crates/bin/daemon/src/maintenance_schedule.rs::MANAGED_SPEC_VERSION
+The node's own maintenance schedules are written at the schedule source's spec version (3, above) instead of a version of their own, and name the node's identity as their owner.
+
+Detector: none: the node writes these schedules again from its policy at start
+Operator steps:
+- None beyond the schedule entry above: moving the old schedule sources aside lets the node write its maintenance schedules again.
 
 ### version crates/engine/ryeos-accounting/src/authority.rs::SPEND_TARIFF_SCHEMA_VERSION
 The signed spend tariff is schema 2: it states `unit` (an opaque label, 1 to 16 bytes of lower-case letters and digits with single hyphens, starting with a letter) where schema 1 stated `currency`, and the sealed spend certificate carries the same `unit`. A schema 1 tariff is refused, not read. A route whose tariff unit differs from its certificate or from the provider's `reported_cost_unit` is refused `amount_unit_mismatch` at config load or verification.
@@ -887,6 +947,7 @@ The core bundle is re-signed by eight changes in this release. Installing the re
 - Tool files: the `tool` kind schema no longer lists `.json` as a tool file extension, and the item-authoring and signing knowledge items were re-signed with it. See `kind-schema core/tool`.
 - Roles: core gains the `role` kind (`kind-schema core/role`), and the `node` kind no longer treats `node/roles/` as node config (`kind-schema core/node`). See those entries.
 - The full role: core ships `node/roles/full.yaml`, a role item holding every capability (`*`) at scope any for a key not held in a browser's non-extractable store (custody `file`, `hardware_store` or `node_volume_file`). It is data: an owner may replace the wildcard with a list. No grant names it yet, so no node's answers change.
+- The node's own role: core ships `node/roles/node-own.yaml`, a role item for the node's own key holding the acts the node makes on itself that the capability check judges: today only `ryeos.execute.service.maintenance/gc` at scope any, the capability the shipped node policies give the node's own maintenance schedule, for a key held on the node's own volume (custody `node_volume_file`). The node's calls to peers (judged by each peer's grant to this node) and its signatures over receipts and records (not capability acts) are not in it. It is data: an owner may replace the list. No grant names it yet, so no node's answers change.
 - Unrecorded reads for the UI: the read services `credential-profiles/list`, `vault/list` and `worker-executions/approvals` declare `record_thread: false` (and `vault/list` and `worker-executions/approvals` also `ui_read_only: true` and `state_access: read_only_existing`), so the browser's views can answer them; a call to them no longer records a service thread. What each answers, and to whom, is unchanged.
 
 Detector: D3b

@@ -788,7 +788,15 @@ pub async fn handle(
             .get_thread(&thread_id)
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(detail.requested_by.as_deref())?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::thread_owner(
+                &state,
+                &detail.chain_root_id,
+                &detail.thread_id,
+            )?
+            .as_ref(),
+        )?;
 
         // A rebind is judged by the names it asks to replace, first of all:
         // what the thread's sealed contract declares for each name decides
@@ -1245,7 +1253,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/input",
     endpoint: "threads.input",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.threads/input"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

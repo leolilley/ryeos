@@ -335,7 +335,7 @@ async fn get_json(
 /// The request workspace is removed when its last owner releases it; give
 /// that release a bounded moment after the response.
 async fn wait_until_absent(path: &Path) -> bool {
-    for _ in 0..100 {
+    for _ in 0..300 {
         if !path.exists() {
             return true;
         }

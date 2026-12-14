@@ -115,7 +115,15 @@ pub async fn handle(
         .get_thread(&req.parent_event_ref.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(parent_thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(
+            &state,
+            &parent_thread.chain_root_id,
+            &parent_thread.thread_id,
+        )?
+        .as_ref(),
+    )?;
     if parent_thread.chain_root_id != req.parent_event_ref.chain_root_id {
         return Err(HandlerError::BadRequest(
             "parent_event_ref chain_root_id does not match parent thread".to_string(),
@@ -208,7 +216,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trace/branch",
     endpoint: "trace.branch",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.trace/branch"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -297,9 +304,5 @@ mod tests {
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly
         ));
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.trace/branch"]
-        );
     }
 }

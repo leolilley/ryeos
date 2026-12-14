@@ -536,7 +536,11 @@ pub fn answer(
             .get_thread(thread_id)
             .map_err(internal)?
             .ok_or(HandlerError::NotFound)?;
-        ctx.require_owner(detail.requested_by.as_deref())?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, &detail.thread_id)?
+                .as_ref(),
+        )?;
         let no_binding = || {
             typed_refusal(
                 "thread_has_no_model_binding",
@@ -974,7 +978,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:models/options",
     endpoint: "models.options",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.models/options"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

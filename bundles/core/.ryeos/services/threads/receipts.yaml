@@ -1,9 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:12Z:3a66649da11c8f3eb7cf23ce234f3f4a18c0781b9d15539b543e65617311a13c:oKVPVvimwRIcHkyD0r/M4HbA06n27JyCNT4Lc05UnkIs58CkclQ9I6na2+FujStUHPK0JGbDzMuHOrmCRghFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:20e90ba378c293b9591d56de6e7b173c2d3695c2326623445209916eef902cc8:1dh8Zk08jSX6uDofgyHqittyyNQi7TvFrW0WxOL/it7Ez6+4m7UQ5Sj0O4u5rSI7vG8da67H6MSBTVcV8+fxBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "receipts"
 kind: service
 endpoint: threads.receipts
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
 required_caps: []

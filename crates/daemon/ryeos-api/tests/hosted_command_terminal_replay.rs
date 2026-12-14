@@ -1326,6 +1326,16 @@ async fn terminal_root_replays_only_exact_authoritatively_settled_command() {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-terminal-hosted-replay",
             owner_principal: owner,
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .map(|resolved| resolved.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
             home_id: "home-terminal-hosted-replay",
         })
         .unwrap();

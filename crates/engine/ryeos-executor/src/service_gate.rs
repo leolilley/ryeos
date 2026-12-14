@@ -7,17 +7,178 @@
 //! reason; a refusal of the node's own (it could not work out the owner) is
 //! `AuthorityUnavailable` (503).
 
+use ryeos_app::owner_resolvers::{OwnerResolvers, RecordOwner};
+use ryeos_app::service_owner::{NonOwnerRefusal, ServiceOwner, WhenAbsent, extract_service_owner};
+use ryeos_app::state::AppState;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
-use ryeos_runtime::grant_check::{CallerGrant, Proof, Refusal, Target};
+use ryeos_runtime::grant_check::{CallerGrant, GrantRefusalReason, Owner, Proof, Refusal, Target};
+use serde_json::Value;
 
 use crate::dispatch_error::DispatchError;
 use crate::executor::ExecutionContext;
 
-/// What the service acts on. No service declares the owner of what it acts
-/// on yet, so every service names none: a grant entry at scope any admits,
-/// and one at scope own or for named owners does not.
-pub(crate) fn target_of(_service: &ryeos_engine::contracts::VerifiedItem) -> Target {
-    Target::undeclared()
+/// What the service acts on, and how a caller the owner check turns away is
+/// answered, as the service's signed item declares them.
+pub(crate) struct Acts {
+    pub target: Target,
+    /// The targets of the other records a request names, each judged too, so
+    /// a grant narrowed to one record's resource id does not reach another's.
+    pub more: Vec<Target>,
+    pub non_owner: Option<NonOwnerRefusal>,
+}
+
+fn refusal_400(code: &str, message: String) -> DispatchError {
+    DispatchError::StructuredService {
+        code: code.to_owned(),
+        status: 400,
+        body: serde_json::json!({ "code": code, "error": message }),
+    }
+}
+
+/// The request's value at `path`, a dotted path of named fields; `None` when
+/// any step is absent or null.
+fn field_at<'a>(params: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = params;
+    for segment in path.split('.') {
+        current = current.get(segment)?;
+    }
+    (!current.is_null()).then_some(current)
+}
+
+/// The record id a request field carries: a non-empty string or an integer.
+fn record_id(path: &str, value: &Value) -> Result<String, DispatchError> {
+    match value {
+        Value::String(text) if !text.is_empty() => Ok(text.clone()),
+        Value::Number(number) if number.is_i64() || number.is_u64() => Ok(number.to_string()),
+        _ => Err(refusal_400(
+            "request_field_invalid",
+            format!(
+                "request field `{path}` must name a record by a non-empty string or an integer"
+            ),
+        )),
+    }
+}
+
+/// The identity the caller's grant speaks for.
+fn caller_owner(ctx: &ExecutionContext) -> Owner {
+    CallerGrant::at_gate(ctx.caller_grant.as_ref(), &ctx.caller_scopes)
+        .identity
+        .map_or(Owner::NoneDeclared, Owner::Known)
+}
+
+/// What the service acts on. The item declares the owner of what it acts on:
+/// none (a node-wide service), the record its request names (read through
+/// the resolver registered for the record's kind), or the caller's own
+/// records. A record that is absent or owned by no identity answers as one
+/// owned by someone else would: only a scope-any entry admits it, so a
+/// caller cannot tell the two apart.
+pub(crate) fn target_of(
+    verified: &ryeos_engine::contracts::VerifiedItem,
+    params: &Value,
+    ctx: &ExecutionContext,
+    state: &AppState,
+    service_ref: &str,
+) -> Result<Acts, DispatchError> {
+    let unavailable = |cause: String| DispatchError::AuthorityUnavailable {
+        service_ref: service_ref.to_owned(),
+        cause,
+    };
+    let declared = extract_service_owner(&verified.resolved.metadata.extra)
+        .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
+    let (record_kind, fields, when_absent, non_owner) = match declared {
+        ServiceOwner::None => {
+            return Ok(Acts {
+                target: Target::undeclared(),
+                more: Vec::new(),
+                non_owner: None,
+            });
+        }
+        ServiceOwner::Collection { .. } => {
+            return Ok(Acts {
+                target: Target {
+                    owner: caller_owner(ctx),
+                    resource: None,
+                },
+                more: Vec::new(),
+                non_owner: None,
+            });
+        }
+        ServiceOwner::Record {
+            record_kind,
+            request_fields,
+            when_absent,
+            non_owner_refusal,
+        } => (record_kind, request_fields, when_absent, non_owner_refusal),
+    };
+    let mut ids = Vec::new();
+    for path in &fields {
+        if let Some(value) = field_at(params, path) {
+            ids.push(record_id(path, value)?);
+        }
+    }
+    if ids.is_empty() {
+        let owner = match when_absent {
+            None | Some(WhenAbsent::Refused) => {
+                return Err(refusal_400(
+                    "request_field_missing",
+                    format!(
+                        "the request must name a record in `{}`",
+                        fields.join("`, `")
+                    ),
+                ));
+            }
+            Some(WhenAbsent::Collection | WhenAbsent::Creates) => caller_owner(ctx),
+            Some(WhenAbsent::NodeWide) => Owner::NoneDeclared,
+        };
+        return Ok(Acts {
+            target: Target {
+                owner,
+                resource: None,
+            },
+            more: Vec::new(),
+            non_owner: Some(non_owner),
+        });
+    }
+    let resolve = state
+        .extensions
+        .get::<OwnerResolvers>()
+        .and_then(|resolvers| resolvers.get(&record_kind))
+        .ok_or_else(|| unavailable(format!("no owner resolver for record kind `{record_kind}`")))?;
+    let mut owner: Option<Owner> = None;
+    for id in &ids {
+        let found = match resolve(state, id) {
+            Ok(RecordOwner::Owned(principal)) => Owner::Known(principal),
+            Ok(RecordOwner::Unowned | RecordOwner::Absent) => Owner::NoneDeclared,
+            Err(cause) => {
+                return Ok(Acts {
+                    target: Target {
+                        owner: Owner::Unresolved { cause },
+                        resource: None,
+                    },
+                    more: Vec::new(),
+                    non_owner: Some(non_owner),
+                });
+            }
+        };
+        owner = Some(match owner {
+            None => found,
+            Some(kept) if kept == found => kept,
+            // Records of different owners: only a scope-any entry reaches
+            // them all.
+            Some(_) => Owner::NoneDeclared,
+        });
+    }
+    let owner = owner.unwrap_or(Owner::NoneDeclared);
+    let mut targets = ids.into_iter().map(|id| Target {
+        owner: owner.clone(),
+        resource: Some(id),
+    });
+    let target = targets.next().expect("at least one record id");
+    Ok(Acts {
+        target,
+        more: targets.collect(),
+        non_owner: Some(non_owner),
+    })
 }
 
 /// Judge the context's caller for a service requiring `required_caps`.
@@ -26,16 +187,22 @@ pub(crate) fn judge(
     ctx: &ExecutionContext,
     service_ref: &str,
     required_caps: &[String],
-    target: &Target,
+    acts: &Acts,
 ) -> Result<Proof, DispatchError> {
-    judge_grant(
-        authorizer,
-        ctx.caller_grant.as_ref(),
-        &ctx.caller_scopes,
-        service_ref,
-        required_caps,
-        target,
-    )
+    let mut proof = Proof::default();
+    for target in std::iter::once(&acts.target).chain(&acts.more) {
+        let judged = judge_grant(
+            authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.caller_scopes,
+            service_ref,
+            required_caps,
+            target,
+            acts.non_owner,
+        )?;
+        proof.clauses.extend(judged.clauses);
+    }
+    Ok(proof)
 }
 
 /// [`judge`] over the context's two authority fields, so the gate's rule is
@@ -47,6 +214,7 @@ fn judge_grant(
     service_ref: &str,
     required_caps: &[String],
     target: &Target,
+    non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
     let policy = AuthorizationPolicy::require_all(
         &required_caps.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -55,6 +223,14 @@ fn judge_grant(
     authorizer
         .check(&grant, &policy, target)
         .map_err(|refusal| match refusal {
+            // A caller turned away because the record is another's, where the
+            // item hides that the record exists, is told no such record.
+            Refusal::Grant(ref grant)
+                if non_owner == Some(NonOwnerRefusal::NotFound)
+                    && matches!(grant.reason, GrantRefusalReason::ScopeOutside { .. }) =>
+            {
+                DispatchError::NotFound
+            }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),
                 required: required_caps.join(", "),

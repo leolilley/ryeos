@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-13T02:44:02Z:f204f6623643e052b3a7f02e596b8ca4d7766452e7a689cb2941a6f42cfca0d8:BQA9ANW+rqs/n1/IeCnhLnfjohevUnQuUniQPnfQ+0tcp7l5WjWGhQvbYZhARcdEssCOu1JS7Va483uuQmelDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T05:52:31Z:10cbcd4d3ad0e7d8bc22efa8591355adaa096955bee9ff7f045fe57a9b349fbd:/AbBn6S0zMw7LTVpkInR2vqUH5jWELl8JjCSayrb3PhcLE7jwqHfXu60GNNzHrbKGloNeln3IOuK48IVRLVYAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]
@@ -77,10 +77,13 @@ caller's own threads) by default, and `any` for a caller whose grant says so.
 A read of a chain that is not the caller's is answered `404 not_found`, the
 same as a chain that does not exist.
 
-Today the two usage services require their capability. The tail and replay
-services are limited to the caller's own threads by an owner filter and do not
-yet require their capability; the capabilities above are the names they will
-require.
+A caller whose grant lacks the capability is refused with `403`, on every one
+of the five reads. The two replay services and `threads.tail` are refused by
+the execute route, which requires `ryeos.execute.service.<service>`; the stream
+the tail names (`GET /chains/<chain>/events/stream` and
+`GET /threads/<thread>/events/stream`) is refused the same way when opened
+directly, with the `threads.tail` capability. The owner filter then limits what
+a caller who holds the capability sees to its own threads.
 
 ## Resuming
 
@@ -106,4 +109,4 @@ holds as a secret is masked in `payload` before it is sent.
 
 A frame whose `storage_class` is `ephemeral` carries no SSE `id:`, so a
 reconnect never resumes from one; keep the `chain_seq` of the last durable
-frame you saw. The `data:` of `stream_started` is `{"chain_root_id": "<id>"}`.
+frame you saw. An ephemeral event is live only: the store refuses to persist one, so `events.chain_replay` and `events.replay` never return it, and catch-up does not repeat what the tail showed live. The `data:` of `stream_started` is `{"chain_root_id": "<id>"}`.

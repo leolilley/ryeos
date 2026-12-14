@@ -1911,7 +1911,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/install",
     endpoint: "bundle.install",
     availability: ServiceAvailability::StoppedNodeOnly,
-    required_caps: &["ryeos.execute.service.bundle/install"],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request = serde_json::from_value(params)

@@ -19,6 +19,17 @@ use ryeos_state::objects::{
 use serde_json::{Value, json};
 
 fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
+    create_thread_with(state, thread_id, Some(owner), Some(identity(owner)));
+}
+
+/// A thread launched by `requested_by` and stamped with `owner`; both `None`
+/// is a node-started root, owned by no identity.
+fn create_thread_with(
+    state: &AppState,
+    thread_id: &str,
+    requested_by: Option<&str>,
+    owner: Option<ryeos_state::principal_id::PrincipalId>,
+) {
     let hash = "a".repeat(64);
     let base = "b".repeat(64);
     let project_authority = ExecutionProjectAuthority::pinned(
@@ -44,7 +55,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
             current_site_id: "site:test".to_owned(),
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: None,
-            requested_by: Some(owner.to_owned()),
+            requested_by: requested_by.map(str::to_owned),
             backend_kind: None,
             project_root: None,
             project_authority,
@@ -63,7 +74,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner,
         })
         .unwrap();
 }
@@ -91,8 +102,15 @@ fn complete(state: &AppState, thread_id: &str, body: Value) {
 const OWNER: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
 const OTHER: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 
+/// The identity a test key acts for: its digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn ctx(key: &str) -> HandlerContext {
-    HandlerContext::new(key.to_owned(), Vec::new(), true)
+    HandlerContext::new(key.to_owned(), Vec::new(), true).with_identity(Some(identity(key)))
 }
 
 async fn result(state: Arc<AppState>, id: &str, key: &str) -> Result<Value, HandlerError> {
@@ -147,6 +165,32 @@ async fn another_key_gets_the_answer_a_missing_thread_gets() {
     let missing = result(state, "T-nowhere", OTHER).await.unwrap_err();
     assert!(matches!(stranger, HandlerError::NotFound));
     assert!(matches!(missing, HandlerError::NotFound));
+}
+
+/// A node-started thread is owned by no identity, so a caller acting for an
+/// identity owns nothing of it: the owner read answers as for a thread that
+/// does not exist.
+#[tokio::test]
+async fn a_thread_with_no_owner_is_refused_to_an_owner_read() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    create_thread_with(&state, "T-node", None, None);
+    complete(&state, "T-node", json!({"node": true}));
+    let state = Arc::new(state);
+
+    for key in [OWNER, OTHER] {
+        let read = threads_get::handle(
+            threads_get::Request {
+                thread_id: "T-node".to_owned(),
+            },
+            ctx(key),
+            state.clone(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(read, HandlerError::NotFound), "{key}: {read:?}");
+        let body = result(state.clone(), "T-node", key).await.unwrap_err();
+        assert!(matches!(body, HandlerError::NotFound), "{key}: {body:?}");
+    }
 }
 
 #[test]
