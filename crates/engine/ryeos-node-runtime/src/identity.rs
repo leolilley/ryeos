@@ -2295,7 +2295,7 @@ mod tests {
         assert!(body.contains("ryeos.execute.service.remote/admin"));
         assert!(body.contains("test-label"));
         assert!(body.contains("[issued]"));
-        assert!(body.contains("kind = \"passed_on\""));
+        assert!(body.contains("kind = \"admission\""));
     }
 
     #[test]
@@ -2470,7 +2470,7 @@ mod tests {
         let (_, body) = content.split_once('\n').unwrap();
         let parsed: toml::Value = toml::from_str(body).unwrap();
         assert_eq!(parsed["label"].as_str(), Some("operator \"one\""));
-        assert_eq!(parsed["issued"]["kind"].as_str(), Some("passed_on"));
+        assert_eq!(parsed["issued"]["kind"].as_str(), Some("admission"));
     }
 
     #[test]
