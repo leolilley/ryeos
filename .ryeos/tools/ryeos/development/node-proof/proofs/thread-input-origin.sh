@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T05:16:30Z:3c159dd5ee7d39e1790256395945b47d8cacfc9b513e5f4b6710312c2aa2d00d:2D8KiIvXy8tE+ogQBXYjZBr4umjRO8xW/6ery2hD+Ok5HTUA5dVBbY/KCAQact9wO/sg3nfIgs8ZM91ht3KpCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T06:27:42Z:d487c52f21d9e0db1efbf039e4f888ef2fb456a3df67382b919656be283d0a1d:9+K4ZV2EetDnhw9Aep+Y6seOwTxdbmjulFGuLTokWgw2SeWnlzZwoN6yyObBQ/n7b8WpLnvlSMdM9zEWDmiLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -200,6 +200,10 @@ for event in sorted(body.get("events", []), key=lambda e: e.get("chain_seq", 0))
     if event.get("event_type") != "cognition_in":
         continue
     payload = event.get("payload") or {}
+    # Inputs carry an origin; other cognition_in records (the model's own
+    # turn context) carry none and are not inputs.
+    if "origin" not in payload:
+        continue
     parts = payload.get("parts") or [{}]
     rows.append({"origin": payload.get("origin"), "text": parts[0].get("text")})
 print(json.dumps(rows))
@@ -209,10 +213,10 @@ note "events/replay exit $rc; cognition_in in order: $inputs"
 if python3 -I - "$inputs" "$later_text" <<'PY'
 import json, sys
 rows, later = json.loads(sys.argv[1]), sys.argv[2]
-sys.exit(0 if [r["origin"] for r in rows] == ["launch", "input"] and rows[0]["text"] == "Begin." and rows[1]["text"] == later else 1)
+sys.exit(0 if [r["origin"] for r in rows] == ["launch", "input"] and "Begin." in (rows[0]["text"] or "") and rows[1]["text"] == later else 1)
 PY
 then
-    pass "4. the stored inputs are launch (\"Begin.\") then input (\"$later_text\")"
+    pass "4. the stored inputs are launch (the directive's prompt with \"Begin.\") then input (\"$later_text\")"
 else
     fail_check "4. the stored inputs are not launch then input with their texts"
 fi
