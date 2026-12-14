@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:12Z:d3a7ae6d7cc2783cc287d888f99804bd30ec39f2d44c651387a164f8326e1078:p7tN8W1eMxTSiNxrfx/CDTLy0n/Yz1/Ah44IaOxiiQRrHsy0JwAEwlnwopT9F2lmxWD3jEA6yxvZarqJ69NZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:05Z:837487f1989128d4a3edcd65d842a0c98c9b3b073f5e8ff2fd4254ec6df07eda:GKq9izmKoYXKfv9tGmTqAAPqBsqlzb4aVCmFrVmS2ugr9nkgCjHKG7ITbLc3N1+MkaiuYweToTS5yp5sp+qdCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.reconcile-project-head
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/reconcile-project-head"]
 schema:

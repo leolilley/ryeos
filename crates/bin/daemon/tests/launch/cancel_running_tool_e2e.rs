@@ -406,11 +406,11 @@ async fn run_probe(emit_frames: bool) {
         "cancel returned {cancel_status}: {cancel_body}"
     );
 
-    // The cancel's own kill: the graceful-shutdown grace plus a margin for a
+    // The cancel's own kill: the cancellation grace plus a margin for a
     // loaded runner. A bound much past this would also pass if something
     // else removed the processes later.
     let cancel_bound =
-        Duration::from_secs(ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS + 10);
+        Duration::from_secs(ryeos_engine::contracts::DEFAULT_CANCELLATION_GRACE_SECS + 10);
     let deadline = Instant::now() + cancel_bound;
     while Instant::now() < deadline && (pid_alive(pids[0]) || pid_alive(pids[1])) {
         tokio::time::sleep(Duration::from_millis(100)).await;

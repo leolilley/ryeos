@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:10Z:511ef387cafed822a3cf3a6416dfec73e9251ba93d2fbf239c5551615fc8c805:xMjvwDdf2mu41AaP8Ms2N/G1O6vOqyr1YWpRw6yHE7ikzRrzVUoJg/J4j7OitjNJ5pswgLr143t2UKbC1VvXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:01Z:27aa5413be79b361c083b1ff57e3d5887073a9c1b0aaf02cdba74ba478d9efa6:XK/P8srnAAxR5020vg+8ERMgQ2hOzYEjdLgBPREv5JIF5xfemNY0kngKfbiZFaydYfE/jJElgowOync7iKyvBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: admission.claim
-class: node_public
+owner:
+  none: true
 issues_authority: true
 required_caps: []
 schema:

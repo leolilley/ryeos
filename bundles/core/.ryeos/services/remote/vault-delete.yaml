@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-01T23:40:12Z:57a360cf5985870d1e4f726af44bd73af1c74d41c7834d4cbb21d6cbc3c8d4e7:CPtlbnpv02ZUc1VqNbL+1lCtvqdIvPZ9g91sVkfIjopkn4Mwbbv5h1TgnT6kjY4IrHMKM77pxplOxhw4BjtoAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:05Z:f06af2fd7ed9116eb97402bcf42abea532e3f4f69b16fe2e9681f00190d02c14:QXaFSqmObDf0T2Gj7Pb7Xv1hNSQxna4Ey9rAsudF9nACOwyoyRDMQIVizwCN/9Q7ZG4/Xm+YmQ1G2T/9+6h0Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: remote.vault-delete
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/admin"]
 schema:

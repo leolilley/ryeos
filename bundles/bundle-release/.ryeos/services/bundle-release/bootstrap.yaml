@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-02T11:25:52Z:5bfb3584d2d356410a48115b91b966eb7081ed8629a86884e90ac0709504f832:xDDnoPnWqcF7x2zsZZE1iuMl1mYbqWW5XYB+FgFEc0sPYYeeIy9mkf2/oGvJhiXFHUhXvK+g3igo1xDzikV2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:01Z:c9789ac64cb111350472f6076fd99df2016b24e8ad6cd9721ec8159a4872efd1:fDuxhKdFXeuxJWtiLwuvqf0/2cvFNaDPCa7hy6RsgNamMANUcmTmm+wYrktfghbkxcAAqM2hIGF4BzN7wqB4BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: bootstrap
 version: "1.0.0"
 description: Start the first release of a catalog (Core, substrate release, first bundle set and catalog head) from an admitted RyeOS development project; accepted once per catalog.
 endpoint: bundle-release.bootstrap
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps: ["ryeos.execute.service.bundle-release/bootstrap"]

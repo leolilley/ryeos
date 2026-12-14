@@ -399,6 +399,10 @@ covers = ["ryeos-engine", "ryeos-executor", "ryeos-tracing"]
 covers = ["lillux", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-isolation-protocol", "ryeos-lillux-isolation-adapter", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/host_access.rs"]
 
+[tests.idle_outbound_e2e]
+covers = ["ryeos-http-egress", "ryeos-node"]
+paths = ["bundles/core/.ryeos/config/ryeos/core/idle-outbound-allowed.yaml"]
+
 [tests.image_input_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
@@ -697,8 +701,8 @@ covers = ["ryeos-api", "ryeos-directive-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/operator_authority.rs", "crates/daemon/ryeos-app/src/secret_floor.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/engine/ryeos-executor/src/executor.rs", "crates/engine/ryeos-runtime/src/workload_client.rs"]
 
 [tests.self_enrolment_e2e]
-covers = ["ryeos-node", "ryeos-node-runtime"]
-paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-api/src/handlers/self_enrol.rs", "crates/daemon/ryeos-api/src/routes/invokers/self_certified_invocation.rs"]
+covers = ["ryeos-node-runtime"]
+paths = ["crates/daemon/ryeos-api/src/handlers/self_enrol.rs"]
 authority = true
 
 [tests.service_data_e2e]

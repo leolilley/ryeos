@@ -1,11 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:13Z:1d6697176563aa89d7a161e5ac48b3b6b5eae5e2f2ff880c0f9a9ff863944eaf:P4Bcbq6LzpjDCm8qVkAo34bGBBbgZ6OEEkj1RgFQx6n4fz09eAVneiCwrGySekS1zoektuVINPRFhd1Q1Ft6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:13Z:1608a16147a38278a39b80d010f453dc12dc57a97eb8e4f013c5af3f3c479077:sL3oiBlRZrXv9k0BDY6JWJI9bJEXb9AIKB2S8V7oU4BQcXgl1MmO5vj+9omQWI0BSlfut2+Hs5Kux4fOyFHiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/acknowledge"]
 name: ryeos-ui/work/acknowledge
 version: "1.0.0"
 description: Acknowledge one item of the principal's own attention queue. The item stays hidden until it has newer activity. A triage record on the item's chain; it decides nothing about the underlying work.
 endpoint: ui.ryeos.work.acknowledge
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 record_thread: false
