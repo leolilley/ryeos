@@ -55,6 +55,7 @@ fn plant_provider_config(
     };
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"

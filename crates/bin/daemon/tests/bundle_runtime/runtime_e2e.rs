@@ -1177,6 +1177,7 @@ async fn e2e_indirect_directive_audit_records_subject_not_runtime() {
                 let provider_dir = config_root.join("model-providers");
                 std::fs::create_dir_all(&provider_dir)?;
                 let provider = r#"family: chat_completions
+capabilities: {seed: false, temperature: true}
 transport:
   kind: remote_http
   base_url: "http://127.0.0.1:9"

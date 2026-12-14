@@ -1,6 +1,7 @@
 # UNSIGNED DRAFT; funded pricing/admission must be supplied by integration owner.
 category: ryeos-runtime/model-providers
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: admitted_local_worker
   execute: worker:local-inference/qwen3-0.6b-gnu-cuda-graph-free-2048-draft
