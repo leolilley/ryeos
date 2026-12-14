@@ -157,11 +157,13 @@ async fn chain_threads(rig: &Rig, root: &str) -> Vec<(String, String)> {
 /// stayed the same across several polls (a successor appears a moment after
 /// its predecessor settles).
 async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
-    // The chain is 60 sequential tool calls and the successors they force, and
-    // a run of ten took 268 s to 282 s every time (one `bulk` call is about
-    // 4.5 s of process start and daemon work). That is the chain's own length,
-    // not load, so the bound is three times it, and the wait returns as soon
-    // as the chain settles.
+    // The chain is 60 sequential tool calls and the successors they force. On
+    // a quiet runner it takes 268 s to 282 s (ten runs; one `bulk` call is
+    // about 4.5 s of process start and daemon work), and in a shared
+    // 876-test shard the same two chain tests took 637 s and 666 s, so load
+    // more than doubles it. The bound is 900 s, and the wait returns as soon
+    // as the chain settles. A red at this bound is a slow runner, not a
+    // regression, until the printed time says otherwise.
     const SETTLE_BOUND: Duration = Duration::from_secs(900);
     let began = std::time::Instant::now();
     let deadline = began + SETTLE_BOUND;
