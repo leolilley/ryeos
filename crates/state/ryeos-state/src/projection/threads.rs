@@ -36,8 +36,7 @@ pub fn project_thread_snapshot(
         let project_authority_json =
             lillux::canonical_json(&serde_json::to_value(&snapshot.project_authority)?)
                 .context("failed to canonicalize project authority")?;
-        let owner = super::owner::effective_owner(connection, chain_root_id, &snapshot.thread_id)?
-            .map(|owner| owner.to_string());
+        let owner = super::owner::owner_for_row(connection, chain_root_id, &snapshot.thread_id)?;
 
         connection
             .execute(

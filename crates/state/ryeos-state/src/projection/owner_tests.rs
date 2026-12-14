@@ -225,7 +225,7 @@ fn the_column_is_the_same_whichever_of_row_and_birth_is_projected_first() {
 }
 
 #[test]
-fn a_stamp_that_is_not_an_identity_owns_nothing() {
+fn a_birth_whose_stamp_is_not_an_identity_is_refused_by_the_projection() {
     let db = TestProjection::open();
     let thread = &threads()[0];
     thread.snapshot(&db);
@@ -238,7 +238,34 @@ fn a_stamp_that_is_not_an_identity_owns_nothing() {
     .thread_seq(1)
     .payload(json!({ "owner": "fp:a-key-is-never-an-owner" }))
     .build_with_ts("2026-12-01T00:00:01Z".to_owned());
-    project_event(&db, &event).unwrap();
-    assert_eq!(thread_owner(&db, "T-a1", "T-a1").unwrap(), None);
+    let refused = project_event(&db, &event).unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("owner_stamp_malformed"),
+        "{refused:#}"
+    );
     assert!(listed(&db, id('a')).is_empty());
+}
+
+#[test]
+fn an_oversize_birth_of_a_child_is_an_error_not_its_roots_owner() {
+    let db = TestProjection::open();
+    let all = threads();
+    for thread in &all[1..3] {
+        thread.snapshot(&db);
+        thread.birth(&db);
+    }
+    // The child's stored birth grows past the bound the owner read takes.
+    db.with_sql(|connection| {
+        connection.execute(
+            "UPDATE events SET payload = ?1 WHERE thread_id = 'T-a2-child'",
+            [format!("{{\"pad\":\"{}\"}}", "x".repeat(2 * 1024 * 1024)).into_bytes()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let derived = db.with_sql(|connection| effective_owner(connection, "T-a2", "T-a2-child"));
+    let error = derived.expect_err("an oversize birth is an error, never the root's owner");
+    assert!(format!("{error:#}").contains("over the"), "{error:#}");
+    let refreshed = db.with_sql(|connection| refresh_after_birth(connection, "T-a2", "T-a2-child"));
+    assert!(refreshed.is_err());
 }

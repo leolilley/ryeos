@@ -8,8 +8,8 @@
 //! so the column holds the same answer whichever of the two arrives first, and
 //! a rebuild from stored events fills it for every thread.
 //!
-//! A stamp that does not read as an identity names no owner: the thread is
-//! owned by no identity, which no owner check or owner list admits.
+//! A birth that does not read, or whose stamp is not an identity, is an error
+//! of the projection: it is never taken for a birth without a stamp.
 
 use anyhow::Context;
 use rusqlite::{Connection, OptionalExtension};
@@ -20,47 +20,37 @@ use crate::principal_id::PrincipalId;
 /// The largest birth payload read for its owner stamp.
 const BIRTH_PAYLOAD_BYTES: i64 = 1024 * 1024;
 
-/// The identity stamped on `thread_id`'s own birth event, when the projection
-/// holds that event and its stamp reads as an identity.
+/// The identity stamped on `thread_id`'s own birth event: `None` when the
+/// projection holds no birth for it or the birth carries no stamp. A birth
+/// that does not read, is over the size bound, or whose stamp is not an
+/// identity is an error of the projection, never "no stamp": a child would
+/// otherwise fall back to its chain root's owner.
 fn birth_stamp(
     connection: &Connection,
     chain_root_id: &str,
     thread_id: &str,
 ) -> anyhow::Result<Option<PrincipalId>> {
-    let payload: Option<Vec<u8>> = connection
+    let birth: Option<(i64, Vec<u8>)> = connection
         .query_row(
-            "SELECT payload FROM events
+            "SELECT length(payload), payload FROM events
              WHERE thread_id = ?1 AND event_type = ?2 AND chain_root_id = ?3
-               AND length(payload) <= ?4
              ORDER BY thread_seq LIMIT 1",
-            rusqlite::params![
-                thread_id,
-                crate::event_types::THREAD_CREATED,
-                chain_root_id,
-                BIRTH_PAYLOAD_BYTES
-            ],
-            |row| row.get(0),
+            rusqlite::params![thread_id, crate::event_types::THREAD_CREATED, chain_root_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .with_context(|| format!("read the birth event of thread {thread_id}"))?;
-    let Some(payload) = payload else {
+    let Some((length, payload)) = birth else {
         return Ok(None);
     };
-    let stamp = serde_json::from_slice::<serde_json::Value>(&payload)
-        .map_err(|error| error.to_string())
-        .and_then(|value| crate::owner_stamp::read(&value).map_err(|error| error.to_string()));
-    match stamp {
-        Ok(owner) => Ok(owner),
-        Err(error) => {
-            tracing::warn!(
-                thread_id,
-                chain_root_id,
-                %error,
-                "a birth event's owner stamp does not read as an identity; the thread is owned by none"
-            );
-            Ok(None)
-        }
-    }
+    anyhow::ensure!(
+        length <= BIRTH_PAYLOAD_BYTES,
+        "thread `{thread_id}`: its birth event is {length} bytes, over the {BIRTH_PAYLOAD_BYTES} read for its owner stamp"
+    );
+    let payload: serde_json::Value = serde_json::from_slice(&payload)
+        .with_context(|| format!("thread `{thread_id}`: malformed birth payload"))?;
+    crate::owner_stamp::read(&payload)
+        .map_err(|error| anyhow::anyhow!("thread `{thread_id}`: {error}"))
 }
 
 /// The owner of `thread_id` in chain `chain_root_id` by the rule above.
@@ -73,6 +63,28 @@ pub(super) fn effective_owner(
         Some(owner) => Ok(Some(owner)),
         None if thread_id != chain_root_id => birth_stamp(connection, chain_root_id, chain_root_id),
         None => Ok(None),
+    }
+}
+
+/// The owner a thread row is written with: the one already recorded when
+/// the row exists (a birth never changes, and the birth's projection keeps
+/// the column current), else the owner derived now.
+pub(super) fn owner_for_row(
+    connection: &Connection,
+    chain_root_id: &str,
+    thread_id: &str,
+) -> anyhow::Result<Option<String>> {
+    let existing: Option<Option<String>> = connection
+        .query_row(
+            "SELECT owner FROM threads WHERE thread_id = ?1 AND chain_root_id = ?2",
+            rusqlite::params![thread_id, chain_root_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .with_context(|| format!("read the recorded owner of thread {thread_id}"))?;
+    match existing {
+        Some(owner) => Ok(owner),
+        None => Ok(effective_owner(connection, chain_root_id, thread_id)?.map(|id| id.to_string())),
     }
 }
 
