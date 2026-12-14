@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-14T15:52:43Z:da048d149c1125124abfca539bbeabe18cd961d9b59e645669070c93748e97f9:Z7/4+F3PEPuWFTpZjKvaDoRCM1MpzojAWukhk9+a45EAAaV0lMIoGJrPz3JE02s4hmIn9rAMqimsaEHOpOGRAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T16:53:28Z:a29e32b9df5295090c8c1eaf569a18c53df60080fafbc1bf063fd4a49c4c233e:nk6wWa8OvwfPBVUGBw9PWtnFz8MFgYACxepAZa8zwJSE2QR1h/FCpwt5aQ4/4W9v26l+azKQ6e8Mb/MdeOB3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: clients/python/lib
 #   version: "0.1.0"
@@ -8,9 +8,9 @@
 """A Python client for a node's signed HTTP API.
 
 It needs the ``cryptography`` package (version 42 or later) for Ed25519 and
-nothing else outside the standard library. It never starts a subprocess and
-never reads another program's output: every answer it reports is a field of
-the node's HTTP reply.
+nothing else outside the standard library. It never starts another program
+and never reads another program's output: every answer it reports is a field
+of the node's HTTP reply.
 
 A caller builds a :class:`Client` from the node's base URL, the node's
 audience (``fp:`` followed by the node key's fingerprint) and the caller's
@@ -234,7 +234,14 @@ class Client:
 
     # request plumbing
 
-    def _open(self, method: str, path: str, body: bytes, extra: dict[str, str]):
+    def _open(
+        self,
+        method: str,
+        path: str,
+        body: bytes,
+        extra: dict[str, str],
+        timeout: Optional[float] = ...,
+    ):
         headers = signature_header(self.key, method, path, body, self.audience)
         headers.update(extra)
         if method != "GET":
@@ -245,7 +252,9 @@ class Client:
             headers=headers,
             method=method,
         )
-        return urllib.request.urlopen(request, timeout=self.timeout)
+        return urllib.request.urlopen(
+            request, timeout=self.timeout if timeout is ... else timeout
+        )
 
     def request(
         self, method: str, path: str, body: Any = None, *, raw_body: bytes = b""
@@ -330,13 +339,15 @@ class Client:
         """Frames of a live stream, resumed after ``last_event_id`` when given.
 
         The caller keeps the highest ``Frame.id`` it has handled and passes it
-        back to continue; frames after it follow, none repeated.
+        back to continue; frames after it follow, none repeated. The stream has
+        no read timeout: a quiet stream stays open until the node or the caller
+        closes it.
         """
         extra = {}
         if last_event_id is not None:
             extra["Last-Event-ID"] = str(last_event_id)
         try:
-            response = self._open("GET", path, b"", extra)
+            response = self._open("GET", path, b"", extra, timeout=None)
         except urllib.error.HTTPError as error:
             text = error.read().decode()
             try:
