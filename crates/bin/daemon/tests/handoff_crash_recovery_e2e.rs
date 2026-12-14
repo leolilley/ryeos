@@ -5478,8 +5478,9 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // root runs and is refused: that cancels the session. It is the startup
     // recovery, not the replay, so let the target run idle long enough for it
     // to finish before the "before" projection is read. If the session is
-    // still recovering after that, anything that then changes it is the
-    // replay and the comparison below reports it.
+    // still not settled after the tries below, the `ensure!` after the loop
+    // fails naming the unfinished startup recovery, so the replay comparison
+    // after it only ever sees a settled session.
     const STARTUP_RECOVERY_TRIES: usize = 3;
     const STARTUP_RECOVERY_DWELL: Duration = Duration::from_secs(15);
     let mut private_projection_before_replay = serde_json::Value::Null;
