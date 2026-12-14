@@ -244,7 +244,6 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/list",
     endpoint: "revisions.list",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.revisions/list"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
@@ -257,7 +256,6 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/get",
     endpoint: "revisions.get",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.revisions/get"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;

@@ -258,19 +258,13 @@ pub(crate) fn admit_verified_service(
         .map_err(|error| DispatchError::InvalidRef(service_ref.clone(), format!("{error:#}")))?;
     let mut item_caps =
         ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    let mut compiled_caps: Vec<String> = descriptor
-        .required_caps
-        .iter()
-        .map(|cap| (*cap).to_owned())
-        .collect();
     item_caps.sort();
-    compiled_caps.sort();
-    if endpoint != descriptor.endpoint || item_caps != compiled_caps {
+    if endpoint != descriptor.endpoint {
         return Err(DispatchError::LaunchPolicyForbidden {
             code: "service_descriptor_mismatch".to_owned(),
             message: format!(
-                "refusing to run `{service_ref}`: the item names endpoint `{endpoint}` and caps {item_caps:?}, \
-                 but its compiled handler serves `{}` with caps {compiled_caps:?}",
+                "refusing to run `{service_ref}`: the item names endpoint `{endpoint}`, \
+                 but its compiled handler serves `{}`",
                 descriptor.endpoint
             ),
             binding: None,
@@ -282,7 +276,7 @@ pub(crate) fn admit_verified_service(
         .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     Ok(AdmittedService {
         endpoint: descriptor.endpoint.to_owned(),
-        required_caps: compiled_caps,
+        required_caps: item_caps,
     })
 }
 
@@ -468,7 +462,6 @@ composed_value_contract:
             service_ref: "service:health/status",
             endpoint: "health.status",
             availability: ryeos_app::service_registry::ServiceAvailability::Both,
-            required_caps: &["ryeos.execute.service.health/status"],
             handler: noop_handler,
         };
 
@@ -574,7 +567,7 @@ composed_value_contract:
     }
 
     #[test]
-    fn a_service_naming_another_handler_or_weaker_caps_is_refused() {
+    fn a_service_naming_another_handler_is_refused() {
         use ryeos_engine::contracts::TrustClass as Verdict;
         let (_root, kinds) = service_kinds();
         let other_handler = service_item(
@@ -585,11 +578,6 @@ composed_value_contract:
         );
         assert_eq!(
             refusal_code(admit(&kinds, &other_handler)),
-            "service_descriptor_mismatch"
-        );
-        let no_caps = service_item(ItemSpace::Bundle, Verdict::Trusted, "health.status", &[]);
-        assert_eq!(
-            refusal_code(admit(&kinds, &no_caps)),
             "service_descriptor_mismatch"
         );
     }

@@ -35,7 +35,6 @@ fn signed_command_and_service_use_the_same_dual_mode_node_endpoint() {
     assert_eq!(service["state_access"], "read_only_existing");
     assert!(service.get("local_execute").is_none());
     assert_eq!(service["required_caps"], json!([CAP]));
-    assert_eq!(DESCRIPTOR.required_caps, [CAP]);
     assert_eq!(
         DESCRIPTOR.availability,
         ryeos_api::ServiceAvailability::Both

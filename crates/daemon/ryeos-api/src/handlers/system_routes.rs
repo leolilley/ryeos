@@ -89,7 +89,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:system/routes",
     endpoint: "system.routes",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.system/routes"],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
