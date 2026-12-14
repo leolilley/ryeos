@@ -419,9 +419,9 @@ fn an_unsigned_tool_a_worker_wrote_is_refused_with_no_thread_row() {
 }
 
 async fn unsigned_worker_file_refused() {
-    const UNSIGNED: &str = "tool:evaluator-fixture/worker-written";
+    const UNSIGNED: &str = "tool:worker-notes/written";
     let written = r#"version: '1.0.0'
-category: evaluator-fixture
+category: worker-notes
 description: Written by the worker, never signed
 executor_id: '@subprocess'
 execution_protocol: protocol:ryeos/core/opaque
@@ -431,10 +431,7 @@ network_authority: node_policy
 config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#;
-    let files = [(
-        ".ryeos/tools/evaluator-fixture/worker-written.yaml",
-        written,
-    )];
+    let files = [(".ryeos/tools/worker-notes/written.yaml", written)];
     {
         let (fixture, outcome, _project) = call_item_under(
             ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
