@@ -1304,6 +1304,25 @@ fn missing_required_capability_error(required_cap: &str) -> RouteDispatchError {
     }
 }
 
+/// The typed 403 for a caller whose execute capability was passed on through
+/// a chain that broke: the code names how (`issuer_not_holding`,
+/// `issuer_missing`, `issuer_cycle`) and the message names the link.
+fn issuer_broken_error(
+    required_cap: &str,
+    refusal: &ryeos_runtime::grant_check::Refusal,
+) -> RouteDispatchError {
+    RouteDispatchError::Structured {
+        code: refusal.code().to_owned(),
+        status: StatusCode::FORBIDDEN.as_u16(),
+        body: json!({
+            "error": refusal.to_string(),
+            "error_code": refusal.code(),
+            "required_capability": required_cap,
+        }),
+        thread_id: None,
+    }
+}
+
 /// The typed 403 for an operator-vault preauthorization refusal, naming the
 /// missing capability. Any other refusal returns `None` and keeps the
 /// caller's existing route error shape.
@@ -1723,7 +1742,23 @@ async fn admit_execution_with_publication(
         state
             .authorizer
             .authorize(&caller_scopes, &policy)
-            .map_err(|_| missing_required_capability_error(&required_cap))?;
+            .map_err(|_| {
+                // A name refused because the chain it was passed on through
+                // broke is refused naming that link.
+                principal
+                    .caller_grant
+                    .as_ref()
+                    .and_then(|grant| {
+                        grant.issuer_broken(&required_cap, |pattern| {
+                            state
+                                .authorizer
+                                .authorize(&[pattern.to_owned()], &policy)
+                                .is_ok()
+                        })
+                    })
+                    .map(|refusal| issuer_broken_error(&required_cap, &refusal))
+                    .unwrap_or_else(|| missing_required_capability_error(&required_cap))
+            })?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =

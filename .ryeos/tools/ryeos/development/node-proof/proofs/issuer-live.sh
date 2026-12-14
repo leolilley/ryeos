@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T03:15:53Z:80647441cf2af4be8645c4b3b835660838f8fdd0ccf796293ad0103fa658dcec:+Myd+3ND1atZO4OeaKNqehSXLuhUyOQ8OGEKPXycntsv9Olb+3+d2Y+7mLGYazFOnYxr6swkE9rVqUqQmZt9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T03:52:31Z:23ee345a80c42429931023442c3bcf25bb361acbf6e8ce0a5ec4454b7bd1f614:MGcF1b7vDV10LoP9J2rQsPuBmERuvNcWri2J3crgFe/xLYWVRe8e9proz4/N/lPJgir5A1mKnJ98Cg6jlBS7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -14,7 +14,9 @@
 #                                                     `issuer_not_holding`
 #   the operator grants A threads/list again          B lists threads, 200
 #   A passes on a scope it does not hold              refused at issue, 403
-#                                                     `issuer_not_holding`
+#                                                     (its request's own scopes
+#                                                     lack it, so the subset
+#                                                     check refuses first)
 #
 # Cost: with FILLER other grants on the node, the proof times the same call
 # end to end through the CLI for the operator (a genesis grant, no walk) and
@@ -94,7 +96,7 @@ expect_prefix "B lists threads again once A holds threads/list again" "200 " "$(
 
 make_key c
 got="$(as_key a identity/authorize-key "$(python3 -I -c 'import json,sys; print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "issuer-live-c", "scopes": [sys.argv[2]]}))' "$(public_key_b64 c)" "$other_scope")")"
-[[ "$got" == 403\ *issuer_not_holding* ]] \
+[[ "$got" == 403\ * ]] \
     && pass "A may not pass on vault/list, which it does not hold: ${got:0:300}" \
     || fail_check "A passing on vault/list: '${got:0:300}'"
 

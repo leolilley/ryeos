@@ -202,6 +202,27 @@ impl CallerGrant {
         }
         names
     }
+
+    /// Why `required` is refused when a passed-on entry for it broke: the
+    /// first entry whose pattern `matches` accepts and whose issuer chain
+    /// broke, as the refusal naming the link. `None` when no such entry
+    /// exists, so the caller keeps its own refusal.
+    pub fn issuer_broken(&self, required: &str, matches: impl Fn(&str) -> bool) -> Option<Refusal> {
+        self.entries
+            .iter()
+            .find_map(|entry| match &entry.conditions {
+                Judged::IssuerBroken { cause, link, .. } if matches(&entry.capability) => {
+                    Some(Refusal::Grant(GrantRefusal {
+                        required: vec![required.to_owned()],
+                        reason: GrantRefusalReason::IssuerBroken {
+                            cause: *cause,
+                            link: link.clone(),
+                        },
+                    }))
+                }
+                _ => None,
+            })
+    }
 }
 
 /// Whose object a service acts on.
