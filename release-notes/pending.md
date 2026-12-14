@@ -17,6 +17,10 @@ so take it from the AUR package, the fetch script, or a build from the signed
 tag. The `ryeos install` command that verifies the same manifest arrives with
 its own release.
 
+## Browser session lock
+
+The browser tools' per-session lock is now held through the same exact exclusive file lock the rest of the node uses. A second holder of a session is refused with the same message as before, and the lock is released when its holder ends. The crate gains a dependency on the node's lock crate and no new external crate, so the pinned lock freeze changes with it, and the registry inputs pin follows with the release step that re-acquires them. Nothing stored changes and an installed node needs nothing done.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
@@ -1225,11 +1229,3 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
-
-## Browser session lock
-
-The browser tools' per-session lock is now held through the same exact exclusive file lock the rest of the node uses, so a second holder of a session is refused with the same message as before and the lock is released when its holder ends. The crate gains a dependency on the node's own lock crate and no new external crate, so the pinned `Cargo.lock` freeze changes with it, and the registry inputs pin follows with the release step that re-acquires them.
-
-Detector: none: no stored data changes; the lock file is the same path as before
-Operator steps:
-- None: the lock is a per-run file; an installed node needs nothing done.
