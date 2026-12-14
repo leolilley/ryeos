@@ -128,6 +128,10 @@ paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli/client-contrac
 covers = ["ryeos-api", "ryeos-cli"]
 paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli/client-contract.md", "crates/daemon/ryeos-api/src/handlers/launch_cancel.rs", "crates/daemon/ryeos-api/src/handlers/launch_status.rs"]
 
+[tests.client_contract_python_e2e]
+covers = ["ryeos-api"]
+paths = ["bundles/clients/.ryeos/tools/clients/python/lib/ryeos_client.py", "bundles/clients/tests/conformance.py"]
+
 [tests.completion_chain_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/completion_chain.rs", "crates/daemon/ryeos-node/src/init.rs"]

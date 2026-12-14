@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-14T16:53:28Z:a29e32b9df5295090c8c1eaf569a18c53df60080fafbc1bf063fd4a49c4c233e:nk6wWa8OvwfPBVUGBw9PWtnFz8MFgYACxepAZa8zwJSE2QR1h/FCpwt5aQ4/4W9v26l+azKQ6e8Mb/MdeOB3Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T21:35:48Z:52c59e609701b24175b0a8721c2294426cf5802750cfcfe4e35657b5a14d0d52:eTaBl5PBaXH81gLQ4uzF5mU/T2zzEzlgID3kvY39TmWehHSPTwztQm8x6Zodh6bBbi+WmrAHWftEW1B1+17oDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: clients/python/lib
 #   version: "0.1.0"
@@ -334,20 +334,26 @@ class Client:
         raise AssertionError("unreachable")
 
     def stream(
-        self, path: str, *, last_event_id: Optional[int] = None
+        self,
+        path: str,
+        *,
+        last_event_id: Optional[int] = None,
+        read_timeout: Optional[float] = None,
     ) -> Iterator[Frame]:
         """Frames of a live stream, resumed after ``last_event_id`` when given.
 
         The caller keeps the highest ``Frame.id`` it has handled and passes it
         back to continue; frames after it follow, none repeated. The stream has
-        no read timeout: a quiet stream stays open until the node or the caller
-        closes it.
+        no read timeout unless ``read_timeout`` is given: a quiet stream stays
+        open until the node or the caller closes it. With ``read_timeout`` a
+        stream quiet for that many seconds raises :class:`TimeoutError`, which a
+        caller reading a bounded window treats as the end of the window.
         """
         extra = {}
         if last_event_id is not None:
             extra["Last-Event-ID"] = str(last_event_id)
         try:
-            response = self._open("GET", path, b"", extra, timeout=None)
+            response = self._open("GET", path, b"", extra, timeout=read_timeout)
         except urllib.error.HTTPError as error:
             text = error.read().decode()
             try:
