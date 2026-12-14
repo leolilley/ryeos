@@ -115,11 +115,38 @@ pub fn remove_grant(state: &AppState, key: &SigningKey) {
 }
 
 pub fn local_grant(state: &AppState, key: &SigningKey, scopes: &[String], expiry: GrantExpiry) {
+    let content = ryeos_node_runtime::identity::GrantContent::for_tests("answer-table", scopes);
+    write_local_grant(state, key, &content, expiry);
+}
+
+/// The operator's full grant, held by the identity that owns the operator
+/// key, so what the operator passes on is judged against it.
+pub fn operator_grant(state: &AppState, key: &SigningKey) {
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the operator's identity")
+        .principal;
+    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        identity,
+        "answer-table",
+        &["*".to_owned()],
+    );
+    write_local_grant(state, key, &content, GrantExpiry::None);
+}
+
+fn write_local_grant(
+    state: &AppState,
+    key: &SigningKey,
+    content: &ryeos_node_runtime::identity::GrantContent,
+    expiry: GrantExpiry,
+) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
         &public_b64(key),
-        &ryeos_node_runtime::identity::GrantContent::for_tests("answer-table", scopes),
+        content,
         "2026-01-01T00:00:00Z",
         &terms(expiry),
         state.identity.signing_key(),
@@ -151,7 +178,7 @@ pub fn remote_grant(
 /// Write every planted grant for one service's capabilities.
 pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
     let far = || GrantExpiry::At(4_102_444_800);
-    local_grant(state, &keys.operator, &["*".to_owned()], GrantExpiry::None);
+    operator_grant(state, &keys.operator);
     local_grant(state, &keys.exact, caps, far());
     local_grant(state, &keys.none, &[], far());
     local_grant(state, &keys.other, caps, far());
