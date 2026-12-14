@@ -127,6 +127,13 @@ A sourced tool launched without an explicit live-project request runs from a pri
 Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
 Operator steps: none
 
+## A Python client for the node's signed API
+
+The `clients` bundle carries a Python client, `ryeos_client.py`, for programs that call a node: signed requests, typed refusals, launch cancel, stream reconnect, lost-acknowledgement discovery and exact 64-bit integers. It is part of the development bundle set only and needs the `cryptography` package, version 42 or later.
+
+Detector: none: nothing existing changes
+Operator steps: none
+
 ## Node requirement refusal codes
 
 A launch refused for a node requirement now carries a stable code in its own field: `node_requirement_unmet`, `node_capability_report_absent`, `node_capability_report_invalid`, `node_capability_report_unreadable_persistent`, `node_requirement_credential_kind_refused` or `node_requirement_declaration_invalid`. For an unmet requirement it also carries every unmet entry (list, label, capability names, reason) as structured details. The `/execute` error code for this refusal changes from `capability_rejected`, and the retained thread failure code from `launch_failure` or `node_requirement_refused`, to the specific code; the HTTP status is unchanged. Earlier thread history keeps the old codes. Existing nodes need no step.

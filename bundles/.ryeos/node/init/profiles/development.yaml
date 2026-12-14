@@ -1,9 +1,10 @@
-# ryeos:signed:2026-12-12T03:52:57Z:c971213ab20aba166033eeb5d08728115b738f09ce319931e08c5063a2239330:vFygFlxtN/ZAimgeZc109pMkCG9Iudr9mmiCC9d/8Qz8C4ruUdafU/fW1MFLuKbmOzXRxaQFNODST0nE1LHsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T15:54:52Z:4598193b1a87a8e06bdd4c08c218a856a3c6d73cc389283c0e386eacfbbed7b0:7khLjQkbUQStob0adMKDWrzfBZ/gfF65wGnVZ3k/QNwCzS3sOwoBkxKbLcqvppw9aJpOuWp6EU1kC1RGtIsQDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
   - central-auth
   - claude-code
+  - clients
   - codex
   - core
   - directive
@@ -142,6 +143,7 @@ policies:
       browser: []
       central-auth: []
       claude-code: []
+      clients: []
       codex:
         - ryeos.register.command.root.codex
       opencode: []
