@@ -4289,12 +4289,10 @@ impl IsolationRuntime {
                             .ok()
                             .is_some_and(|root| canonical_command.starts_with(root))
                 });
-                if is_node_code || is_bundle_code {
-                    return Err(refused(format!(
-                        "node or bundle executable {} lacks a verified content identity",
-                        canonical_command.display()
-                    )));
-                }
+                refuse_unverified_node_code(
+                    is_node_code || is_bundle_code,
+                    &canonical_command,
+                )?;
                 // Operator/project executables such as a virtual-environment
                 // interpreter are not signed bundle material. Capture the
                 // exact opened bytes now and execute only the immutable copy.
@@ -8336,6 +8334,23 @@ fn not_pinned(reason: ExecutableNotPinnedReason, detail: String) -> EngineError 
     EngineError::ExecutableNotPinned { reason, detail }
 }
 
+/// Node and bundle executables run only with an admitted content identity.
+fn refuse_unverified_node_code(
+    is_node_or_bundle_code: bool,
+    canonical_command: &Path,
+) -> Result<(), EngineError> {
+    if is_node_or_bundle_code {
+        return Err(not_pinned(
+            ExecutableNotPinnedReason::NoVerifiedIdentity,
+            format!(
+                "node or bundle executable {} lacks a verified content identity",
+                canonical_command.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Open-file limit the target runs under: the caller's request, narrowed by
 /// the policy ceiling.
 fn target_open_files(policy: Option<u64>, requested: Option<u64>) -> Option<u64> {
@@ -8658,6 +8673,19 @@ mod tests {
             adapter_setup_open_files(5, Some(197), None, Some(4096)).unwrap(),
             Some(4096)
         );
+    }
+
+    #[test]
+    fn node_or_bundle_code_without_a_verified_identity_is_refused_with_its_typed_code() {
+        let path = Path::new("/node/bundles/tool");
+        match refuse_unverified_node_code(true, path).unwrap_err() {
+            EngineError::ExecutableNotPinned { reason, detail } => {
+                assert_eq!(reason.code(), "executable_not_pinned_no_verified_identity");
+                assert!(detail.contains("lacks a verified content identity"), "{detail}");
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+        assert!(refuse_unverified_node_code(false, path).is_ok());
     }
 
     #[test]
