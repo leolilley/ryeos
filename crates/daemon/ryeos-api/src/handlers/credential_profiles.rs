@@ -644,7 +644,6 @@ pub const CREATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/create",
     endpoint: "credential-profiles.create",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/create"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CreateRequest = crate::handler_error::parse_request(params)?;
@@ -657,7 +656,6 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/get",
     endpoint: "credential-profiles.get",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.credential-profiles/get"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
@@ -670,7 +668,6 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/list",
     endpoint: "credential-profiles.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/list"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
@@ -683,7 +680,6 @@ pub const REVOKE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/revoke",
     endpoint: "credential-profiles.revoke",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/revoke"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: RevokeRequest = crate::handler_error::parse_request(params)?;
@@ -696,7 +692,6 @@ pub const CONFIRM_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/confirm",
     endpoint: "credential-profiles.confirm",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/confirm"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ConfirmRequest = crate::handler_error::parse_request(params)?;
@@ -709,7 +704,6 @@ pub const ABANDON_LOGIN_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/abandon-login",
     endpoint: "credential-profiles.abandon-login",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/abandon-login"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: AbandonLoginRequest = crate::handler_error::parse_request(params)?;
@@ -722,7 +716,6 @@ pub const DELETE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/delete",
     endpoint: "credential-profiles.delete",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.credential-profiles/delete"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: DeleteRequest = crate::handler_error::parse_request(params)?;

@@ -22,7 +22,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/release",
     endpoint: "external-content.release",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/release"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;

@@ -303,7 +303,6 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-submit",
     endpoint: "remote.offline-operations-submit",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/offline-operations-submit"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: SubmitRequest = crate::handler_error::parse_request(params)?;
@@ -316,7 +315,6 @@ pub const FACTS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-facts",
     endpoint: "remote.offline-operations-facts",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/offline-operations-facts"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;
@@ -329,7 +327,6 @@ pub const STATUS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-status",
     endpoint: "remote.offline-operations-status",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/offline-operations-status"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;

@@ -51,7 +51,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/admit-product-program",
     endpoint: "external-execution.admit-product-program",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[REQUIRED_CAP],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;
@@ -69,13 +68,6 @@ mod tests {
         use super::super::external_execution_candidate_program as content;
         assert_ne!(DESCRIPTOR.service_ref, content::DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, content::DESCRIPTOR.endpoint);
-        assert_eq!(DESCRIPTOR.required_caps, &[REQUIRED_CAP]);
-        assert!(
-            DESCRIPTOR
-                .required_caps
-                .iter()
-                .all(|cap| !content::DESCRIPTOR.required_caps.contains(cap))
-        );
         assert!(matches!(
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly

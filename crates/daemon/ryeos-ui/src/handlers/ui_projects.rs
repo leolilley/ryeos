@@ -2102,14 +2102,10 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
 
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
-        descriptor!($name, $service_ref, $endpoint, $handler, &[]);
-    };
-    ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident, $caps:expr) => {
         pub const $name: ServiceDescriptor = ServiceDescriptor {
             service_ref: $service_ref,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            required_caps: $caps,
             handler: |params, ctx, state| {
                 Box::pin(async move { $handler(params, ctx, state).await })
             },
@@ -2127,8 +2123,7 @@ descriptor!(
     PROJECTS_ADD_DESCRIPTOR,
     "service:projects/add",
     "projects.add",
-    handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    handle_projects_add
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2146,8 +2141,7 @@ descriptor!(
     PROJECTS_OPEN_DESCRIPTOR,
     "service:projects/open",
     "projects.open",
-    handle_projects_open,
-    &["ryeos.execute.service.projects/open"]
+    handle_projects_open
 );
 descriptor!(
     UI_PROJECTS_LIST_DESCRIPTOR,
@@ -2159,8 +2153,7 @@ descriptor!(
     UI_PROJECTS_ADD_DESCRIPTOR,
     "service:ui/projects/add",
     "ui.projects.add",
-    handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    handle_projects_add
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2184,8 +2177,7 @@ descriptor!(
     RYEOS_UI_PROJECTS_ADD_DESCRIPTOR,
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
-    handle_projects_add,
-    &["ryeos.execute.service.projects/add"]
+    handle_projects_add
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2221,22 +2213,19 @@ descriptor!(
     CONFIG_UPDATE_DESCRIPTOR,
     "service:ui/ryeos-ui/config/update",
     "ui.ryeos.config.update",
-    handle_config_update,
-    &["ryeos.execute.service.ui/ryeos-ui/config/update"]
+    handle_config_update
 );
 descriptor!(
     PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/view-sets/resume",
     "ui.ryeos.view-sets.resume",
-    handle_particular_view_set_resume,
-    &["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
+    handle_particular_view_set_resume
 );
 descriptor!(
     PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/surfaces/resume",
     "ui.ryeos.surfaces.resume",
-    handle_particular_surface_resume,
-    &["ryeos.execute.service.ui/ryeos-ui/surfaces/resume"]
+    handle_particular_surface_resume
 );
 
 /// The typed refusal for a project open the node could not journal. The cause
@@ -2283,37 +2272,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn shared_mutation_descriptors_require_exact_operation_caps() {
-        for (descriptor, operation) in [
-            (&PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&UI_PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&RYEOS_UI_PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&PROJECTS_OPEN_DESCRIPTOR, "projects/open"),
-            (&CONFIG_UPDATE_DESCRIPTOR, "ui/ryeos-ui/config/update"),
-            (
-                &PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
-                "ui/ryeos-ui/view-sets/resume",
-            ),
-            (
-                &PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
-                "ui/ryeos-ui/surfaces/resume",
-            ),
-            (
-                &super::super::ui_session_attachments::OPEN_SURFACE_DESCRIPTOR,
-                "ui/session/surfaces/open",
-            ),
-        ] {
-            let cap = format!("ryeos.execute.service.{operation}");
-            assert_eq!(
-                descriptor.required_caps,
-                &[cap.as_str()],
-                "{}",
-                descriptor.service_ref
-            );
-        }
-    }
 
     #[test]
     fn admission_size_charges_completion_and_full_append_envelope() {

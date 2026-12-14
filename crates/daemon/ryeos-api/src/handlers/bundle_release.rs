@@ -4393,7 +4393,6 @@ macro_rules! descriptor {
             service_ref: $service,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            required_caps: &[$cap],
             handler: |params, context, state| handler::<$request>(params, context, state, $variant),
         };
     };
@@ -4403,106 +4402,48 @@ pub const INPUT_INSPECT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/input-inspect",
     endpoint: "bundle-release.input-inspect",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/input-inspect"],
     handler: input_inspect_handler,
 };
 pub const AUTHORITY_MEASURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/authority-measure",
     endpoint: "bundle-release.authority-measure",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/authority-measure"],
     handler: authority_measure_handler,
 };
 pub const AUTHORITY_CALIBRATE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/authority-calibrate",
     endpoint: "bundle-release.authority-calibrate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
-        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("native-build-products"),
-        "ryeos.execute.config.bundle-release/native-qualification",
-        ryeos_bundle::release_execution_capability!("portable-build-products"),
-        "ryeos.execute.config.bundle-release/portable-qualification",
-        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("substrate-build-products"),
-        "ryeos.execute.service.bundle-release/authority-calibrate",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/native-build",
-        "ryeos.execute.tool.ryeos/bundle-release/native-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-build",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-qualify",
-    ],
     handler: authority_calibrate_handler,
 };
 pub const GENERATION_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-build",
     endpoint: "bundle-release.generation-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("native-build-products"),
-        ryeos_bundle::release_execution_capability!("portable-build-products"),
-        "ryeos.execute.service.bundle-release/generation-build",
-        "ryeos.execute.tool.ryeos/bundle-release/native-build",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-build",
-    ],
     handler: generation_build_handler,
 };
 pub const CORE_SEED_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-build",
     endpoint: "bundle-release.core-seed-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/core-seed-build",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
-    ],
     handler: core_seed_build_handler,
 };
 pub const CORE_SEED_INSPECT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-inspect",
     endpoint: "bundle-release.core-seed-inspect",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/core-seed-inspect"],
     handler: core_seed_inspect_handler,
 };
 pub const CORE_SEED_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-capture",
     endpoint: "bundle-release.core-seed-capture",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/core-seed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-capture",
-    ],
     handler: core_seed_capture_handler,
 };
 pub const CORE_SEED_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-qualify",
     endpoint: "bundle-release.core-seed-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.service.bundle-release/core-seed-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify",
-    ],
     handler: core_seed_qualify_handler,
 };
 descriptor!(
@@ -4517,70 +4458,36 @@ pub const GENERATION_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-capture",
     endpoint: "bundle-release.generation-capture",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("signed-capture-products"),
-        "ryeos.execute.service.bundle-release/generation-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
-    ],
     handler: generation_capture_handler,
 };
 pub const GENERATION_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-qualify",
     endpoint: "bundle-release.generation-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/native-qualification",
-        "ryeos.execute.config.bundle-release/portable-qualification",
-        "ryeos.execute.service.bundle-release/generation-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/native-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
-    ],
     handler: generation_qualify_handler,
 };
 pub const GENERATION_FINALIZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-finalize",
     endpoint: "bundle-release.generation-finalize",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/generation-finalize"],
     handler: generation_finalize_handler,
 };
 pub const SUBSTRATE_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-build",
     endpoint: "bundle-release.substrate-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("substrate-build-products"),
-        "ryeos.execute.service.bundle-release/substrate-build",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
-    ],
     handler: substrate_build_handler,
 };
 pub const SUBSTRATE_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-qualify",
     endpoint: "bundle-release.substrate-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/substrate-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-qualify",
-    ],
     handler: substrate_qualify_handler,
 };
 pub const SUBSTRATE_RELEASE_FINALIZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-release-finalize",
     endpoint: "bundle-release.substrate-release-finalize",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/substrate-release-finalize"],
     handler: substrate_release_finalize_handler,
 };
 descriptor!(
@@ -4603,14 +4510,12 @@ pub const SET_COMPOSE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/set-compose",
     endpoint: "bundle-release.set-compose",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/set-compose"],
     handler: set_compose_handler,
 };
 pub const GENESIS_SET_COMPOSE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/genesis-set-compose",
     endpoint: "bundle-release.genesis-set-compose",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/genesis-set-compose"],
     handler: genesis_set_compose_handler,
 };
 descriptor!(
@@ -4625,7 +4530,6 @@ pub const CATALOG_REMOTE_PUBLISH: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/catalog-remote-publish",
     endpoint: "bundle-release.catalog-remote-publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/catalog-remote-publish"],
     handler: |params, context, state| {
         Box::pin(catalog_remote_publish_handler(params, context, state))
     },
@@ -4634,14 +4538,12 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/submit",
     endpoint: "bundle-release.submit",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/submit"],
     handler: submit_handler,
 };
 pub const BOOTSTRAP: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/bootstrap",
     endpoint: "bundle-release.bootstrap",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/bootstrap"],
     handler: bootstrap_handler,
 };
 descriptor!(
@@ -5413,42 +5315,6 @@ mod tests {
         assert_eq!(dispatch_result(&value).unwrap()["schema"], "expected");
         let failed = json!({"result":{"outcome_code":"failed","result":null}});
         assert!(dispatch_result(&failed).is_err());
-    }
-
-    #[test]
-    fn compiled_release_capabilities_match_signed_services() {
-        let service_root = ryeos_engine::test_support::workspace_root()
-            .join("bundles/bundle-release/.ryeos/services/bundle-release");
-        for descriptor in [
-            AUTHORITY_CALIBRATE,
-            CORE_SEED_BUILD,
-            CORE_SEED_CAPTURE,
-            CORE_SEED_QUALIFY,
-            GENERATION_BUILD,
-            GENERATION_CAPTURE,
-            GENERATION_QUALIFY,
-            SUBSTRATE_BUILD,
-            SUBSTRATE_QUALIFY,
-        ] {
-            let service_name = descriptor
-                .service_ref
-                .strip_prefix("service:bundle-release/")
-                .expect("release service ref");
-            let source = std::fs::read_to_string(service_root.join(format!("{service_name}.yaml")))
-                .expect("read signed release service");
-            let service: serde_yaml::Value =
-                serde_yaml::from_str(&source).expect("parse signed release service");
-            let mut signed = service["required_caps"]
-                .as_sequence()
-                .expect("required_caps sequence")
-                .iter()
-                .map(|value| value.as_str().expect("capability string"))
-                .collect::<Vec<_>>();
-            let mut compiled = descriptor.required_caps.to_vec();
-            signed.sort_unstable();
-            compiled.sort_unstable();
-            assert_eq!(compiled, signed, "capability drift for {service_name}");
-        }
     }
 
     /// The probe evidence exactly as `development-platform.py` builds it

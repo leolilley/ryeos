@@ -12281,7 +12281,6 @@ pub const STATUS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/status",
     endpoint: "worker-executions.status",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/status"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StatusRequest = crate::handler_error::parse_request(params)?;
@@ -12294,7 +12293,6 @@ pub const CANDIDATE_RESULT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/candidate-result",
     endpoint: "worker-executions.candidate-result",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/candidate-result"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ryeos_app::hosted_candidate_result::HostedCandidateResultRequest =
@@ -12308,7 +12306,6 @@ pub const CHECKPOINT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/checkpoint",
     endpoint: "worker-executions.checkpoint",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/checkpoint"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CheckpointRequest = crate::handler_error::parse_request(params)?;
@@ -12321,7 +12318,6 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resume",
     endpoint: "worker-executions.resume",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resume"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ResumeRequest = crate::handler_error::parse_request(params)?;
@@ -12334,7 +12330,6 @@ pub const HANDOFF_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff",
     endpoint: "worker-executions.handoff",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: HandoffRequest = crate::handler_error::parse_request(params)?;
@@ -12347,7 +12342,6 @@ pub const HANDOFF_PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff-preflight",
     endpoint: "worker-executions.handoff-preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff-preflight"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: HandoffPreflightRequest = crate::handler_error::parse_request(params)?;
@@ -12360,7 +12354,6 @@ pub const COMMAND_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/command",
     endpoint: "worker-executions.command",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/command"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CommandRequest = crate::handler_error::parse_request(params)?;
@@ -12373,7 +12366,6 @@ pub const COMMAND_OBSERVATION_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor 
     service_ref: "service:worker-executions/command-observation",
     endpoint: "worker-executions.command-observation",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/command-observation"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CommandObservationRequest = crate::handler_error::parse_request(params)?;
@@ -12388,7 +12380,6 @@ pub const APPROVALS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/approvals",
     endpoint: "worker-executions.approvals",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/approvals"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ApprovalListRequest = crate::handler_error::parse_request(params)?;
@@ -12401,7 +12392,6 @@ pub const RESOLVE_APPROVAL_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resolve-approval",
     endpoint: "worker-executions.resolve-approval",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resolve-approval"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ApprovalResolveRequest = crate::handler_error::parse_request(params)?;
@@ -12414,7 +12404,6 @@ pub const TERMINATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/terminate",
     endpoint: "worker-executions.terminate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/terminate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: TerminateRequest = crate::handler_error::parse_request(params)?;
@@ -12427,10 +12416,6 @@ pub const PUBLISH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/publish",
     endpoint: "worker-executions.publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.worker-executions/publish",
-        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-    ],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: PublishRequest = crate::handler_error::parse_request(params)?;
@@ -12443,7 +12428,6 @@ pub const VALIDATE_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/validate-candidate-closure-and-base",
     endpoint: "worker-executions.validate-candidate-closure-and-base",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/validate-candidate-closure-and-base"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ValidateCandidateRequest = crate::handler_error::parse_request(params)?;
@@ -12458,7 +12442,6 @@ pub const START_CANDIDATE_EVALUATION_DESCRIPTOR: ServiceDescriptor = ServiceDesc
     service_ref: "service:worker-executions/start-candidate-evaluation",
     endpoint: "worker-executions.start-candidate-evaluation",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-evaluation"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StartCandidateEvaluationRequest = crate::handler_error::parse_request(params)?;
@@ -12473,7 +12456,6 @@ pub const START_CANDIDATE_INTEGRATION_DESCRIPTOR: ServiceDescriptor = ServiceDes
     service_ref: "service:worker-executions/start-candidate-integration",
     endpoint: "worker-executions.start-candidate-integration",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-integration"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StartCandidateIntegrationRequest =
@@ -12489,7 +12471,6 @@ pub const QUALIFY_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/qualify-candidate",
     endpoint: "worker-executions.qualify-candidate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/qualify-candidate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: QualifyCandidateRequest = crate::handler_error::parse_request(params)?;
@@ -12502,7 +12483,6 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/discard",
     endpoint: "worker-executions.discard",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/discard"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: DiscardRequest = crate::handler_error::parse_request(params)?;
