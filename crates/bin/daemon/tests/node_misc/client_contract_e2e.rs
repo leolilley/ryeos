@@ -14,14 +14,20 @@ use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
-/// Echoes the parameters it was given to its result.
-const ECHO_TOOL: &str = "category: clientcontract
-executor_id: \"@subprocess\"
-execution_protocol: \"protocol:ryeos/core/opaque\"
-config:
-  command: /bin/sh
-  args: [\"-c\", \"cat\"]
-";
+/// Prints the parameters it was given, as the python runtime delivers them on
+/// standard input.
+const ECHO_TOOL: &str = r#"#!/usr/bin/env python3
+# ryeos-tool:
+#   category: "clientcontract"
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+#   description: "echoes its parameters"
+
+import sys
+
+print(sys.stdin.read())
+"#;
 
 /// A key whose grant holds only the status read, so it holds neither the
 /// execute capability of any tool nor the capability of the event services.
@@ -171,7 +177,7 @@ async fn u64_value_above_2_pow_53_round_trips_by_digits() {
     let dir = project.path().join(".ryeos/tools/clientcontract");
     std::fs::create_dir_all(&dir).expect("create tools dir");
     std::fs::write(
-        dir.join("echo.yaml"),
+        dir.join("echo.py"),
         lillux::signature::sign_content(ECHO_TOOL, &fixture.user, "#", None),
     )
     .expect("write tool");
