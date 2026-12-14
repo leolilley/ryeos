@@ -73,3 +73,14 @@ fn only_any_scope_with_no_narrowing_reaches_the_gate() {
     assert_eq!(content.gate_scopes(), ["a.b"]);
     assert_eq!(content.capability_names(), ["a.b", "c.d"]);
 }
+
+#[test]
+fn only_an_admission_may_name_a_role() {
+    let mut content = GrantContent::for_tests("g", &["ryeos.execute.service.x".to_owned()]);
+    let passed = Issuance::passed_on(test_identity(), &"a".repeat(64));
+    let admitted = Issuance::admission(test_identity(), "token");
+    assert!(passes_on_no_role(&passed, &content));
+    content.roles = vec!["full".to_owned()];
+    assert!(!passes_on_no_role(&passed, &content));
+    assert!(passes_on_no_role(&admitted, &content));
+}

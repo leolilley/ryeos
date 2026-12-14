@@ -53,10 +53,21 @@ fn grant(state: &AppState, subject: &SigningKey, label: &str) {
             &["ryeos.execute.service.identity/grants/list".to_owned()],
         ),
         "2026-01-01T00:00:00Z",
-        &GrantTerms::for_tests(),
+        &passed_on(),
         state.identity.signing_key(),
     )
     .unwrap();
+}
+
+/// Terms of a grant some key passed on; listing reads them as written.
+fn passed_on() -> GrantTerms {
+    GrantTerms {
+        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::grant_body::test_identity(),
+            &"9".repeat(64),
+        ),
+        ..GrantTerms::for_tests()
+    }
 }
 
 /// Write a remote-node grant for `subject`.
@@ -71,7 +82,7 @@ fn remote_node_grant(state: &AppState, subject: &SigningKey, label: &str) {
             &["ryeos.fetch.item.read".to_owned()],
         ),
         "2026-01-01T00:00:00Z",
-        &GrantTerms::for_tests(),
+        &passed_on(),
         state.identity.signing_key(),
         AuthorizedKeySubject::RemoteNode {
             origin_site_id: &origin,

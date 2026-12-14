@@ -223,7 +223,6 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -241,7 +240,10 @@ fn authorize_remote_principal(
         ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         &identity,
@@ -500,13 +502,7 @@ async fn start_pair() -> Result<Pair> {
                 ORIGIN_NODE_SCOPES,
             )?;
             for operator in [&origin_operator, &second] {
-                authorize_remote_principal(
-                    state_path,
-                    fixture,
-                    operator,
-                    &origin_site,
-                    PUSH_SCOPES,
-                )?;
+                authorize_remote_principal(state_path, operator, &origin_site, PUSH_SCOPES)?;
                 register_hosted_operator(state_path, operator)?;
             }
             Ok(())
@@ -1537,14 +1533,8 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
     let (mut hosted, hosted_fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
         hosted_node_key(),
         hosted_operator_key(),
-        |state_path, _, fixture| {
-            authorize_remote_principal(
-                state_path,
-                fixture,
-                &origin_operator,
-                &origin_site,
-                WIRING_SCOPES,
-            )?;
+        |state_path, _, _| {
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, WIRING_SCOPES)?;
             register_hosted_operator(state_path, &origin_operator)
         },
         |_| {},
