@@ -172,6 +172,14 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
         &authority,
         &[("data/a.txt", "second write\n"), (ai, "worker doc\n")],
     );
+    state
+        .state_store
+        .create_thread_for_test(
+            &crate::augmentations::compose_context_positions::tests::augmentation_child_record(
+                "T-runtime-second",
+            ),
+        )
+        .unwrap();
     let stale = tempfile::tempdir().unwrap();
     let child = |input: &str, thread_id: &str| {
         let mut resume = super::tests::resume_record(
@@ -207,7 +215,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
     };
     let read = |root: &Path, file: &str| std::fs::read_to_string(root.join(file)).unwrap();
 
-    let (first_checkout, first_prepared) = child(&first, "T-runtime-first");
+    let (first_checkout, first_prepared) = child(&first, "T-runtime-parent");
     assert_eq!(read(&first_prepared.path, "data/a.txt"), "first write\n");
     let (second_checkout, second_prepared) = child(&second, "T-runtime-second");
     assert_eq!(
