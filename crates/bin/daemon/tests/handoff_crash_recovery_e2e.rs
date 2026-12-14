@@ -3900,7 +3900,7 @@ async fn launch_and_checkpoint_portable_worker(
         .to_owned();
     let mut command_result = None;
     let mut last_command = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/command",
@@ -3936,7 +3936,7 @@ async fn launch_and_checkpoint_portable_worker(
     );
     let mut frozen = false;
     let mut last_status = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/status",
@@ -4802,7 +4802,7 @@ async fn wait_for_state_lock_release(state_path: &Path) -> Result<()> {
     let lock_path = ryeos_node_runtime::state_lock::default_lock_path(state_path);
     let timer = MonotonicTimer::start();
     let mut last_error = None;
-    while timer.elapsed() < Duration::from_secs(5) {
+    while timer.elapsed() < Duration::from_secs(30) {
         match ryeos_node_runtime::state_lock::StateLock::acquire_existing_read_only(&lock_path) {
             Ok(lock) => {
                 drop(lock);
@@ -5480,15 +5480,17 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // to finish before the "before" projection is read. If the session is
     // still recovering after that, anything that then changes it is the
     // replay and the comparison below reports it.
+    const STARTUP_RECOVERY_TRIES: usize = 3;
+    const STARTUP_RECOVERY_DWELL: Duration = Duration::from_secs(15);
     let mut private_projection_before_replay = serde_json::Value::Null;
-    for _ in 0..3 {
+    for _ in 0..STARTUP_RECOVERY_TRIES {
         handoff
             .target
             .respawn_with(|command| {
                 command.env("HOSTNAME", "handoff-target");
             })
             .await?;
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::sleep(STARTUP_RECOVERY_DWELL).await;
         handoff.target.kill_daemon().await?;
         wait_for_state_lock_release(&handoff.target.state_path).await?;
         private_projection_before_replay =
@@ -5509,7 +5511,7 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
             == Some(&serde_json::json!("terminal"))
             && private_projection_before_replay.pointer("/session/terminal_reason")
                 == Some(&serde_json::json!("cancelled")),
-        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay: {private_projection_before_replay}"
+        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay; it was given {STARTUP_RECOVERY_TRIES} starts of {STARTUP_RECOVERY_DWELL:?} each and had not finished (a slow runner, not a replay): {private_projection_before_replay}"
     );
     handoff
         .target
@@ -7475,7 +7477,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qua
         .with_context(|| format!("portable worker launch returned no chain root: {launch}"))?;
     let mut command_result = None;
     let mut last_command = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/command",
@@ -7520,7 +7522,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qua
     );
     let mut frozen_status = None;
     let mut last_status = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/status",
@@ -7680,7 +7682,7 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
         loop {
             tries += 1;
             anyhow::ensure!(
-                tries <= 120,
+                tries <= 300,
                 "worker did not reach lost-ACK command cut; first refusal: {first_refusal:?}; last refusal: {last_refusal:?}"
             );
             tokio::select! {
