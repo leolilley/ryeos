@@ -173,7 +173,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
         &[("data/a.txt", "second write\n"), (ai, "worker doc\n")],
     );
     let stale = tempfile::tempdir().unwrap();
-    let child = |input: &str| {
+    let child = |input: &str, thread_id: &str| {
         let mut resume = super::tests::resume_record(
             ProjectContext::LocalPath {
                 path: stale.path().to_path_buf(),
@@ -196,7 +196,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
             &state,
             &state.isolation,
             &provenance,
-            "T-runtime-parent",
+            thread_id,
             &one_item_resolution(),
             &checkout,
             crate::execution::source_closure::SourceMountPlacement::Project,
@@ -207,9 +207,9 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
     };
     let read = |root: &Path, file: &str| std::fs::read_to_string(root.join(file)).unwrap();
 
-    let (first_checkout, first_prepared) = child(&first);
+    let (first_checkout, first_prepared) = child(&first, "T-runtime-first");
     assert_eq!(read(&first_prepared.path, "data/a.txt"), "first write\n");
-    let (second_checkout, second_prepared) = child(&second);
+    let (second_checkout, second_prepared) = child(&second, "T-runtime-second");
     assert_eq!(
         read(&second_prepared.path, "data/a.txt"),
         "second write\n",
