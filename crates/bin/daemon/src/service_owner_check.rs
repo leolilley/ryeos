@@ -27,6 +27,41 @@ pub fn check_service_owner(
     }
 }
 
+/// Refuses a bundle's service item whose non-empty capability list names
+/// nothing inside the service namespaces its bundle holds. `source_path` is
+/// the item's file under `<bundle>/.ryeos/services/`; an item that is not under
+/// such a tree (a project or user item) is judged by its loader, not here.
+pub fn check_service_capability_namespace(
+    service_ref: &str,
+    source_path: &std::path::Path,
+    metadata_extra: &HashMap<String, Value>,
+) -> Result<(), String> {
+    let Some(bundle_root) = source_path
+        .ancestors()
+        .find(|ancestor| ancestor.file_name().is_some_and(|name| name == "services"))
+        .and_then(std::path::Path::parent)
+        .filter(|ai_dir| {
+            ai_dir
+                .file_name()
+                .is_some_and(|name| name == ryeos_engine::AI_DIR)
+        })
+        .and_then(std::path::Path::parent)
+    else {
+        return Ok(());
+    };
+    let namespaces =
+        ryeos_bundle::service_namespaces::service_namespaces(bundle_root).map_err(|error| {
+            format!("{service_ref}: read the bundle's service namespaces: {error:#}")
+        })?;
+    let capabilities = ryeos_app::service_registry::extract_required_caps(metadata_extra);
+    ryeos_bundle::service_namespaces::check_service_capabilities(
+        service_ref,
+        &capabilities,
+        &namespaces,
+    )
+    .map_err(|refusal| refusal.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +112,49 @@ mod tests {
     fn a_malformed_declaration_refuses_naming_the_item() {
         let message = check_service_owner("service:x/read", &HashMap::new()).unwrap_err();
         assert!(message.contains("service:x/read"), "{message}");
+    }
+
+    #[test]
+    fn an_item_whose_capabilities_are_all_foreign_to_its_bundle_refuses_the_start() {
+        let root = tempfile::tempdir().unwrap();
+        let services = root.path().join(".ryeos/services");
+        std::fs::create_dir_all(services.join("ui")).unwrap();
+        let item = services.join("ui/a.yaml");
+        std::fs::write(&item, "").unwrap();
+        let mut extra = HashMap::new();
+        extra.insert(
+            "required_caps".to_owned(),
+            json!(["ryeos.execute.service.node/locality/groups"]),
+        );
+        let message =
+            check_service_capability_namespace("service:ui/a", &item, &extra).unwrap_err();
+        assert!(
+            message.starts_with("service_capability_outside_namespace"),
+            "{message}"
+        );
+        assert!(message.contains("service:ui/a") && message.contains("node/locality/groups"));
+        extra.insert(
+            "required_caps".to_owned(),
+            json!([
+                "ryeos.execute.service.ui/a",
+                "ryeos.execute.service.node/locality/groups"
+            ]),
+        );
+        check_service_capability_namespace("service:ui/a", &item, &extra).unwrap();
+    }
+
+    #[test]
+    fn an_item_outside_a_bundle_services_tree_is_not_judged_here() {
+        let mut extra = HashMap::new();
+        extra.insert(
+            "required_caps".to_owned(),
+            json!(["ryeos.execute.service.x/y"]),
+        );
+        check_service_capability_namespace(
+            "service:p/q",
+            std::path::Path::new("/project/.ryeos/other/q.yaml"),
+            &extra,
+        )
+        .unwrap();
     }
 }
