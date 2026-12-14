@@ -71,7 +71,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/authorize-client",
     endpoint: "identity.authorize-client",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.identity/authorize-client"],
     handler: |params, context, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;

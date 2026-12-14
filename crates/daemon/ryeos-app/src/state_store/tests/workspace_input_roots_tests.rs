@@ -147,6 +147,51 @@ fn a_released_intent_roots_its_input_only_until_its_child_exists() {
     assert_eq!(rooted(&store, &pair), (false, false));
 }
 
+/// Once the capture has sealed an input pair on the intent, nothing rebinds
+/// it: a different pair is refused while the operation is quiesced and after
+/// its release, and the stored pair stays the first one.
+#[test]
+fn a_sealed_input_pair_cannot_be_replaced_by_a_newer_capture() {
+    let store = test_store();
+    let first = input_pair("5", "6");
+    let newer = input_pair("7", "8");
+    let operation_id = quiesced_detached_input(&store, "T-sealed", &first);
+    let bind = |pair: &ryeos_state::objects::WorkspaceGenerationPair| {
+        store
+            .lock()
+            .unwrap()
+            .runtime_db
+            .bind_runtime_workspace_input_generation(&operation_id, pair)
+    };
+    // Control: binding the same pair again is accepted.
+    bind(&first).unwrap();
+    let error = bind(&newer).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("selected a different input"),
+        "{error:#}"
+    );
+
+    release_operation(&store, &operation_id);
+    let error = bind(&newer).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("is not awaiting immutable input"),
+        "{error:#}"
+    );
+
+    let stored = store
+        .get_runtime_action_intent(&operation_id)
+        .unwrap()
+        .and_then(|intent| intent.workspace_operation)
+        .unwrap();
+    assert_eq!(
+        stored.input_snapshot_hash.as_deref(),
+        Some(first.snapshot_hash.as_str())
+    );
+    assert_eq!(stored.input_output_capture_hash, first.output_capture_hash);
+    assert_eq!(rooted(&store, &first), (true, true));
+    assert_eq!(rooted(&store, &newer), (false, false));
+}
+
 const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// An abandoned spawn: the capture released the parent's workspace and the

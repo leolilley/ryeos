@@ -20,7 +20,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/end",
     endpoint: "ui.session.end",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 

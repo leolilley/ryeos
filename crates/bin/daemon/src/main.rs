@@ -3642,28 +3642,10 @@ fn check_service_catalog_entry(
         );
         return ServiceCatalogCheck::Failed(message);
     }
-    let mut signed_caps =
-        ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    signed_caps.sort();
-    signed_caps.dedup();
-    let mut compiled_caps = desc
-        .required_caps
-        .iter()
-        .map(|value| (*value).to_owned())
-        .collect::<Vec<_>>();
-    compiled_caps.sort();
-    compiled_caps.dedup();
-    if signed_caps != compiled_caps {
-        let message = format!(
-            "signed capability requirements {signed_caps:?} differ from compiled descriptor assertion {compiled_caps:?}"
-        );
-        tracing::error!(service = desc.service_ref, %message);
-        return ServiceCatalogCheck::Failed(message);
-    }
-    if let Err(refusal) =
-        ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra)
-    {
-        let message = format!("{}: {refusal}", refusal.code());
+    if let Err(message) = ryeosd::service_owner_check::check_service_owner(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+    ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }

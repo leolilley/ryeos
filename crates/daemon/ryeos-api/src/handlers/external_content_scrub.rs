@@ -20,7 +20,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/scrub",
     endpoint: "external-content.scrub",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/scrub"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             if !params.is_null() && params != serde_json::json!({}) {

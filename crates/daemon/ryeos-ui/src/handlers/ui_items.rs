@@ -331,7 +331,6 @@ pub const ITEM_INSPECT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/item/inspect",
     endpoint: "ui.ryeos.item.inspect",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_item_inspect(params, ctx, state).await })
     },

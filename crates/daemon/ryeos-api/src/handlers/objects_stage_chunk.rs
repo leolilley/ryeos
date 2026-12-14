@@ -353,7 +353,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:objects/stage-chunk",
     endpoint: "objects.stage-chunk",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.objects/stage-chunk"],
     handler: |params, ctx, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
@@ -373,10 +372,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -442,10 +437,6 @@ mod tests {
     fn descriptor_names_the_stage_chunk_service() {
         assert_eq!(DESCRIPTOR.service_ref, "service:objects/stage-chunk");
         assert_eq!(DESCRIPTOR.endpoint, "objects.stage-chunk");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.objects/stage-chunk"]
-        );
         assert!(matches!(
             DESCRIPTOR.availability,
             ServiceAvailability::DaemonOnly

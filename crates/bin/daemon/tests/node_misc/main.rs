@@ -10,6 +10,8 @@ mod callback_probe_e2e;
 mod central_auth_login_e2e;
 mod cleanup_e2e;
 mod cleanup_invariants;
+mod client_contract_e2e;
+mod client_contract_launch_e2e;
 mod config_schema_validation_e2e;
 mod dispatch_pin;
 mod event_storage_policy_e2e;

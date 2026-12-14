@@ -122,7 +122,7 @@ Operator steps: none
 
 ## Sourced runs that write discarded files
 
-A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. Under enforced isolation the writes land in the isolation backend's own layer and are not detected by this check.
+A sourced tool launched without an explicit live-project request runs from a private workspace that is discarded when the process ends. A run that completes after creating, changing or deleting a file in that workspace now ends failed with `sourced_run_discarded_writes`, naming each path (up to a cap, with a count of the rest) and the five ways to keep a result. An existing sourced tool that writes into its private root, which used to complete and lose the write, now fails. A run that wrote nothing is unchanged. The same check applies under enforced isolation.
 
 Detector: none: a run is refused when it finishes, so an existing node has nothing to find in advance
 Operator steps: none
@@ -204,6 +204,23 @@ Operator steps:
 Detector: none: a refused request names the capability it lacks.
 Operator steps:
 - If a custom grant opens these stream routes directly, add `ryeos.execute.service.threads/tail` to it.
+
+## A streamed run whose final result cannot be read exits 76
+
+When `ryeos` runs a command through the node's stream, reaches the run's terminal event, and the read of its final result then fails, it now exits 76 (`result_fetch_lost`). It exited 1. The run finished: the record is on the node. A program that treated 1 as "failed, run it again" must read the thread (`ryeos thread tail <thread>`) on 76 instead.
+
+Detector: none: the exit status is the signal.
+Operator steps:
+- If a script branches on this command's exit status, add 76 as "finished, result not read".
+
+## A directive's return is checked against its declared outputs
+
+A directive's `directive_return` call is refused `tool_arguments_invalid` when the returned values do not fit the output types the directive declares; the run keeps going and the model may retry. An output `type` that is not a JSON Schema type (`string`, `number`, `integer`, `boolean`, `array`, `object`, `null`) no longer loads, and a directive whose declared outputs cannot be compiled into a check fails its return with `directive_outputs_uncheckable` instead of accepting an unchecked return. A run whose return settled under the old, looser check fails on resume.
+
+Detector: none: the refusal codes are the signal.
+Operator steps:
+- Correct any directive whose `outputs` name a type outside the JSON Schema types.
+- Re-launch a run that fails on resume for a return it settled before this change.
 
 ## Cuts
 
