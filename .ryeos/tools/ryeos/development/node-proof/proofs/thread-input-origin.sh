@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T03:57:16Z:36d37e58f0dc1b137f1cf25d358a841fe166c263de2478601d66b3e63c57da45:E8edV3G9sot2CKhSoJTP0kZJ/pO6vDFB5mmVC9TzAxfhR4cxiU0/kmtyDwQVQk6YA6U5e86XPID+6ouPeSK7Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T04:44:00Z:3dec9ecec28517b645eba26eba32b004e7b3c110e6193fd0e03a6c4dc393549f:kd12uzt1Ie6icktIVPW33SYGsCLGp7O/8Nlo/kaq+HV8/0qZKHBasAMRO3eEUqQXedJJ5NWc/Rf96ZKc5zzfBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -11,8 +11,8 @@
 # The model is ryeos-chat-stub on 127.0.0.1:8000, the address the shipped
 # `local-openai` provider names, so no provider record is written. The stub's
 # first reply waits before its first byte, which holds the thread running;
-# its second reply is "done". A project signed with the development key routes
-# the general tier to that provider and holds one directive. Then:
+# its second reply is "done". A project the operator signs with `ryeos sign`
+# routes the general tier to that provider and holds one directive. Then:
 #
 #   the operator opens a thread with threads/input (a fresh target)  launched
 #   the operator sends one input while it runs                       submitted
@@ -39,7 +39,6 @@ stub="$bin_dir/ryeos-chat-stub"
 [[ -x "$stub" ]] || { printf 'no ryeos-chat-stub at %s: dispatch with extra_packages=ryeos-chat-stub\n' "$stub" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
-sign_dev="$repo/.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"
 transcript="$logs/thread-input-origin.txt"
 record="$logs/thread-input-origin-stub-requests.jsonl"
 : >"$transcript"
@@ -131,9 +130,14 @@ model:
 ---
 Answer the operator.
 EOF
-(cd "$repo" && "$sign_dev" "$project/.ryeos/config/ryeos-runtime/model_routing.yaml" \
-    "$project/.ryeos/directives/proof/origin.md") >/dev/null
-note "project $project: model_routing.yaml and directive:proof/origin signed with the development key"
+# A project item is trusted when the node's operator signed it.
+printf 'name: thread-input-origin-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
+rc=0
+(cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
+    config:ryeos-runtime/model_routing directive:proof/origin --project "$project" \
+    >"$tmp/sign.out" 2>"$tmp/sign.err" </dev/null) || rc=$?
+note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$tmp/sign.out" | cut -c1-300) $(tail -c 300 "$tmp/sign.err")"
+((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
 
 # 1. Open the thread.
 open_input="$(python3 -I -c 'import json,sys; print(json.dumps({"input": "Begin.", "target": {"kind": "fresh", "item_ref": "directive:proof/origin", "project_path": sys.argv[1], "ref_bindings": {}}}))' "$project")"
