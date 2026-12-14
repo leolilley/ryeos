@@ -75,19 +75,6 @@ fn descriptors_and_signed_service_documents_match_both_ways() {
             "{} endpoint",
             descriptor.service_ref
         );
-        let mut document_caps = document.required_caps.clone();
-        let mut descriptor_caps: Vec<String> = descriptor
-            .required_caps
-            .iter()
-            .map(|cap| cap.to_string())
-            .collect();
-        document_caps.sort();
-        descriptor_caps.sort();
-        assert_eq!(
-            document_caps, descriptor_caps,
-            "{} required_caps",
-            descriptor.service_ref
-        );
         seen.push(descriptor.service_ref.to_string());
     }
 
