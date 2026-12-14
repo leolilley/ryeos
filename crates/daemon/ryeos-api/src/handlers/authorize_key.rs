@@ -150,6 +150,10 @@ pub async fn handle(
         }
     }
 
+    // 7b. The grant is passed on: the caller must hold each scope now as the
+    //     check will judge it at use.
+    super::grant_terms::require_caller_holds(&state, &ctx, &normalized)?;
+
     // 8. Create the authorized-key TOML. Online delegation is deliberately
     // create-only: an API caller may not replace or reclassify an existing
     // local-client, remote-node, remote-principal, or bootstrap grant.

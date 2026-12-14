@@ -36,6 +36,8 @@ pub async fn handle(
             super::grant_terms::operator_grant_refusal(),
         ));
     }
+    super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+        .map_err(anyhow::Error::from)?;
     let policy = super::grant_terms::authorization_policy(&state)?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
