@@ -157,7 +157,12 @@ async fn chain_threads(rig: &Rig, root: &str) -> Vec<(String, String)> {
 /// stayed the same across several polls (a successor appears a moment after
 /// its predecessor settles).
 async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
-    const SETTLE_BOUND: Duration = Duration::from_secs(300);
+    // The chain is 60 sequential tool calls and the successors they force, and
+    // a run of ten took 268 s to 282 s every time (one `bulk` call is about
+    // 4.5 s of process start and daemon work). That is the chain's own length,
+    // not load, so the bound is three times it, and the wait returns as soon
+    // as the chain settles.
+    const SETTLE_BOUND: Duration = Duration::from_secs(900);
     let began = std::time::Instant::now();
     let deadline = began + SETTLE_BOUND;
     let mut stable = 0u32;
