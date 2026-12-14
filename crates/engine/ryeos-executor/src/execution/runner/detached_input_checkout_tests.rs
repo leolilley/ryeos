@@ -154,7 +154,7 @@ fn the_process_of_a_detached_child_sees_its_input_in_a_private_root_not_its_own_
 /// Two detaches with a worker write between them. Each child is built from
 /// the pinned base generation and sees, in its private root, the input of its
 /// own capture: the second child the newer data, and the first child's input
-/// is unchanged by the second capture. A `.ai` file the worker wrote is data
+/// is unchanged by the second capture. A control-directory file the worker wrote is data
 /// in the input; the child's own checkout still resolves it from the base.
 #[test]
 fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_from_base() {
@@ -162,15 +162,24 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
     let (_temp, _store_owner, state) =
         crate::augmentations::compose_context_positions::tests::bound_runtime_children_fixture();
     let authority = crate::execution::pinned_state_authority(&state).unwrap();
-    let ai = ".ai/knowledge/doc.md";
-    let base = store_test_snapshot(&authority, &[("data/a.txt", "base\n"), (ai, "base doc\n")]);
+    let control_file = ".ryeos/knowledge/doc.md";
+    let base = store_test_snapshot(
+        &authority,
+        &[("data/a.txt", "base\n"), (control_file, "base doc\n")],
+    );
     let first = store_test_snapshot(
         &authority,
-        &[("data/a.txt", "first write\n"), (ai, "worker doc\n")],
+        &[
+            ("data/a.txt", "first write\n"),
+            (control_file, "worker doc\n"),
+        ],
     );
     let second = store_test_snapshot(
         &authority,
-        &[("data/a.txt", "second write\n"), (ai, "worker doc\n")],
+        &[
+            ("data/a.txt", "second write\n"),
+            (control_file, "worker doc\n"),
+        ],
     );
     state
         .state_store
@@ -238,7 +247,7 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
     for checkout in [&first_checkout, &second_checkout] {
         assert_eq!(read(checkout, "data/a.txt"), "base\n");
         assert_eq!(
-            read(checkout, ai),
+            read(checkout, control_file),
             "base doc\n",
             "items resolve from the base"
         );
