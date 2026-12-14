@@ -86,7 +86,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/pause",
     endpoint: "scheduler.pause",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/pause"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

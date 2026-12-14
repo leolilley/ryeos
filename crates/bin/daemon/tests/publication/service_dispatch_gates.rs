@@ -221,25 +221,6 @@ fn gate_all_services_have_registered_handler() {
             )),
             None => unregistered.push((service_ref, "<no endpoint field>".into())),
         }
-
-        let mut signed_caps = ryeos_app::service_registry::extract_required_caps(extra);
-        signed_caps.sort();
-        signed_caps.dedup();
-        let mut compiled_caps = descriptor
-            .required_caps
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect::<Vec<_>>();
-        compiled_caps.sort();
-        compiled_caps.dedup();
-        if signed_caps != compiled_caps {
-            unregistered.push((
-                descriptor.service_ref.to_owned(),
-                format!(
-                    "signed required_caps {signed_caps:?} != descriptor assertion {compiled_caps:?}"
-                ),
-            ));
-        }
     }
 
     assert!(
@@ -365,7 +346,6 @@ fn gate_yaml_caps_match_descriptor_caps() {
     let engine = build_test_engine();
     let ctx = local_plan_ctx();
 
-    let mut mismatched = Vec::new();
     let mut malformed = Vec::new();
 
     for canonical in service_refs(&engine) {
@@ -388,13 +368,7 @@ fn gate_yaml_caps_match_descriptor_caps() {
             })
             .unwrap_or_default();
 
-        let rust_caps: Vec<String> = desc.required_caps.iter().map(|s| s.to_string()).collect();
-
-        if yaml_caps != rust_caps {
-            mismatched.push((desc.service_ref, yaml_caps.clone(), rust_caps.clone()));
-        }
-
-        for cap in yaml_caps.iter().chain(rust_caps.iter()) {
+        for cap in yaml_caps.iter() {
             if let Err(error) = ryeos_runtime::authorizer::validate_scope_pattern(cap) {
                 malformed.push((desc.service_ref, cap.clone(), error));
             } else if cap
@@ -410,11 +384,6 @@ fn gate_yaml_caps_match_descriptor_caps() {
         }
     }
 
-    assert!(
-        mismatched.is_empty(),
-        "service YAML required_caps must equal Rust descriptor required_caps; \
-         drifted: {mismatched:#?}"
-    );
     assert!(
         malformed.is_empty(),
         "required capabilities must be canonical and service-envelope subjects must be slash-form; violations: {malformed:#?}"

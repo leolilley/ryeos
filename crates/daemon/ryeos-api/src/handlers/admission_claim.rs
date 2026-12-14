@@ -861,7 +861,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:admission/claim",
     endpoint: "admission.claim",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

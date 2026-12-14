@@ -104,7 +104,6 @@ pub const VERIFY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:projection/verify",
     endpoint: "projection.verify",
     availability: ServiceAvailability::StoppedNodeOnly,
-    required_caps: &["ryeos.execute.service.projection/verify"],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let _: Request = crate::handler_error::parse_request(params)?;
@@ -117,7 +116,6 @@ pub const REBUILD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:projection/rebuild",
     endpoint: "projection.rebuild",
     availability: ServiceAvailability::StoppedNodeOnly,
-    required_caps: &["ryeos.execute.service.projection/rebuild"],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let _: Request = crate::handler_error::parse_request(params)?;

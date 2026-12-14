@@ -2682,8 +2682,6 @@ class ProductionSpawns(unittest.TestCase):
 
     # (file, exact line text) -> why it is safe outside the fork barrier.
     PINNED = {
-        ("crates/bin/cli/src/lifecycle_commands.rs", "let output = std::process::Command::new(ryeosd)"):
-            "installed_ryeosd_revision (doctor, stale-daemon warning): no state, operator or start lock is held or taken by another task in the fork-to-exec gap",
         ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(captured.handle.path());"):
             "replace_current_process: exec in place, no fork",
         ("crates/bin/cli/src/offline_dispatch.rs", "let output = std::process::Command::new(&ryeosd)"):

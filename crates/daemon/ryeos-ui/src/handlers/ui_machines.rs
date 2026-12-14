@@ -425,7 +425,6 @@ pub const MACHINES_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/machines",
     endpoint: "ui.ryeos.node.machines",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[NODE_CAPABILITY],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_machines(params, ctx, state).await })
     },

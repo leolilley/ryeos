@@ -37,7 +37,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:launch/status",
     endpoint: "launch.status",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -65,6 +64,5 @@ mod tests {
     fn descriptor_is_the_single_canonical_launch_status_contract() {
         assert_eq!(DESCRIPTOR.service_ref, "service:launch/status");
         assert_eq!(DESCRIPTOR.endpoint, "launch.status");
-        assert!(DESCRIPTOR.required_caps.is_empty());
     }
 }

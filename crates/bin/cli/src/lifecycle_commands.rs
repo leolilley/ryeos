@@ -8127,16 +8127,35 @@ fn is_revision_skew(recorded: Option<&str>, installed: Option<&str>) -> bool {
 /// remain best-effort and still retain the independent binary-mtime signal.
 fn installed_ryeosd_revision() -> Option<String> {
     let ryeosd = sibling_ryeosd_path()?;
-    let output = std::process::Command::new(ryeosd)
-        .args(["build-info", "--revision"])
-        .env_clear()
-        .output()
-        .ok()?;
-    if !output.status.success() {
+    // Through Lillux's process creation, so a lock this process holds or
+    // re-takes on another thread is never copied into an unbarriered fork.
+    let result = lillux::run(lillux::SubprocessRequest {
+        cmd: ryeosd.to_str()?.to_owned(),
+        argv0: None,
+        args: vec!["build-info".to_owned(), "--revision".to_owned()],
+        cwd: None,
+        envs: Vec::new(),
+        stdin_data: None,
+        timeout: INSTALLED_REVISION_TIMEOUT_SECONDS,
+        limits: Some(lillux::SubprocessLimits {
+            max_stdout_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            max_stderr_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            ..lillux::SubprocessLimits::default()
+        }),
+        inherited_fds: Vec::new(),
+        inherited_fd_mappings: Vec::new(),
+        supervised_status: None,
+    });
+    if !result.success {
         return None;
     }
-    parse_installed_revision(&output.stdout)
+    parse_installed_revision(result.stdout.as_bytes())
 }
+
+/// How long the installed daemon binary may take to print its revision.
+const INSTALLED_REVISION_TIMEOUT_SECONDS: f64 = 10.0;
+/// The most output read from that call; a revision is far shorter.
+const INSTALLED_REVISION_OUTPUT_BYTES: u64 = 4096;
 
 fn parse_installed_revision(stdout: &[u8]) -> Option<String> {
     const MAX_REVISION_BYTES: usize = 128;

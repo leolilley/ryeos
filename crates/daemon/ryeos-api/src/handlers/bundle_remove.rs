@@ -295,7 +295,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/remove",
     endpoint: "bundle.remove",
     availability: ServiceAvailability::StoppedNodeOnly,
-    required_caps: &["ryeos.execute.service.bundle/remove"],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request =
