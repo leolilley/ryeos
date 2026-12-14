@@ -729,10 +729,6 @@ paths = ["crates/daemon/ryeos-app/src/build_info.rs"]
 covers = ["lillux", "ryeos-session-exec", "ryeos-structured-session", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/dedicated_session_service.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/scoped_producer_*.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 
-[tests.sourced_discarded_writes_enforced_e2e]
-covers = ["ryeos-executor"]
-paths = ["crates/engine/ryeos-executor/src/execution/runner/discarded_writes.rs", "crates/engine/ryeos-executor/src/execution/runner/discarded_writes/**"]
-isolation = "process_scope"
 [tests.sse_chain_tail_e2e]
 covers = ["ryeos-api", "ryeos-directive-runtime"]
 paths = ["crates/daemon/ryeos-app/src/event_stream.rs", "crates/daemon/ryeos-app/src/stream_envelope.rs", "crates/state/ryeos-state/src/chain/**", "crates/state/ryeos-state/src/projection/**"]
@@ -860,7 +856,6 @@ paths = [
     "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
-    "crates/bin/daemon/tests/sourced_discarded_writes_enforced_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
