@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:12Z:4d89cf0178ee62c94b74360da8d1658c367a2826d6a60c87dc7261d6533ff7d7:wN4w1o8+j154wX8+fFuiqcCRaZEivq4OgvaNRTrp4q3mZdfXDvidg2e8rb5VdRXsOFELSyRlGoxukoswJzHcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T16:26:16Z:d0b2b9acb9a7c328e35522a6bda1d7d6891e97cee019f15ff5a566fd2fbbe84f:9e2M1bWTkLDApwcg5H9H4m3CMuVbWYwWtPohUiMHr6WIq9Gq1jxRqvIU6vZudvgvJtsb/8fjAn/J5Ne58V7mBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/machines
 version: "1.0.0"
@@ -15,6 +15,7 @@ state_access: read_only_existing
 record_thread: false
 availability: daemon_only
 required_caps:
+  - ryeos.execute.service.ui/ryeos-ui/node/machines
   - ryeos.execute.service.node/locality/groups
 disclosure:
   principal:

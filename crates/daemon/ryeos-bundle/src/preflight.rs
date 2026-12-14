@@ -656,6 +656,7 @@ fn preflight_verify_bundle_in_context_inner(
         }
         .context("preflight: bundle manifest verification")?;
         refuse_overlapping_owned_namespaces(source_path, dependency_bundle_roots, &trust_store)?;
+        refuse_service_namespace_violations(source_path, dependency_bundle_roots, &trust_store)?;
         // No kind schema is in scope, so a `{kind}` declaration cannot resolve
         // and is refused as an unknown kind; explicit roots are still checked.
         refuse_invalid_sync_include(source_path, dependency_bundle_roots, &trust_store, &|_| {
@@ -1010,6 +1011,67 @@ fn refuse_overlapping_owned_namespaces(
     }
     ryeos_engine::item_resolution::check_owned_namespace_claims(&claims)
         .map_err(|error| anyhow::anyhow!("preflight: {error}"))
+}
+
+/// Refuse a candidate bundle that holds a service namespace an installed
+/// bundle already holds, or that carries a service item whose capabilities
+/// name nothing inside the candidate's own service namespaces.
+fn refuse_service_namespace_violations(
+    candidate_root: &Path,
+    dependency_bundle_roots: &[PathBuf],
+    trust_store: &TrustStore,
+) -> Result<()> {
+    use crate::service_namespaces::{
+        check_service_capabilities, refuse_taken_service_namespaces, service_item_files,
+        service_namespaces,
+    };
+    let (candidate, _) = crate::manifest::verified_owned_namespaces(candidate_root, trust_store)
+        .context("preflight: read candidate bundle name")?;
+    let held = service_namespaces(candidate_root)
+        .context("preflight: read candidate service namespaces")?;
+    for (item, file) in service_item_files(candidate_root)? {
+        let text = crate::manifest::read_bundle_text_bounded(
+            &file,
+            crate::manifest::MAX_BUNDLE_ITEM_FILE_BYTES,
+        )?;
+        let body = lillux::signature::strip_signature_lines(&text);
+        let value: serde_yaml::Value = serde_yaml::from_str(&body)
+            .with_context(|| format!("preflight: parse service item `{item}`"))?;
+        // Preflight only refuses early; the daemon's loader reads the list
+        // with `extract_required_caps` and is the authority.
+        let capabilities: Vec<String> = value
+            .get("required_caps")
+            .and_then(serde_yaml::Value::as_sequence)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| entry.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        check_service_capabilities(&format!("service:{item}"), &capabilities, &held)
+            .map_err(anyhow::Error::new)?;
+    }
+    let mut bundles = vec![(candidate.clone(), held)];
+    for root in dependency_bundle_roots {
+        if !root
+            .join(ryeos_engine::AI_DIR)
+            .join("manifest.yaml")
+            .is_file()
+        {
+            continue;
+        }
+        let (name, _) = crate::manifest::verified_owned_namespaces(root, trust_store)
+            .with_context(|| {
+                format!(
+                    "preflight: read the name of installed bundle at {}",
+                    root.display()
+                )
+            })?;
+        if name != candidate {
+            bundles.push((name, service_namespaces(root)?));
+        }
+    }
+    refuse_taken_service_namespaces(&bundles).map_err(anyhow::Error::new)
 }
 
 /// Refuse a candidate bundle whose signed `sync_include` declarations are not
