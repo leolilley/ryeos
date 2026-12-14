@@ -433,6 +433,22 @@ impl SeatCaller {
         }
     }
 
+    /// Whether the key this seat acts as acts, on this node now, for `owner`,
+    /// the identity that owns a stored record. A key that acts for no identity
+    /// owns nothing, and a record with no owner is nobody's.
+    pub fn acts_for(
+        &self,
+        state: &AppState,
+        owner: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> bool {
+        ryeos_node_runtime::identity::identity_of_key(
+            &state.engine.trust_store,
+            self.principal_id(),
+        )
+        .ok()
+        .is_some_and(|identity| ryeos_runtime::grant_check::is_own(Some(&identity), owner))
+    }
+
     /// Exact descriptor-rooted project access with its owner retained.  This
     /// is for filesystem resolution only, never projection filtering.
     pub fn project_access(&self) -> Result<Option<RetainedProjectAccess>, HandlerError> {
