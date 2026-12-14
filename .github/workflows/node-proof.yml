@@ -100,7 +100,8 @@ jobs:
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
-          for pkg in $NODE_PROOF_EXTRA_PACKAGES; do
+          read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
+          for pkg in "${extra_pkgs[@]}"; do
             [[ "$pkg" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || { echo "::error::extra_packages must be cargo package names separated by spaces, none starting with a dash"; exit 1; }
           done
           [[ -f ".ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh" ]] || {
@@ -166,7 +167,8 @@ jobs:
             release) profile_args=(--release) ;;
             *) echo "::error::build must be debug or release"; exit 1 ;;
           esac
-          for pkg in $NODE_PROOF_EXTRA_PACKAGES; do
+          read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
+          for pkg in "${extra_pkgs[@]}"; do
             cargo build --locked "${profile_args[@]}" -p "$pkg"
             test -x "$PWD/target/$NODE_PROOF_BUILD/$pkg" || {
               echo "::error::package $pkg did not produce a binary named $pkg"
