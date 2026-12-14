@@ -919,7 +919,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/launch/mint",
     endpoint: "ui.launch.mint",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[UI_LAUNCH_MINT_CAP],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = ryeos_app::handler_error::parse_request(params)?;

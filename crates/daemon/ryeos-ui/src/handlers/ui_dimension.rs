@@ -94,8 +94,6 @@ pub struct ServiceSummary {
     pub endpoint: String,
     pub service_ref: String,
     pub availability: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub required_caps: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -239,7 +237,6 @@ fn build_dimension_projection(
             endpoint: d.endpoint.to_string(),
             service_ref: d.service_ref.to_string(),
             availability: format!("{:?}", d.availability),
-            required_caps: d.required_caps.iter().map(|s| s.to_string()).collect(),
         })
         .collect();
 
@@ -424,6 +421,5 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/dimension/get",
     endpoint: "ui.ryeos.dimension.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };

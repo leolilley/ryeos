@@ -22,7 +22,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/unregister",
     endpoint: "external-content.unregister",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/unregister"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;

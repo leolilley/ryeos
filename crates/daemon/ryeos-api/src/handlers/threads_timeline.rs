@@ -78,7 +78,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/timeline",
     endpoint: "threads.timeline",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 

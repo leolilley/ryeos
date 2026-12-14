@@ -63,9 +63,6 @@ pub struct ServiceDescriptor {
     pub endpoint: &'static str,
     /// Live / standalone availability.
     pub availability: ServiceAvailability,
-    /// Capability scopes required to invoke this service.
-    /// Empty `&[]` for unrestricted services; non-empty for protected ones.
-    pub required_caps: &'static [&'static str],
     /// Type-erased async handler.
     pub handler: RawHandlerFn,
 }

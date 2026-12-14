@@ -62,7 +62,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/machine/declare",
     endpoint: "node.machine.declare",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CAPABILITY],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -89,7 +88,6 @@ mod tests {
 
     #[test]
     fn the_descriptor_names_one_capability() {
-        assert_eq!(DESCRIPTOR.required_caps, &[CAPABILITY]);
         assert_eq!(DESCRIPTOR.service_ref, "service:node/machine/declare");
     }
 }

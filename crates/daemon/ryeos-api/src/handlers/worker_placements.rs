@@ -5080,7 +5080,6 @@ pub const PREPARE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREPARE_SERVICE,
     endpoint: "worker-placements.prepare",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/prepare"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementPrepareRequest = crate::handler_error::parse_request(params)?;
@@ -5093,7 +5092,6 @@ pub const PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREFLIGHT_SERVICE,
     endpoint: "worker-placements.preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/preflight"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementPreflightRequest = crate::handler_error::parse_request(params)?;
@@ -5106,7 +5104,6 @@ pub const ADOPT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ADOPT_SERVICE,
     endpoint: "worker-placements.adopt",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/adopt"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementAdoptRequest = crate::handler_error::parse_request(params)?;
@@ -5119,7 +5116,6 @@ pub const ABORT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ABORT_SERVICE,
     endpoint: "worker-placements.abort",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/abort"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementAbortRequest = crate::handler_error::parse_request(params)?;

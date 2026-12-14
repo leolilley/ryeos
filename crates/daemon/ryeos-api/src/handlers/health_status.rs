@@ -43,7 +43,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:health/status",
     endpoint: "health.status",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {

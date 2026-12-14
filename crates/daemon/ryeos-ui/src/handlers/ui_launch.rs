@@ -27,7 +27,6 @@ pub const DESCRIPTOR: ryeos_api::registry::ServiceDescriptor =
         service_ref: "service:ui/launch",
         endpoint: "ui.launch",
         availability: ServiceAvailability::DaemonOnly,
-        required_caps: &[],
         handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
     };
 

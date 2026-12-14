@@ -495,7 +495,6 @@ pub const FILES_LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/files/list",
     endpoint: "ui.ryeos.files.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_files_list(params, ctx, state).await })
     },
@@ -505,7 +504,6 @@ pub const FILES_READ_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/files/read",
     endpoint: "ui.ryeos.files.read",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_files_read(params, ctx, state).await })
     },
@@ -515,7 +513,6 @@ pub const FILES_TREE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/files/tree",
     endpoint: "ui.ryeos.files.tree",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move { handle_files_tree(params, ctx, state).await })
     },

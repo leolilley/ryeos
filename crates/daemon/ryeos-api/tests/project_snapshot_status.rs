@@ -57,7 +57,6 @@ fn command_and_service_keep_offline_read_only_ownership_and_authored_scan_defaul
     );
     assert!(!ryeos_app::service_registry::extract_record_thread(&metadata).unwrap());
     assert_eq!(service["required_caps"], json!([CAP]));
-    assert_eq!(DESCRIPTOR.required_caps, [CAP]);
     assert_eq!(
         DESCRIPTOR.availability,
         ryeos_api::ServiceAvailability::Both

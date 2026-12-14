@@ -162,7 +162,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/import-admitted-root-advanced",
     endpoint: "remote.import-admitted-root-advanced",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admin"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             // The advanced raw-root import acts as the node against a pinned

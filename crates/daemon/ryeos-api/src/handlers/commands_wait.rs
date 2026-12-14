@@ -108,7 +108,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:commands/wait",
     endpoint: "commands.wait",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.commands/wait"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
