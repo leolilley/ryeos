@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T04:44:07Z:8d109c5c15361467a0fead88cf9f1db35687f2f8a1667bd22d48e3658594e4b7:S1RJ4MmetAsDX/YJxyzio9HbEUrjBFTvwCnPYcJGlS5FbWasWpG8xSPZ9716wZWqqdmMGz/2ZJ/Ajbfbc4e1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T05:16:30Z:3c159dd5ee7d39e1790256395945b47d8cacfc9b513e5f4b6710312c2aa2d00d:2D8KiIvXy8tE+ogQBXYjZBr4umjRO8xW/6ery2hD+Ok5HTUA5dVBbY/KCAQact9wO/sg3nfIgs8ZM91ht3KpCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -114,6 +114,7 @@ project="$work/thread-input-origin-project"
 rm -rf "$project"
 mkdir -p "$project/.ryeos/config/ryeos-runtime" "$project/.ryeos/directives/proof"
 cat >"$project/.ryeos/config/ryeos-runtime/model_routing.yaml" <<'EOF'
+category: "ryeos-runtime"
 tiers:
   general:
     provider: local-openai
