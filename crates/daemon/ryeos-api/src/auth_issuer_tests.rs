@@ -14,7 +14,13 @@ const READ: &str = "ryeos.execute.service.vault/list";
 const OTHER: &str = "ryeos.execute.service.health/status";
 
 /// A node whose trust store knows `keys`, each acting for its own identity.
-fn node(keys: &[&SigningKey]) -> (tempfile::TempDir, impl Sized, AppState) {
+fn node(
+    keys: &[&SigningKey],
+) -> (
+    tempfile::TempDir,
+    ryeos_app::test_support::TestStateStore,
+    AppState,
+) {
     let (tmp, store_owner, mut state) = crate::test_support::build_test_state();
     crate::test_support::set_membership_classes(&mut state, &[]);
     let records: Vec<_> = state
