@@ -69,14 +69,7 @@ pub(crate) fn require_caller_holds(
         &state.config.authorized_keys_dir,
         &state.identity,
         lillux::time::unix_secs_now(),
-        |key| {
-            state
-                .engine
-                .trust_store
-                .owner_for(key)
-                .ok()
-                .map(|owner| owner.principal)
-        },
+        |key| crate::auth::issuer_key_identity(state.engine.trust_store.owner_for(key)),
         |name| {
             ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
                 .map_err(|refusal| refusal.to_string())

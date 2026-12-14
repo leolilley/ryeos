@@ -930,14 +930,7 @@ fn judge_issuer_chain(
         &state.config.authorized_keys_dir,
         &state.identity,
         lillux::time::unix_secs_now(),
-        |key| {
-            state
-                .engine
-                .trust_store
-                .owner_for(key)
-                .ok()
-                .map(|owner| owner.principal)
-        },
+        |key| issuer_key_identity(state.engine.trust_store.owner_for(key)),
         read_role,
     )
     .map_err(RequestAuthError::Machine)?;
@@ -962,6 +955,25 @@ fn judge_issuer_chain(
         }
     }
     Ok(caller_grant)
+}
+
+/// The identity a key in an issuer chain acts for, from the node's
+/// ownership resolver's answer. A key that no longer acts (retired, revoked,
+/// not a key, conflicting records) acts for no one, so its grants hold
+/// nothing. A node that cannot resolve owners (no succession records, or
+/// damaged ones) cannot tell: that is the node's cause, never the caller's,
+/// and is answered as a failure to read.
+pub(crate) fn issuer_key_identity(
+    answer: Result<ryeos_engine::trust::ResolvedOwner, ryeos_engine::trust::OwnerRefusal>,
+) -> Result<Option<PrincipalId>, String> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match answer {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            Err(format!("{}: {refusal}", refusal.code()))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// The identity the key `fingerprint` (bare hex) acts for, through the

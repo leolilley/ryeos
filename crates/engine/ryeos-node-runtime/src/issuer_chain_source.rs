@@ -8,7 +8,8 @@
 //!
 //! A grant counts for an identity only while the trust store still resolves
 //! the grant's key to that identity: a retired or revoked key's grant holds
-//! nothing.
+//! nothing. A node that cannot resolve keys at all is a failure to read, not
+//! an issuer that holds nothing.
 
 use std::path::Path;
 
@@ -25,18 +26,19 @@ pub type SourceFailure = String;
 pub struct DirectoryIssuerGrants<'a> {
     grants: Vec<VerifiedAuthorizedKeyGrant>,
     read_role: Box<dyn FnMut(&str) -> Result<Role, SourceFailure> + 'a>,
-    identity_of_key: Box<dyn FnMut(&str) -> Option<PrincipalId> + 'a>,
+    identity_of_key: Box<dyn FnMut(&str) -> Result<Option<PrincipalId>, SourceFailure> + 'a>,
 }
 
 impl<'a> DirectoryIssuerGrants<'a> {
     /// Scan `auth_dir` at `now` (Unix seconds). `identity_of_key` answers
-    /// the identity a key acts for now (`None` for a key that no longer acts);
-    /// `read_role` reads a role item live.
+    /// the identity a key acts for now (`None` for a key that no longer acts,
+    /// an error when the node cannot tell); `read_role` reads a role item
+    /// live.
     pub fn new(
         auth_dir: &Path,
         node: &NodeIdentity,
         now: u64,
-        identity_of_key: impl FnMut(&str) -> Option<PrincipalId> + 'a,
+        identity_of_key: impl FnMut(&str) -> Result<Option<PrincipalId>, SourceFailure> + 'a,
         read_role: impl FnMut(&str) -> Result<Role, SourceFailure> + 'a,
     ) -> Result<Self, SourceFailure> {
         let inspections = crate::identity::inspect_authorized_keys(auth_dir, node)
@@ -118,7 +120,7 @@ impl IssuerGrants for DirectoryIssuerGrants<'_> {
             if grant.content.identity != *identity {
                 continue;
             }
-            if (self.identity_of_key)(&grant.fingerprint).as_ref() != Some(identity) {
+            if (self.identity_of_key)(&grant.fingerprint)?.as_ref() != Some(identity) {
                 continue;
             }
             held.push(held_grant(grant, &mut self.read_role)?);
@@ -126,3 +128,7 @@ impl IssuerGrants for DirectoryIssuerGrants<'_> {
         Ok(held)
     }
 }
+
+#[cfg(test)]
+#[path = "issuer_chain_source_tests.rs"]
+mod tests;

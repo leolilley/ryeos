@@ -321,3 +321,93 @@ fn an_issuer_with_no_live_grant_is_named_missing() {
         "{judged:?}"
     );
 }
+
+#[test]
+fn a_key_that_acts_for_no_one_holds_nothing_and_a_node_that_cannot_tell_fails_to_read() {
+    use ryeos_engine::trust::{OwnerRefusal, SignerStatus};
+    for refusal in [
+        OwnerRefusal::KeyNotActive {
+            status: SignerStatus::Retired,
+        },
+        OwnerRefusal::KeyNotActive {
+            status: SignerStatus::Revoked,
+        },
+        OwnerRefusal::NotAFingerprint("x".to_owned()),
+        OwnerRefusal::RecordConflict {
+            key: "k".to_owned(),
+        },
+    ] {
+        assert_eq!(
+            issuer_key_identity(Err(refusal.clone())),
+            Ok(None),
+            "{refusal:?}"
+        );
+    }
+    for refusal in [
+        OwnerRefusal::Unavailable,
+        OwnerRefusal::ChainCorrupt {
+            keys: vec!["k".to_owned()],
+        },
+    ] {
+        let cause = issuer_key_identity(Err(refusal.clone())).unwrap_err();
+        assert!(cause.starts_with(refusal.code()), "{cause}");
+    }
+}
+
+#[test]
+fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_of_the_caller() {
+    let (a, b) = (
+        SigningKey::from_bytes(&[153u8; 32]),
+        SigningKey::from_bytes(&[154u8; 32]),
+    );
+    let (_tmp, _store_owner, mut state) = node(&[&a, &b]);
+    grant(&state, &a, admitted(&state, &a), &[(READ, GrantScope::Any)]);
+    grant(
+        &state,
+        &b,
+        passed_on_by(&state, &a),
+        &[(READ, GrantScope::Any)],
+    );
+    // The same signers with no succession records: the node cannot resolve
+    // which identity any key acts for.
+    let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    std::sync::Arc::make_mut(&mut state.engine).trust_store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap();
+    let uri: axum::http::Uri = "/execute".parse().unwrap();
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        .to_string();
+    let content_hash = request_content_hash(
+        "POST",
+        &canonical_path(&uri),
+        &lillux::cas::sha256_hex(b"{}"),
+        &timestamp,
+        "b-unresolved",
+        &state.identity.principal_id(),
+    );
+    let signature = lillux::crypto::Signer::sign(&b, content_hash.as_bytes());
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        "x-ryeos-key-id",
+        format!("fp:{}", fingerprint(&b)).parse().unwrap(),
+    );
+    headers.insert("x-ryeos-timestamp", timestamp.parse().unwrap());
+    headers.insert("x-ryeos-nonce", "b-unresolved".parse().unwrap());
+    headers.insert(
+        "x-ryeos-signature",
+        base64::engine::general_purpose::STANDARD
+            .encode(signature.to_bytes())
+            .parse()
+            .unwrap(),
+    );
+    match verify_request_arriving(&state, Arrival::Network, "POST", &uri, &headers, b"{}") {
+        Err(RequestAuthError::Machine(cause)) => {
+            assert!(cause.contains("owner_resolution_unavailable"), "{cause}")
+        }
+        Err(other) => panic!("refused for another cause: {other}"),
+        Ok(_) => panic!("admitted although the issuer's key cannot be resolved"),
+    }
+}
