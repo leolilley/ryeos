@@ -116,7 +116,10 @@ async fn standalone_service_under_the_full_role_is_admitted_by_custody() {
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &node_fp, None,
             ),
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&node_fp),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
         },
         &harness.fixture.node,
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,

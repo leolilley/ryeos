@@ -185,9 +185,9 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &node, None,
             ),
-            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            issued: ryeos_node_runtime::identity::Issuance::admission(
                 ryeos_node_runtime::grant_body::test_identity(),
-                &node,
+                "test-fixture",
             ),
         },
         &fixture.node,

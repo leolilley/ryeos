@@ -137,7 +137,10 @@ fn authorize_remote_principal(
         ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&fixture.node_fp()),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         &identity,

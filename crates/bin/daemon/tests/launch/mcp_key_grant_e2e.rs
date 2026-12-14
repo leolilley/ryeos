@@ -84,9 +84,9 @@ fn plant_grant(
         &GrantTerms {
             expires_at: GrantExpiry::At(4_102_444_800),
             authorized_by: AuthorizedBy::principal_request(&granter, None),
-            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            issued: ryeos_node_runtime::identity::Issuance::admission(
                 ryeos_node_runtime::grant_body::test_identity(),
-                &granter,
+                "test-fixture",
             ),
         },
         &fixture.node,

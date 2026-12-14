@@ -149,18 +149,13 @@ impl Issuance {
     }
 
     /// For fixtures written before grants recorded how they were issued: a
-    /// key fingerprint (bare or `fp:`) passed the grant on, as the identity
-    /// that key acts for when no record names it (its solo principal); any
-    /// other text is the evidence of an admission by [`test_identity`]. A
-    /// grant passed on stands only while its issuer holds what it gives, so a
-    /// fixture whose issuing key holds no grant on the node is judged so.
+    /// key fingerprint (bare or `fp:`) passed the grant on, any other text is
+    /// the evidence of an admission. The issuer is [`test_identity`].
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_tests(granted_by: &str) -> Self {
         let bare = granted_by.strip_prefix("fp:").unwrap_or(granted_by);
         if is_lower_sha256_hex(bare) {
-            let issuer = PrincipalId::solo(&format!("fp:{bare}"))
-                .expect("a fingerprint has a solo principal");
-            Self::passed_on(issuer, bare)
+            Self::passed_on(test_identity(), bare)
         } else {
             Self::admission(test_identity(), granted_by)
         }
