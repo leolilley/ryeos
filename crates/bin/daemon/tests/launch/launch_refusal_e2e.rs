@@ -414,7 +414,10 @@ async fn run_chains(run: &Run, thread: &str) -> Vec<Value> {
         .await
         .expect("threads/run_chains");
     assert!(status.is_success(), "{body:#}");
-    body["chains"].as_array().expect("chains").clone()
+    body.pointer("/result/chains")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no chains in {body:#}"))
+        .clone()
 }
 
 /// No listed child chain has a link and no signed `child_thread_spawned` event,
