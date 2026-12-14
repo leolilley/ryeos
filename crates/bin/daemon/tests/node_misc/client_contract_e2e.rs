@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 /// Prints the parameters it was given, as the python runtime delivers them on
 /// standard input.
-const ECHO_TOOL: &str = r#"#!/usr/bin/env python3
+pub(crate) const ECHO_TOOL: &str = r#"#!/usr/bin/env python3
 # ryeos-tool:
 #   category: "clientcontract"
 #   version: "1.0.0"
@@ -31,7 +31,7 @@ print(sys.stdin.read())
 
 /// A key whose grant holds only the status read, so it holds neither the
 /// execute capability of any tool nor the capability of the event services.
-fn limited_key() -> SigningKey {
+pub(crate) fn limited_key() -> SigningKey {
     SigningKey::from_bytes(&[0x7a_u8; 32])
 }
 

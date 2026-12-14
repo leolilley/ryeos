@@ -96,5 +96,36 @@ class Frames(unittest.TestCase):
         self.assertRegex(a, r"^L-[0-9a-f]{32}$")
 
 
+class QuietStream(unittest.TestCase):
+    def test_a_stream_quiet_past_its_read_timeout_raises_timeout_error(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"id: 7\nevent: x\ndata: {}\n\n")
+                self.wfile.flush()
+                threading.Event().wait(1.5)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            key = client.key_from_seed(bytes([1]) * 32)
+            node = client.Client(f"http://127.0.0.1:{server.server_port}", "fp:x", key)
+            seen = []
+            with self.assertRaises(TimeoutError):
+                for frame in node.stream("/s", read_timeout=0.3):
+                    seen.append(frame.id)
+            self.assertEqual(seen, [7])
+        finally:
+            server.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

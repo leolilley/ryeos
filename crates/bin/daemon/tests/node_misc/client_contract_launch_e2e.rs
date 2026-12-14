@@ -13,7 +13,7 @@ use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
-const QUICK_TOOL: &str = "category: clientlaunch
+pub(crate) const QUICK_TOOL: &str = "category: clientlaunch
 executor_id: \"@subprocess\"
 execution_protocol: \"protocol:ryeos/core/opaque\"
 config:
@@ -21,7 +21,7 @@ config:
   args: [\"-c\", \"echo done\"]
 ";
 
-const SLOW_TOOL: &str = "category: clientlaunch
+pub(crate) const SLOW_TOOL: &str = "category: clientlaunch
 executor_id: \"@subprocess\"
 execution_protocol: \"protocol:ryeos/core/opaque\"
 config:
