@@ -349,13 +349,13 @@ Operator steps: None: the adapter and the daemon ship together in the node archi
 
 ### kind-schema directive/directive
 
-A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family or has no `capabilities` is refused `provider_snapshot_family_retired` at resume.
+A model provider record's `family` now names a wire shape (`chat_completions`, `content_blocks` or `generate_content`) and every record must declare `capabilities: {seed, temperature}`. The old family names `anthropic_messages` and `google_generate_content` are gone, a record naming any other family is refused `provider_family_unregistered`, and a record claiming a capability its codec cannot encode is refused `provider_capability_unencodable`. A thread whose sealed provider snapshot names a retired family is refused `provider_family_unregistered` at resume, and one sealed without `capabilities` fails to decode; both go through the same load check a record does.
 
 Detector: D3b, D6, D8
 
 Operator steps:
 - If you ship your own provider records, rename `family` to the wire shape (`anthropic_messages` becomes `content_blocks`, `google_generate_content` becomes `generate_content`), add `capabilities` (`seed: false` for `content_blocks` and `generate_content`), and re-sign. The shipped records already carry both.
-- A thread paused under an older snapshot is not resumable (its sealed provider snapshot names a retired family or has no `capabilities`): this release's epoch reset clears those sealed snapshots, so start the thread again.
+- A thread paused under an older snapshot (its sealed provider snapshot names a retired family or has no `capabilities`) is not resumable: reset it or re-launch the directive so a fresh snapshot is sealed.
 
 ### kind-schema core/protocol
 
