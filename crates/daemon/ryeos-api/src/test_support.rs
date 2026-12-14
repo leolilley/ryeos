@@ -601,3 +601,38 @@ pub fn forwarding_proof_headers(
         ),
     ]
 }
+
+/// Give the node's operator its own grant, every capability at scope any,
+/// and return the issuance of a grant the operator passes on: a grant passed
+/// on stands only while its issuer holds what it gives.
+pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Issuance {
+    use base64::Engine as _;
+    let operator =
+        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
+            .expect("the fixture's operator key");
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(operator.fingerprint())
+        .expect("the operator's identity")
+        .principal;
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        operator.fingerprint(),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            identity.clone(),
+            "operator",
+            &["*".to_owned()],
+        ),
+        "2026-01-01T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(identity.clone(), "genesis"),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .expect("the operator's grant");
+    ryeos_node_runtime::identity::Issuance::passed_on(identity, operator.fingerprint())
+}

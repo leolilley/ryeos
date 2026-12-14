@@ -2970,6 +2970,18 @@ mod tests {
         scopes: &[&str],
         granted_by: &str,
     ) -> String {
+        // A grant the operator passes on stands only while the operator holds
+        // what it gives, so the operator's own grant is written first.
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let issued =
+            if granted_by.strip_prefix("fp:").unwrap_or(granted_by) == operator.fingerprint() {
+                crate::test_support::operator_passes_on(state)
+            } else {
+                ryeos_node_runtime::identity::Issuance::for_tests(granted_by)
+            };
         let vk = key.verifying_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         ryeos_node_runtime::identity::create_authorized_key_toml(
@@ -2985,7 +2997,7 @@ mod tests {
             ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
-                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
+                issued,
                 ..ryeos_node_runtime::identity::GrantTerms::for_tests()
             },
             state.identity.signing_key(),

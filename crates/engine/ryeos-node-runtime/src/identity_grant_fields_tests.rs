@@ -46,6 +46,11 @@ fn passed_on() -> Issuance {
     Issuance::passed_on(pid('2'), &"a".repeat(64))
 }
 
+/// Most fixtures name a role, which only an admission may.
+fn admitted() -> Issuance {
+    Issuance::admission(pid('5'), "admission:0123456789ab")
+}
+
 impl Fixture {
     fn write(&self, content: &GrantContent, terms: &GrantTerms) -> std::path::PathBuf {
         write_authorized_key_toml(
@@ -114,7 +119,7 @@ fn a_grant_with_identity_role_named_owners_and_one_resource_loads_each_field() {
         GrantScope::NamedOwners(vec![pid('3')]),
         Some(vec!["project-one".to_owned()]),
     );
-    fx.write(&content, &terms(passed_on()));
+    fx.write(&content, &terms(admitted()));
     let grant = fx.load().unwrap().unwrap();
     assert_eq!(grant.content, content);
     assert_eq!(grant.content.identity, pid('1'));
@@ -129,7 +134,7 @@ fn a_grant_with_identity_role_named_owners_and_one_resource_loads_each_field() {
     );
     assert!(grant.content.conditions.is_empty());
     assert_eq!(grant.label(), "laptop");
-    assert_eq!(grant.issued, passed_on());
+    assert_eq!(grant.issued, admitted());
     assert_eq!(grant.expires_at, GrantExpiry::At(4_102_444_800));
 }
 
@@ -141,7 +146,7 @@ fn each_scope_form_loads() {
         GrantScope::Any,
     ] {
         let fx = fixture();
-        fx.write(&content_with(scope.clone(), None), &terms(passed_on()));
+        fx.write(&content_with(scope.clone(), None), &terms(admitted()));
         let grant = fx.load().unwrap().unwrap();
         assert_eq!(grant.content.capabilities[0].scope, scope);
     }
@@ -154,7 +159,11 @@ fn each_issue_kind_loads() {
         Issuance::admission(pid('5'), "admission:0123456789ab"),
     ] {
         let fx = fixture();
-        fx.write(&content_with(GrantScope::Any, None), &terms(issued.clone()));
+        let mut content = content_with(GrantScope::Any, None);
+        if issued.kind == IssueKind::PassedOn {
+            content.roles.clear();
+        }
+        fx.write(&content, &terms(issued.clone()));
         let grant = fx.load().unwrap().unwrap();
         assert_eq!(grant.issued, issued);
     }
@@ -166,7 +175,7 @@ fn each_issue_kind_loads() {
 #[test]
 fn a_capability_with_no_scope_is_refused_naming_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     let body = fx.body().replace("scope = \"any\"\n", "");
     assert!(!body.contains("scope ="), "{body}");
     fx.write_body(&body);
@@ -176,7 +185,7 @@ fn a_capability_with_no_scope_is_refused_naming_it() {
 #[test]
 fn a_grant_with_no_expiry_field_is_refused_naming_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     let body: String = fx
         .body()
         .lines()
@@ -190,11 +199,11 @@ fn a_grant_with_no_expiry_field_is_refused_naming_it() {
 #[test]
 fn a_grant_with_an_unknown_field_is_refused_naming_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     fx.write_body(&format!("delegable = true\n{}", fx.body()));
     assert_eq!(fx.refused_field(), "delegable");
 
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     let body = fx
         .body()
         .replace("scope = \"any\"\n", "scope = \"any\"\nhops = 2\n");
@@ -205,7 +214,7 @@ fn a_grant_with_an_unknown_field_is_refused_naming_it() {
 #[test]
 fn a_grant_with_an_invalid_role_name_is_refused_naming_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     let body = fx.body().replace(
         "roles = [\"reviewer\"]",
         "roles = [\"reviewer\", \"Full Access\"]",
@@ -221,7 +230,7 @@ fn a_grant_with_an_invalid_role_name_is_refused_naming_it() {
         &fx.public_key,
         &content,
         "2026-12-12T00:00:00Z",
-        &terms(passed_on()),
+        &terms(admitted()),
         fx.node.signing_key(),
         WildcardPolicy::Reject,
     )
@@ -239,13 +248,13 @@ fn a_grant_with_conditions_loads_each_and_a_malformed_one_is_refused_naming_it()
             site: "site:home".to_owned(),
         },
     ];
-    fx.write(&content, &terms(passed_on()));
+    fx.write(&content, &terms(admitted()));
     assert_eq!(
         fx.load().unwrap().unwrap().content.conditions,
         content.conditions
     );
 
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     for malformed in [
         "conditions = [{ fact = \"origin_site\", site = \"not a site\" }]",
         "conditions = [{ fact = \"local_socket\" }, { fact = \"local_socket\" }]",
@@ -255,7 +264,7 @@ fn a_grant_with_conditions_loads_each_and_a_malformed_one_is_refused_naming_it()
         fx.write_body(&body);
         let field = fx.refused_field();
         assert!(field.starts_with("conditions"), "{malformed}: {field}");
-        fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+        fx.write(&content_with(GrantScope::Any, None), &terms(admitted()));
     }
 }
 
@@ -265,7 +274,7 @@ fn an_empty_narrowing_is_refused_naming_it() {
 
     fx.write(
         &content_with(GrantScope::Any, Some(vec!["project-one".to_owned()])),
-        &terms(passed_on()),
+        &terms(admitted()),
     );
     let body = fx
         .body()
@@ -325,7 +334,7 @@ fn a_grant_naming_a_role_holds_its_name_and_none_of_its_capabilities() {
         capabilities: Vec::new(),
         conditions: Vec::new(),
     };
-    let path = fx.write(&content, &terms(passed_on()));
+    let path = fx.write(&content, &terms(admitted()));
     let bytes = std::fs::read_to_string(path).unwrap();
     assert!(bytes.contains("project-reviewer"), "{bytes}");
     for capability in role_capabilities {
@@ -362,7 +371,7 @@ fn only_direct_capabilities_at_scope_any_with_no_narrowing_reach_the_gate() {
         ],
         conditions: Vec::new(),
     };
-    fx.write(&content, &terms(passed_on()));
+    fx.write(&content, &terms(admitted()));
     let grant = fx.load().unwrap().unwrap();
     assert_eq!(grant.gate_scopes(), ["ryeos.execute.service.threads/list"]);
 }
@@ -370,7 +379,9 @@ fn only_direct_capabilities_at_scope_any_with_no_narrowing_reach_the_gate() {
 #[test]
 fn only_the_key_that_passed_a_grant_on_granted_it() {
     let fx = fixture();
-    fx.write(&content_with(GrantScope::Any, None), &terms(passed_on()));
+    let mut content = content_with(GrantScope::Any, None);
+    content.roles.clear();
+    fx.write(&content, &terms(passed_on()));
     let grant = fx.load().unwrap().unwrap();
     assert!(grant.was_granted_by(&format!("fp:{}", "a".repeat(64))));
     assert!(!grant.was_granted_by(&"c".repeat(64)));
