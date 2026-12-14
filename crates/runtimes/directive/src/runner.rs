@@ -9580,6 +9580,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9676,6 +9680,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9741,6 +9749,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9805,6 +9817,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9884,6 +9900,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10068,6 +10088,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10145,6 +10169,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10226,6 +10254,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10298,6 +10330,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10373,7 +10409,7 @@ mod tests {
 
     fn provider_with_rejections(rows: &str) -> ProviderConfig {
         serde_yaml::from_str(&format!(
-            "family: chat_completions\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
+            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
         ))
         .expect("provider config")
     }
@@ -11555,6 +11591,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -12976,7 +13016,7 @@ mod frame_refusal_tests {
             schemas["frame_stability"] = json!({"refuse_change_of": refuse});
         }
         serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": schemas,
             "pricing": {"explicitly_free": true},
