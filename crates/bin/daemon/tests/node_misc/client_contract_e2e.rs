@@ -36,7 +36,7 @@ fn limited_key() -> SigningKey {
 }
 
 /// Send one signed request and return its status and its raw body text.
-async fn signed(
+pub(crate) async fn signed(
     h: &DaemonHarness,
     key: &SigningKey,
     method: &str,
