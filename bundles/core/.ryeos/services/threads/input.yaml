@@ -1,9 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:12Z:56372437a7965a8661a360f6ed6c51bdd3aa131e8d4b51a76995cf0fad85ed7f:sG+A88DmRcovReDKgz57TX9aiqT7URjXY1vyNWsFNpGcMbqY5VrFsyRsyIyjObm0uZZ3qvmCcuqD3ggSLdraAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:26dfbb8a1a8aed3c4af454cc54248a19f1e58deb9b0ff95b0df3153d5f698e59:nzVoBVvAXqkN63Pu+C7REUq1KsM7WzYrAqL2DjObW+/Au5gT5aobkZmvb8BgS5puQhrpnXjTgq94l2rVpH+mBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "input"
 kind: service
 endpoint: threads.input
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: [target.thread_id]
+  when_absent: creates
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.threads/input"]
 schema:

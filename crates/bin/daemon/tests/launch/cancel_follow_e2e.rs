@@ -447,11 +447,11 @@ async fn cancel_and_prove(run: &Run, graph_id: &str, child_ids: &[String], extra
     );
     assert_eq!(body["status"], "cancelled", "body={body}");
 
-    // The cancel's own kill: the graceful-shutdown grace plus a margin for a
+    // The cancel's own kill: the cancellation grace plus a margin for a
     // loaded runner. A bound much past this would also pass if something
     // else removed the processes later.
     let cancel_bound =
-        Duration::from_secs(ryeos_app::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS + 10);
+        Duration::from_secs(ryeos_engine::contracts::DEFAULT_CANCELLATION_GRACE_SECS + 10);
     let deadline = Instant::now() + cancel_bound;
     loop {
         let alive: Vec<i32> = child_ids

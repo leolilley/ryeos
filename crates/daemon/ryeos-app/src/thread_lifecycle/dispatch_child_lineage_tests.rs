@@ -776,3 +776,94 @@ fn a_chain_member_under_closed_admission_leaves_no_row_and_no_link() {
     assert_nothing_written(&state, "T-member");
     assert!(spawned_events(&state, "T-parent").is_empty());
 }
+
+#[test]
+fn an_in_process_child_with_no_retained_intent_has_no_lineage_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("no intent, no author for the event");
+    assert!(
+        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
+        "{error:#}"
+    );
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(store.child_link_relation("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_another_thread_is_refused_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    for thread in ["T-parent", "T-other"] {
+        store
+            .create_thread_for_test(&thread_record(thread))
+            .unwrap();
+        store.mark_thread_running(thread, None).unwrap();
+    }
+    store
+        .reserve_runtime_action_intent(
+            &"0".repeat(64),
+            "T-other",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("reserved by another thread");
+    assert!(error.to_string().contains("not by its parent"), "{error:#}");
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+    assert!(spawned_events(&state, "T-other").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_its_parent_gets_the_dispatch_payload() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    let operation = "0".repeat(64);
+    store
+        .reserve_runtime_action_intent(
+            &operation,
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let payload = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect("a reserved child has its author");
+    assert_eq!(
+        payload,
+        json!({
+            "child_thread_id": "T-child",
+            "item_id": "service:test/echo",
+            "operation_id": operation,
+            "spawn_reason": "dispatch",
+        })
+    );
+}
