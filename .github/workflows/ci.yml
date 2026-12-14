@@ -476,6 +476,17 @@ jobs:
           "$RUNNER_TEMP/clients-venv/bin/pip" install --quiet --require-hashes -r requirements-test.txt
           "$RUNNER_TEMP/clients-venv/bin/python" -B -m unittest discover -s tests
 
+      - name: Run clients bundle TypeScript tests
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18.0"
+
+      - name: Test the TypeScript client
+        working-directory: bundles/clients
+        run: |
+          node --version
+          node --test tests/ryeos_client.test.ts
+
       # The MCP server's own tests, in a throwaway virtualenv with only its
       # declared dependencies. The two tests that need the real `ryeos` binary
       # skip here (no Rust build in this job).
