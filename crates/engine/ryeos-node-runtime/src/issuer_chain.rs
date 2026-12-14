@@ -18,9 +18,9 @@
 //! holds `*` and a narrower entry for one name does not hold that name at the
 //! scope of `*`.
 //!
-//! Decision 212 (sharing is a passed-on grant): the issuer's own things are
-//! what it can share, so an issuer's scope `own` covers only named owners
-//! that are the issuer, and never the receiver's own things.
+//! Sharing is passing a grant on, and what an issuer can share is its own
+//! things: an issuer's scope `own` covers only named owners that are the
+//! issuer, and never the receiver's own things.
 
 use std::collections::BTreeSet;
 
