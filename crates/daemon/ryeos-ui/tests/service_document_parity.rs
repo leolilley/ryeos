@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 struct Document {
     endpoint: String,
-    required_caps: Vec<String>,
     metadata: std::collections::HashMap<String, serde_json::Value>,
 }
 
@@ -35,25 +34,8 @@ fn collect(root: &Path, dir: &Path, out: &mut BTreeMap<String, Document>) {
             .and_then(|v| v.as_str())
             .unwrap_or_else(|| panic!("{service_ref} declares no endpoint"))
             .to_string();
-        let required_caps = value
-            .get("required_caps")
-            .map(|caps| {
-                caps.as_sequence()
-                    .unwrap_or_else(|| panic!("{service_ref} required_caps is not a list"))
-                    .iter()
-                    .map(|cap| cap.as_str().unwrap().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
         let metadata = serde_yaml::from_value(value.clone()).unwrap();
-        let previous = out.insert(
-            service_ref.clone(),
-            Document {
-                endpoint,
-                required_caps,
-                metadata,
-            },
-        );
+        let previous = out.insert(service_ref.clone(), Document { endpoint, metadata });
         assert!(previous.is_none(), "{service_ref} declared twice");
     }
 }
