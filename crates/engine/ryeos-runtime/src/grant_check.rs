@@ -518,11 +518,11 @@ fn judge_entry(
     match &entry.scope {
         Scope::Any => Ok(()),
         Scope::Own => {
-            let Some(identity) = identity else {
+            if identity.is_none() {
                 return Err(outside());
-            };
+            }
             match &target.owner {
-                Owner::Known(owner) if owner == identity => Ok(()),
+                Owner::Known(owner) if is_own(identity, Some(owner)) => Ok(()),
                 Owner::Known(_) | Owner::NoneDeclared => Err(outside()),
                 Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
             }
@@ -533,6 +533,14 @@ fn judge_entry(
             Owner::Unresolved { cause } => Err(EntryRefusal::Machine(cause.clone())),
         },
     }
+}
+
+/// Whether a caller acting for `identity` owns what `owner` owns: both are
+/// the same identity. A caller with no identity owns nothing, and nothing
+/// with no owner is anyone's. The one comparison of a caller with an owner,
+/// for scope own here and for a stored record's owner in handlers.
+pub fn is_own(identity: Option<&PrincipalId>, owner: Option<&PrincipalId>) -> bool {
+    matches!((identity, owner), (Some(identity), Some(owner)) if identity == owner)
 }
 
 #[cfg(test)]

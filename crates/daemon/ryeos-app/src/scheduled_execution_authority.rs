@@ -465,6 +465,9 @@ mod tests {
                     .unwrap()
                     .expect("grant to pin");
             ScheduleExecution {
+                owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
                 authority: ScheduleExecutionAuthority::Authenticated {
                     principal_id: format!("fp:{}", self.principal_fp),
                     principal_class: AuthorizedKeyPrincipalClass::LocalClient,

@@ -13,7 +13,7 @@
 //! or any act on a path the caller names. Every reachable service is listed
 //! below with its class; a read must be signed `read_only_existing`; a
 //! writes-project service must declare live write, read from the signed item,
-//! unless its signed class is `operator_only`: registering a project is the
+//! unless it is a node-wide service behind its own capability: registering a project is the
 //! configured operator's own seat alone (ruling 1.254 item 8), judged per call
 //! through the typed operator seat, so projects/add declares no live write.
 //! A reachable service missing from the list fails the test, so a new one
@@ -192,7 +192,8 @@ fn bundles() -> PathBuf {
 struct Item {
     state_access: Option<String>,
     required_caps: Vec<String>,
-    class: Option<String>,
+    /// The item's `owner` block names no owner (`none: true`).
+    owner_none: bool,
 }
 
 fn read_item(path: &Path) -> Item {
@@ -201,8 +202,8 @@ fn read_item(path: &Path) -> Item {
         if let Some(value) = line.strip_prefix("state_access:") {
             item.state_access = Some(value.trim().to_owned());
         }
-        if let Some(value) = line.strip_prefix("class:") {
-            item.class = Some(value.trim().to_owned());
+        if line.trim() == "none: true" && line.starts_with("  ") {
+            item.owner_none = true;
         }
         if let Some(value) = line.strip_prefix("required_caps:") {
             let value = value.trim().trim_start_matches('[').trim_end_matches(']');
@@ -365,12 +366,12 @@ fn every_reachable_service_is_classified_and_writers_declare_live_write() {
         match class {
             Class::WritesProject(_) => {
                 let declares = item.required_caps.iter().any(|cap| cap == LIVE_WRITE);
-                let operator_only = item.class.as_deref() == Some("operator_only");
+                let operator_only = item.owner_none && !item.required_caps.is_empty();
                 assert!(
                     declares != operator_only,
-                    "{name} writes a project: it must declare {LIVE_WRITE} or be signed operator_only, not both nor neither: {:?}, class {:?}",
+                    "{name} writes a project: it must declare {LIVE_WRITE} or be a node-wide service behind its own capability, not both nor neither: {:?}, owner none {:?}",
                     item.required_caps,
-                    item.class
+                    item.owner_none
                 );
             }
             Class::Not(_) => assert!(
@@ -393,7 +394,7 @@ fn every_alias_of_projects_add_is_operator_only() {
             ["ryeos.execute.service.projects/add"],
             "{alias}"
         );
-        assert_eq!(item.class.as_deref(), Some("operator_only"), "{alias}");
+        assert!(item.owner_none, "{alias}");
     }
     // The host-folder registration keeps its operator-seat gate (1.250 (k)).
     let handler = std::fs::read_to_string(

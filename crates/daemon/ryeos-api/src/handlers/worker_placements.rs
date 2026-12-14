@@ -5328,6 +5328,10 @@ mod authority_tests {
             updated_at_ms: 2,
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             slot_value_digests: None,
+            owner_identity:
+                "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
         };
         let expected_session_capsules =
             BTreeMap::from([("worker".to_owned(), capsule_hash.clone())]);

@@ -119,6 +119,10 @@ async fn status_rows_carry_fix() {
                 activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
                 profile_id: id,
                 owner_principal: operator,
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: &format!("home-{id}"),
             })
             .unwrap();

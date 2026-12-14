@@ -3166,6 +3166,62 @@ config:
         ));
     }
 
+    #[test]
+    fn a_tool_declares_one_schema_key_and_any_other_is_refused() {
+        crate::skip_without_live_bundles!();
+        let kinds = live_kind_registry();
+        let tool = kinds.get("tool").expect("tool kind");
+        assert_eq!(tool.inventory_schema_keys, ["config_schema"]);
+        let ignored = tool.runtime().expect("tool runtime").ignored_keys.clone();
+        assert!(ignored.iter().any(|key| key == "config_schema"));
+        for retired in ["input_schema", "parameters"] {
+            assert!(!ignored.iter().any(|key| key == retired));
+            let intermediates = vec![RChainIntermediate {
+                executor_id: "test".into(),
+                resolved_ref: "tool:test".into(),
+                kind: "tool".into(),
+                source_path: PathBuf::from("/test.yaml"),
+                source_space: crate::contracts::ItemSpace::Project,
+                source_root: crate::contracts::ItemSourceRoot::Search {
+                    label: "test".to_owned(),
+                },
+                parsed: json!({
+                    "config": {"command": "/bin/true", "timeout_secs": 1},
+                    retired: {"type": "object"}
+                }),
+            }];
+            let registry = RuntimeHandlerRegistry::with_builtins();
+            let parsers =
+                crate::parsers::test_helpers::dispatcher_with_canonical_bundle_descriptors();
+            let ts = TrustStore::empty();
+            let roots = empty_roots();
+            let err = compile_with_handlers(
+                &intermediates,
+                &PathBuf::from("/t.py"),
+                &["test".into()],
+                &ignored,
+                &registry,
+                &json!(null),
+                &HashMap::new(),
+                &HostEnvBindings::default(),
+                None,
+                &parsers,
+                &kinds,
+                &ts,
+                &ts,
+                &roots,
+                ResolutionTrustClass::TrustedBundle,
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, EngineError::UnknownRuntimeBlock { ref key, .. } if key == retired),
+                "expected UnknownRuntimeBlock for `{retired}`, got: {err:?}",
+            );
+        }
+    }
+
     // ── Test: no runtime config errors ──────────────────────────────────
 
     #[test]

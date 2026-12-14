@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T08:52:40Z:0d6f909bc615dec6a994c7d2fb1282898c49e6d90ce48485650d0695857f6e98:6xwO/ZEmHwHcrEpvQBMOoE6qLAQ0vo98iaVAvwsel9pYthwSixH0ePEy7iNCxPBNUyoyHzDFaqW48FefOSXKAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:52:56Z:c2ce6fffaf9e0d80c93712302e6f9cb9ba536277e6dd03dd009aadf5b3c41885:BXCc7yJ0y56aTRHr8vTIaatE3tIXkAnh3O3xI7QyUzFffQcWFZ79ue9p6iLR9Ig6/bT46ewa4SI2tj81B9aDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -517,7 +517,7 @@ policies:
     schema: 1
     names: []
   ui_browser_sessions:
-    schema: 6
+    schema: 7
     session_ttl_secs: 28800
     session_idle_secs: 3600
     launch_token_ttl_secs: 60
@@ -564,6 +564,7 @@ policies:
       kind: seat_session
       max_replay_frame_events: 64
       max_replay_frame_bytes: 4194304
+    frame_ancestors: []
   ui_inspection:
     schema: 1
     max_event_limit: 500

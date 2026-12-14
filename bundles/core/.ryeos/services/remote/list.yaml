@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:12Z:2743054b1c326536fb34d3e27f551ecdd6a03636b3994fc068eb23bfdd75af43:mCLOBRTPDOxyQPoDcxLxtOjS4PQ4DO7lcE9cWOfBYeK2fMjwVGyYGmx944JlDTMaQqJ6qgynk9JDKJuIHdpuAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:05Z:e6d7a62b64b67d757ca5baf56f1726d5f7d70a11f94b7132c0d1371e9e461ed0:61nk1RroPvnmlLHY2fNoH8vH8fAHVWePLit+z7OUeH47HY2SfC6hhYF6bVRXFrjZPBD4TrncXmBbmh45Aw9TBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.list
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/list"]
 schema: {}

@@ -4285,6 +4285,14 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The shipped idle-outbound allowed set, read from the installed core
+    // bundle. It is printed, never measured here.
+    checks.push(if initialized {
+        crate::doctor_idle_outbound::check(&config.app_root)
+    } else {
+        crate::doctor_idle_outbound::not_checked("the node is not initialized")
+    });
+
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
     checks.push(if initialized {
@@ -6275,7 +6283,7 @@ fn ui_browser_sessions_check(
                 FAIL,
                 serde_json::json!({
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 6 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants); then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 7 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants, frame_ancestors); then run `ryeos node doctor` again",
                 }),
             )
         }
@@ -9783,7 +9791,7 @@ mod tests {
             assert_eq!(row.detail["code"], "node_policy_section_schema_stale");
             assert_eq!(row.detail["section"], "ui_browser_sessions");
             assert_eq!(row.detail["stored_schema"], 5);
-            assert_eq!(row.detail["required_schema"], 6);
+            assert_eq!(row.detail["required_schema"], 7);
             let command = row.detail["command"].as_str().unwrap();
             assert!(
                 command.starts_with(

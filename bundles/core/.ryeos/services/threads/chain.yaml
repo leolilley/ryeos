@@ -1,9 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:12Z:88064576aab6887fab6f8cbaa3f3df7a33f8ceac37da6f00f4577d6240194254:/vu7tyXho6a079mXXFJk18qvwLT8vFjlNJHTfnAZjLRz1IMAfz8VFEaUOHWciblEUNucsLUwYSDuhpytDrGIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:e03e45f84c7f73532612686d930129245cebce6a97b538e43001d394a7a463f4:o4suiUn6INWR9ynaV5wHUiw26dimumhvoDcQOrkp5SD5oJzERoNl1O7eStMfw5OGm2TlM0AI4nybVUG7xShvCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "chain"
 kind: service
 endpoint: threads.chain
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
 required_caps: []

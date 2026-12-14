@@ -110,6 +110,13 @@ impl OptionsSource for Fake {
     }
 }
 
+/// The identity a test key acts for: its digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
     let hash = "a".repeat(64);
     let base = "b".repeat(64);
@@ -155,7 +162,7 @@ fn create_thread(state: &AppState, thread_id: &str, owner: &str) {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(identity(owner)),
         })
         .unwrap();
 }
@@ -172,6 +179,7 @@ fn member(fingerprint: &str) -> HandlerContext {
         Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
         Some(format!("site:{}", "c".repeat(64))),
     )
+    .with_identity(Some(identity(fingerprint)))
 }
 
 fn operator_id(state: &AppState) -> String {
@@ -188,6 +196,7 @@ fn operator(state: &AppState) -> HandlerContext {
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+    .with_identity(Some(identity(&operator_id(state))))
 }
 
 fn ask(
@@ -401,7 +410,8 @@ fn an_item_reads_its_own_model_and_never_a_rebind_it_may_not_have() {
         true,
         Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
         Some(format!("site:{}", "c".repeat(64))),
-    );
+    )
+    .with_identity(Some(identity(MEMBER)));
     let error = ask(
         &state,
         &bare,
@@ -423,7 +433,8 @@ fn an_item_without_a_model_block_says_the_binding_supplies_it() {
         true,
         Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
         Some(format!("site:{}", "c".repeat(64))),
-    );
+    )
+    .with_identity(Some(identity(MEMBER)));
     let read = ask(
         &state,
         &ctx,
@@ -567,7 +578,8 @@ fn a_choice_the_caller_may_not_execute_is_not_offered() {
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
-    );
+    )
+    .with_identity(Some(identity(&operator_id(&state))));
     let (code, _, body) = refusal(
         offered(
             &state,

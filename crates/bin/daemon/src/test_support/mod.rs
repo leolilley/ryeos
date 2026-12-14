@@ -53,6 +53,7 @@ pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
+pub mod launcher;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
@@ -114,7 +115,7 @@ pub fn ryeosd_binary() -> PathBuf {
 }
 
 fn ryeosd_command() -> Command {
-    let mut command = Command::new(ryeosd_binary());
+    let mut command = launcher::command(ryeosd_binary());
     // Debug daemon builds cross the default 2 MiB Tokio worker stack while
     // constructing the fully verified inventory/launch closure used by these
     // real-process integration tests. Release installs are optimized below

@@ -56,7 +56,7 @@ pub async fn handle(
     let run = state
         .state_store
         .run_chains(&req.thread_id, max_chains, |owner| {
-            ctx.require_owner(owner).is_ok()
+            ctx.require_owner(&state.engine.trust_store, owner).is_ok()
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
@@ -231,7 +231,7 @@ mod tests {
             origin_site_id: "site:test".to_owned(),
             upstream_thread_id: (!is_root).then(|| chain_root_id.to_owned()),
             requested_by: Some(owner.to_owned()),
-            owner: None,
+            owner: Some(identity(owner)),
             backend_kind: None,
             project_root: None,
             project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
@@ -327,8 +327,16 @@ mod tests {
         Seeded { c1_spawn, g1_spawn }
     }
 
+    /// The identity a test key acts for: its digest as an identity id.
+    fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+            .parse()
+            .unwrap()
+    }
+
     fn caller(key: &str, max_chains: Option<u64>) -> HandlerContext {
-        let ctx = HandlerContext::new(key.to_owned(), Vec::new(), true);
+        let ctx = HandlerContext::new(key.to_owned(), Vec::new(), true)
+            .with_identity(Some(identity(key)));
         match max_chains {
             Some(bound) => {
                 ctx.with_service_limits(ServiceLimits::from_bounds([(MAX_CHAINS_LIMIT, bound)]))

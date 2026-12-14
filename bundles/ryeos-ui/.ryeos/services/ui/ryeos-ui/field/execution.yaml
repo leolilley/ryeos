@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:13Z:cd65f39cd4c8be78f7f96a6e7316bb08c76af17f564b9dd18b5ec4d53585ae08:0WzGGHsyb2C3naCJy94m0IQx1lilrhFfgRCuVfQYZv2vj9NIC861kyPMxL80zXMPGQonbG8JLgkXizB0UgRhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:83e1ecca06ac4b200899688d9e3d14f67bc9e583c23086d1357ac0e7911143e3:wJyDAiAPQv191wC/ohLS2F+OuLmPIy/rQkdH0pcC70BDTuFTJSg1qZOwpgOY4TG5+i3cWUkFIzxAXbetPMeFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/field/execution
 version: "1.0.0"
 description: Returns bounded live execution, occurrence, artifact, and hook-evidence facts.
 endpoint: ui.ryeos.field.execution
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

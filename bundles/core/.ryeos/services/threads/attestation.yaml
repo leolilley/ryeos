@@ -1,9 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:12Z:515319c813672ad48b6a4269b281fdc7212322a662c0726ac034479d128075f3:grKAZhjL7aMoGq1AFCsbfx2pp3XGrPg69tMBEkYilM4DrNLyDsNCARW5brL85R4B6tyNTJJZgs4/0kSsLq0CCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:06Z:41b6a480050515d5c8cd2d52057dea8b32d0601810f5d0152c506f199e525d2c:F0yeIJ4UqH+cU8IeCJ1VgSfIGgp1jXzASX0/HxNkacJjbG7iKhK0pWLpn0+S5Ku6YPlSyId5uXA497eCTkZPAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "attestation"
 kind: service
 endpoint: threads.attestation
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
 required_caps: []

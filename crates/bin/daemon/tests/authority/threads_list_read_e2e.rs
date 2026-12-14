@@ -7,9 +7,9 @@
 //! threads in it and outside any project. These tests prove, on a real
 //! daemon, that:
 //!
-//! 1. a stated project's thread is listed to every key of its owner, a
-//!    projectless thread only to the key that launched it, and nothing of P
-//!    to Q;
+//! 1. a stated project's thread and a projectless thread are both listed
+//!    to every key of the identity that launched them, and nothing of P to
+//!    Q;
 //! 2. the cursor pages without repeating a row, the pages together are the
 //!    unpaged answer, and a cursor that was altered or that another
 //!    principal presents is refused;
@@ -381,8 +381,7 @@ fn assert_cursor_refused(status: StatusCode, body: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_one_only_to_its_launcher()
- {
+async fn a_thread_is_listed_to_every_key_of_its_owner_and_to_no_other_principal() {
     let w = start().await;
     let project_thread = launch_in_project(&w, &w.p1).await;
     let projectless_thread = launch_projectless(&w, &w.p1).await;
@@ -424,12 +423,12 @@ async fn a_project_thread_is_listed_to_every_key_of_its_owner_and_a_projectless_
         "{body:#}"
     );
 
-    // P2 speaks for P's owner: it reads the project's thread, never the
-    // projectless thread P1 launched.
+    // P2 speaks for P's owner: a thread is owned by the identity that
+    // launched it, so P2 reads the project's thread and the projectless one.
     let (status, body) = list_as(&w, &w.p2, json!({"limit": 200})).await;
     let p2_ids = listed_ids(status, &body);
     assert!(p2_ids.contains(&project_thread), "{body:#}");
-    assert!(!p2_ids.contains(&projectless_thread), "{body:#}");
+    assert!(p2_ids.contains(&projectless_thread), "{body:#}");
 
     // Q is another principal: none of P's threads.
     let (status, body) = list_as(&w, &w.q, json!({"limit": 200})).await;
@@ -607,7 +606,8 @@ async fn a_project_named_by_identity_narrows_the_listing_and_a_path_is_refused()
         assert_eq!(row["project"]["identity"], json!(w.identity), "{body:#}");
     }
 
-    // P2 naming the same project reads its thread; Q reads none of it.
+    // P2 naming the same project reads its thread and, narrowed, not the
+    // projectless one; Q reads none of it.
     let (status, body) = list_as(&w, &w.p2, json!({"project": w.identity, "limit": 200})).await;
     let p2_ids = listed_ids(status, &body);
     assert!(p2_ids.contains(&project_thread), "{body:#}");
@@ -640,18 +640,26 @@ async fn a_thread_of_an_exact_id_only_kind_is_left_out_unless_asked_and_asking_w
     assert!(ids.contains(&ordinary), "{body:#}");
     assert!(ids.contains(&probe), "listed when asked for: {body:#}");
 
-    // Asked for, a reader who may not read it still does not list it: another
-    // principal, and a second key of P's owner (the thread is projectless, so
-    // only its launcher reads it).
-    for key in [&w.q, &w.p2] {
-        let (status, body) = list_as(
-            &w,
-            key,
-            json!({"limit": 200, "include_exact_id_only": true}),
-        )
-        .await;
-        let ids = listed_ids(status, &body);
-        assert!(!ids.contains(&probe), "not widened: {body:#}");
-        assert!(!ids.contains(&ordinary), "not widened: {body:#}");
-    }
+    // Asked for, a second key of P's owner reads both, since a thread is
+    // owned by its launcher's identity.
+    let (status, body) = list_as(
+        &w,
+        &w.p2,
+        json!({"limit": 200, "include_exact_id_only": true}),
+    )
+    .await;
+    let ids = listed_ids(status, &body);
+    assert!(ids.contains(&ordinary), "{body:#}");
+    assert!(ids.contains(&probe), "{body:#}");
+
+    // Asked for, a reader who may not read it still does not list it.
+    let (status, body) = list_as(
+        &w,
+        &w.q,
+        json!({"limit": 200, "include_exact_id_only": true}),
+    )
+    .await;
+    let ids = listed_ids(status, &body);
+    assert!(!ids.contains(&probe), "not widened: {body:#}");
+    assert!(!ids.contains(&ordinary), "not widened: {body:#}");
 }
