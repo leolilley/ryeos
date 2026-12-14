@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T06:27:42Z:d487c52f21d9e0db1efbf039e4f888ef2fb456a3df67382b919656be283d0a1d:9+K4ZV2EetDnhw9Aep+Y6seOwTxdbmjulFGuLTokWgw2SeWnlzZwoN6yyObBQ/n7b8WpLnvlSMdM9zEWDmiLBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T09:03:38Z:81620a3fc9fc9ad54f4df2686ff20ce2082263d6dc5a873a53fe63d0dcb7870d:gN0JaLeGFDnTkzehAOYhKPz54zKjcsd5MaSkBSpbrw8+llrXTVkO8BtMNVHCIAJ6j75n+eAkgpAoDso3eI/fDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -191,6 +191,7 @@ fi
 
 # 4. Its stored input events, in order.
 rc="$(call events/replay "$(python3 -I -c 'import json,sys; print(json.dumps({"thread_id": sys.argv[1], "limit": 500}))' "$thread_id")")"
+cp "$tmp/call.out" "$tmp/replay.json"
 inputs="$(python3 -I - "$tmp/call.out" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
@@ -219,6 +220,31 @@ then
     pass "4. the stored inputs are launch (the directive's prompt with \"Begin.\") then input (\"$later_text\")"
 else
     fail_check "4. the stored inputs are not launch then input with their texts"
+fi
+# No input is stored a second time, or only, without its origin: across every
+# stored cognition_in, the later text is in exactly one, and that one is
+# origin input; "Begin." is only ever under origin launch.
+if python3 -I - "$tmp/replay.json" "$later_text" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+later = sys.argv[2]
+body = doc if "events" in doc else doc.get("result", {})
+records = []
+for event in body.get("events", []):
+    if event.get("event_type") != "cognition_in":
+        continue
+    payload = event.get("payload") or {}
+    text = " ".join(str(part.get("text") or "") for part in payload.get("parts") or [])
+    records.append((payload.get("origin"), text))
+with_later = [origin for origin, text in records if later in text]
+with_begin = [origin for origin, text in records if "Begin." in text]
+print("cognition_in holding the later text, by origin:", with_later, "; holding \"Begin.\":", with_begin)
+sys.exit(0 if with_later == ["input"] and with_begin and set(with_begin) == {"launch"} else 1)
+PY
+then
+    pass "4b. the later text is stored once, as origin input; \"Begin.\" only as origin launch"
+else
+    fail_check "4b. an input is stored without its origin, or more than once"
 fi
 
 # 5. The stub's second request carries the later input.
