@@ -468,6 +468,23 @@ pub struct RuntimeSpec {
     pub ignored_keys: Vec<String>,
 }
 
+impl RuntimeSpec {
+    /// The first top-level key of an item that is neither one of this kind's
+    /// `ignored_keys` nor claimed by one of its declared handlers. The
+    /// compiler refuses such a key when it builds a plan, and a bundle
+    /// refuses the item when it loads; both ask here, so a key the kind does
+    /// not name is judged by the kind's own lists and nothing else.
+    pub fn unclaimed_key<'a>(
+        &self,
+        item: &'a serde_json::Map<String, serde_json::Value>,
+    ) -> Option<&'a str> {
+        item.keys().map(String::as_str).find(|key| {
+            !self.ignored_keys.iter().any(|ignored| ignored == key)
+                && !self.handlers.iter().any(|decl| decl.type_ == *key)
+        })
+    }
+}
+
 /// Signed selection of the protocol for a subprocess terminator.
 ///
 /// The static string form preserves the existing descriptor wire shape. The

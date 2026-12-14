@@ -146,6 +146,12 @@ async fn a_tool_declaring_a_retired_schema_key_is_refused_and_never_runs() {
             0,
             "a tool carrying `{key}` is refused before it runs"
         );
+        // The model sees the platform's one refusal for a plan that could
+        // not be built, not the key: the typed code and `retryable: false`.
+        let refused = tool_result_text(&rig, 1, "call_old").await;
+        let body: Value = serde_json::from_str(&refused).expect("a JSON result");
+        assert_eq!(body["error"]["code"], "subprocess_run_failed", "{refused}");
+        assert_eq!(body["error"]["retryable"], false, "{refused}");
     }
 }
 
