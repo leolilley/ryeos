@@ -827,6 +827,21 @@ fn preflight_verify_bundle_in_context_inner(
                 continue;
             }
 
+            if let (Some(runtime), Some(item)) = (kind_schema.runtime(), parsed.as_object())
+                && let Some(key) = runtime.unclaimed_key(item)
+            {
+                failures.push(format!(
+                    "{}: {}",
+                    rel.display(),
+                    ryeos_engine::error::EngineError::UnknownRuntimeBlock {
+                        key: key.to_owned(),
+                        kind: kind_name.to_owned(),
+                        source_path: file_path.clone(),
+                    }
+                ));
+                continue;
+            }
+
             let sig_header = ryeos_engine::item_resolution::parse_signature_header(
                 &content,
                 &source_format.signature,
@@ -2113,6 +2128,10 @@ composed_value_contract:
         }
 
         fn add_test_item_kind_schema(&self, composer: &str, contract: &str) {
+            self.add_test_item_kind_schema_with(composer, contract, "");
+        }
+
+        fn add_test_item_kind_schema_with(&self, composer: &str, contract: &str, extra: &str) {
             self.add_signed_kind_schema(
                 "mykind",
                 &format!(
@@ -2129,6 +2148,7 @@ resolution: []
 composer: {composer}
 composed_value_contract:
 {contract}
+{extra}
 "##
                 ),
             );
@@ -3198,6 +3218,61 @@ optional: {}
         assert_eq!(typed.code, "bundle_file_too_large");
         assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
         assert!(typed.path.ends_with("items/demo.yaml"));
+    }
+
+    fn runtime_kind_fixture(layout: &BundleLayout, parsed_value: serde_json::Value) {
+        layout.add_test_parser_kind_schema();
+        layout.add_test_item_kind_schema_with(
+            IDENTITY_COMPOSER,
+            &indented_contract(
+                "root_type: mapping\nrequired: {}\noptional: {}\nstrict_fields: warn\n",
+            ),
+            "runtime:\n  handlers: []\n  ignored_keys: [name, config_schema]\n",
+        );
+        layout.add_fixed_parser_descriptor();
+        layout.add_fixed_parser_handler(parsed_value);
+        layout.write_signed_item("items/demo.yaml", "name: demo\n");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+    }
+
+    #[test]
+    fn an_item_carrying_a_key_its_kind_does_not_name_is_refused_at_load() {
+        let layout = BundleLayout::new("test-bundle");
+        runtime_kind_fixture(
+            &layout,
+            serde_json::json!({ "name": "demo", "input_schema": { "type": "object" } }),
+        );
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("unknown runtime block `input_schema`"),
+            "{err}"
+        );
+        assert!(err.contains("items/demo.yaml"), "{err}");
+    }
+
+    #[test]
+    fn an_item_carrying_only_keys_its_kind_names_loads() {
+        let layout = BundleLayout::new("test-bundle");
+        runtime_kind_fixture(
+            &layout,
+            serde_json::json!({ "name": "demo", "config_schema": { "type": "object" } }),
+        );
+        preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect("an item whose keys the kind names loads");
     }
 
     #[test]
