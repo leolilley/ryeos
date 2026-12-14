@@ -1848,6 +1848,7 @@ impl ProviderConfig {
             // happens to pick.
             let resolved = self.merge_profile(profile);
             let profile_context = format!("{context} profile {}", profile.name);
+            codec::validate_against_codec(&resolved, &profile_context)?;
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
             if let Some(spend_authority) = resolved.spend_authority.as_ref() {
@@ -2542,32 +2543,11 @@ where
 }
 
 impl ResolvedProviderSnapshot {
-    /// Reads a sealed snapshot at resume. A snapshot sealed under a family
-    /// this build no longer registers, or before a record carried its
-    /// `capabilities`, is refused with `provider_snapshot_family_retired`
-    /// rather than guessed at: the resumed turn would otherwise encode a
-    /// request the sealed record never declared.
+    /// Reads a sealed snapshot at resume through the same decoder a record
+    /// loads through, so a family this build no longer registers is refused
+    /// `provider_family_unregistered` and a snapshot sealed before records
+    /// carried `capabilities` fails as a missing field, never guessed at.
     pub fn from_sealed_value(value: Value) -> Result<Self> {
-        let provider = value.get("provider");
-        let family = provider
-            .and_then(|p| p.get("family"))
-            .and_then(Value::as_str);
-        if let Some(family) = family
-            && ProtocolFamily::parse(family).is_none()
-        {
-            bail!(
-                "provider_snapshot_family_retired: the sealed provider snapshot names family \
-                 `{family}`, which no codec in this build registers; re-launch the directive \
-                 so a fresh snapshot is sealed"
-            );
-        }
-        if provider.is_some_and(|p| p.get("capabilities").is_none()) {
-            bail!(
-                "provider_snapshot_family_retired: the sealed provider snapshot carries no \
-                 `capabilities`, so it was sealed before a record declared them; re-launch \
-                 the directive so a fresh snapshot is sealed"
-            );
-        }
         serde_json::from_value(value)
             .map_err(|e| anyhow::anyhow!("sealed provider snapshot does not decode: {e}"))
     }

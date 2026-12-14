@@ -99,23 +99,47 @@ fn a_family_whose_streaming_mode_differs_from_its_codecs_is_refused() {
     );
 }
 
+fn sealed(provider: Value) -> Value {
+    json!({
+        "provider_id": "p",
+        "model_name": "m",
+        "context_window": 1000,
+        "sampling": null,
+        "reasoning": null,
+        "matched_profile": null,
+        "config_value_digest": "d",
+        "config_sources": [],
+        "config_hash": "h",
+        "provider": provider,
+    })
+}
+
 #[test]
 fn a_snapshot_sealed_under_a_retired_family_is_refused_typed_at_resume() {
-    use serde_json::json;
-    let retired = json!({"provider": {"family": "anthropic_messages", "capabilities": {"seed": false, "temperature": true}}});
-    let error = crate::ResolvedProviderSnapshot::from_sealed_value(retired)
+    let mut provider = shipped("anthropic");
+    provider["family"] = json!("anthropic_messages");
+    let error = crate::ResolvedProviderSnapshot::from_sealed_value(sealed(provider))
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("provider_snapshot_family_retired"),
-        "{error}"
-    );
-    let unsealed = json!({"provider": {"family": "chat_completions"}});
-    let error = crate::ResolvedProviderSnapshot::from_sealed_value(unsealed)
+    assert!(error.contains("provider_family_unregistered"), "{error}");
+    assert!(error.contains("`anthropic_messages`"), "{error}");
+}
+
+#[test]
+fn a_snapshot_sealed_without_capabilities_is_refused_at_resume() {
+    let mut provider = shipped("anthropic");
+    provider.as_object_mut().unwrap().remove("capabilities");
+    let error = crate::ResolvedProviderSnapshot::from_sealed_value(sealed(provider))
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("provider_snapshot_family_retired"),
-        "{error}"
-    );
+    assert!(error.contains("capabilities"), "{error}");
+}
+
+#[test]
+fn a_profile_declaring_a_capability_its_family_cannot_encode_is_refused() {
+    let mut value = shipped("anthropic");
+    value["profiles"] = json!([{"name": "over", "match": ["*"], "capabilities": {"seed": true, "temperature": true}}]);
+    let error = load(value).unwrap().validate("").unwrap_err().to_string();
+    assert!(error.contains("provider_capability_unencodable"), "{error}");
+    assert!(error.contains("profile over"), "{error}");
 }
