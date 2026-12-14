@@ -157,7 +157,9 @@ async fn chain_threads(rig: &Rig, root: &str) -> Vec<(String, String)> {
 /// stayed the same across several polls (a successor appears a moment after
 /// its predecessor settles).
 async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    const SETTLE_BOUND: Duration = Duration::from_secs(300);
+    let began = std::time::Instant::now();
+    let deadline = began + SETTLE_BOUND;
     let mut stable = 0u32;
     let mut last_count = 0usize;
     loop {
@@ -171,6 +173,14 @@ async fn wait_chain_settled(rig: &Rig, root: &str) -> Vec<(String, String)> {
         }
         last_count = chain.len();
         if stable >= 6 || std::time::Instant::now() >= deadline {
+            // The elapsed time and thread count are printed so a slow chain
+            // shows how slow, and how long it was, in the test output.
+            eprintln!(
+                "chain {root} settled={} after {:?} of {SETTLE_BOUND:?} with {} threads: {chain:?}",
+                stable >= 6,
+                began.elapsed(),
+                chain.len(),
+            );
             return chain;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
