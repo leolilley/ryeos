@@ -91,12 +91,16 @@ fn a_three_link_chain_breaks_at_the_first_link_that_lost_the_capability() {
     source.0[0].holdings.clear();
     let (live, dead) = live_holdings(&c, &mut source).unwrap();
     assert!(live.is_empty());
-    // C's own issuer, B, holds nothing live now; the broken link is B's.
+    // C's issuer B would hold it but for its own link to A, which broke: C's
+    // refusal names that first broken link, A.
     assert_eq!(dead.len(), 1);
-    assert!(matches!(
+    assert_eq!(
         dead[0].1,
-        IssuerRefusal::NotHolding { .. } | IssuerRefusal::Missing { .. }
-    ));
+        IssuerRefusal::NotHolding {
+            link: a.clone(),
+            capability: READ.to_owned()
+        }
+    );
     let (b_live, b_dead) = live_holdings(&b, &mut source).unwrap();
     assert!(b_live.is_empty());
     assert_eq!(b_dead.len(), 1);

@@ -272,19 +272,23 @@ fn walk(
                 issuer_cache.len() - 1
             }
         };
-        let (_, issuer_holdings, _) = &issuer_cache[index];
+        let (_, issuer_holdings, issuer_dead) = &issuer_cache[index];
         for holding in grant.holdings {
             if issuer_holds(&issuer, issuer_holdings, &holding) {
                 live.push(holding);
-            } else {
-                dead.push((
-                    holding.clone(),
-                    IssuerRefusal::NotHolding {
-                        link: issuer.clone(),
-                        capability: holding.capability.clone(),
-                    },
-                ));
+                continue;
             }
+            // The issuer would hold it but for a link further up that broke:
+            // name that link, the first one that lost the capability.
+            let upstream = issuer_dead
+                .iter()
+                .find(|(held, _)| issuer_holds(&issuer, std::slice::from_ref(held), &holding))
+                .map(|(_, refusal)| refusal.clone());
+            let refusal = upstream.unwrap_or_else(|| IssuerRefusal::NotHolding {
+                link: issuer.clone(),
+                capability: holding.capability.clone(),
+            });
+            dead.push((holding, refusal));
         }
     }
     path.remove(identity);

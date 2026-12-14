@@ -1215,6 +1215,10 @@ fn verify_delegated(
 mod condition_tests;
 
 #[cfg(test)]
+#[path = "auth_issuer_tests.rs"]
+mod issuer_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn verifier_matches_shared_request_signing_vectors() {
