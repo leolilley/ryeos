@@ -206,20 +206,35 @@ pub fn judge_grant(
     }
     impl IssuerGrants for One<'_> {
         fn grants_of(&mut self, identity: &PrincipalId) -> Result<Vec<HeldGrant>, String> {
-            if *identity == self.grant.holder {
-                return Ok(vec![self.grant.clone()]);
+            if *identity != self.grant.holder {
+                return self.rest.grants_of(identity);
             }
-            self.rest.grants_of(identity)
+            // A grant its holder passed on to itself (one of its keys to
+            // another) is judged against the holder's other grants.
+            if self.grant.issued.kind == IssueKind::PassedOn
+                && self.grant.issued.issuer == self.grant.holder
+            {
+                let mut grants = self.rest.grants_of(identity)?;
+                grants.push(self.grant.clone());
+                return Ok(grants);
+            }
+            Ok(vec![self.grant.clone()])
         }
     }
     let holder = grant.holder.clone();
-    live_holdings(
+    let (live, dead) = live_holdings(
         &holder,
         &mut One {
             grant,
             rest: source,
         },
-    )
+    )?;
+    // A holding the holder holds live through any grant read here is live.
+    let dead = dead
+        .into_iter()
+        .filter(|(lost, _)| !live.contains(lost))
+        .collect();
+    Ok((live, dead))
 }
 
 fn walk(
@@ -241,6 +256,12 @@ fn walk(
     }
     let mut live = Vec::new();
     let mut dead = Vec::new();
+    // A grant the identity passed on to itself (one of its keys to another)
+    // is judged after the rest, against what the identity's other grants
+    // hold, so it is never its own issuer.
+    let (own, grants): (Vec<_>, Vec<_>) = grants.into_iter().partition(|grant| {
+        grant.issued.kind == IssueKind::PassedOn && grant.issued.issuer == *identity
+    });
     // The issuer's own holdings, read once per identity on this walk.
     let mut issuer_cache: Vec<(PrincipalId, Vec<Holding>, Vec<(Holding, IssuerRefusal)>)> =
         Vec::new();
@@ -286,6 +307,24 @@ fn walk(
                 .map(|(_, refusal)| refusal.clone());
             let refusal = upstream.unwrap_or_else(|| IssuerRefusal::NotHolding {
                 link: issuer.clone(),
+                capability: holding.capability.clone(),
+            });
+            dead.push((holding, refusal));
+        }
+    }
+    let held = live.clone();
+    for grant in own {
+        for holding in grant.holdings {
+            if issuer_holds(identity, &held, &holding) {
+                live.push(holding);
+                continue;
+            }
+            let upstream = dead
+                .iter()
+                .find(|(lost, _)| issuer_holds(identity, std::slice::from_ref(lost), &holding))
+                .map(|(_, refusal)| refusal.clone());
+            let refusal = upstream.unwrap_or_else(|| IssuerRefusal::NotHolding {
+                link: identity.clone(),
                 capability: holding.capability.clone(),
             });
             dead.push((holding, refusal));

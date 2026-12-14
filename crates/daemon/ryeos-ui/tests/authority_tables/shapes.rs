@@ -79,9 +79,9 @@ pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
     GrantTerms {
         expires_at,
         authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
-        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+        issued: ryeos_node_runtime::identity::Issuance::admission(
             ryeos_node_runtime::grant_body::test_identity(),
-            &"9".repeat(64),
+            "test-fixture",
         ),
     }
 }

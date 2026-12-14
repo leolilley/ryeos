@@ -218,3 +218,29 @@ fn judging_one_presented_grant_reads_only_that_grant_and_its_issuers() {
     assert!(live.is_empty());
     assert_eq!(dead.len(), 1);
 }
+
+#[test]
+fn a_grant_an_identity_passed_on_to_its_own_key_is_judged_against_its_other_grants() {
+    let a = id('1');
+    let mut source = Grants(vec![admission(&a, vec![holding(READ, Scope::Any)])]);
+    let second_key = passed_on(
+        &a,
+        &a,
+        vec![holding(READ, Scope::Any), holding("other", Scope::Any)],
+    );
+    let (live, dead) = judge_grant(&second_key, &mut source).unwrap();
+    assert!(live.iter().any(|held| held.capability == READ));
+    assert_eq!(dead.len(), 1);
+    assert_eq!(dead[0].0.capability, "other");
+    assert_eq!(
+        dead[0].1,
+        IssuerRefusal::NotHolding {
+            link: a.clone(),
+            capability: "other".to_owned(),
+        }
+    );
+
+    source.0[0].holdings.clear();
+    let (_, dead) = judge_grant(&second_key, &mut source).unwrap();
+    assert_eq!(dead.len(), 2);
+}

@@ -533,7 +533,9 @@ impl GrantTerms {
         Self {
             expires_at: GrantExpiry::At(4_102_444_800),
             authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
-            issued: Issuance::passed_on(crate::grant_body::test_identity(), &"9".repeat(64)),
+            // An admission stands on its own; a fixture that passes a grant
+            // on names its issuer.
+            issued: Issuance::admission(crate::grant_body::test_identity(), "test-fixture"),
         }
     }
 }
