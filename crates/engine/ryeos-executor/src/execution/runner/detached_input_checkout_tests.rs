@@ -217,13 +217,14 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
             false,
         )
         .unwrap();
-        (checkout, prepared)
+        // The provenance owns the checkout: keep it alive with the result.
+        (checkout, prepared, provenance)
     };
     let read = |root: &Path, file: &str| std::fs::read_to_string(root.join(file)).unwrap();
 
-    let (first_checkout, first_prepared) = child(&first, "T-runtime-parent");
+    let (first_checkout, first_prepared, _first_provenance) = child(&first, "T-runtime-parent");
     assert_eq!(read(&first_prepared.path, "data/a.txt"), "first write\n");
-    let (second_checkout, second_prepared) = child(&second, "T-runtime-second");
+    let (second_checkout, second_prepared, _second_provenance) = child(&second, "T-runtime-second");
     assert_eq!(
         read(&second_prepared.path, "data/a.txt"),
         "second write\n",
