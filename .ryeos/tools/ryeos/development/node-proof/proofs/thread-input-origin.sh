@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T04:44:00Z:3dec9ecec28517b645eba26eba32b004e7b3c110e6193fd0e03a6c4dc393549f:kd12uzt1Ie6icktIVPW33SYGsCLGp7O/8Nlo/kaq+HV8/0qZKHBasAMRO3eEUqQXedJJ5NWc/Rf96ZKc5zzfBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T04:44:07Z:8d109c5c15361467a0fead88cf9f1db35687f2f8a1667bd22d48e3658594e4b7:S1RJ4MmetAsDX/YJxyzio9HbEUrjBFTvwCnPYcJGlS5FbWasWpG8xSPZ9716wZWqqdmMGz/2ZJ/Ajbfbc4e1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -109,7 +109,7 @@ kill -0 "$stub_pid" 2>/dev/null || { note "FAIL the stub did not stay up: $(tail
 note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
 
 # The project: the general tier routed to local-openai, and one directive,
-# both signed with the development key the node's trust file pins.
+# both signed by the node's operator below.
 project="$work/thread-input-origin-project"
 rm -rf "$project"
 mkdir -p "$project/.ryeos/config/ryeos-runtime" "$project/.ryeos/directives/proof"
