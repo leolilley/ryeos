@@ -2,7 +2,10 @@ use serde_json::json;
 
 use super::*;
 use crate::objects::thread_event::NewEvent;
-use crate::objects::thread_snapshot::ThreadSnapshotBuilder;
+use crate::objects::thread_snapshot::{
+    CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
+    CapturedThreadHistoryPolicy, ThreadHistoryRetention, ThreadSnapshotBuilder,
+};
 use crate::projection::{project_event, project_thread_snapshot};
 use crate::queries::{ThreadListFilter, ThreadSort, list_threads_query};
 use crate::test_support::TestProjection;
@@ -25,7 +28,7 @@ struct Thread {
 
 impl Thread {
     fn snapshot(&self, db: &ProjectionDb) {
-        let snapshot = ThreadSnapshotBuilder::new(
+        let mut builder = ThreadSnapshotBuilder::new(
             self.thread_id,
             self.chain_root_id,
             "directive",
@@ -33,8 +36,21 @@ impl Thread {
             "runtime:directive-runtime",
         )
         .requested_by(Some(self.key.to_owned()))
-        .created_at(format!("2026-12-01T00:00:{:02}Z", self.chain_seq))
-        .build();
+        .created_at(format!("2026-12-01T00:00:{:02}Z", self.chain_seq));
+        if self.thread_id == self.chain_root_id {
+            builder = builder.captured_history_policy(Some(CapturedThreadHistoryPolicy {
+                retention: ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:test/owner".to_string(),
+                item_content_hash: "11".repeat(32),
+                item_signer_fingerprint: Some("22".repeat(32)),
+                item_trust_class: CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: "33".repeat(32),
+                resolved_from: CapturedPolicyProvenance::NodeDefault {
+                    node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }));
+        }
+        let snapshot = builder.build();
         project_thread_snapshot(db, &snapshot, self.chain_root_id).unwrap();
     }
 
