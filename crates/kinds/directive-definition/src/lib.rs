@@ -1848,7 +1848,6 @@ impl ProviderConfig {
             // happens to pick.
             let resolved = self.merge_profile(profile);
             let profile_context = format!("{context} profile {}", profile.name);
-            codec::validate_against_codec(&resolved, &profile_context)?;
             resolved.validate_cache_marks_route(&profile_context)?;
             resolved.validate_cache_included_in_input_tariff(&profile_context)?;
             if let Some(spend_authority) = resolved.spend_authority.as_ref() {
@@ -1878,6 +1877,7 @@ impl ProviderConfig {
             if let Some(policy) = &profile.empty_replies {
                 policy.validate(&format!("{context} profile {}", profile.name))?;
             }
+            codec::validate_against_codec(&resolved, &profile_context)?;
         }
         if self.body_template.is_none() {
             bail!("provider config{context} has no body_template");
