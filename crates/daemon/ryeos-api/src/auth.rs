@@ -1902,7 +1902,15 @@ mod tests {
                 &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
             ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            // An admission stands on its own; a grant passed on stands only
+            // while its issuer holds what it gives.
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::admission(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    "remote-node-test",
+                ),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             site_id,
             state.identity.signing_key(),
         )

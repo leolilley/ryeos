@@ -1744,9 +1744,9 @@ async fn admit_execution_with_publication(
             .authorize(&caller_scopes, &policy)
             .map_err(|_| {
                 // A name refused because the chain it was passed on through
-                // broke is refused naming that link.
-                principal
-                    .caller_grant
+                // broke is refused naming that link. The narrowed context
+                // holds no grant, so the one admission read is used.
+                caller_grant
                     .as_ref()
                     .and_then(|grant| {
                         grant.issuer_broken(&required_cap, |pattern| {
