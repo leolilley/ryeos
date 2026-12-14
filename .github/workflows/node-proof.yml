@@ -55,6 +55,10 @@ on:
         type: choice
         options: [debug, release]
         default: debug
+      extra_packages:
+        description: Space-separated cargo packages built beside the node binaries, with the proof's own profile (for example ryeos-chat-stub); their binaries are in NODE_PROOF_BIN_DIR. Empty builds nothing extra
+        type: string
+        default: ""
 
 # The inputs, read in one place: every step uses these.
 env:
@@ -68,6 +72,7 @@ env:
   NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
   NODE_PROOF_NODE_MEMORY_BYTES: ${{ inputs.node_memory_bytes }}
   NODE_PROOF_CONTROLLER_RESERVE_BYTES: ${{ inputs.controller_reserve_bytes }}
+  NODE_PROOF_EXTRA_PACKAGES: ${{ inputs.extra_packages }}
 
 permissions:
   contents: read
@@ -95,6 +100,10 @@ jobs:
           [[ "$PROOF" =~ ^[a-z0-9-]+$ ]] || { echo "::error::proof must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$PROFILE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::profile must match ^[a-z0-9-]+$"; exit 1; }
           [[ "$NODE_PROOF_HOST_CLASS" =~ ^[a-z0-9_]+$ ]] || { echo "::error::host_class must match ^[a-z0-9_]+$"; exit 1; }
+          read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
+          for pkg in "${extra_pkgs[@]}"; do
+            [[ "$pkg" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || { echo "::error::extra_packages must be cargo package names separated by spaces, none starting with a dash"; exit 1; }
+          done
           [[ -f ".ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh" ]] || {
             echo "::error::no proof script .ryeos/tools/ryeos/development/node-proof/proofs/$PROOF.sh at this ref"
             exit 1
@@ -145,6 +154,28 @@ jobs:
             --features model-provider-setup,scheduling
           cargo build --locked "${profile_args[@]}" --no-default-features -p ryeos-cli --bin ryeos \
             --features model-provider-setup,scheduling
+
+      - name: Build the extra packages
+        # Optional, for a proof that needs a binary the distribution does not
+        # carry (a model stub, say). Built in the workflow's own step, with the
+        # proof's profile, so the build shows in the run and not inside the
+        # proof. Nothing runs here when the input is empty.
+        if: ${{ env.NODE_PROOF_EXTRA_PACKAGES != '' }}
+        run: |
+          case "$NODE_PROOF_BUILD" in
+            debug) profile_args=() ;;
+            release) profile_args=(--release) ;;
+            *) echo "::error::build must be debug or release"; exit 1 ;;
+          esac
+          read -ra extra_pkgs <<<"$NODE_PROOF_EXTRA_PACKAGES"
+          for pkg in "${extra_pkgs[@]}"; do
+            cargo build --locked "${profile_args[@]}" -p "$pkg"
+            test -x "$PWD/target/$NODE_PROOF_BUILD/$pkg" || {
+              echo "::error::package $pkg did not produce a binary named $pkg"
+              exit 1
+            }
+          done
+          echo "NODE_PROOF_BIN_DIR=$PWD/target/$NODE_PROOF_BUILD" >> "$GITHUB_ENV"
 
       - name: Bring the nodes up
         env:

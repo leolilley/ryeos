@@ -266,7 +266,7 @@ mod tests {
             .unwrap()
             .expect("grant to pin");
             let record = ScheduleSourceRecord {
-                spec_version: 2,
+                spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
                 schedule_id: schedule_id.to_owned(),
                 item_ref: "tool:test/job".to_owned(),
                 ref_bindings: std::collections::BTreeMap::new(),
@@ -281,6 +281,10 @@ mod tests {
                 project_root: None,
                 registered_at: 1_000,
                 execution: ScheduleExecution {
+                    owner:
+                        "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                            .parse()
+                            .unwrap(),
                     authority: ScheduleExecutionAuthority::Authenticated {
                         principal_id: format!("fp:{}", self.principal_fp()),
                         principal_class: AuthorizedKeyPrincipalClass::LocalClient,

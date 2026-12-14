@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:13Z:9e53b8b51bb55df7d3ee0f2e923605344a5d479862753350107398ca56219a14:UkgBB6aUxBrwD0cHb+UmhAoWVReWTChpmQ7Ge6FQ1Gaohv8K3ynD8dpsCvj4zvb3sW9pTz0RAY5lKXF7jiS3Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:163d0c9cb18bb890143a5198c40d8ccf3ba621e5828ea0b4a4b454f293c0f3b0:nP1L2or3zhhQGBZrnVhGejfTFkQzJ38KJsRV6xmD4x2MQTbvFhHMZs44TCU8600CSOz7d1/T6qLzzmp/9f/YDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: launch-mint
 version: "1.0.0"
 description: Mints a launch token bound to a browser session. Requires a verified signed caller.
 endpoint: ui.launch.mint
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 required_caps:

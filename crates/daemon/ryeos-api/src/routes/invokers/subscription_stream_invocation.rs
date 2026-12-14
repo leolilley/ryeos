@@ -34,6 +34,7 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         &self,
         ctx: RouteInvocationContext,
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
+        require_tail_capability(&ctx)?;
         // Thread ID comes from input (mode interpolates from captures).
         let thread_id = ctx
             .input
@@ -45,7 +46,8 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
         // Last-Event-ID for resumption.
         let last_event_id = parse_last_event_id(&ctx.headers)?;
 
-        // Ownership check: only the thread creator can subscribe.
+        // Ownership check: only the identity that owns the thread can
+        // subscribe.
         let principal = ctx
             .principal
             .as_ref()
@@ -58,12 +60,16 @@ impl CompiledRouteInvocation for CompiledSubscriptionStreamInvocation {
             .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?
             .ok_or(RouteDispatchError::NotFound)?;
 
-        let requested_by = match &thread_detail.requested_by {
-            Some(r) => r,
-            None => return Err(RouteDispatchError::NotFound),
-        };
-
-        if principal.id != *requested_by {
+        let owner = ryeos_app::record_owner::stamped_owner(
+            &ctx.state,
+            &thread_detail.chain_root_id,
+            &thread_detail.thread_id,
+        )
+        .map_err(|e| RouteDispatchError::Internal(format!("{e:#}")))?;
+        if !principal
+            .handler_context()
+            .is_owner(&ctx.state.engine.trust_store, owner.as_ref())
+        {
             return Err(RouteDispatchError::NotFound);
         }
 

@@ -93,6 +93,7 @@ pub mod operator_authority;
 pub mod operator_external_content;
 pub mod operator_guest_runtime_materialization;
 pub mod operator_runtime_snapshot;
+pub mod owner_resolvers;
 pub mod persistent_session;
 pub mod persistent_session_admission;
 pub mod prepared_evidence_attachment;
@@ -112,6 +113,7 @@ pub mod qualification_consumer_input;
 mod qualification_consumer_observation;
 pub mod qualification_workspace_custody;
 pub mod reads_projection;
+pub mod record_owner;
 pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
@@ -144,6 +146,7 @@ pub mod stranded_job_scopes_report;
 pub use selected_invocation_bookkeeping::{
     SelectedBorrowReturn, SelectedBorrowTicket, SelectedGeneration, SelectedTicket,
 };
+pub mod service_owner;
 pub mod service_registry;
 pub mod source_closure_admission;
 pub mod standalone_audit;

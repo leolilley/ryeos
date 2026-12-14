@@ -15,6 +15,11 @@ use std::collections::BTreeMap;
 /// planning pass to the same iteration cap the cron planner already uses.
 pub const SCHEDULE_MAX_FIRES_LIMIT: u32 = 10_000;
 
+/// The one current `spec_version` of a signed schedule source. Version 3
+/// added the owner identity to the sealed execution; a source of any other
+/// version is refused.
+pub const SCHEDULE_SPEC_VERSION: u32 = 3;
+
 /// Admitted execution authority for a schedule, and the bounds its owner put
 /// on that authority. The bounds are optional; an absent bound is no bound,
 /// and omits the key so specs signed before the bounds existed keep their
@@ -23,6 +28,10 @@ pub const SCHEDULE_MAX_FIRES_LIMIT: u32 = 10_000;
 #[serde(deny_unknown_fields)]
 pub struct ScheduleExecution {
     pub authority: ScheduleExecutionAuthority,
+    /// The identity that owns the schedule: the one the registering key acted
+    /// for when the node sealed it. Owner checks compare this; `authority`
+    /// names the key whose standing each fire is judged by.
+    pub owner: ryeos_state::principal_id::PrincipalId,
     pub capabilities: Vec<String>,
     pub policy: ExecutionPolicy,
     /// Per-fire ceiling, clamped into each fire under the item and node caps.
@@ -299,6 +308,9 @@ mod tests {
 
     fn execution(policy: ExecutionPolicy) -> ScheduleExecution {
         ScheduleExecution {
+            owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                .parse()
+                .unwrap(),
             authority: ScheduleExecutionAuthority::Node {
                 principal_id: format!("fp:{}", "33".repeat(32)),
                 effective_origin_site_id: "site:test".into(),
@@ -489,6 +501,19 @@ mod tests {
             .unwrap()
             .remove("kind");
         assert!(serde_json::from_value::<ScheduleExecution>(missing_tag).is_err());
+    }
+
+    #[test]
+    fn a_sealed_execution_names_its_owner_identity_and_one_without_is_refused() {
+        let value = authenticated_execution(AuthorizedKeyPrincipalClass::LocalClient);
+        let wire = serde_json::to_value(&value).unwrap();
+        assert_eq!(wire["owner"], serde_json::json!(value.owner.as_text()));
+        let mut ownerless = wire.clone();
+        ownerless.as_object_mut().unwrap().remove("owner");
+        assert!(serde_json::from_value::<ScheduleExecution>(ownerless).is_err());
+        let mut key_owner = wire;
+        key_owner["owner"] = serde_json::json!(format!("fp:{}", "44".repeat(32)));
+        assert!(serde_json::from_value::<ScheduleExecution>(key_owner).is_err());
     }
 
     #[test]

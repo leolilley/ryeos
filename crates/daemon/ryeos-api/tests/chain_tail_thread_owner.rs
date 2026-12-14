@@ -1,6 +1,6 @@
 //! The chain tail streams a chain's events to the chain root's owner only for
-//! the threads that owner requested. A thread in the same chain requested by
-//! another principal stays out of the feed, and the cursor still moves past
+//! the threads that owner's identity owns. A thread in the same chain owned by
+//! another identity stays out of the feed, and the cursor still moves past
 //! its events: a resume from `Last-Event-ID` neither replays them nor stops on
 //! them. A caller who does not own the root is refused as before.
 
@@ -24,6 +24,13 @@ use ryeos_app::stream_envelope::RouteStreamEnvelope;
 const A: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
 const B: &str = "fp:2222222222222222222222222222222222222222222222222222222222222222";
 
+/// The identity a test key acts for: the key's own digest as an identity id.
+fn identity(key: &str) -> ryeos_state::principal_id::PrincipalId {
+    format!("pid:v1:{}", key.strip_prefix("fp:").unwrap())
+        .parse()
+        .unwrap()
+}
+
 fn thread(thread_id: &str, owner: &str) -> NewThreadRecord {
     let hash = "a".repeat(64);
     let is_root = thread_id == "T-root";
@@ -38,7 +45,7 @@ fn thread(thread_id: &str, owner: &str) -> NewThreadRecord {
         origin_site_id: "site:test".to_owned(),
         upstream_thread_id: (!is_root).then(|| "T-root".to_owned()),
         requested_by: Some(owner.to_owned()),
-        owner: None,
+        owner: Some(identity(owner)),
         backend_kind: None,
         project_root: None,
         project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
@@ -114,7 +121,11 @@ fn principal(key: &str) -> RoutePrincipal {
         authenticated_grant_authority: None,
         minted_session_grant: None,
         source_address: None,
-        metadata: Default::default(),
+        // The identity the signed verifier records for a key it admits.
+        metadata: std::collections::BTreeMap::from([(
+            "identity".to_owned(),
+            identity(key).to_string(),
+        )]),
     }
 }
 

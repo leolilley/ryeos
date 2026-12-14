@@ -319,13 +319,14 @@ impl StateStore {
         initial_events: Vec<NewEventRecord>,
         launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
         owner: &InProcessHandlerControl,
+        lineage: Value,
     ) -> Result<(Vec<PersistedEventRecord>, UnspawnedInProcessChild)> {
         let persisted = self.create_in_process_child_birth(
             thread,
             initial_events,
             launch_metadata,
             owner,
-            true,
+            Some(lineage),
         )?;
         let parent_thread_id = thread.upstream_thread_id.clone().ok_or_else(|| {
             anyhow!(
@@ -353,7 +354,7 @@ impl StateStore {
         launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
         owner: &InProcessHandlerControl,
     ) -> Result<Vec<PersistedEventRecord>> {
-        self.create_in_process_child_birth(thread, initial_events, launch_metadata, owner, false)
+        self.create_in_process_child_birth(thread, initial_events, launch_metadata, owner, None)
     }
 
     pub(super) fn create_in_process_child_birth(
@@ -362,7 +363,7 @@ impl StateStore {
         initial_events: Vec<NewEventRecord>,
         launch_metadata: &crate::launch_metadata::RuntimeLaunchMetadata,
         owner: &InProcessHandlerControl,
-        link_and_advance: bool,
+        lineage: Option<Value>,
     ) -> Result<Vec<PersistedEventRecord>> {
         if thread.thread_id == thread.chain_root_id || thread.upstream_thread_id.is_none() {
             bail!("in-process child birth requires a chain member record with an upstream parent");
@@ -581,10 +582,10 @@ impl StateStore {
             }
         };
         owner.mark_birth_committed();
-        if !link_and_advance {
+        let Some(lineage) = lineage else {
             return persisted_from_add_thread_with_events(&result, &events)
                 .context("reconstruct committed in-process child events");
-        }
+        };
         // The member is published; its dispatch link and any stop the parent
         // already carries are written in one runtime transaction before the
         // reservation leaves `pending`, so a running reservation always has
@@ -597,6 +598,19 @@ impl StateStore {
                     thread.thread_id
                 )
             })?;
+        // The parent's lineage event is written in this same hold, before the
+        // reservation leaves `pending`, so a running reservation has its link
+        // and its event. A crash between the birth commit and this append
+        // leaves a member the restart pass reports and does not upgrade.
+        let lineage_events = self.append_child_lineage_locked(
+            &g,
+            &permit,
+            &thread.chain_root_id,
+            parent_thread_id,
+            &thread.thread_id,
+            lineage,
+            super::follow::LineageAppendMode::Record,
+        )?;
         g.runtime_db
             .mark_in_process_handler_birth_running(&thread.thread_id)
             .with_context(|| {
@@ -605,8 +619,10 @@ impl StateStore {
                     thread.thread_id
                 )
             })?;
-        persisted_from_add_thread_with_events(&result, &events)
-            .context("reconstruct committed in-process child events before handler effects")
+        let mut persisted = persisted_from_add_thread_with_events(&result, &events)
+            .context("reconstruct committed in-process child events before handler effects")?;
+        persisted.extend(lineage_events.persisted);
+        Ok(persisted)
     }
 
     pub(super) fn create_root_thread_with_events_and_launch_metadata_owned(

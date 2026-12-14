@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:b9201d7b3ea2c450f773cde247c543d604b8471d2fa07da79a9bf9c34391a132:Gxp89/dstNnNAbv7WHirL/Q3AtTcxZ8Ks+QI4Ps4X91MNqD+eH2YKwQIR7xC3ms4J2zhApKTXYPagKIq3/5QCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T10:03:14Z:11c965ce4c1430e3fb5f7d3f8a4a1de88425a900042ec86f86cefce6d6c5e833:mlYc8BskanNT1jZGfMMDqnIhr5BaOIVGrQt96CW8p8bwNAOtB2dIIlJOUHY6fk9hfT2sBjZZgRWpNOH7k0G0Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/bundle-release
 name: native-build
 version: "1.0.2"
@@ -24,7 +24,7 @@ config:
   args: ["-I", "-B", {source_member: "lib/native-build.py"}]
   input_data: "${params_json}"
   timeout_secs: 7200
-input_schema:
+config_schema:
   type: object
   additionalProperties: false
   required: [release_input]

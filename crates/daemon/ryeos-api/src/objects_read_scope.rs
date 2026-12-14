@@ -41,6 +41,7 @@ use serde_json::Value;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
+use ryeos_state::principal_id::PrincipalId;
 
 /// Stable machine code of a read refused by scope.
 pub const OBJECT_NOT_IN_SCOPE: &str = "object_not_in_scope";
@@ -119,6 +120,17 @@ pub fn root_required(service: &str) -> HandlerError {
 
 fn internal(error: impl std::fmt::Display) -> HandlerError {
     HandlerError::Internal(format!("{error:#}"))
+}
+
+/// The identity that owns `thread_id`: the stamp on its chain's birth. An
+/// unknown thread is owned by no identity.
+fn owner_of_thread(state: &AppState, thread_id: &str) -> Result<Option<PrincipalId>, HandlerError> {
+    match state.state_store.get_thread(thread_id).map_err(internal)? {
+        Some(thread) => {
+            ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)
+        }
+        None => Ok(None),
+    }
 }
 
 /// What a root resolves to before its closure is walked.
@@ -250,7 +262,9 @@ fn resolve_thread_result(
         .get_thread(thread_id)
         .map_err(internal)?
         .ok_or_else(|| not_in_scope(&format!("thread {thread_id} is not readable")))?;
-    if !ctx.is_owner(thread.requested_by.as_deref()) {
+    let owner =
+        ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)?;
+    if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
         return Err(not_in_scope(&format!("thread {thread_id} is not readable")));
     }
     let mut objects = Vec::new();
@@ -351,7 +365,8 @@ fn resolve_placement(
         .dedicated_session(placement_id)
         .map_err(internal)?
     {
-        if !ctx.is_owner(Some(&session.owner_principal)) {
+        let owner = ryeos_app::record_owner::session_owner(state, &session)?;
+        if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
             return Err(refuse());
         }
         let mut objects = vec![session.admitted_capsule_hash.clone()];
@@ -647,12 +662,8 @@ impl ThreadRecordGate {
         hash: &str,
         object: &Value,
     ) -> Result<(), HandlerError> {
-        self.admit_with(ctx, hash, object, |thread_id| {
-            Ok(state
-                .state_store
-                .get_thread(thread_id)
-                .map_err(internal)?
-                .and_then(|thread| thread.requested_by))
+        self.admit_with(&state.engine.trust_store, ctx, hash, object, |thread_id| {
+            owner_of_thread(state, thread_id)
         })
     }
 
@@ -665,20 +676,17 @@ impl ThreadRecordGate {
         ctx: &HandlerContext,
         answer: &Value,
     ) -> Result<(), HandlerError> {
-        self.admit_entries_with(ctx, answer, |thread_id| {
-            Ok(state
-                .state_store
-                .get_thread(thread_id)
-                .map_err(internal)?
-                .and_then(|thread| thread.requested_by))
+        self.admit_entries_with(&state.engine.trust_store, ctx, answer, |thread_id| {
+            owner_of_thread(state, thread_id)
         })
     }
 
     fn admit_entries_with(
         &mut self,
+        trust: &ryeos_engine::trust::TrustStore,
         ctx: &HandlerContext,
         answer: &Value,
-        mut requested_by: impl FnMut(&str) -> Result<Option<String>, HandlerError>,
+        mut owner_of: impl FnMut(&str) -> Result<Option<PrincipalId>, HandlerError>,
     ) -> Result<(), HandlerError> {
         let entries = answer
             .get("entries")
@@ -695,17 +703,18 @@ impl ThreadRecordGate {
             ) else {
                 continue;
             };
-            self.admit_with(ctx, hash, value, &mut requested_by)?;
+            self.admit_with(trust, ctx, hash, value, &mut owner_of)?;
         }
         Ok(())
     }
 
     fn admit_with(
         &mut self,
+        trust: &ryeos_engine::trust::TrustStore,
         ctx: &HandlerContext,
         hash: &str,
         object: &Value,
-        requested_by: impl FnOnce(&str) -> Result<Option<String>, HandlerError>,
+        owner_of: impl FnOnce(&str) -> Result<Option<PrincipalId>, HandlerError>,
     ) -> Result<(), HandlerError> {
         let Some(floor) = self.floor.as_ref() else {
             return Ok(());
@@ -719,7 +728,7 @@ impl ThreadRecordGate {
             Some(thread_id) => match self.owned.get(thread_id) {
                 Some(owned) => *owned,
                 None => {
-                    let owned = ctx.is_owner(requested_by(thread_id)?.as_deref());
+                    let owned = ctx.is_owner(trust, owner_of(thread_id)?.as_ref());
                     self.owned.insert(thread_id.to_owned(), owned);
                     owned
                 }
@@ -818,8 +827,15 @@ mod tests {
         assert_eq!(out, BTreeSet::from([hash]));
     }
 
-    fn caller(fingerprint: &str) -> HandlerContext {
-        HandlerContext::new_with_authority(fingerprint.to_owned(), Vec::new(), true, None, None)
+    fn pid(digit: char) -> PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    fn caller(digit: char) -> HandlerContext {
+        HandlerContext::new_with_authority(format!("fp:{digit}"), Vec::new(), true, None, None)
+            .with_identity(Some(pid(digit)))
     }
 
     fn event(thread_id: &str, text: &str) -> Value {
@@ -855,17 +871,24 @@ mod tests {
         const SECRET: &str = "sk-live-0123456789";
         let floor = ryeos_app::secret_floor::SecretFloor::from_values(vec![SECRET.to_owned()]);
         let mut gate = ThreadRecordGate::with_floor(floor);
-        let me = caller("fp:me");
-        let owner_is_me = |_: &str| Ok(Some("fp:me".to_owned()));
-        let owner_is_other = |_: &str| Ok(Some("fp:other".to_owned()));
+        let me = caller('a');
+        let owner_is_me = |_: &str| Ok(Some(pid('a')));
+        let owner_is_other = |_: &str| Ok(Some(pid('b')));
         let hash = "ab".repeat(32);
 
         // Owned and clean: served.
-        gate.admit_with(&me, &hash, &event("T-1", "fine"), owner_is_me)
-            .unwrap();
+        gate.admit_with(
+            &ryeos_engine::trust::TrustStore::empty(),
+            &me,
+            &hash,
+            &event("T-1", "fine"),
+            owner_is_me,
+        )
+        .unwrap();
         // Owned but carrying a secret: refused whole, naming nothing.
         let HandlerError::Structured { code, body, .. } = gate
             .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &me,
                 &hash,
                 &event("T-1", &format!("k {SECRET}")),
@@ -879,7 +902,13 @@ mod tests {
         assert!(!body.to_string().contains(SECRET));
         // Another caller's thread: not readable, secret or not.
         let HandlerError::Structured { code, .. } = gate
-            .admit_with(&me, &hash, &event("T-9", "fine"), owner_is_other)
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &hash,
+                &event("T-9", "fine"),
+                owner_is_other,
+            )
             .unwrap_err()
         else {
             panic!("expected a typed refusal");
@@ -887,12 +916,64 @@ mod tests {
         assert_eq!(code, OBJECT_NOT_IN_SCOPE);
         // An object that is not a thread record is not this gate's concern.
         gate.admit_with(
+            &ryeos_engine::trust::TrustStore::empty(),
             &me,
             &hash,
             &serde_json::json!({"kind": "project_snapshot", "note": SECRET}),
             |_| panic!("ownership is asked only of thread records"),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_thread_record_is_owned_by_an_identity_not_by_a_key() {
+        let hash = "ab".repeat(32);
+        let record = event("T-1", "fine");
+        // Another key of the owning identity reads the record.
+        let other_key = HandlerContext::new_with_authority(
+            "fp:second-key".to_owned(),
+            Vec::new(),
+            true,
+            None,
+            None,
+        )
+        .with_identity(Some(pid('a')));
+        ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &other_key,
+                &hash,
+                &record,
+                |_| Ok(Some(pid('a'))),
+            )
+            .unwrap();
+        // A key that acts for no identity owns nothing, even the record whose
+        // owner field would once have named it.
+        let no_identity =
+            HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None);
+        assert!(
+            ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
+                .admit_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &no_identity,
+                    &hash,
+                    &record,
+                    |_| Ok(Some(pid('a')))
+                )
+                .is_err()
+        );
+        // A record owned by no identity is readable by no caller.
+        assert!(
+            ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
+                .admit_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &caller('a'),
+                    &hash,
+                    &record,
+                    |_| Ok(None)
+                )
+                .is_err()
+        );
     }
 
     #[test]
@@ -911,24 +992,33 @@ mod tests {
                 SECRET.to_owned(),
             ]))
         };
-        let owners = |thread: &str| -> Result<Option<String>, HandlerError> {
-            Ok(Some(
-                if thread == "T-1" { "fp:me" } else { "fp:other" }.to_owned(),
-            ))
+        let owners = |thread: &str| -> Result<Option<PrincipalId>, HandlerError> {
+            Ok(Some(if thread == "T-1" { pid('a') } else { pid('b') }))
         };
-        let me = caller("fp:me");
+        let me = caller('a');
         let entry = |value: Value| serde_json::json!({"hash": "01".repeat(32), "kind": "object", "value": value});
 
         fresh()
-            .admit_entries_with(&me, &answer(entry(event("T-1", "also fine"))), owners)
+            .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &answer(entry(event("T-1", "also fine"))),
+                owners,
+            )
             .unwrap();
         assert!(
             fresh()
-                .admit_entries_with(&me, &answer(entry(event("T-2", "fine"))), owners)
+                .admit_entries_with(
+                    &ryeos_engine::trust::TrustStore::empty(),
+                    &me,
+                    &answer(entry(event("T-2", "fine"))),
+                    owners
+                )
                 .is_err()
         );
         let HandlerError::Structured { code, .. } = fresh()
             .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &me,
                 &answer(entry(event("T-1", &format!("k {SECRET}")))),
                 owners,
@@ -940,7 +1030,12 @@ mod tests {
         assert_eq!(code, "secret_floor_withheld");
         let mut operator = ThreadRecordGate::operator();
         operator
-            .admit_entries_with(&me, &answer(entry(event("T-2", SECRET))), owners)
+            .admit_entries_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &me,
+                &answer(entry(event("T-2", SECRET))),
+                owners,
+            )
             .unwrap();
     }
 
@@ -949,7 +1044,8 @@ mod tests {
         const SECRET: &str = "sk-live-0123456789";
         let mut gate = ThreadRecordGate::operator();
         gate.admit_with(
-            &caller("fp:operator"),
+            &ryeos_engine::trust::TrustStore::empty(),
+            &caller('f'),
             &"cd".repeat(32),
             &event("T-9", &format!("k {SECRET}")),
             |_| panic!("the operator is never asked about ownership"),
@@ -960,9 +1056,9 @@ mod tests {
     #[test]
     fn a_placement_read_of_a_secret_bearing_thread_record_is_refused_to_the_peer() {
         const SECRET: &str = "sk-live-0123456789";
-        let peer = caller("fp:peer");
+        let peer = caller('c');
         let hash = "ab".repeat(32);
-        let never_asked = |_: &str| -> Result<Option<String>, HandlerError> {
+        let never_asked = |_: &str| -> Result<Option<PrincipalId>, HandlerError> {
             panic!("a placement read is not owner-checked")
         };
         let under_placement = || {
@@ -976,13 +1072,20 @@ mod tests {
         // Another principal's thread, clean: the placement's admission is
         // enough, so it passes.
         under_placement()
-            .admit_with(&peer, &hash, &event("T-other", "fine"), never_asked)
+            .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
+                &peer,
+                &hash,
+                &event("T-other", "fine"),
+                never_asked,
+            )
             .unwrap();
 
         // The same record carrying a node secret is refused whole, and the
         // refusal names nothing.
         let HandlerError::Structured { code, body, .. } = under_placement()
             .admit_with(
+                &ryeos_engine::trust::TrustStore::empty(),
                 &peer,
                 &hash,
                 &event("T-other", &format!("echo {SECRET}")),
@@ -998,7 +1101,8 @@ mod tests {
         // The operator receives the secret-bearing record unchanged.
         ThreadRecordGate::operator()
             .admit_with(
-                &caller("fp:operator"),
+                &ryeos_engine::trust::TrustStore::empty(),
+                &caller('f'),
                 &hash,
                 &event("T-other", &format!("echo {SECRET}")),
                 never_asked,

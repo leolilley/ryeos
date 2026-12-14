@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-28T02:49:24Z:a72e2b63c8eca995de209eccbef330e44ce377b9bb6f909782b291010d9739cf:As4USOw8s+nuzwgfdKj4kuZgWzPFSZ+eWXQjHuReejnYVHyR+AwEKuCz4OhWGgBTpU2lriWtGpVRB6UPsQVoBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T10:03:14Z:062b31d818cd6834f9497f40c337e9ac54719e66afb94cace8d55c313024eac5:hHDpfpmtH0zYJSpLrZHnAUmm8WIjjL8SrNkUNWE8pgF0XBscvKW0Card6wrFYAlJckjHMxEks0+6EJNScIg4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/knowledge"
 version: "1.0.0"
 description: "Recall a knowledge item composed into text within a token budget. Use this at runtime to load a specific knowledge doc on demand — e.g. a per-run model written by an upstream step whose ref is only known now."
@@ -14,7 +14,7 @@ method_dispatch:
   method: compose
   ref_kind: knowledge
 
-input_schema:
+config_schema:
   type: object
   required: [ref]
   properties:

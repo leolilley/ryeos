@@ -207,6 +207,43 @@ impl Condition {
     }
 }
 
+/// Where the key `fingerprint` (bare hex) is held, as a custody condition
+/// judges it. The node finds a key itself only among the key files its own
+/// config names: its node key (`node_fingerprint`), and the configured
+/// operator's key file under `app_root`, matched by the operator's public
+/// identity and the file's presence (no private key is read). Any other
+/// custody is what the key's principal record in `trust` states, labelled as
+/// stated by the device. The live admission and a stopped-node call both
+/// work custody out here.
+pub fn key_custody(
+    app_root: &std::path::Path,
+    node_fingerprint: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+    fingerprint: &str,
+) -> Option<(KeyCustody, CustodyProof)> {
+    if fingerprint == node_fingerprint || operator_key_on_volume(app_root, fingerprint) {
+        return Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode));
+    }
+    trust
+        .stated_custody(fingerprint)
+        .map(|stated| (stated, CustodyProof::StatedByDevice))
+}
+
+/// Whether `fingerprint` is the configured operator's, by the operator's
+/// public identity, and the operator's key file is present on this node's
+/// volume at the path the node's layout names.
+fn operator_key_on_volume(app_root: &std::path::Path, fingerprint: &str) -> bool {
+    let Ok(operator) = crate::operator_identity::OperatorPublicIdentity::load(app_root) else {
+        return false;
+    };
+    if operator.fingerprint() != fingerprint {
+        return false;
+    }
+    let path =
+        ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_signing_key_path();
+    std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_file())
+}
+
 /// Whether any of `conditions` asks where the key is held, so admission
 /// works out custody only when something will judge it.
 pub fn names_custody(conditions: &[Condition]) -> bool {

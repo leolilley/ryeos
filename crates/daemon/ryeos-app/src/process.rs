@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use crate::env_contract::BASE_ALLOWLIST_NAMES;
 
 /// Poll interval (ms) when waiting for a process group to exit after SIGTERM.
-const KILL_POLL_INTERVAL_MS: u64 = 100;
+pub(crate) const KILL_POLL_INTERVAL_MS: u64 = 100;
 
 /// Workload-authored cancellation policy cannot control daemon availability.
 /// Grace remains cooperative, but the node owns this hard upper bound before
@@ -3021,16 +3021,24 @@ mod tests {
                 .spawn()
                 .expect("spawn group leader")
         };
-        for _ in 0..2000 {
-            if descendant_path.exists() {
-                break;
+        // The shell creates the file before `printf` writes the PID into it,
+        // so the file existing is not the PID being there: wait for a PID
+        // that parses.
+        let wait_deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let descendant_pid: i32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&descendant_path)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
             }
+            assert!(
+                std::time::Instant::now() < wait_deadline,
+                "the descendant never wrote its PID to {}",
+                descendant_path.display()
+            );
             std::thread::sleep(Duration::from_millis(5));
-        }
-        let descendant_pid: i32 = std::fs::read_to_string(&descendant_path)
-            .expect("read descendant PID")
-            .parse()
-            .expect("parse descendant PID");
+        };
         let pgid = i64::from(leader.id());
         assert_eq!(unsafe { libc::getpgid(descendant_pid) }, pgid as i32);
         let identity =

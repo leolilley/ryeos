@@ -258,6 +258,7 @@ mod tests {
             finished_at: None,
             status: ThreadStatus::Running,
             requested_by: Some("operator".into()),
+            owner: None,
             project_authority: authority.clone(),
             admitted_launch_capsule_hash: None,
             result_project_snapshot_hash: None,

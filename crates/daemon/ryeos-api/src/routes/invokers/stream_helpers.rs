@@ -4,10 +4,13 @@
 //! terminal event detection, and envelope formatting. Those live here
 //! to avoid duplication.
 
+use crate::route_error::RouteDispatchError;
+use crate::routes::invocation::RouteInvocationContext;
 use crate::routes::secret_floor_gate::mask_envelope;
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
+use ryeos_runtime::authorizer::AuthorizationPolicy;
 
 /// Number of events to replay per batch during lag recovery.
 pub const REPLAY_BATCH_SIZE: usize = 200;
@@ -109,6 +112,29 @@ fn envelope_for_persisted(ev: &PersistedEventRecord) -> RouteStreamEnvelope {
     } else {
         RouteStreamEnvelope::with_id(ev.chain_seq.to_string(), ev.event_type.clone(), payload)
     }
+}
+
+/// The capability a caller holds to follow a thread's or chain's events live:
+/// the one the `threads.tail` service names, so a caller that was handed the
+/// stream's address by that service already holds it.
+const TAIL_CAPABILITY: &str = "ryeos.execute.service.threads/tail";
+
+/// Refuse a caller whose grant does not carry the tail capability. The owner
+/// check that follows still decides which chains the caller sees.
+pub fn require_tail_capability(ctx: &RouteInvocationContext) -> Result<(), RouteDispatchError> {
+    let principal = ctx
+        .principal
+        .as_ref()
+        .ok_or(RouteDispatchError::Unauthorized)?;
+    ctx.state
+        .authorizer
+        .authorize(
+            &principal.scopes,
+            &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
+        })
 }
 
 pub fn is_ephemeral(ev: &PersistedEventRecord) -> bool {

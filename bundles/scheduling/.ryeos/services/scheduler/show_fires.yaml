@@ -1,9 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:13Z:50b16a87472f1f1b28cd74c0271dffb5ec446bfdf4f9a644d4ef8005dbe8ca44:uI6gzMNP8WEOk+XVyubOrtJuMqCqLo0mch2dyAKKqz4vGwjhOjFWsi9eQhAY/CElolc4yJua9PE8xHi3mMPvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:13Z:7c96527f9dcc8a56516aa378da0c3daff72bdec6382fadb859763afbfa58b382:qDLJssgNKrY9p/qaDiM+O7xLN1U4ulrY2GfiNCqL0nnmGDpec9NnRX4k9Vl84p87MqAeJVzSNhdPMyIcf2bNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "show_fires"
 kind: service
 endpoint: scheduler.show_fires
-class: owner_filtered
+owner:
+  record_kind: schedule
+  request_field: schedule_id
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: []
 description: "Show fire history for a schedule"

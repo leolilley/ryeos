@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:11Z:3249ba948beb1e60f8d6f19c15651040e440c688a872212addfa57f1ece4ead3:ZOatS6r2RhCAqBkIiNO1Yjd+Wp4rr1jYMRF/Hhm3bMI6WlutSLDWziQu0PYUNFHS+88ji92WUEuNv6xdQQzPAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:0b58751012cc3b5abb049c3d07c3b390dd5e6f5881013fc42e75a6ea6650315b:treVu/+GVJSQ67cW+vwJXNFbrY7MfdAjw2lhJ0WqpU0zH5SD2D+bPqjbZeGFlFDi8g8M/pBaNMuGteBcBcC9CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.terminate-bootstrap-runtime-source
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/terminate-bootstrap-runtime-source"]
 schema:

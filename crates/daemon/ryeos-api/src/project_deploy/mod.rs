@@ -43,6 +43,9 @@ struct ProjectScheduleCallerAdapter {
     // would create an extensions -> session -> AppState strong-reference cycle.
     site_id: String,
     authority: ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts,
+    // The engine, not AppState, for the same reason: a stored registrant
+    // key's owner is resolved against the node registry it carries.
+    engine: Arc<ryeos_engine::engine::Engine>,
 }
 
 impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
@@ -53,12 +56,17 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         require_scope(&self.caller, "ryeos.execute.service.scheduler/register")
     }
 
-    fn require_owner(&self, schedule_id: &str, owner_fingerprint: &str) -> Result<()> {
+    fn require_owner(
+        &self,
+        schedule_id: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
+    ) -> Result<()> {
         use crate::handler_error::HandlerError;
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        if self.caller.is_owner(Some(owner_fingerprint)) {
+        let (caller, trust) = (&self.caller, &self.engine.trust_store);
+        if caller.is_owner(trust, Some(owner)) {
             return Ok(());
         }
         if !self.caller.is_present() {
@@ -67,6 +75,10 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         Err(HandlerError::Conflict(format!(
             "schedule '{schedule_id}' in this project is registered by a different principal; deregister it on the remote or run the sync as its owner"
         )).into())
+    }
+
+    fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+        crate::schedule_admission::registering_owner(&self.caller, &self.engine.trust_store)
     }
 
     fn require_capability(&self, capability: &str) -> Result<()> {
@@ -427,6 +439,7 @@ pub fn plan(
             authority: ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(
                 ctx.state,
             ),
+            engine: ctx.state.engine.clone(),
         }),
     };
     let schedules = session.plan(request)?;
@@ -635,8 +648,12 @@ mod tests {
             unreachable!("omission never asks for registration authority")
         }
 
-        fn require_owner(&self, _: &str, _: &str) -> Result<()> {
+        fn require_owner(&self, _: &str, _: &ryeos_state::principal_id::PrincipalId) -> Result<()> {
             unreachable!("omission never asks for ownership")
+        }
+
+        fn owner_identity(&self) -> Result<ryeos_state::principal_id::PrincipalId> {
+            unreachable!("omission never registers a schedule")
         }
 
         fn require_capability(&self, _: &str) -> Result<()> {

@@ -58,6 +58,8 @@ use super::process_attachment::{
     ReleasedLaunch,
 };
 
+#[cfg(all(test, target_os = "linux"))]
+mod detached_input_checkout_tests;
 mod discarded_writes;
 mod external_direct;
 
@@ -7007,9 +7009,13 @@ pub async fn run_and_wait(
         (None, Vec::new())
     };
     let wait_spawn_state = state.clone();
+    let wait_spawn_owner = state
+        .state_store
+        .register_service_owner("launch spawn worker (waited launch)");
     let wait_accounting_scope = wait_launch_metadata.accounting_scope.clone();
     let wait_spawn_launch_owner = wait_launch_owner.clone();
     let spawn_handle = task::spawn_blocking(move || {
+        let _spawn_owner = wait_spawn_owner;
         let _spawn_workspace_lifeline = spawn_workspace_lifeline;
         thread_lifecycle::spawn_item(thread_lifecycle::SpawnItemParams {
             state: &wait_spawn_state,
@@ -8383,6 +8389,9 @@ async fn dispatch_detached_bg_task(
     }
 
     let bg_spawn_state = bg_state.clone();
+    let bg_spawn_owner = bg_state
+        .state_store
+        .register_service_owner("launch spawn worker (background launch)");
     let bg_accounting_scope = admitted_launch_metadata.accounting_scope.clone();
     let bg_spawn_launch_owner = launch_owner.clone();
     let bg_workspace_view = if bg_isolation_project_authority
@@ -8531,6 +8540,7 @@ async fn dispatch_detached_bg_task(
         (None, Vec::new())
     };
     let spawn_result = task::spawn_blocking(move || {
+        let _spawn_owner = bg_spawn_owner;
         let _spawn_workspace_lifeline = spawn_workspace_lifeline;
         thread_lifecycle::spawn_item(thread_lifecycle::SpawnItemParams {
             state: &bg_spawn_state,
@@ -12769,7 +12779,7 @@ mod tests {
         .unwrap();
     }
 
-    fn resume_record(
+    pub(super) fn resume_record(
         project_context: ProjectContext,
         pushed: Option<OriginalPushedHeadRef>,
     ) -> ResumeContext {

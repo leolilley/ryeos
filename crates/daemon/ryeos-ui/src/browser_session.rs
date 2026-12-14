@@ -4175,6 +4175,7 @@ pub(crate) mod tests {
                 attenuated: Vec::new(),
                 art: BTreeMap::new(),
                 project_source_ceiling_digest: String::new(),
+                forms: Default::default(),
             },
         })
     }

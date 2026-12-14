@@ -186,7 +186,10 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -214,7 +217,10 @@ fn owned_session_placement(
     {
         return Err(HandlerError::NotFound);
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -249,14 +255,20 @@ async fn status(
                 "hosted execution projection contradicts its authoritative chain",
             ));
         }
-        ctx.require_owner(Some(&session.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::session_owner(&state, session)?.as_ref(),
+        )?;
     }
     let handoff = state
         .state_store
         .with_state_db(|db| latest_handoff_job_for_chain(db, &req.chain_root_id))
         .map_err(internal)?;
     if let Some((_job, operation)) = &handoff {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(&state, operation)?.as_ref(),
+        )?;
     }
     if session.is_none() && handoff.is_none() {
         return Err(HandlerError::NotFound);
@@ -4541,7 +4553,10 @@ async fn resume_committed_handoff_locked(
         .with_state_db(|db| source_handoff_job_for_request(db, req))
         .map_err(internal)?
     {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+        )?;
         if let Some(terminal) =
             fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
         {
@@ -4657,7 +4672,10 @@ async fn resume_committed_handoff_locked(
             "handoff retry differs from the committed source operation".into(),
         ));
     }
-    ctx.require_owner(Some(&operation.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+    )?;
     if let Some(terminal) =
         fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
     {
@@ -12494,6 +12512,9 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
+#[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
+mod ceiling_preflight_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
 
@@ -12991,6 +13012,7 @@ mod tests {
                 }],
                 &metadata,
                 &owner,
+                serde_json::json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
             )
             .expect("publish in-process child");
         owner
