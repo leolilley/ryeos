@@ -196,6 +196,10 @@ pub(crate) enum RequestAuthError {
     /// The caller proved it holds the key, and the key no longer acts for an
     /// identity on this node (retired, revoked, or its records conflict).
     Owner(ryeos_engine::trust::OwnerRefusal),
+    /// The caller proved it holds the key, and the node could not read what
+    /// it needed to tell (an issuer's grants, a role): the node's cause, not
+    /// the grant's.
+    Machine(String),
 }
 
 // The membership judgement lives in `ryeos_app::membership_judgement`, shared
@@ -216,6 +220,7 @@ impl std::fmt::Display for RequestAuthError {
             Self::Role(refusal) => write!(formatter, "{refusal}"),
             Self::Condition(unmet) => write!(formatter, "{unmet}"),
             Self::Owner(refusal) => write!(formatter, "{}: {refusal}", refusal.code()),
+            Self::Machine(cause) => write!(formatter, "authority unavailable: {cause}"),
         }
     }
 }
@@ -865,6 +870,7 @@ pub(crate) fn verify_request_arriving(
         },
     )
     .map_err(RequestAuthError::Role)?;
+    let caller_grant = judge_issuer_chain(state, &auth_key.grant, caller_grant)?;
     let (member_class, scopes) = judge_membership(
         state,
         &auth_key.grant,
@@ -897,6 +903,77 @@ pub(crate) fn verify_request_arriving(
         facts,
         caller_grant,
     })
+}
+
+/// A grant passed on holds only what its issuer still holds: judge the
+/// presented grant's entries against the issuer chain now, and mark each
+/// entry whose link broke so the check refuses it naming the link. A grant
+/// that stands on its own is returned as it is.
+fn judge_issuer_chain(
+    state: &AppState,
+    grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
+    mut caller_grant: ryeos_runtime::grant_check::CallerGrant,
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RequestAuthError> {
+    use ryeos_node_runtime::grant_body::IssueKind;
+    use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
+    use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
+    if grant.issued.kind != IssueKind::PassedOn {
+        return Ok(caller_grant);
+    }
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let read_role = |name: &str| {
+        ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
+            .map_err(|refusal| refusal.to_string())
+    };
+    let presented = held_grant(grant, read_role).map_err(RequestAuthError::Machine)?;
+    let mut source = DirectoryIssuerGrants::new(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        |key| issuer_key_identity(state.engine.trust_store.owner_for(key)),
+        read_role,
+    )
+    .map_err(RequestAuthError::Machine)?;
+    match judge_grant(&presented, &mut source) {
+        Ok((_, dead)) => mark_broken(&mut caller_grant.entries, &dead),
+        Err(refusal @ IssuerRefusal::Store(_)) => {
+            return Err(RequestAuthError::Machine(format!(
+                "{}: {refusal:?}",
+                refusal.code()
+            )));
+        }
+        Err(refusal) => {
+            // The chain itself is broken or cyclic: every entry the grant
+            // passed on is marked with that cause.
+            let dead: Vec<_> = presented
+                .holdings
+                .iter()
+                .cloned()
+                .map(|holding| (holding, refusal.clone()))
+                .collect();
+            mark_broken(&mut caller_grant.entries, &dead);
+        }
+    }
+    Ok(caller_grant)
+}
+
+/// The identity a key in an issuer chain acts for, from the node's
+/// ownership resolver's answer. A key that no longer acts (retired, revoked,
+/// not a key, conflicting records) acts for no one, so its grants hold
+/// nothing. A node that cannot resolve owners (no succession records, or
+/// damaged ones) cannot tell: that is the node's cause, never the caller's,
+/// and is answered as a failure to read.
+pub(crate) fn issuer_key_identity(
+    answer: Result<ryeos_engine::trust::ResolvedOwner, ryeos_engine::trust::OwnerRefusal>,
+) -> Result<Option<PrincipalId>, String> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match answer {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            Err(format!("{}: {refusal}", refusal.code()))
+        }
+        Err(_) => Ok(None),
+    }
 }
 
 /// The identity the key `fingerprint` (bare hex) acts for, through the
@@ -1148,6 +1225,10 @@ fn verify_delegated(
 #[cfg(test)]
 #[path = "auth_condition_tests.rs"]
 mod condition_tests;
+
+#[cfg(test)]
+#[path = "auth_issuer_tests.rs"]
+mod issuer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1833,7 +1914,15 @@ mod tests {
                 &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
             ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            // An admission stands on its own; a grant passed on stands only
+            // while its issuer holds what it gives.
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::admission(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    "remote-node-test",
+                ),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             site_id,
             state.identity.signing_key(),
         )
@@ -2901,6 +2990,18 @@ mod tests {
         scopes: &[&str],
         granted_by: &str,
     ) -> String {
+        // A grant the operator passes on stands only while the operator holds
+        // what it gives, so the operator's own grant is written first.
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let issued =
+            if granted_by.strip_prefix("fp:").unwrap_or(granted_by) == operator.fingerprint() {
+                crate::test_support::operator_passes_on(state)
+            } else {
+                ryeos_node_runtime::identity::Issuance::for_tests(granted_by)
+            };
         let vk = key.verifying_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         ryeos_node_runtime::identity::create_authorized_key_toml(
@@ -2916,7 +3017,7 @@ mod tests {
             ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
-                issued: ryeos_node_runtime::identity::Issuance::for_tests(granted_by),
+                issued,
                 ..ryeos_node_runtime::identity::GrantTerms::for_tests()
             },
             state.identity.signing_key(),

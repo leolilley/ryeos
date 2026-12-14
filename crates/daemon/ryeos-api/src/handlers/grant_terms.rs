@@ -53,6 +53,73 @@ pub(crate) fn caller_passed_on(
     ))
 }
 
+/// A grant the caller passes on is judged live against what the caller holds
+/// (the issuer chain the check walks at use), so one it could not hold is
+/// refused here, typed, rather than written and dead on arrival. Each of
+/// `names` is passed on at scope any with no condition and no narrowing.
+pub(crate) fn require_caller_holds(
+    state: &AppState,
+    context: &HandlerContext,
+    names: &[String],
+) -> Result<(), HandlerError> {
+    use ryeos_node_runtime::issuer_chain::{Holding, IssuerRefusal, issuer_holds, live_holdings};
+    let issuer = identity_of(state, &context.fingerprint)?;
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let mut source = ryeos_node_runtime::issuer_chain_source::DirectoryIssuerGrants::new(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        |key| crate::auth::issuer_key_identity(state.engine.trust_store.owner_for(key)),
+        |name| {
+            ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
+                .map_err(|refusal| refusal.to_string())
+        },
+    )
+    .map_err(authority_unavailable)?;
+    let held = match live_holdings(&issuer, &mut source) {
+        Ok((live, _)) => live,
+        Err(IssuerRefusal::Store(cause)) => return Err(authority_unavailable(cause)),
+        Err(_) => Vec::new(),
+    };
+    for name in names {
+        let passed = Holding {
+            capability: name.clone(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: Vec::new(),
+            pass_on: true,
+            max_hops: None,
+        };
+        if !issuer_holds(&issuer, &held, &passed) {
+            return Err(HandlerError::Structured {
+                code: "issuer_not_holding".to_owned(),
+                status: 403,
+                body: serde_json::json!({
+                    "error": format!(
+                        "{name} cannot be passed on: {issuer} does not hold it now at scope any \
+                         with no condition, or may not pass it on"
+                    ),
+                    "error_code": "issuer_not_holding",
+                    "capability": name,
+                }),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The node could not read what it needed to judge an issue: its cause, 503.
+fn authority_unavailable(cause: String) -> HandlerError {
+    HandlerError::Structured {
+        code: "authority_unavailable".to_owned(),
+        status: 503,
+        body: serde_json::json!({
+            "error": format!("authority unavailable: {cause}"),
+            "error_code": "authority_unavailable",
+        }),
+    }
+}
+
 /// A lifetime request the policy refuses, as a typed 400.
 pub(crate) fn lifetime_refusal(error: GrantLifetimeError) -> HandlerError {
     HandlerError::Structured {

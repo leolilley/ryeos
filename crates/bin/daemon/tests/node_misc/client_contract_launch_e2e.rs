@@ -146,7 +146,7 @@ async fn lost_ack_thread_record_readable_after_a_lost_final_read() {
 
 /// `cancel/launch_is_cancelled_and_second_cancel_is_answered`: a running launch
 /// is cancelled by its launch id; a second cancel of the same launch is
-/// refused with `400` and no type field (the thread is already finished).
+/// refused with `400` and `code: method_invalid_arg` (the thread is already finished).
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_launch_is_cancelled_and_second_cancel_is_answered() {
     let (h, operator, project) = start().await;

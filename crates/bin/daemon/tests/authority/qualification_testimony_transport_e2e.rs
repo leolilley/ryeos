@@ -263,7 +263,6 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -281,7 +280,10 @@ fn authorize_remote_principal(
         ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         &identity,
@@ -861,7 +863,6 @@ async fn start_pair() -> Result<Pair> {
             )?;
             authorize_remote_principal(
                 state_path,
-                fixture,
                 &origin_operator,
                 &origin_site,
                 OPERATOR_SCOPES,

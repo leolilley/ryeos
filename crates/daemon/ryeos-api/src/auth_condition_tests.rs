@@ -25,9 +25,7 @@ fn grant_shaped(
     key: &SigningKey,
     shape: impl FnOnce(&mut ryeos_node_runtime::identity::GrantContent),
 ) -> String {
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
+    let issued = crate::test_support::operator_passes_on(state);
     let vk = key.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let mut content =
@@ -40,7 +38,7 @@ fn grant_shaped(
         &content,
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&operator.principal_id()),
+            issued,
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         state.identity.signing_key(),

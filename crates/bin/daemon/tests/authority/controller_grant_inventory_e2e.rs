@@ -264,7 +264,6 @@ fn authorize_forwarding_node(
 /// `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -286,7 +285,10 @@ fn authorize_remote_principal(
         ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&local.node_fp()),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         &identity,
@@ -453,13 +455,7 @@ impl Controller {
                     authorize_forwarding_node(state_path, fixture, origin_node)?;
                     register_origin_operator(state_path, operator);
                     add_to_controller_record(state_path, fixture, &record_added_stranger_key())?;
-                    authorize_remote_principal(
-                        state_path,
-                        fixture,
-                        operator,
-                        &site_of(origin_node),
-                        &scopes,
-                    )
+                    authorize_remote_principal(state_path, operator, &site_of(origin_node), &scopes)
                 }
             }
         };
@@ -511,7 +507,6 @@ impl Controller {
                 origin_node,
             } => authorize_remote_principal(
                 &self.harness.state_path,
-                &self.fixture,
                 operator,
                 &site_of(origin_node),
                 &all,
@@ -1011,7 +1006,6 @@ async fn a_forwarded_operator_is_admitted_only_as_a_registered_operator_signer()
     let scopes: Vec<&str> = grant.iter().map(String::as_str).collect();
     authorize_remote_principal(
         &controller.harness.state_path,
-        &controller.fixture,
         &stranger,
         &site_of(origin_node),
         &scopes,
