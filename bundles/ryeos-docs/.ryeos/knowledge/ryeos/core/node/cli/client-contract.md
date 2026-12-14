@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-14T09:03:43Z:938cf037bf833e05b49980da0fbdc3a340908ce8297ed2bb0b98adc7115f095e:O7j0fjOtR5pekbDh3wI0uONQgxhUT8srFIybXCCOTBhoEFdMNLjgj9ywBYLHvWxphTKxBRTHUss1KZ1HtidaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-14T11:07:19Z:6f6719f82414e69bc42b59f0793358b28330170e6ab5a741002b5f945f37e96a:rEft92hK03K/Ar5O4E8pqT3vcx3ZoMZuN2LlKXDdtoY3aa2ZWtfPJoThEHorIYuqhTx6XK4w+EESs1wCk+iBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, client, contract, errors, u64, reconnect]
@@ -20,13 +20,14 @@ wording of a message.
 
 ## Typed errors
 
-A refusal carries its type in one of three shapes today. A client reads them in
+A refusal carries its type in one of four shapes today. A client reads them in
 this order and falls back to the HTTP status alone when none is present.
 
 | Shape | Where it comes from | The type is |
 |---|---|---|
 | `{"error": "<text>", "error_code": "<code>"}` | route refusals that name a code: a caller missing the execute capability of the item it names (`missing_required_capability`, with the capability in `required_capability`), a node that is not ready, a contract violation | `error_code` |
 | `{"code": "<code>", ...}` | service answers (a chain that is not yours, or does not exist, is `404 {"code": "not_found"}`) | `code` |
+| `{"error": "<text>", "code": "<code>", "retryable": <bool>}` | refusals of a service method's arguments, such as cancelling a launch whose thread has already finished (`400`, `method_invalid_arg`) | `code` |
 | `{"error": "<text>"}` | refusals with only a status: `400`, `401`, `403`, `409`, `500`, including the `403` of the live stream routes for a caller without the tail capability | none: the HTTP status |
 
 Not every refusal is typed: a client that needs a type for a `403` or `400` of
@@ -40,7 +41,7 @@ Conformance cases: `errors/error_code_shape`, `errors/code_shape`,
 
 `POST /launches/{launch_id}/cancel` asks the node to stop a launch the caller
 owns. Conformance case: `cancel/launch_is_cancelled_and_second_cancel_is_answered`.
-The answer to a second cancel is stated here once the case fixes it.
+A second cancel of a launch whose thread has already finished is not idempotent: it answers `400` with `code` `method_invalid_arg`. A client treats that answer as "already stopped" after it has read the thread record.
 
 ## Reconnect
 

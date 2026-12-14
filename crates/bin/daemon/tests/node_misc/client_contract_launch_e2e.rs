@@ -167,7 +167,7 @@ async fn cancel_launch_is_cancelled_and_second_cancel_is_answered() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
     let body = json_of(&text);
     assert!(body.get("error_code").is_none(), "{text}");
-    assert!(body.get("code").is_none(), "{text}");
+    assert_eq!(body["code"], "method_invalid_arg", "{text}");
 }
 
 /// `reconnect/resume_after_last_event_id`: a stream reopened with the last
