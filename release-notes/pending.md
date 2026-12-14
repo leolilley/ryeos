@@ -205,6 +205,14 @@ Detector: none: a refused request names the capability it lacks.
 Operator steps:
 - If a custom grant opens these stream routes directly, add `ryeos.execute.service.threads/tail` to it.
 
+## A streamed run whose final result cannot be read exits 76
+
+When `ryeos` runs a command through the node's stream, reaches the run's terminal event, and the read of its final result then fails, it now exits 76 (`result_fetch_lost`). It exited 1. The run finished: the record is on the node. A program that treated 1 as "failed, run it again" must read the thread (`ryeos thread tail <thread>`) on 76 instead.
+
+Detector: none: the exit status is the signal.
+Operator steps:
+- If a script branches on this command's exit status, add 76 as "finished, result not read".
+
 ## Cuts
 
 ### clean-cut
