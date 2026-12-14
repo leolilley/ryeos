@@ -50,6 +50,16 @@ fn create_params(thread_id: &str, site: &str) -> ThreadCreateParams {
 }
 
 fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
+    resume_context_under(
+        site,
+        ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+    )
+}
+
+fn resume_context_under(
+    site: &str,
+    thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
+) -> ryeos_app::launch_metadata::ResumeContext {
     use ryeos_engine::contracts::{EffectivePrincipal, ExecutionHints, Principal, ProjectContext};
     ryeos_app::launch_metadata::ResumeContext {
         kind: "graph".into(),
@@ -76,7 +86,7 @@ fn resume_context(site: &str) -> ryeos_app::launch_metadata::ResumeContext {
         scheduled_fire: None,
         effective_caps: Vec::new(),
         parent_delegation_caps: None,
-        thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+        thread_ceiling,
         workspace_input: None,
         evaluator_origin_chain: None,
         executor_ref: None,
@@ -270,6 +280,15 @@ async fn bounded_thread_refused_above_its_ceiling() {
             fixture.state.threads.get_thread(THREAD).unwrap().is_some(),
             "the caller's own thread is untouched"
         );
+        let threads = fixture.state.state_store.list_threads(100).unwrap();
+        assert_eq!(
+            threads
+                .iter()
+                .map(|t| t.thread_id.as_str())
+                .collect::<Vec<_>>(),
+            [THREAD],
+            "the refused launch created no child thread row"
+        );
         // One test state at a time: this fixture drops before the next.
     }
 
@@ -280,15 +299,84 @@ async fn bounded_thread_refused_above_its_ceiling() {
         "T-unbounded-preflight",
     )
     .await;
-    match &unbounded {
-        Ok(value) => eprintln!("unbounded control reached past preflight: {value}"),
-        Err(error) => {
-            assert_ne!(
-                ceiling_code(error),
-                Some("thread_ceiling_effect_class_exceeded"),
-                "{error:#}"
-            );
-            eprintln!("unbounded control reached past preflight: {error:#}");
+    // The control passes the ceiling and is stopped later, by a different
+    // refusal: its parent has no admitted launch capsule to dispatch from.
+    let error = unbounded.expect_err("the control stops at the missing launch capsule");
+    assert!(
+        format!("{error:#}").contains("has no authoritative admitted launch capsule"),
+        "{error:#}"
+    );
+    assert_ne!(
+        ceiling_code(&error),
+        Some("thread_ceiling_effect_class_exceeded"),
+        "{error:#}"
+    );
+}
+
+/// A bounded worker child linked under a hosted session, a grandchild under it,
+/// and a person-launched chain linked to nothing. Rows and links are real; no
+/// process runs.
+fn session_tree(fixture: &Fixture) {
+    let state = &fixture.state;
+    let bounded = ryeos_state::objects::ThreadWorkloadCeiling::Bounded {
+        max_effect_class: ryeos_state::objects::ThreadEffectCeiling::Recorded,
+        workspace_access: ryeos_state::objects::ThreadWorkspaceCeiling::ImmutableCurrentGeneration,
+    };
+    for thread in ["T-session", "T-child", "T-grandchild", "T-person"] {
+        state
+            .threads
+            .create_thread_for_test(&create_params(thread, state.threads.site_id()))
+            .unwrap();
+        let ceiling = if thread == "T-session" || thread == "T-person" {
+            ryeos_state::objects::ThreadWorkloadCeiling::node_root()
+        } else {
+            bounded
+        };
+        state
+            .state_store
+            .seed_launch_metadata(
+                thread,
+                &ryeos_app::launch_metadata::RuntimeLaunchMetadata {
+                    launch_driver: Some(
+                        ryeos_state::objects::ExecutionLaunchDriver::ManagedRuntime,
+                    ),
+                    resume_context: Some(resume_context_under(state.threads.site_id(), ceiling)),
+                    ..ryeos_app::launch_metadata::RuntimeLaunchMetadata::admitted("policy:test")
+                },
+            )
+            .unwrap();
+    }
+    for (parent, child) in [("T-session", "T-child"), ("T-child", "T-grandchild")] {
+        state
+            .state_store
+            .record_child_link(parent, child, "dispatch")
+            .unwrap();
+    }
+}
+
+/// An evaluator whose sealed capsule names a bounded worker child of the
+/// session as its origin is refused by the same function `qualify_candidate`,
+/// integration and publication call on the capsule's own origin chain.
+#[test]
+fn an_evaluator_launched_under_a_bounded_worker_child_of_the_session_is_refused() {
+    let fixture = Fixture::new().unwrap();
+    session_tree(&fixture);
+    let (mut capsule, _) = fixture.capsule("tool").unwrap();
+    let refusal = |origin: Option<&str>,
+                   capsule: &mut ryeos_state::objects::AdmittedLaunchCapsule| {
+        capsule.evaluator_origin_chain = origin.map(str::to_owned);
+        super::require_evaluator_outside_session_lineage(&fixture.state, capsule, "T-session")
+    };
+    for origin in ["T-child", "T-grandchild", "T-session"] {
+        match refusal(Some(origin), &mut capsule) {
+            Err(super::HandlerError::Conflict(message)) => assert!(
+                message.starts_with("evaluator_lineage_reaches_source_session:"),
+                "{message}"
+            ),
+            other => panic!("origin {origin} must be refused: {other:?}"),
         }
     }
+    // Controls: a person-launched chain and a capsule with no origin pass.
+    assert!(refusal(Some("T-person"), &mut capsule).is_ok());
+    assert!(refusal(None, &mut capsule).is_ok());
 }

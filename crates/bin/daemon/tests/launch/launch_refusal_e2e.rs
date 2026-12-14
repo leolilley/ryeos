@@ -403,6 +403,73 @@ async fn a_restart_after_a_refused_child_adds_no_second_record() {
     assert_one_chain_refusal(&child, &refusals);
 }
 
+/// Every chain `threads/run_chains` lists for the run `thread` belongs to.
+async fn run_chains(run: &Run, thread: &str) -> Vec<Value> {
+    let (status, body) = run
+        .h
+        .post_execute(
+            "service:threads/run_chains",
+            run.project.path().to_str().unwrap(),
+            serde_json::json!({ "thread_id": thread }),
+        )
+        .await
+        .expect("threads/run_chains");
+    assert!(status.is_success(), "{body:#}");
+    body.pointer("/result/chains")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("no chains in {body:#}"))
+        .clone()
+}
+
+/// No listed child chain has a link and no signed `child_thread_spawned` event,
+/// and `child` is listed with its event.
+fn assert_children_have_their_event(chains: &[Value], child: &str) {
+    assert!(
+        chains.iter().all(|entry| entry["lineage"] != "link_only"),
+        "a child has a link and no lineage event: {chains:#?}"
+    );
+    let entry = chains
+        .iter()
+        .find(|entry| entry["chain_root_id"] == child)
+        .unwrap_or_else(|| panic!("{child} is not listed: {chains:#?}"));
+    assert_eq!(entry["lineage"], "signed", "{entry:#}");
+    assert!(!entry["spawned_event"].is_null(), "{entry:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dispatched_child_has_its_lineage_event_before_and_after_a_restart() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:detach_parent").await;
+    let (child, _, _) = refused_child_terminal(&mut run, &parent).await;
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+
+    // Kill the node and start it again: startup recovery and the window pass
+    // run over the child's row a second time and add no link-only child.
+    run.h.restart().await.expect("kill and restart the node");
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+            .await
+    );
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_followed_child_has_its_lineage_event_before_and_after_a_restart() {
+    let mut run = start().await;
+    let parent = execute(&run, "graph:follow_parent").await;
+    let (child, _, _) = refused_child_terminal(&mut run, &parent).await;
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+
+    run.h.restart().await.expect("kill and restart the node");
+    assert!(
+        run.h
+            .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+            .await
+    );
+    assert_children_have_their_event(&run_chains(&run, &parent).await, &child);
+}
+
 /// Stop the node and read every `admission_refused` payload on the project's
 /// admission chain, as the principal that requested `child`.
 async fn refusals_on_the_admission_chain(run: &mut Run, child: &str) -> Vec<Value> {

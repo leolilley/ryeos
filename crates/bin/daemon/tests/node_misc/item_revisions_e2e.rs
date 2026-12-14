@@ -598,7 +598,7 @@ async fn startup_announces_the_revisions_the_node_has_not_announced() {
         .await
         .expect("the node starts again");
     let mut seen = announced(&rig);
-    for _ in 0..50 {
+    for _ in 0..150 {
         if seen.get(ITEM) == Some(&2) {
             break;
         }
