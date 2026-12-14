@@ -84,6 +84,13 @@ pub enum CliError {
     #[error("{detail}")]
     Reported { detail: String },
 
+    /// A streamed run reached its terminal event, and the read of its final
+    /// result then failed. The run itself finished: its record is on the
+    /// node, so a calling program must read it, not run the command again.
+    /// `detail` is the cause and `fix` how to read the record.
+    #[error("{detail}")]
+    ResultFetchLost { detail: String, fix: String },
+
     /// Client-side project-path resolution failed: discovery returned
     /// nothing and no `--no-project` / `--project` was provided, or the
     /// provided path could not be canonicalized.
@@ -112,6 +119,7 @@ impl CliError {
         match self {
             Self::CommandItemUnverified { .. } => Some("command_item_unverified"),
             Self::CommandNeedsNode { .. } => Some("command_needs_node"),
+            Self::ResultFetchLost { .. } => Some("result_fetch_lost"),
             _ => None,
         }
     }
@@ -169,6 +177,7 @@ impl CliError {
             Self::Local { fix, .. } => ("COMMAND FAILED", fix.clone()),
             Self::NodeState { state, fix, .. } => (node_state_heading(*state), fix.clone()),
             Self::Reported { .. } => ("COMMAND FAILED", "see the report above".to_string()),
+            Self::ResultFetchLost { fix, .. } => ("RESULT NOT READ", fix.clone()),
             Self::ProjectResolution(_) => (
                 "PROJECT RESOLUTION FAILED",
                 "pass `--project <DIR>` or `--no-project` explicitly; either selector may \
