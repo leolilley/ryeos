@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-14T06:58:54Z:ba6f462503d42801502a0d3d9b544f0950a2609923e1407068f0db33d7defa8d:GtDp/627Wo7S3pgcugIHFO95me7068qx63E+XR9M4GifXwloI1B61l+LzsbnL6OLh1YgxuvzKKuNVHEVKk4yBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-14T09:03:43Z:938cf037bf833e05b49980da0fbdc3a340908ce8297ed2bb0b98adc7115f095e:O7j0fjOtR5pekbDh3wI0uONQgxhUT8srFIybXCCOTBhoEFdMNLjgj9ywBYLHvWxphTKxBRTHUss1KZ1HtidaDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, client, contract, errors, u64, reconnect]
@@ -25,17 +25,16 @@ this order and falls back to the HTTP status alone when none is present.
 
 | Shape | Where it comes from | The type is |
 |---|---|---|
-| `{"error": "<text>", "error_code": "<code>"}` | route refusals that name a code (a node that is not ready, a contract violation) | `error_code` |
+| `{"error": "<text>", "error_code": "<code>"}` | route refusals that name a code: a caller missing the execute capability of the item it names (`missing_required_capability`, with the capability in `required_capability`), a node that is not ready, a contract violation | `error_code` |
 | `{"code": "<code>", ...}` | service answers (a chain that is not yours, or does not exist, is `404 {"code": "not_found"}`) | `code` |
-| `{"error": "<text>"}` | refusals with only a status: `400`, `401`, `403`, `409`, `500` | none: the HTTP status |
+| `{"error": "<text>"}` | refusals with only a status: `400`, `401`, `403`, `409`, `500`, including the `403` of the live stream routes for a caller without the tail capability | none: the HTTP status |
 
-A capability refusal is `403` with the first-listed shape's text form only: it
-has no typed code on the wire, so a client treats `403` as "refused" and does
-not parse its text. Naming the missing capability in a typed field is a
-separate change; this page does not promise it.
+Not every refusal is typed: a client that needs a type for a `403` or `400` of
+the last shape has only the status. Typing those is a separate change; this
+page does not promise it.
 
 Conformance cases: `errors/error_code_shape`, `errors/code_shape`,
-`errors/status_only_shape`, `errors/capability_refusal_has_no_type_field`.
+`errors/status_only_shape`.
 
 ## Cancel
 
