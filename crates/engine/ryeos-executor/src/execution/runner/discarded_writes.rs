@@ -10,8 +10,8 @@
 //! back on the next run.
 //!
 //! The check reads the scratch directory itself. Under enforced isolation the
-//! process writes into the isolation backend's own layer and leaves that
-//! directory as it found it, so those writes are not detected here.
+//! backend hands the process that same directory, so the same inventory sees
+//! its writes.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

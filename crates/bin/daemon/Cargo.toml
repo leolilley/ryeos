@@ -248,3 +248,8 @@ path = "tests/bundle_release_bootstrap_e2e.rs"
 [[test]]
 name = "job_memory_limit_e2e"
 path = "tests/job_memory_limit_e2e.rs"
+
+# needs a host that enforces isolation: routed by its coverage entry (isolation) to the process-scope job.
+[[test]]
+name = "sourced_discarded_writes_enforced_e2e"
+path = "tests/sourced_discarded_writes_enforced_e2e.rs"
