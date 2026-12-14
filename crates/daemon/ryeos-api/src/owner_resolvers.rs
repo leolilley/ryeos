@@ -40,7 +40,8 @@ fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
 }
 
 #[cfg(feature = "scheduling")]
-/// A schedule: the identity sealed into it when it was registered.
+/// A schedule: the identity sealed into its execution when it was
+/// registered.
 fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> {
     let scheduler = crate::api_state::selected_scheduler(state).map_err(internal)?;
     let Some(spec) = scheduler
@@ -50,7 +51,15 @@ fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> 
     else {
         return Ok(RecordOwner::Absent);
     };
-    Ok(RecordOwner::Owned(spec.execution.owner))
+    Ok(sealed_owner(&spec.execution))
+}
+
+/// The owner a schedule's sealed execution names. The key that signed the
+/// registration is not read: it may since have been retired or revoked, and
+/// the schedule stays its identity's, as every scheduler handler compares.
+#[cfg_attr(not(feature = "scheduling"), allow(dead_code))]
+fn sealed_owner(execution: &ryeos_scheduler_contract::ScheduleExecution) -> RecordOwner {
+    RecordOwner::Owned(execution.owner.clone())
 }
 
 #[cfg(feature = "scheduling")]
@@ -80,6 +89,31 @@ pub fn registry() -> OwnerResolvers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The registering key below is in no trust store, as a retired or
+    /// revoked key is no longer an active one: the owner is still the
+    /// identity the execution was sealed with.
+    #[test]
+    fn a_schedule_is_owned_by_its_sealed_identity_whatever_became_of_its_registering_key() {
+        let owner: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "ab".repeat(32)).parse().unwrap();
+        let execution = ryeos_scheduler_contract::ScheduleExecution {
+            authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
+                principal_id: format!("fp:{}", "cd".repeat(32)),
+                effective_origin_site_id: "site:local".to_owned(),
+            },
+            owner: owner.clone(),
+            capabilities: vec!["ryeos.execute.tool.test/job".to_owned()],
+            policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+            ),
+            limits: None,
+            max_fires: None,
+            expires_at: None,
+            sealed_project: None,
+        };
+        assert_eq!(sealed_owner(&execution), RecordOwner::Owned(owner));
+    }
 
     #[test]
     fn every_record_kind_a_service_item_names_has_a_resolver() {
