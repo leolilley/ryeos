@@ -181,12 +181,12 @@ pub(crate) fn target_of(
     })
 }
 
-/// Judge the context's caller for a service requiring `required_caps`.
+/// Judge the context's caller for a service requiring `needed`.
 pub(crate) fn judge(
     authorizer: &Authorizer,
     ctx: &ExecutionContext,
     service_ref: &str,
-    required_caps: &[String],
+    needed: &[String],
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
     let mut proof = Proof::default();
@@ -196,7 +196,7 @@ pub(crate) fn judge(
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
             service_ref,
-            required_caps,
+            needed,
             target,
             acts.non_owner,
         )?;
@@ -212,13 +212,12 @@ fn judge_grant(
     caller_grant: Option<&CallerGrant>,
     caller_scopes: &[String],
     service_ref: &str,
-    required_caps: &[String],
+    needed: &[String],
     target: &Target,
     non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
-    let policy = AuthorizationPolicy::require_all(
-        &required_caps.iter().map(String::as_str).collect::<Vec<_>>(),
-    );
+    let policy =
+        AuthorizationPolicy::require_all(&needed.iter().map(String::as_str).collect::<Vec<_>>());
     let grant = CallerGrant::at_gate(caller_grant, caller_scopes);
     authorizer
         .check(&grant, &policy, target)
@@ -233,7 +232,7 @@ fn judge_grant(
             }
             Refusal::Grant(_) => DispatchError::ServiceCapDenied {
                 service_ref: service_ref.to_owned(),
-                required: required_caps.join(", "),
+                required: needed.join(", "),
                 caller_scopes: caller_scopes.to_vec(),
                 reason_code: refusal.code(),
                 reason: refusal.to_string(),
