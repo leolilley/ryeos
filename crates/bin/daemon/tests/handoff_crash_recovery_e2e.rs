@@ -194,7 +194,6 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &common::fast_fixture::FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -251,7 +250,6 @@ fn replace_target_remote_principal_grant(
 ) -> Result<()> {
     authorize_remote_principal(
         &handoff.target.state_path,
-        &handoff.target_fixture,
         &common::fast_fixture::user_signing_key(),
         &handoff.source_site_id,
         scopes,
@@ -4467,7 +4465,6 @@ async fn start_real_portable_handoff_with(
     )?;
     authorize_remote_principal(
         &target.state_path,
-        &target_fixture,
         &source_operator_key,
         &source_site_id,
         PORTABLE_OPERATOR_HANDOFF_SCOPES,
