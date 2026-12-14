@@ -180,6 +180,12 @@ fn two_detached_children_each_see_the_input_of_their_own_capture_and_resolve_fro
             ),
         )
         .unwrap();
+    // The second child's thread is claimed the way the fixture claims the first.
+    state
+        .state_store
+        .claim_thread_launch_active("T-runtime-second", "claim-second", "daemon:runtime-test")
+        .unwrap()
+        .unwrap();
     let stale = tempfile::tempdir().unwrap();
     let child = |input: &str, thread_id: &str| {
         let mut resume = super::tests::resume_record(
