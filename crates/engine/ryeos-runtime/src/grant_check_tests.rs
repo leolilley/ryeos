@@ -412,3 +412,24 @@ fn a_caller_grant_round_trips_through_its_text_form() {
         original
     );
 }
+
+#[test]
+fn a_name_whose_passed_on_entry_broke_is_refused_naming_the_link() {
+    let mut broken = entry(LIST, Scope::Any);
+    broken.conditions = Judged::IssuerBroken {
+        cause: IssuerBreak::NotHolding,
+        link: Some(a().to_string()),
+        capability: LIST.to_owned(),
+    };
+    let grant = CallerGrant {
+        identity: Some(b()),
+        entries: vec![entry(RESET, Scope::Any), broken],
+    };
+
+    let refusal = grant
+        .issuer_broken(LIST, |pattern| pattern == LIST)
+        .expect("the broken entry names the refusal");
+    assert_eq!(refusal.code(), "issuer_not_holding");
+    assert!(refusal.to_string().contains(&a().to_string()));
+    assert_eq!(grant.issuer_broken(RESET, |pattern| pattern == RESET), None);
+}

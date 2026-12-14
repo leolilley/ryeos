@@ -212,6 +212,13 @@ impl Issuance {
     }
 }
 
+/// Whether a grant issued as `issued` may name the roles of `content`: a
+/// passed-on grant gives capabilities its issuer holds, and a role is not a
+/// capability, so it names none. The writer and the loader both ask.
+pub fn passes_on_no_role(issued: &Issuance, content: &GrantContent) -> bool {
+    issued.kind != IssueKind::PassedOn || content.roles.is_empty()
+}
+
 /// Everything a grant says about who holds it and what it gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrantContent {

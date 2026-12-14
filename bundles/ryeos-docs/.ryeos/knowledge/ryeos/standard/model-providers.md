@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T01:59:42Z:962e3f2e632dfd9b569b154867ff88f9b60ca6fc550b4954e18b579ca2967aaa:O31cTk83r2BPO76NXBcWoEMTfZ6fuP5Lf38Dzb28uAnsqYxqfMWssgA18vAx8TU9GKYeQtdDdNGft389fwSdAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-13T20:52:26Z:79b0394cac611b2e40b16e23eb70431aa830d80352c3b3a61f54da6dd6e23c48:aJf/R9cHbN8p/E8h9PJqHkbaySFQpbBNrlJlAi+CTvTp5wB8W0z/UWA6lOoLf2FPu2b8cNCEf9MvdWWnTZL6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/standard
@@ -105,7 +105,7 @@ redirect the provider credential to an arbitrary host.
 
 `base_url` is not interpreted the same way for every family:
 
-- `anthropic_messages`: the full request URL (`https://api.anthropic.com/v1/messages`).
+- `content_blocks`: the full request URL (`https://api.anthropic.com/v1/messages`).
   The shipped config sets `extra.stream_url: ""`, which means "use `base_url` as is".
 - `chat_completions` families: a base. `/chat/completions` is appended unless
   `extra.stream_url` is set; a non-empty `stream_url` is appended instead (one
@@ -558,7 +558,12 @@ To add a provider:
 
 1. Add a signed YAML under
    `config/ryeos-runtime/model-providers/<provider>.yaml`.
-2. Declare the family, auth header, request/response schemas,
+2. Declare the family (`chat_completions`, `content_blocks` or
+   `generate_content`: the wire shape, resolved to a codec built into the
+   node; a record naming another family is refused
+   `provider_family_unregistered`), its `capabilities` (`seed` and
+   `temperature`; a claim the family's codec cannot encode is refused
+   `provider_capability_unencodable`), auth header, request/response schemas,
    streaming mode, usage/cache metadata, and pricing defaults.
 3. Add model-profile overrides when one endpoint serves multiple wire
    formats.

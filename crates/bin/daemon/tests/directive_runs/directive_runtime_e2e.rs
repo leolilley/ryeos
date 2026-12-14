@@ -46,6 +46,7 @@ fn plant_mock_provider(
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -1495,6 +1496,7 @@ fn plant_rebind_provider(
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{base_url}"

@@ -1599,7 +1599,7 @@ sites:
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: .authorize(
-  calls: 4
+  calls: 5
   callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs

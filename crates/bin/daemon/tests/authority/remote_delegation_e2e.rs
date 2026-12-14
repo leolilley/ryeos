@@ -138,7 +138,6 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    fixture: &FastFixture,
     principal: &SigningKey,
     site_id: &str,
     scopes: &[&str],
@@ -157,7 +156,10 @@ fn authorize_remote_principal(
         ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms {
-            issued: ryeos_node_runtime::identity::Issuance::for_tests(&fixture.node_fp()),
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         &identity,
@@ -250,13 +252,7 @@ pub(super) async fn start_pair_with(
         |state_path, _, fixture| {
             authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
             if !u1_hosted_scopes.is_empty() {
-                authorize_remote_principal(
-                    state_path,
-                    fixture,
-                    &u1,
-                    &origin_site,
-                    u1_hosted_scopes,
-                )?;
+                authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
             }
             common::fast_fixture::register_config_fixture_bundle(
                 state_path,
@@ -264,7 +260,7 @@ pub(super) async fn start_pair_with(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, fixture, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
             Ok(())
         },
         |_| {},

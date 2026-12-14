@@ -43,6 +43,9 @@ fn signed_command_selects_node_service_without_a_private_key_tool_bridge() {
 #[tokio::test]
 async fn local_operator_merges_exact_scopes_without_changing_remote_identity() {
     let (_node, _state_owner, state) = test_state::build_test_state();
+    // The operator passes on only what it holds: its own grant, as a node's
+    // initialization writes it.
+    test_state::operator_passes_on(&state);
     let state = Arc::new(state);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -185,6 +188,7 @@ async fn non_operator_callers_are_rejected_before_decoding_or_grant_access() {
 #[tokio::test]
 async fn semantic_conversion_borrows_only_the_exact_standalone_lock() {
     let (_node, state_owner, state) = test_state::build_test_state();
+    test_state::operator_passes_on(&state);
     let mut state = Arc::new(state);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)

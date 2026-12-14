@@ -26,6 +26,8 @@ pub mod grant_body;
 pub mod grant_revocation;
 pub mod identity;
 pub mod in_place_roots;
+pub mod issuer_chain;
+pub mod issuer_chain_source;
 pub mod item_revision;
 pub mod launch_trust_admit;
 pub mod operator_identity;

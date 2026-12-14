@@ -533,7 +533,9 @@ impl GrantTerms {
         Self {
             expires_at: GrantExpiry::At(4_102_444_800),
             authorized_by: AuthorizedBy::principal_request(&"9".repeat(64), None),
-            issued: Issuance::passed_on(crate::grant_body::test_identity(), &"9".repeat(64)),
+            // An admission stands on its own; a fixture that passes a grant
+            // on names its issuer.
+            issued: Issuance::admission(crate::grant_body::test_identity(), "test-fixture"),
         }
     }
 }
@@ -624,6 +626,11 @@ pub enum AuthorizedKeyError {
         fingerprint: String,
         source: GrantFieldError,
     },
+    #[error(
+        "authorized-key grant {fingerprint} was passed on and names a role; a passed-on grant \
+         gives capabilities its issuer holds, never a role: re-issue it naming the capabilities"
+    )]
+    RoleNotPassable { fingerprint: String },
 }
 
 impl AuthorizedKeyError {
@@ -645,6 +652,7 @@ impl AuthorizedKeyError {
             Self::StaleConstraints { .. } => "grant_constraints_retired",
             Self::NeverExpiresNotOperator { .. } => "grant_never_expires_not_operator",
             Self::GrantFieldInvalid { .. } => "grant_field_invalid",
+            Self::RoleNotPassable { .. } => "issue_role_not_passable",
         }
     }
 }
@@ -1049,6 +1057,12 @@ fn load_grant_ignoring_revocation(
     };
     content.validate().map_err(field_refusal)?;
     grant.issued.validate().map_err(field_refusal)?;
+    if !crate::grant_body::passes_on_no_role(&grant.issued, &content) {
+        return Err(AuthorizedKeyError::RoleNotPassable {
+            fingerprint: fingerprint.to_owned(),
+        }
+        .into());
+    }
     if grant.created_at.trim().is_empty() {
         bail!("authorized-key grant audit fields must not be empty");
     }
@@ -1254,6 +1268,12 @@ fn render_authorized_key_toml_for_subject(
         .issued
         .validate()
         .map_err(|error| anyhow::anyhow!("authorized-key grant is not canonical: {error}"))?;
+    if !crate::grant_body::passes_on_no_role(&terms.issued, content) {
+        return Err(AuthorizedKeyError::RoleNotPassable {
+            fingerprint: fingerprint.to_owned(),
+        }
+        .into());
+    }
     reject_offline_scope_wildcards(&names)?;
     if let Err(error) = lillux::crypto::Fingerprint::parse(fingerprint) {
         bail!("authorized-key fingerprint must be a lowercase SHA-256 digest: {error}");
@@ -2275,7 +2295,7 @@ mod tests {
         assert!(body.contains("ryeos.execute.service.remote/admin"));
         assert!(body.contains("test-label"));
         assert!(body.contains("[issued]"));
-        assert!(body.contains("kind = \"passed_on\""));
+        assert!(body.contains("kind = \"admission\""));
     }
 
     #[test]
@@ -2450,7 +2470,7 @@ mod tests {
         let (_, body) = content.split_once('\n').unwrap();
         let parsed: toml::Value = toml::from_str(body).unwrap();
         assert_eq!(parsed["label"].as_str(), Some("operator \"one\""));
-        assert_eq!(parsed["issued"]["kind"].as_str(), Some("passed_on"));
+        assert_eq!(parsed["issued"]["kind"].as_str(), Some("admission"));
     }
 
     #[test]
@@ -2622,6 +2642,47 @@ mod tests {
             grant.configured_origin_site_id.as_deref(),
             Some("site:source")
         );
+    }
+
+    #[test]
+    fn a_passed_on_grant_naming_a_role_is_refused_at_write() {
+        let fixture = grant_fixture();
+        let mut content = crate::grant_body::GrantContent::for_tests(
+            "grantee",
+            &["ryeos.execute.service.vault/list".to_owned()],
+        );
+        content.roles = vec!["full".to_owned()];
+        let error = create_authorized_key_toml(
+            &fixture.auth_dir,
+            &fixture.fingerprint,
+            &fixture.public_key,
+            &content,
+            "2026-01-01T00:00:00Z",
+            &terms_expiring(4_102_444_800),
+            fixture.node.signing_key(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<AuthorizedKeyError>()
+                .map(AuthorizedKeyError::code),
+            Some("issue_role_not_passable"),
+            "{error:#}"
+        );
+        // The same content admitted rather than passed on may name the role.
+        create_authorized_key_toml(
+            &fixture.auth_dir,
+            &fixture.fingerprint,
+            &fixture.public_key,
+            &content,
+            "2026-01-01T00:00:00Z",
+            &GrantTerms {
+                issued: Issuance::admission(crate::grant_body::test_identity(), "token"),
+                ..terms_expiring(4_102_444_800)
+            },
+            fixture.node.signing_key(),
+        )
+        .unwrap();
     }
 
     // ── Grant lifetime, provenance and stale-schema refusals ────────────────
