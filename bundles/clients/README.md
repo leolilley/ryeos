@@ -10,7 +10,7 @@ It covers what the client contract page lists: typed errors (`NodeError.kind`), 
 
 ## TypeScript
 
-`typescript/ryeos_client.ts` is one file with no dependency: signing is Node's own Ed25519 and requests use `fetch`. It needs **Node 22.18.0 or later**, which runs the file directly by stripping its types (it uses only syntax that stripping can erase), and which gives `JSON.parse` the number source text the client needs to keep integers exact. On an older Node the file refuses to load. It covers the same guarantees as the Python client. It is plain bundle content, not a signed tool item: a tool item must declare an executor, and the development signer does not sign `.ts`.
+`.ryeos/tools/clients/typescript/lib/ryeos_client.ts` is one file with no dependency, signed like the Python module: signing is Node's own Ed25519 and requests use `fetch`. It needs **Node 22.18.0 or later**, which runs the file directly by stripping its types (it uses only syntax that stripping can erase), and which gives `JSON.parse` the number source text the client needs to keep integers exact. On an older Node the file refuses to load. It covers the same guarantees as the Python client.
 
 An integer in a reply that a JavaScript number cannot hold exactly is a `bigint`; every other number is a `number`. A field that grows past 2^53 therefore changes type, so read a counter such as `chain_seq` as `BigInt(value)`.
 

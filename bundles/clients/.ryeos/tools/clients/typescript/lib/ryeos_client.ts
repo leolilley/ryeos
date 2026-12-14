@@ -1,6 +1,8 @@
+// ryeos:signed:2026-12-14T23:40:09Z:5ce6c403aafc2da521017b05535db96626458bca2ca779543c19203f12d79327:A5daXS7o9L6rY+wxpQFjN1UEnLw5I6grXj3/BqIMYCp3QIgmazBxqOylfBoPLbBQ8SlShDOL0XfCNd67vYYpCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 // A TypeScript client for a node's signed HTTP API: signed requests, typed
 // errors, launch cancel, stream reconnect, lost-acknowledgement discovery and
-// exact 64-bit integers. It is plain bundle content, not a signed tool item.
+// exact 64-bit integers. Not directly invokable: a library item, signed with the
+// bundle.
 //
 // A client for a node's signed HTTP API. It has no dependency: signing is
 // Node's own Ed25519 (`node:crypto`) and the rest is the platform's `fetch`.

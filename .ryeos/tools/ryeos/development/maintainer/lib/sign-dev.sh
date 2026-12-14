@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-11-30T09:22:28Z:3efe90056092a49d98d0899715b7974984a95667f678950e09f4263717304d9f:udl+nSclkdVeNfWx1ENK0m05+M0dzJid4RUIvHuOZxWnXQlYK3vWe8kpYCkLB9osCjIkTHsaZo4anM+cjJeLCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T23:40:09Z:fa2ace1a0344644b25c5090804235bf0dbde3451cacaeb6242dfec78f09a52e0:HeAypiHHmxBedGBv8cDsOHEAU89HUp8ytYfSFecAJWUFvqZ+qpmuHpCAKsA8eSD926JzdMi8h4tlOunY0DbiAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -21,7 +21,7 @@
 #
 # Envelope is chosen by extension: `# ryeos:signed:...` for
 # .yaml/.yml/.toml, the same comment after a `.sh` or `.py` shebang, and
-# `<!-- ryeos:signed:... -->` for .md.
+# `// ryeos:signed:...` for .ts, and `<!-- ryeos:signed:... -->` for .md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../../../../.." && pwd)"
@@ -43,8 +43,9 @@ sign_file() {
   case "$file" in
     *.md)            prefix='<!-- '; suffix=' -->'; strip_re='^<!-- ryeos:signed:'; after_shebang=false ;;
     *.sh|*.py)       prefix='# '; suffix=''; strip_re='^# ryeos:signed:'; after_shebang=true ;;
+    *.ts)            prefix='// '; suffix=''; strip_re='^// ryeos:signed:'; after_shebang=false ;;
     *.yaml|*.yml|*.toml) prefix='# '; suffix=''; strip_re='^# ryeos:signed:'; after_shebang=false ;;
-    *)               echo "sign-dev: unknown envelope for $file (expected .yaml/.yml/.toml/.py/.sh/.md)" >&2; return 1 ;;
+    *)               echo "sign-dev: unknown envelope for $file (expected .yaml/.yml/.toml/.py/.sh/.ts/.md)" >&2; return 1 ;;
   esac
 
   local body_tmp signed_body_tmp hash_tmp tmp hash sig timestamp
@@ -52,7 +53,7 @@ sign_file() {
   # Body = file minus existing signature line(s). The hash covers the whole
   # body, shebang included; after_shebang only places the signature line below
   # the shebang. Sign the hex-hash string with the raw ed25519 key.
-  sed "/$strip_re/d" "$file" > "$body_tmp"
+  sed "\|$strip_re|d" "$file" > "$body_tmp"
   if [[ "$after_shebang" == true ]] && head -n 1 "$body_tmp" | grep -q '^#!'; then
     tail -n +2 "$body_tmp" > "$signed_body_tmp"
   else

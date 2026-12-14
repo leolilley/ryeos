@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import * as rc from "../typescript/ryeos_client.ts";
+import * as rc from "../.ryeos/tools/clients/typescript/lib/ryeos_client.ts";
 
 const VECTORS_URL = new URL(
   "../../../crates/support/ryeos-request-signing/tests/vectors/request_signing.json",
