@@ -45,6 +45,9 @@ pub enum ExecutableNotPinnedReason {
     InvalidSourcePath,
     /// The bytes opened for the executable do not hash to the admitted digest.
     ContentMismatch,
+    /// The executable is node or bundle code and no verified content identity
+    /// was admitted for it.
+    NoVerifiedIdentity,
 }
 
 impl ExecutableNotPinnedReason {
@@ -54,6 +57,7 @@ impl ExecutableNotPinnedReason {
             Self::InvalidDigest => "executable_not_pinned_invalid_digest",
             Self::InvalidSourcePath => "executable_not_pinned_invalid_source_path",
             Self::ContentMismatch => "executable_not_pinned_content_mismatch",
+            Self::NoVerifiedIdentity => "executable_not_pinned_no_verified_identity",
         }
     }
 }
