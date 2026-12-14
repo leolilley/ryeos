@@ -186,6 +186,7 @@ pub(crate) fn judge(
     authorizer: &Authorizer,
     ctx: &ExecutionContext,
     service_ref: &str,
+    required_caps: &[String],
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
     let mut proof = Proof::default();
@@ -211,6 +212,7 @@ fn judge_grant(
     caller_grant: Option<&CallerGrant>,
     caller_scopes: &[String],
     service_ref: &str,
+    required_caps: &[String],
     target: &Target,
     non_owner: Option<NonOwnerRefusal>,
 ) -> Result<Proof, DispatchError> {
