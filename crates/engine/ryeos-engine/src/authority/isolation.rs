@@ -4289,10 +4289,7 @@ impl IsolationRuntime {
                             .ok()
                             .is_some_and(|root| canonical_command.starts_with(root))
                 });
-                refuse_unverified_node_code(
-                    is_node_code || is_bundle_code,
-                    &canonical_command,
-                )?;
+                refuse_unverified_node_code(is_node_code || is_bundle_code, &canonical_command)?;
                 // Operator/project executables such as a virtual-environment
                 // interpreter are not signed bundle material. Capture the
                 // exact opened bytes now and execute only the immutable copy.
@@ -8681,7 +8678,10 @@ mod tests {
         match refuse_unverified_node_code(true, path).unwrap_err() {
             EngineError::ExecutableNotPinned { reason, detail } => {
                 assert_eq!(reason.code(), "executable_not_pinned_no_verified_identity");
-                assert!(detail.contains("lacks a verified content identity"), "{detail}");
+                assert!(
+                    detail.contains("lacks a verified content identity"),
+                    "{detail}"
+                );
             }
             other => panic!("unexpected error {other:?}"),
         }
