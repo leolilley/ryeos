@@ -330,7 +330,7 @@ fn session_tree(fixture: &Fixture) {
         let ceiling = if thread == "T-session" || thread == "T-person" {
             ryeos_state::objects::ThreadWorkloadCeiling::node_root()
         } else {
-            bounded.clone()
+            bounded
         };
         state
             .state_store
