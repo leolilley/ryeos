@@ -159,11 +159,11 @@ async fn cancel_launch_is_cancelled_and_second_cancel_is_answered() {
     wait_for_status(&h, &operator, &thread_id, &["running"]).await;
 
     let path = format!("/launches/{LAUNCH_C}/cancel");
-    let (status, text) = signed(&h, &operator, "POST", &path, Some(json!({}))).await;
+    let (status, text) = signed(&h, &operator, "POST", &path, None).await;
     assert_eq!(status, StatusCode::OK, "{text}");
     wait_for_status(&h, &operator, &thread_id, &["cancelled"]).await;
 
-    let (status, text) = signed(&h, &operator, "POST", &path, Some(json!({}))).await;
+    let (status, text) = signed(&h, &operator, "POST", &path, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
     let body = json_of(&text);
     assert!(body.get("error_code").is_none(), "{text}");
