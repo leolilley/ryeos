@@ -40,7 +40,7 @@ fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
 }
 
 #[cfg(feature = "scheduling")]
-/// A schedule: the identity the stored key that registered it acts for now.
+/// A schedule: the identity sealed into it when it was registered.
 fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> {
     let scheduler = crate::api_state::selected_scheduler(state).map_err(internal)?;
     let Some(spec) = scheduler
@@ -50,10 +50,7 @@ fn schedule(state: &AppState, schedule_id: &str) -> Result<RecordOwner, String> 
     else {
         return Ok(RecordOwner::Absent);
     };
-    Ok(
-        ryeos_app::record_owner::key_owner(state, spec.execution.principal_id())
-            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
-    )
+    Ok(RecordOwner::Owned(spec.execution.owner))
 }
 
 #[cfg(feature = "scheduling")]
