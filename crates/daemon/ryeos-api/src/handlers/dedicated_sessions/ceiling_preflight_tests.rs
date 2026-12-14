@@ -137,6 +137,17 @@ async fn call_under(
     ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
     thread_id: &str,
 ) -> (Fixture, anyhow::Result<Value>, tempfile::TempDir) {
+    call_item_under(ceiling, thread_id, TOOL, &[]).await
+}
+
+/// As [`call_under`], for any item and with files the worker wrote into its
+/// project before the call.
+async fn call_item_under(
+    ceiling: ryeos_state::objects::ThreadWorkloadCeiling,
+    thread_id: &str,
+    item_id: &str,
+    project_files: &[(&str, &str)],
+) -> (Fixture, anyhow::Result<Value>, tempfile::TempDir) {
     let mut fixture = Fixture::new().unwrap();
     // The handler judges the callee under the node's thread-history policy.
     fixture.state.node_policy = Arc::new((*fixture.state.node_policy).clone().with_test_record(
@@ -144,6 +155,11 @@ async fn call_under(
     ));
     let state = &fixture.state;
     let project = tempfile::tempdir().unwrap();
+    for (path, text) in project_files {
+        let file = project.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
     state
         .threads
         .create_thread_for_test(&create_params(thread_id, state.threads.site_id()))
@@ -217,7 +233,7 @@ async fn call_under(
             "thread_auth_token": thread_auth.token,
             "action": {
                 "operation_id": "1".repeat(64),
-                "item_id": TOOL,
+                "item_id": item_id,
                 "ref_bindings": {},
                 "product_selections": [],
                 "thread": "inline",
@@ -379,4 +395,81 @@ fn an_evaluator_launched_under_a_bounded_worker_child_of_the_session_is_refused(
     // Controls: a person-launched chain and a capsule with no origin pass.
     assert!(refusal(Some("T-person"), &mut capsule).is_ok());
     assert!(refusal(None, &mut capsule).is_ok());
+}
+
+/// A tool file a worker wrote into its own project carries no signature. The
+/// trust floor refuses to launch it, typed, before any child thread row
+/// exists. The same call for the signed fixture tool, from the same kind of
+/// project, passes the trust floor.
+#[test]
+fn an_unsigned_tool_a_worker_wrote_is_refused_with_no_thread_row() {
+    std::thread::Builder::new()
+        .name("unsigned-worker-file-test".to_owned())
+        .stack_size(WORKER_STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(unsigned_worker_file_refused()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn unsigned_worker_file_refused() {
+    const UNSIGNED: &str = "tool:worker-notes/written";
+    let written = r#"version: '1.0.0'
+category: worker-notes
+description: Written by the worker, never signed
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+filesystem_authority: node_policy
+network_authority: node_policy
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#;
+    let files = [(".ryeos/tools/worker-notes/written.yaml", written)];
+    {
+        let (fixture, outcome, _project) = call_item_under(
+            ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+            "T-unsigned-caller",
+            UNSIGNED,
+            &files,
+        )
+        .await;
+        let error = outcome.expect_err("an unsigned worker file is never launched");
+        eprintln!("unsigned worker file refusal: {error:#}");
+        assert_eq!(
+            ceiling_code(&error),
+            Some("effective_trust_unsigned"),
+            "{error:#}"
+        );
+        let threads = fixture.state.state_store.list_threads(100).unwrap();
+        assert_eq!(
+            threads
+                .iter()
+                .map(|t| t.thread_id.as_str())
+                .collect::<Vec<_>>(),
+            ["T-unsigned-caller"],
+            "the refused launch created no child thread row"
+        );
+    }
+    // Control: with the same worker file present, the signed fixture tool is
+    // not stopped by the trust floor.
+    let (_fixture, signed, _project) = call_item_under(
+        ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
+        "T-signed-caller",
+        TOOL,
+        &files,
+    )
+    .await;
+    let error = signed.expect_err("the control stops at the missing launch capsule");
+    assert_ne!(
+        ceiling_code(&error),
+        Some("effective_trust_unsigned"),
+        "{error:#}"
+    );
 }
