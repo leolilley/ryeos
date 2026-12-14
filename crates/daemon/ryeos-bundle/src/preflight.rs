@@ -1022,6 +1022,8 @@ fn refuse_service_namespace_violations(
         let body = lillux::signature::strip_signature_lines(&text);
         let value: serde_yaml::Value = serde_yaml::from_str(&body)
             .with_context(|| format!("preflight: parse service item `{item}`"))?;
+        // Preflight only refuses early; the daemon's loader reads the list
+        // with `extract_required_caps` and is the authority.
         let capabilities: Vec<String> = value
             .get("required_caps")
             .and_then(serde_yaml::Value::as_sequence)

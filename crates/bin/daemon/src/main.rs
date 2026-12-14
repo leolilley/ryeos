@@ -3596,6 +3596,7 @@ fn check_service_catalog_entry(
     engine: &ryeos_engine::engine::Engine,
     plan_ctx: &ryeos_engine::contracts::PlanContext,
     services: &ryeos_app::service_registry::ServiceRegistry,
+    namespaces: &ryeosd::service_owner_check::InstalledServiceNamespaces,
 ) -> ServiceCatalogCheck {
     let resolved = match resolved {
         Ok(resolved) => resolved,
@@ -3649,7 +3650,7 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
-    if let Err(message) = ryeosd::service_owner_check::check_service_capability_namespace(
+    if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,
         &verified.resolved.metadata.extra,
@@ -4595,6 +4596,19 @@ async fn run(
                     };
 
                     let mut failed = Vec::new();
+                    let installed_namespaces =
+                        ryeosd::service_owner_check::InstalledServiceNamespaces::read(
+                            &engine.resolution_roots(
+                                None,
+                                ryeos_engine::contracts::LogicalProject::Absent(
+                                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                                ),
+                            ),
+                        )
+                        .map_err(|message| {
+                            tracing::error!(%message, "refusing to start: installed bundles overlap");
+                            anyhow::anyhow!("{message}")
+                        })?;
                     let installed_refs = installed_service_refs(&engine)?;
                     let effective_requests = installed_refs
                         .iter()
@@ -4656,7 +4670,12 @@ async fn run(
                     for ((desc, _), resolved) in operational_services.into_iter().zip(resolved) {
                         let service_ref = desc.service_ref;
                         let check = check_service_catalog_entry(
-                            desc, resolved, &engine, &plan_ctx, &services,
+                            desc,
+                            resolved,
+                            &engine,
+                            &plan_ctx,
+                            &services,
+                            &installed_namespaces,
                         );
                         match check {
                             ServiceCatalogCheck::Healthy => {}
