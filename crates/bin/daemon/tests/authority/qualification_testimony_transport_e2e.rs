@@ -263,7 +263,6 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -864,7 +863,6 @@ async fn start_pair() -> Result<Pair> {
             )?;
             authorize_remote_principal(
                 state_path,
-                fixture,
                 &origin_operator,
                 &origin_site,
                 OPERATOR_SCOPES,

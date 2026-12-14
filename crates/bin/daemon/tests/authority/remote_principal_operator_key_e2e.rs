@@ -99,7 +99,6 @@ fn authorize_forwarding_node(
 /// with the shared grant.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
 ) -> Result<()> {
@@ -238,7 +237,7 @@ impl Controller {
                     ryeos_engine::trust::SignerStatus::Retired,
                 );
                 for key in [added_key(), active_operator_key(), retired_operator_key()] {
-                    authorize_remote_principal(state_path, fixture, &key, &origin_site)?;
+                    authorize_remote_principal(state_path, &key, &origin_site)?;
                 }
                 Ok(())
             },
