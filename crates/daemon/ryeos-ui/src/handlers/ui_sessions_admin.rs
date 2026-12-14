@@ -18,9 +18,6 @@ use ryeos_executor::executor::ServiceAvailability;
 
 use crate::state::get_ui_state;
 
-const LIST_CAP: &str = "ryeos.execute.service.ui/sessions/list";
-const REVOKE_CAP: &str = "ryeos.execute.service.ui/sessions/revoke";
-
 pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/sessions/list",
     endpoint: "ui.sessions.list",

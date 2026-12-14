@@ -1070,7 +1070,7 @@ pub const DERIVE_CONSUMER_QUALIFICATION_CONTEXT_DESCRIPTOR: ServiceDescriptor = 
 
 #[cfg(test)]
 mod content_qualification_service_tests {
-    use super::{QUALIFY_CONTENT_DESCRIPTOR, QUALIFY_DESCRIPTOR};
+    use super::QUALIFY_CONTENT_DESCRIPTOR;
 
     #[test]
     fn acquired_content_publication_has_no_product_capability_alias() {
