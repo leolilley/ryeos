@@ -728,7 +728,7 @@ async fn another_principals_seat_reads_none_of_its_approval_history() {
 }
 
 #[tokio::test]
-async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thread_requester() {
+async fn a_dedicated_session_is_not_found_to_a_reader_of_another_identity() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let checkout = tempfile::TempDir::new().unwrap();
     let root = checkout.path().canonicalize().unwrap();
@@ -750,7 +750,7 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
     let params = json!({"thread_id": "T-alpha-owned"});
 
     // The session's owner reads its own session's candidate answer; B is
-    // refused at the thread.
+    // refused: the session is owned by its placement thread's stamp.
     let own = call_service(descriptor, &state, alpha_seat.clone(), params.clone())
         .await
         .expect("A reads its own session's candidate answer");
@@ -761,26 +761,6 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
     let read = call_service(descriptor, &state, beta_seat.clone(), params.clone()).await;
     assert!(is_not_found(&read), "B must be refused: {read:?}");
     assert_foreign_answers_as_missing(descriptor, &state, beta_seat, &params, "T-alpha-owned")
-        .await;
-
-    // Hand the session itself to B while the thread stays A's: A still
-    // passes the thread read, and the session owner check then refuses it.
-    state
-        .state_store
-        .with_runtime_sql_for_test(|connection| {
-            connection.execute(
-                "UPDATE dedicated_session SET owner_principal=?1 WHERE placement_thread_id=?2",
-                [BETA, "T-alpha-owned"],
-            )?;
-            Ok(())
-        })
-        .expect("reassign the session owner");
-    let read = call_service(descriptor, &state, alpha_seat.clone(), params.clone()).await;
-    assert!(
-        is_not_found(&read),
-        "a session owned by B is NotFound to the thread's requester: {read:?}"
-    );
-    assert_foreign_answers_as_missing(descriptor, &state, alpha_seat, &params, "T-alpha-owned")
         .await;
 }
 
