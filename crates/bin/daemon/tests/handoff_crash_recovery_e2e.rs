@@ -5480,15 +5480,17 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // to finish before the "before" projection is read. If the session is
     // still recovering after that, anything that then changes it is the
     // replay and the comparison below reports it.
+    const STARTUP_RECOVERY_TRIES: usize = 3;
+    const STARTUP_RECOVERY_DWELL: Duration = Duration::from_secs(15);
     let mut private_projection_before_replay = serde_json::Value::Null;
-    for _ in 0..3 {
+    for _ in 0..STARTUP_RECOVERY_TRIES {
         handoff
             .target
             .respawn_with(|command| {
                 command.env("HOSTNAME", "handoff-target");
             })
             .await?;
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::sleep(STARTUP_RECOVERY_DWELL).await;
         handoff.target.kill_daemon().await?;
         wait_for_state_lock_release(&handoff.target.state_path).await?;
         private_projection_before_replay =
@@ -5509,7 +5511,7 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
             == Some(&serde_json::json!("terminal"))
             && private_projection_before_replay.pointer("/session/terminal_reason")
                 == Some(&serde_json::json!("cancelled")),
-        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay: {private_projection_before_replay}"
+        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay; it was given {STARTUP_RECOVERY_TRIES} starts of {STARTUP_RECOVERY_DWELL:?} each and had not finished (a slow runner, not a replay): {private_projection_before_replay}"
     );
     handoff
         .target
