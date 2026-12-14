@@ -188,7 +188,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
         })
     }
 
-    fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
+    pub(super) fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
         let engine = &self.state.engine;
         let context = PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(
