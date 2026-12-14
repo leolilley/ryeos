@@ -607,21 +607,26 @@ mod admitted_unrecorded {
         })
     }
 
-    async fn wait_for_cut(run: &mut Run) {
+    async fn wait_for_cut(run: &mut Run, request: &tokio::task::JoinHandle<Result<u16, String>>) {
         let marker = format!(
             "{}child_lineage:{CUT}",
             ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
         );
         let deadline = Instant::now() + Duration::from_secs(120);
+        let mut seen = String::new();
         loop {
             let stderr = run.h.drain_stderr_nonblocking().await;
-            if stderr.lines().any(|line| line == marker) {
+            seen.push_str(&stderr);
+            if seen.lines().any(|line| line.ends_with(&marker)) {
                 return;
             }
-            assert!(
-                Instant::now() < deadline,
-                "daemon did not reach the child lineage cut within 120s; stderr:\n{stderr}"
-            );
+            if Instant::now() >= deadline {
+                let events = run.h.principal_events().await;
+                panic!(
+                    "daemon did not reach the child lineage cut within 120s; request finished: {}; events={events:#?}\nstderr:\n{seen}",
+                    request.is_finished()
+                );
+            }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -635,7 +640,7 @@ mod admitted_unrecorded {
         })
         .await;
         let request = start_execute_request(&run, graph).await;
-        wait_for_cut(&mut run).await;
+        wait_for_cut(&mut run, &request).await;
         run.h.kill_daemon().await.expect("kill the node at the cut");
         request.abort();
         run.h
