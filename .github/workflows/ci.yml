@@ -2227,6 +2227,12 @@ jobs:
           --partition "hash:${{ matrix.shard }}/$SHARDS"
           --no-tests=pass
 
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
+
       - name: Upload the daemon stderr files of a failed shard
         if: ${{ failure() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -2335,6 +2341,12 @@ jobs:
             if grep -Eiq 'suite skipped|: skipped:' "$log"; then echo "FAIL: $t reported a skip" >&2; exit 1; fi
           done
 
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
+
       - name: Upload daemon stderr of a failed run
         if: ${{ failure() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -2417,6 +2429,7 @@ jobs:
         env:
           RYEOS_LONG_E2E: "1"
           RUST_MIN_STACK: 8388608
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
         run: |
           log="$RUNNER_TEMP/long-e2e.log"
           cargo test -p ryeosd --locked --features scheduling,model-provider-setup \
@@ -2435,6 +2448,12 @@ jobs:
           markers="$(grep -o 'rollover [0-9][0-9]* completed' "$log" | sed 's/^rollover \([0-9][0-9]*\) completed$/\1/' | tr '\n' ' ')"
           expected="$(seq -s ' ' 1 21) "
           [[ "$markers" == "$expected" ]] || { echo "FAIL: expected the rollover markers 1 to 21, saw: ${markers:-none}" >&2; exit 1; }
+
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
   # A node initialised from the bundle tree
   # survives one real orderly service-window rollover. The shipped profiles'
@@ -2695,6 +2714,7 @@ jobs:
       - name: Run crash recovery qualification phase
         env:
           RUST_MIN_STACK: 8388608
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
           CRASH_PHASE: ${{ matrix.phase }}
           CRASH_PARTITION: ${{ matrix.partition }}
         run: |
@@ -2714,6 +2734,12 @@ jobs:
           path: target/qualification/explicit-worker-handoff.json
           if-no-files-found: error
           retention-days: 30
+
+      - name: Show daemon stderr of a failed run
+        if: ${{ failure() }}
+        env:
+          RYEOSD_TEST_STDERR_DIR: ${{ runner.temp }}/daemon-stderr
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
   crash-qualification:
     name: Crash recovery qualification
@@ -3541,13 +3567,7 @@ jobs:
 
       - name: Show daemon stderr of a failed run
         if: ${{ failure() }}
-        run: |
-          shopt -s nullglob
-          for log in "$RYEOSD_TEST_STDERR_DIR"/*.stderr.log; do
-            echo "== $log ($(wc -l < "$log") lines)"
-            sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -v 'resolved project execution context\|cache metric\|admitted kind schemas\|CAS chain\|kind profiles' \
-              | cut -c1-600 | tail -n 30
-          done
+        run: python3 -I -B scripts/ci/show-daemon-stderr.py "$RYEOSD_TEST_STDERR_DIR"
 
   # One result for the sharded real-isolation job: every shard succeeded and,
   # when the full matrix ran, every acceptance-matrix case reported exactly

@@ -2655,6 +2655,60 @@ class MockModelProvider(unittest.TestCase):
         self.assertIn("test-mock-model-provider: ok", result.stdout)
 
 
+class DaemonStderrInFailedJobs(unittest.TestCase):
+    """A failed e2e job's log carries the daemon's own error line: every job
+    that runs daemon e2e tests prints each daemon's stderr digest when it
+    fails, with the backtrace frames dropped so the error line is not lost."""
+
+    JOBS = ("e2e-shard", "e2e-routed", "long-e2e", "crash-phase", "process-scope-e2e")
+    SCRIPT = TOP / "scripts/ci/show-daemon-stderr.py"
+
+    def _digest(self, text: str, lines: int = 30) -> str:
+        spec = importlib.util.spec_from_file_location("show_daemon_stderr", self.SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.digest(text, lines)
+
+    def test_every_daemon_e2e_job_shows_the_daemon_stderr_when_it_fails(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        for name in self.JOBS:
+            steps = jobs[name]["steps"]
+            shown = [
+                step for step in steps
+                if "show-daemon-stderr.py" in step.get("run", "")
+                and "failure()" in str(step.get("if", ""))
+            ]
+            self.assertEqual(len(shown), 1, f"{name}: no failure-time stderr digest step")
+            self.assertIn("$RYEOSD_TEST_STDERR_DIR", shown[0]["run"])
+            self.assertIn(
+                "RYEOSD_TEST_STDERR_DIR",
+                json.dumps(jobs[name]),
+                f"{name}: the daemons are never told where to write their stderr",
+            )
+
+    def test_the_error_line_survives_and_the_backtrace_frames_do_not(self):
+        log = "\n".join([
+            "\x1b[31mINFO\x1b[0m starting",
+            "cache metric hits=3",
+            "Error: the node refused to start",
+            "Stack backtrace:",
+            "   0: ryeosd::main",
+            "             at /src/main.rs:10",
+            "   1: std::rt::lang_start",
+            "Caused by:",
+            "    0: the lower cause",
+        ])
+        out = self._digest(log)
+        self.assertIn("Error: the node refused to start", out)
+        self.assertIn("    0: the lower cause", out)
+        self.assertNotIn("ryeosd::main", out)
+        self.assertNotIn("at /src/main.rs", out)
+        self.assertNotIn("cache metric", out)
+        self.assertNotIn("\x1b[", out)
+
+
 class ProductionSpawns(unittest.TestCase):
     """Every process this repository's production code starts outside Lillux
     is known. Lillux's spawns go through its fork barrier, so a child holds
