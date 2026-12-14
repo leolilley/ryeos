@@ -1,6 +1,11 @@
 //! In-process handler registry, reservations and chain-member links.
 use super::*;
 
+/// The relation an in-process chain member's link carries to its parent, and
+/// the `spawn_reason` of the lineage event its birth writes: one value, so the
+/// two cannot drift.
+pub(crate) const DISPATCH_CHILD_RELATION: &str = "dispatch";
+
 pub(super) struct InProcessHandlerControlInner {
     pub(super) birth_committed: AtomicBool,
     pub(super) terminal_confirmed: AtomicBool,
@@ -223,7 +228,7 @@ pub(super) fn link_in_process_chain_member_locked(
     let (_, effective_stop) = g.runtime_db.record_child_link_with_stop_policy(
         parent_thread_id,
         &member.thread_id,
-        "dispatch",
+        DISPATCH_CHILD_RELATION,
         stop_policy,
     )?;
     Ok(effective_stop)
@@ -245,7 +250,7 @@ pub(super) fn replay_in_process_chain_member_link_locked(
     relation: &str,
     inherit_parent_stop: bool,
 ) -> Result<Option<StopIntent>> {
-    if relation != "dispatch" {
+    if relation != DISPATCH_CHILD_RELATION {
         bail!(
             "in-process chain member {child_thread_id} is linked to its parent by `dispatch`, not `{relation}`"
         );

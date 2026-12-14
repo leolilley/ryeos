@@ -4837,32 +4837,8 @@ impl ThreadLifecycleService {
         let params = admission.child_thread_create_params(thread_id.to_string(), parent)?;
         let admitted =
             self.admitted_inline_child_create_params(&params, &admission.root, parent)?;
-        // The callback reserved this child's action intent before its birth;
-        // the birth writes the parent's lineage event from it in the same
-        // hold, so a child with no intent has no author for the event and is
-        // refused before anything is written.
-        let intent = self
-            .state_store
-            .get_runtime_action_intent_by_child(thread_id)?
-            .ok_or_else(|| {
-                anyhow!(
-                    "{CHILD_LINEAGE_UNRECORDABLE}: in-process child {thread_id} has no retained \
-                     action intent, so no signed parent event can record it"
-                )
-            })?;
-        if intent.first_caller_thread_id != parent.thread_id {
-            bail!(
-                "in-process child {thread_id} was reserved by {}, not by its parent {}",
-                intent.first_caller_thread_id,
-                parent.thread_id
-            );
-        }
-        let lineage = json!({
-            "child_thread_id": thread_id,
-            "item_id": admitted.item_ref,
-            "operation_id": intent.operation_id,
-            "spawn_reason": "dispatch",
-        });
+        let lineage =
+            self.recorded_service_child_lineage(&parent.thread_id, thread_id, &admitted.item_ref)?;
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
             &recorded_service_thread_record(&admitted, launch_metadata),
             recorded_service_birth_events(admission),
@@ -4872,6 +4848,40 @@ impl ThreadLifecycleService {
         )?;
         self.publish_records(&persisted);
         self.state_store.link_unspawned_in_process_child(unspawned)
+    }
+
+    /// The parent's `child_thread_spawned` payload for an in-process child.
+    /// The callback reserved this child's action intent before its birth and
+    /// the birth writes the event from it in the same hold, so a child with no
+    /// intent has no author for the event and is refused, as is one reserved
+    /// by a thread other than its parent. Nothing is written either way.
+    fn recorded_service_child_lineage(
+        &self,
+        parent_thread_id: &str,
+        thread_id: &str,
+        item_ref: &str,
+    ) -> Result<Value> {
+        let intent = self
+            .state_store
+            .get_runtime_action_intent_by_child(thread_id)?
+            .ok_or_else(|| {
+                anyhow!(
+                    "{CHILD_LINEAGE_UNRECORDABLE}: in-process child {thread_id} has no retained \
+                     action intent, so no signed parent event can record it"
+                )
+            })?;
+        if intent.first_caller_thread_id != parent_thread_id {
+            bail!(
+                "in-process child {thread_id} was reserved by {}, not by its parent {parent_thread_id}",
+                intent.first_caller_thread_id
+            );
+        }
+        Ok(json!({
+            "child_thread_id": thread_id,
+            "item_id": item_ref,
+            "operation_id": intent.operation_id,
+            "spawn_reason": crate::state_store::DISPATCH_CHILD_RELATION,
+        }))
     }
 
     /// The in-process child birth is one store commit: the child's
