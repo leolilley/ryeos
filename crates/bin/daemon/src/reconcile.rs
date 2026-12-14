@@ -1029,6 +1029,7 @@ fn in_process_reservation_race_converged(
             state
                 .state_store
                 .reconcile_in_process_handler_birth_running(thread_id)?;
+            report_link_only_in_process_child(state, thread_id)?;
             if !active {
                 let _ = fail_ownerless_in_process_reservation(
                     state,
@@ -1221,6 +1222,7 @@ fn reconcile_in_process_handler_reservations(
                             error,
                         )?;
                     }
+                    report_link_only_in_process_child(state, &reservation.thread_id)?;
                     reconciled += 1;
                     if !active
                         && fail_ownerless_in_process_reservation(
@@ -3993,22 +3995,44 @@ fn awaited_action_parent_is_open(
         && matches!(current.status.as_str(), "created" | "running"))
 }
 
-/// Report a dispatched child that has a link to its first caller and no
-/// `child_thread_spawned` event, as an older node wrote it. Nothing is written:
-/// a child born now has both or neither.
-fn report_link_only_child(
+/// Whether a child has a link to its first caller and no
+/// `child_thread_spawned` event, as an older node, or a crash between the two
+/// commits of a birth, left it.
+fn is_link_only_child(
     state: &AppState,
     parent_thread_id: &str,
     child_thread_id: &str,
-) -> Result<()> {
-    if state
+) -> Result<bool> {
+    Ok(state
         .state_store
         .child_link_relation(child_thread_id)?
         .is_some()
         && !state
             .state_store
-            .child_lineage_event_recorded(parent_thread_id, child_thread_id)?
+            .child_lineage_event_recorded(parent_thread_id, child_thread_id)?)
+}
+
+/// The same report for an in-process service child, whose first caller is
+/// named by its retained action intent.
+fn report_link_only_in_process_child(state: &AppState, child_thread_id: &str) -> Result<()> {
+    if let Some(intent) = state
+        .state_store
+        .get_runtime_action_intent_by_child(child_thread_id)?
     {
+        report_link_only_child(state, &intent.first_caller_thread_id, child_thread_id)?;
+    }
+    Ok(())
+}
+
+/// Report a dispatched child that has a link to its first caller and no
+/// `child_thread_spawned` event. Nothing is written: a child born now has
+/// both or neither.
+fn report_link_only_child(
+    state: &AppState,
+    parent_thread_id: &str,
+    child_thread_id: &str,
+) -> Result<()> {
+    if is_link_only_child(state, parent_thread_id, child_thread_id)? {
         tracing::warn!(
             parent_thread_id,
             child_thread_id,
@@ -5497,6 +5521,10 @@ mod tests {
             .unwrap();
         store.record_child_link("T-p", "T-c", "dispatch").unwrap();
         assert!(!store.child_lineage_event_recorded("T-p", "T-c").unwrap());
+        assert!(
+            is_link_only_child(&state, "T-p", "T-c").unwrap(),
+            "the child is the one the report is made for"
+        );
 
         report_link_only_child(&state, "T-p", "T-c").expect("a report never fails the pass");
 
@@ -5509,6 +5537,46 @@ mod tests {
             Some("dispatch"),
             "the link stays as it was"
         );
+    }
+
+    #[test]
+    fn an_in_process_child_linked_without_its_event_is_reported_through_its_intent() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).expect("compose");
+        let store = &state.state_store;
+        store
+            .create_thread_for_test(&lineage_thread("T-p"))
+            .unwrap();
+        store.mark_thread_running("T-p", None).unwrap();
+        store
+            .reserve_runtime_action_intent(
+                &"0".repeat(64),
+                "T-p",
+                ryeos_app::runtime_db::RuntimeActionMode::Inline,
+                &"b".repeat(64),
+                "T-c",
+                None,
+            )
+            .unwrap();
+        store
+            .create_thread_for_test(&lineage_thread("T-c"))
+            .unwrap();
+        // Before its link there is nothing to report.
+        assert!(!is_link_only_child(&state, "T-p", "T-c").unwrap());
+        store.record_child_link("T-p", "T-c", "dispatch").unwrap();
+        let intent = store
+            .get_runtime_action_intent_by_child("T-c")
+            .unwrap()
+            .expect("the child's intent names its first caller");
+        assert!(
+            is_link_only_child(&state, &intent.first_caller_thread_id, "T-c").unwrap(),
+            "the crash-window state is the one the report is made for"
+        );
+
+        report_link_only_in_process_child(&state, "T-c").expect("a report never fails the pass");
+        assert!(!store.child_lineage_event_recorded("T-p", "T-c").unwrap());
+        // A child with no intent has no first caller to name and is left alone.
+        report_link_only_in_process_child(&state, "T-unreserved").expect("no intent, no report");
     }
 
     #[test]

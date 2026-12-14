@@ -54,7 +54,7 @@ const PLANTED_THREADS: [&str; 2] = [
 struct Row {
     kind: String,
     id: String,
-    /// none | empty-caps | no-caps | gap-list (several joined by `+`).
+    /// none | empty-caps | no-caps (several joined by `+`).
     gap: String,
     /// Hand-written input for the call, in place of the schema placeholders,
     /// so the handler gets past its input to its own checks.
@@ -145,31 +145,12 @@ fn services() -> Vec<Service> {
     found
 }
 
-/// The services `service-class-gaps.yaml` names.
-fn gap_list() -> BTreeSet<String> {
-    let gaps = yaml(&repo().join("bundles/core/.ryeos/config/ryeos/core/service-class-gaps.yaml"));
-    gaps.get("gaps")
-        .and_then(Value::as_array)
-        .expect("the gap file lists gaps")
-        .iter()
-        .map(|gap| {
-            gap.get("service")
-                .and_then(Value::as_str)
-                .expect("a gap names its service")
-                .to_owned()
-        })
-        .collect()
-}
-
-fn gap_of(service: &Service, listed: &BTreeSet<String>) -> String {
+fn gap_of(service: &Service) -> String {
     let mut gaps = Vec::new();
     match &service.required_caps {
         None => gaps.push("no-caps"),
         Some(caps) if caps.is_empty() => gaps.push("empty-caps"),
         Some(_) => {}
-    }
-    if listed.contains(&service.id) {
-        gaps.push("gap-list");
     }
     if gaps.is_empty() {
         "none".to_owned()
@@ -528,7 +509,6 @@ async fn live_rows(
     let mut node = plant_node(services);
     let mut served = 0;
     let mut family = String::new();
-    let listed = gap_list();
 
     let mut rows = Vec::new();
     let mut bare_shown = 0;
@@ -580,7 +560,7 @@ async fn live_rows(
         rows.push(Row {
             kind: "service".to_owned(),
             id: service.id.clone(),
-            gap: gap_of(service, &listed),
+            gap: gap_of(service),
             params,
             after: today.clone(),
             today,
@@ -733,10 +713,10 @@ async fn check_every_shipped_service() {
     } else {
         problems.push(format!("{TABLE} is missing or does not parse"));
     }
-    // Every gap is marked: empty or absent capabilities, and the gap list.
+    // Every gap is marked: empty or absent capabilities.
     for row in &expected.rows {
         let service = services.iter().find(|s| s.id == row.id).unwrap();
-        let wanted = gap_of(service, &gap_list());
+        let wanted = gap_of(service);
         if let Some(table) = &checked_in
             && let Some(old) = table.rows.iter().find(|old| old.id == row.id)
             && old.gap != wanted

@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-01T23:40:11Z:0ea1e52265ad419c7315309fbd0c780b37d6f9deae266050f83489031c8423f2:C2SNeMmdjDFyce1xKvruN+B+mJ3SDurfl3wtOPEVlSjbe/SJnTTu/Aei2kmGt+Vi7IXOO7NWib0egbZawURqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:3818140a79b56b8851b24518386fafc6021de5d96306fd9abcccf7b4ad30b457:4DUgBdLQwcYrvVHDO8/ZvL2djmBtZyqhlysmukX37FL2qmyTaOGxtF9H5gvik+cNguxFWpR8lcdCbYrrKF40CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: identity.authorize-key
-class: owner_filtered
+owner:
+  none: true
 issues_authority: true
 required_caps: ["ryeos.execute.service.identity/authorize-key"]
 schema:
