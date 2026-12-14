@@ -1667,7 +1667,7 @@ async fn post_to_daemon_streaming(
     let url = format!("{}{result_path}", discovered.base_url);
     let payload = crate::transport::http::get_json(&url, &headers)
         .await
-        .map_err(|e| CliError::Local {
+        .map_err(|e| CliError::ResultFetchLost {
             detail: format!(
                 "execute stream completed but final result fetch failed for {tid}: {e}"
             ),
