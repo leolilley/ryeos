@@ -164,6 +164,10 @@ struct Run {
 }
 
 async fn start() -> Run {
+    start_with(|_| {}).await
+}
+
+async fn start_with(tweak: impl FnOnce(&mut tokio::process::Command)) -> Run {
     let mock = MockProvider::start(Vec::new()).await;
     let url = mock.base_url.clone();
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
@@ -177,7 +181,7 @@ async fn start() -> Run {
         plant_vault_with_zen_key(state_path)?;
         Ok(())
     };
-    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, tweak)
         .await
         .expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
@@ -548,4 +552,130 @@ async fn an_ordinary_refused_launch_records_its_own_refusal_without_a_thread() {
             .is_some_and(|stage| !stage.is_empty()),
         "{ordinary:#}"
     );
+}
+
+#[cfg(all(unix, feature = "crash-qualification-test-support"))]
+mod admitted_unrecorded {
+    use super::*;
+
+    const CUT: &str = "linked_unrecorded";
+
+    /// The execute request for `graph`, sent on its own task: the parent is
+    /// parked at the cut and never answers.
+    async fn start_execute_request(
+        run: &Run,
+        graph: &str,
+    ) -> tokio::task::JoinHandle<Result<u16, String>> {
+        let url = format!("http://{}/execute", run.h.bind);
+        let body = serde_json::json!({
+            "item_ref": graph,
+            "ref_bindings": {},
+            "project_path": run.project.path().to_str().expect("UTF-8 project path"),
+            "parameters": {},
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "wait",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_write",
+                    "child_policy": {"kind": "inherit"}
+                }
+            }
+        });
+        let body_bytes = serde_json::to_vec(&body).expect("serialize execute request");
+        let headers = ryeosd::test_support::build_signed_headers_for_bytes(
+            run.h.user_key.as_ref().expect("operator key"),
+            run.h.node_key.as_ref().expect("node key"),
+            "POST",
+            "/execute",
+            &body_bytes,
+        );
+        tokio::spawn(async move {
+            let mut request = reqwest::Client::new()
+                .post(url)
+                .header("content-type", "application/json")
+                .body(body_bytes);
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            let response = request.send().await.map_err(|error| error.to_string())?;
+            Ok(response.status().as_u16())
+        })
+    }
+
+    async fn wait_for_cut(run: &mut Run) {
+        let marker = format!(
+            "{}child_lineage:{CUT}",
+            ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+        );
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let stderr = run.h.drain_stderr_nonblocking().await;
+            if stderr.lines().any(|line| line == marker) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "daemon did not reach the child lineage cut within 120s; stderr:\n{stderr}"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Stop the parent after the child's row and link are committed and
+    /// before its lineage event, start the node again, and list the run's
+    /// chains.
+    async fn chains_after_a_stop_at_the_cut(graph: &str) -> (String, Vec<Value>) {
+        let mut run = start_with(|command| {
+            command.env(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV, CUT);
+        })
+        .await;
+        let request = start_execute_request(&run, graph).await;
+        wait_for_cut(&mut run).await;
+        run.h.kill_daemon().await.expect("kill the node at the cut");
+        request.abort();
+        run.h
+            .respawn_with(|command| {
+                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
+            })
+            .await
+            .expect("respawn the node without the cut");
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        let parent = run
+            .h
+            .principal_events()
+            .await
+            .into_iter()
+            .find(|(_, ty, payload)| {
+                ty == "thread_created" && payload["item_ref"] == format!("graph:{graph}")
+            })
+            .map(|(tid, _, _)| tid)
+            .expect("the parent was created");
+        let chains = run_chains(&run, &parent).await;
+        (parent, chains)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_between_a_follow_childs_admission_and_its_lineage_event_lists_no_link_only_child()
+     {
+        let (_parent, chains) = chains_after_a_stop_at_the_cut("follow_parent").await;
+        assert!(
+            chains.iter().all(|entry| entry["lineage"] != "link_only"),
+            "a child has a link and no lineage event: {chains:#?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stop_between_a_detached_childs_admission_and_its_lineage_event_lists_no_link_only_child()
+     {
+        let (_parent, chains) = chains_after_a_stop_at_the_cut("detach_parent").await;
+        assert!(
+            chains.iter().all(|entry| entry["lineage"] != "link_only"),
+            "a child has a link and no lineage event: {chains:#?}"
+        );
+    }
 }
