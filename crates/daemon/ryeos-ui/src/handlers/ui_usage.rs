@@ -172,7 +172,6 @@ pub const USAGE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/usage",
     endpoint: "ui.ryeos.node.usage",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle_usage(params, ctx, state).await }),
 };
 

@@ -134,7 +134,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/journal",
     endpoint: "node.journal",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.node/journal"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {

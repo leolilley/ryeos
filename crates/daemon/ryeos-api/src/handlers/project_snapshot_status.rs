@@ -50,7 +50,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:project/snapshot-status",
     endpoint: "project.snapshot-status",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.project/snapshot-status"],
     handler: |params, caller, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;

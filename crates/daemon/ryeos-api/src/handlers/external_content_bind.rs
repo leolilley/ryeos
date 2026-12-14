@@ -177,7 +177,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/bind",
     endpoint: "external-content.bind",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/bind"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;

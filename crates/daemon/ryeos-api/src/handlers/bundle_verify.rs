@@ -166,7 +166,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/verify",
     endpoint: "bundle.verify",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.bundle/verify"],
     handler: |params, context, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;

@@ -1025,7 +1025,6 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/get",
     endpoint: "records.get",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.records/get"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
@@ -1038,7 +1037,6 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/list",
     endpoint: "records.list",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.records/list"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
@@ -1051,7 +1049,6 @@ pub const KINDS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/kinds",
     endpoint: "records.kinds",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.records/kinds"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: KindsRequest = if params.is_null() {

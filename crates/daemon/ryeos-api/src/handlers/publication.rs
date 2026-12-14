@@ -263,7 +263,6 @@ pub const FREEZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/freeze",
     endpoint: "publication.freeze",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.publication/freeze"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: FreezeRequest = crate::handler_error::parse_request(params)?;
@@ -365,7 +364,6 @@ pub const PUBLISH: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/publish",
     endpoint: "publication.publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.publication/publish"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: PublishRequest = crate::handler_error::parse_request(params)?;
@@ -414,7 +412,6 @@ pub const RETIRE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/retire",
     endpoint: "publication.retire",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.publication/retire"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: RetireRequest = crate::handler_error::parse_request(params)?;
@@ -477,7 +474,6 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/list",
     endpoint: "publication.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.publication/list"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {

@@ -44,7 +44,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/public_key",
     endpoint: "identity.public_key",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, _ctx, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
