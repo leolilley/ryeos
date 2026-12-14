@@ -41,11 +41,6 @@ const SITES: &[(&str, usize, &str)] = &[
         "a reader: job_attestation_record reads the thread's own birth event for its backend stamp, the record an attestation is checked against; it builds no birth",
     ),
     (
-        "crates/daemon/ryeos-app/src/state_store/thread_queries.rs",
-        1,
-        "a reader: thread_owner_in reads a thread's own birth event, then its chain root's, for the owner stamp an owner check compares; it builds no birth",
-    ),
-    (
         "crates/daemon/ryeos-app/src/state_store/thread_finalize.rs",
         1,
         "BUILDER: the admitted continuation created at finalize (:1023, CONTINUATION)",
@@ -88,7 +83,12 @@ const SITES: &[(&str, usize, &str)] = &[
     (
         "crates/state/ryeos-state/src/projection/events.rs",
         1,
-        "the projection reads the birth event (the usage subject, and the owner once stamped)",
+        "the projection reads the birth event (the usage subject, and the owner column's refresh)",
+    ),
+    (
+        "crates/state/ryeos-state/src/projection/owner.rs",
+        1,
+        "a reader: the owner column reads a thread's own birth event, then its chain root's, for the owner stamp every owner check and owner list compares; it builds no birth",
     ),
 ];
 

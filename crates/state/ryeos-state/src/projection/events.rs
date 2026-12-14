@@ -201,6 +201,7 @@ pub fn project_event(db: &ProjectionDb, event: &crate::ThreadEvent) -> anyhow::R
 
         if event.event_type == crate::event_types::THREAD_CREATED {
             project_thread_usage_subject(db, event)?;
+            super::owner::refresh_after_birth(connection, &event.chain_root_id, &event.thread_id)?;
         }
 
         // Derive a dispatch thread-edge from a child_thread_spawned event. An

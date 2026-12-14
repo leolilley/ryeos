@@ -27,10 +27,12 @@ pub use native::{
 mod chain_commit;
 mod cursor;
 mod events;
+mod owner;
 mod retention;
 mod threads;
 pub(crate) use events::ProjectionEventConflict;
 pub use events::{project_event, project_thread_edge};
+pub use owner::thread_owner;
 pub use retention::{
     ChainRetentionProjection, DueTerminalChain, DueTerminalChainCursor, MAX_DUE_FENCED_CHAIN_SLICE,
 };
