@@ -146,6 +146,11 @@ async fn a_tool_declaring_a_retired_schema_key_is_refused_and_never_runs() {
             0,
             "a tool carrying `{key}` is refused before it runs"
         );
+        let refused = tool_result_text(&rig, 1, "call_old").await;
+        assert!(
+            refused.contains(&format!("unknown runtime block `{key}`")),
+            "the refusal names the key: {refused}"
+        );
     }
 }
 
