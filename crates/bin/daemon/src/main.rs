@@ -3642,24 +3642,12 @@ fn check_service_catalog_entry(
         );
         return ServiceCatalogCheck::Failed(message);
     }
-    match ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra) {
-        Err(refusal) => {
-            let message = format!("{}: {refusal}", refusal.code());
-            tracing::error!(service = desc.service_ref, %message);
-            return ServiceCatalogCheck::Failed(message);
-        }
-        Ok(ryeos_app::service_owner::ServiceOwner::Record { record_kind, .. })
-            if !ryeos_api::owner_resolvers::registry()
-                .kinds()
-                .any(|kind| kind == record_kind) =>
-        {
-            let message = format!(
-                "service_owner_kind_unresolvable: the item names record kind `{record_kind}` but no owner resolver is registered for it"
-            );
-            tracing::error!(service = desc.service_ref, %message);
-            return ServiceCatalogCheck::Failed(message);
-        }
-        Ok(_) => {}
+    if let Err(message) = ryeosd::service_owner_check::check_service_owner(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
     }
     if let Err(refusal) =
         ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
