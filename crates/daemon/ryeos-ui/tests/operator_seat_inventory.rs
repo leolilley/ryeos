@@ -471,7 +471,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "none",
     ),
     ("lens", "affordances", "ui/ryeos-ui/config/update", "none"),
-    ("lens", "affordances", "ui/ryeos-ui/surfaces/resume", "collection:thread"),
+    (
+        "lens",
+        "affordances",
+        "ui/ryeos-ui/surfaces/resume",
+        "collection:thread",
+    ),
     (
         "lens",
         "affordances",
