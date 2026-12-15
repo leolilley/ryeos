@@ -132,6 +132,10 @@ paths = ["bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/node/cli/client-contrac
 covers = ["ryeos-api"]
 paths = ["bundles/clients/.ryeos/tools/clients/python/lib/ryeos_client.py", "bundles/clients/tests/conformance.py"]
 
+[tests.client_contract_typescript_e2e]
+covers = ["ryeos-api"]
+paths = ["bundles/clients/.ryeos/tools/clients/typescript/lib/ryeos_client.ts", "bundles/clients/tests/conformance.ts"]
+
 [tests.completion_chain_e2e]
 covers = ["ryeos-node"]
 paths = ["crates/daemon/ryeos-node/src/init/completion_chain.rs", "crates/daemon/ryeos-node/src/init.rs"]
