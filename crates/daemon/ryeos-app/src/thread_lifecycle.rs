@@ -4199,7 +4199,7 @@ impl ThreadLifecycleService {
             usage_subject: request.usage_subject.clone(),
             usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
             captured_history_policy: Some(admission.captured_history_policy.clone()),
-            owner: self.root_owner(request.requested_by.as_deref()),
+            owner: self.root_owner(request.requested_by.as_deref())?,
         })
     }
 
@@ -4736,7 +4736,7 @@ impl ThreadLifecycleService {
             // A root carries its owner; every other thread of the chain is
             // owned through its root.
             owner: if params.thread_id == params.chain_root_id {
-                self.root_owner(params.requested_by.as_deref())
+                self.root_owner(params.requested_by.as_deref())?
             } else {
                 None
             },
@@ -4744,15 +4744,18 @@ impl ThreadLifecycleService {
     }
 
     /// The identity a new root is owned by: the one its requesting key acts
-    /// for on this node. A key the registry cannot resolve leaves the root
-    /// unowned, and an unowned thread is read by no caller.
+    /// for on this node. When the node cannot resolve owners at all
+    /// (`owner_resolution_unavailable`) or its succession records are damaged
+    /// (`owner_chain_corrupt`), the admission is refused with that typed 503
+    /// and nothing is stored: a root is never saved ownerless because the
+    /// lookup failed. A key the registry refuses for any other cause (not
+    /// active, not a key) leaves the root unowned, and an unowned thread is
+    /// read by no caller.
     fn root_owner(
         &self,
         requested_by: Option<&str>,
-    ) -> Option<ryeos_state::principal_id::PrincipalId> {
-        crate::project_owner::admitting_owner_in(&self.engine.trust_store, requested_by)
-            .ok()
-            .flatten()
+    ) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+        root_owner_in(&self.engine.trust_store, requested_by)
     }
 
     fn persist_thread(&self, params: &ThreadCreateParams) -> Result<ThreadDetail> {
@@ -4806,7 +4809,7 @@ impl ThreadLifecycleService {
             .state_store
             .create_in_process_root_with_events_and_launch_metadata(
                 &NewThreadRecord {
-                    owner: self.root_owner(admitted.requested_by.as_deref()),
+                    owner: self.root_owner(admitted.requested_by.as_deref())?,
                     ..recorded_service_thread_record(&admitted, launch_metadata)
                 },
                 recorded_service_birth_events(admission),
@@ -9219,9 +9222,53 @@ pub fn validate_item(
     })
 }
 
+/// The identity a root admitted for `requested_by` is stamped with, from
+/// `trust`; see [`ThreadLifecycleService::root_owner`].
+fn root_owner_in(
+    trust: &ryeos_engine::trust::TrustStore,
+    requested_by: Option<&str>,
+) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
+    let Some(key) = requested_by else {
+        return Ok(None);
+    };
+    match trust.owner_for(key) {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(
+            refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
+            | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
+        ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
+        Err(_) => Ok(None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const KEY: &str = "fp:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57";
+
+    #[test]
+    fn a_root_whose_owner_lookup_cannot_run_is_refused_typed_and_never_stamped_unowned() {
+        // A store with no node registry cannot resolve any owner.
+        let refused = root_owner_in(&ryeos_engine::trust::TrustStore::empty(), Some(KEY))
+            .expect_err("the admission is refused");
+        // The boundary reads the typed answer with `extract_handler_error`,
+        // which walks the error chain, so wrapping context does not hide it.
+        let refused = refused.context("create the root thread");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
+            Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(*status, 503);
+                assert_eq!(code, "owner_resolution_unavailable");
+            }
+            other => panic!("expected the typed 503, got {other:?}"),
+        }
+        // A store that resolves stamps the key's identity; a node-started root
+        // names no key and stays unstamped.
+        let trust = ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[]);
+        assert!(root_owner_in(&trust, Some(KEY)).unwrap().is_some());
+        assert!(root_owner_in(&trust, None).unwrap().is_none());
+    }
+
     use ryeos_engine::resolution::{
         KindComposedView, ResolutionOutput, ResolutionStepName, ResolvedAncestor,
     };

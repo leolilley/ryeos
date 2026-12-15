@@ -170,6 +170,7 @@ external_lifecycle_adapters:
             fingerprint,
             verifying_key: key.verifying_key(),
             label: Some("synthetic-external-test".into()),
-        }]);
+        }])
+        .with_succession_chain(&[]);
     (bundle, trust, adapter_path.unwrap())
 }
