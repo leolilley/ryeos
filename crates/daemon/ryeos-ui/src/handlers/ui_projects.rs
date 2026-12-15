@@ -2825,4 +2825,70 @@ mod tests {
         assert_eq!(value["exists"], false);
         assert_eq!(value["root"], "/definitely/missing/ryeos/project");
     }
+    fn work_thread(id: &str, key: &str) -> ryeos_app::state_store::NewThreadRecord {
+        let hash = "a".repeat(64);
+        ryeos_app::state_store::NewThreadRecord {
+            thread_id: id.to_owned(),
+            chain_root_id: id.to_owned(),
+            kind: "directive".to_owned(),
+            item_ref: "directive:test/work".to_owned(),
+            executor_ref: "native:test".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(key.to_owned()),
+            backend_kind: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+                retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:test/work".to_owned(),
+                item_content_hash: hash.clone(),
+                item_signer_fingerprint: Some(hash.clone()),
+                item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: hash,
+                resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                    node_policy:
+                        ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(key.trim_start_matches("fp:"))
+                .ok()
+                .map(|owner| owner.principal),
+        }
+    }
+
+    #[test]
+    fn particular_work_is_resolved_for_the_identity_that_owns_it_and_no_other() {
+        const ALPHA: &str = "fp:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+        const BETA: &str = "fp:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&work_thread("T-alpha-work", ALPHA))
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+            principal_id: key.to_owned(),
+        };
+        let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
+            .expect("the owning identity resolves its work");
+        assert_eq!(own["chain_root"], "T-alpha-work");
+        // Another identity, and an unknown chain, are the same NotFound.
+        for (caller, chain) in [(BETA, "T-alpha-work"), (ALPHA, "T-nobody")] {
+            let refused = resolve_particular_work(&state, &operator(caller), None, chain)
+                .expect_err("not this caller's work");
+            assert!(
+                matches!(
+                    refused.downcast_ref::<HandlerError>(),
+                    Some(HandlerError::NotFound)
+                ),
+                "{refused:#}"
+            );
+        }
+    }
 }
