@@ -1134,3 +1134,162 @@ async fn another_principals_seat_sees_none_of_its_node_usage() {
         "{alpha}"
     );
 }
+
+#[tokio::test]
+async fn approval_history_pages_by_thread_keyset_and_loses_or_repeats_no_row() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    for (thread, workspace, worker, approvals) in [
+        ("T-alpha-s1", "W-alpha-s1", "worker-alpha-s1", ["a1", "a2"]),
+        ("T-alpha-s2", "W-alpha-s2", "worker-alpha-s2", ["b1", "b2"]),
+    ] {
+        state
+            .state_store
+            .install_dedicated_session_with_settled_approvals(
+                thread,
+                workspace,
+                worker,
+                ALPHA,
+                &root,
+                &[
+                    (approvals[0], "fixture", json!({})),
+                    (approvals[1], "fixture", json!({})),
+                ],
+            )
+            .expect("install A's dedicated session");
+    }
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-beta-s1",
+            "W-beta-s1",
+            "worker-beta-s1",
+            BETA,
+            &root,
+            &[("beta-only", "fixture", json!({}))],
+        )
+        .expect("install B's dedicated session");
+    let alpha_seat = seat_on(&state, ALPHA, &root);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::APPROVAL_HISTORY_DESCRIPTOR;
+
+    let mut seen = Vec::<String>::new();
+    let mut params = json!({"limit": 1});
+    let mut interleaved = false;
+    for page in 0..16 {
+        let answer = call_service(descriptor, &state, alpha_seat.clone(), params.clone())
+            .await
+            .expect("A reads a page of its history");
+        for row in answer["history"].as_array().unwrap() {
+            seen.push(row["approval_id"].as_str().unwrap().to_owned());
+        }
+        if page == 0 && !interleaved {
+            // A session written between pages is newer than every thread read
+            // so far and joins no later page.
+            interleaved = true;
+            state
+                .state_store
+                .install_dedicated_session_with_settled_approvals(
+                    "T-alpha-s3",
+                    "W-alpha-s3",
+                    "worker-alpha-s3",
+                    ALPHA,
+                    &root,
+                    &[("late", "fixture", json!({}))],
+                )
+                .expect("install a session between pages");
+        }
+        match answer["next_cursor"].as_str() {
+            Some(cursor) => params = json!({"limit": 1, "cursor": cursor}),
+            None => break,
+        }
+    }
+    let mut sorted = seen.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), seen.len(), "no row repeats: {seen:?}");
+    for id in ["a1", "a2", "b1", "b2"] {
+        assert!(seen.iter().any(|seen| seen == id), "{id} is lost: {seen:?}");
+    }
+    assert!(!seen.iter().any(|id| id == "beta-only"), "{seen:?}");
+}
+
+#[tokio::test]
+async fn another_identitys_many_live_threads_do_not_refuse_or_reach_the_callers_queue() {
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let checkout = tempfile::TempDir::new().unwrap();
+    create_thread(&state, "T-alpha-q", ALPHA, checkout.path(), unstated());
+    fail_thread(&state, "T-alpha-q");
+    for index in 0..300 {
+        create_thread(
+            &state,
+            &format!("T-beta-live-{index:04}"),
+            BETA,
+            checkout.path(),
+            unstated(),
+        );
+    }
+    let alpha_seat = seat_on(&state, ALPHA, checkout.path());
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR;
+    let alpha = call_service(descriptor, &state, alpha_seat, json!({"limit": 50}))
+        .await
+        .expect("A's queue is answered while B holds hundreds of live threads");
+    let queue = alpha["attention"].to_string();
+    assert!(queue.contains("T-alpha-q"), "{queue}");
+    assert!(!queue.contains("T-beta-live"), "{queue}");
+    assert_eq!(alpha["truncated"], false);
+}
+
+#[tokio::test]
+async fn a_history_cursor_naming_another_identitys_thread_is_refused_and_reads_nothing() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-beta-secret",
+            "W-beta-secret",
+            "worker-beta-secret",
+            BETA,
+            &root,
+            &[("beta-secret-approval", "fixture", json!({}))],
+        )
+        .expect("install B's dedicated session");
+    let alpha_seat = seat_on(&state, ALPHA, &root);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::APPROVAL_HISTORY_DESCRIPTOR;
+
+    for thread_id in ["T-beta-secret", "T-nobody"] {
+        let crafted = json!({
+            "after_thread": null,
+            "resume": {
+                "created_at": "9999-01-01T00:00:00Z",
+                "thread_id": thread_id,
+                "time_ms": i64::MAX,
+                "approval_id": "~",
+            },
+        })
+        .to_string();
+        let read = call_service(
+            descriptor,
+            &state,
+            alpha_seat.clone(),
+            json!({"cursor": crafted}),
+        )
+        .await;
+        let error = read.expect_err("a cursor outside the caller's scope is refused");
+        assert!(
+            matches!(
+                error.downcast_ref::<ryeos_app::handler_error::HandlerError>(),
+                Some(ryeos_app::handler_error::HandlerError::BadRequest(message))
+                    if message == "cursor is not a history cursor"
+            ),
+            "{error:#}"
+        );
+        assert!(!format!("{error:#}").contains("beta-secret-approval"));
+    }
+}

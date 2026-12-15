@@ -38,14 +38,13 @@ pub struct FailedRunAttention {
 }
 
 impl StateStore {
-    /// Chain heads owned by `owner_principal` whose status is one of
+    /// Chain heads owned by identity `owner` whose status is one of
     /// `statuses`, newest first, limited to runs the owner launched or follows.
-    /// A superseded head (one with a continuation successor) is skipped, as is
-    /// a chain whose root belongs to another principal. Which statuses count
+    /// A superseded head (one with a continuation successor) is skipped. Which statuses count
     /// as failed is the caller's: the store attaches no meaning to them.
     pub fn failed_run_attention(
         &self,
-        owner_principal: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
         project_root: Option<&std::path::Path>,
         statuses: &[String],
         limit: usize,
@@ -54,7 +53,7 @@ impl StateStore {
             return Ok(Vec::new());
         }
         let filter = queries::ThreadListFilter {
-            principal: Some(owner_principal.to_owned()),
+            owner: Some(owner.clone()),
             project_roots: project_root.map(|root| vec![root.to_path_buf()]),
             ..Default::default()
         };
@@ -66,15 +65,6 @@ impl StateStore {
                 break;
             }
             if head.successor_thread_id.is_some() || !statuses.contains(&head.status) {
-                continue;
-            }
-            let root_owner = if head.thread_id == head.chain_root_id {
-                head.requested_by.clone()
-            } else {
-                self.get_thread(&head.chain_root_id)?
-                    .and_then(|root| root.requested_by)
-            };
-            if root_owner.as_deref() != Some(owner_principal) {
                 continue;
             }
             let origin = self.run_origin(&head.chain_root_id)?;
