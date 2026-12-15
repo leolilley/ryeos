@@ -572,7 +572,7 @@ pub async fn handle_particular_surface_resume(
         }
         for ((saved,proof),candidate) in saved_sets.iter().zip(&mut proofs).zip(&candidates) {
             proof.receipt.resolved.resolved_selection_work=saved.context.work.as_ref().map(|work|
-                resolve_particular_work(&state,caller.principal_id(),candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
+                resolve_particular_work(&state,&caller,candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
                     .and_then(|value|serde_json::from_value(value).map_err(Into::into))).transpose()?;
         }
         let receipt=crate::browser_session::SavedSurfaceRequestIdentity {
@@ -1159,7 +1159,7 @@ pub async fn handle_particular_view_set_resume(
         .map(|work| {
             resolve_particular_work(
                 &state,
-                caller.principal_id(),
+                &caller,
                 canonical_project.as_deref(),
                 &work.chain_root_id,
             )
@@ -1379,7 +1379,7 @@ pub async fn handle_particular_view_set_resume(
             .map(|work| {
                 resolve_particular_work(
                     &state,
-                    caller.principal_id(),
+                    &caller,
                     canonical_project.as_deref(),
                     &work.chain_root_id,
                 )
@@ -1467,10 +1467,11 @@ pub async fn handle_particular_view_set_resume(
 
 fn resolve_particular_work(
     state: &AppState,
-    principal_id: &str,
+    caller: &crate::seat_auth::SeatCaller,
     project_root: Option<&Path>,
     chain_root_id: &str,
 ) -> Result<Value> {
+    let identity = caller.require_identity(state)?;
     let lineage = state.threads.continuation_lineage(chain_root_id)?;
     let root = lineage.first().ok_or(HandlerError::NotFound)?;
     let head = lineage.last().ok_or(HandlerError::NotFound)?;
@@ -1481,8 +1482,16 @@ fn resolve_particular_work(
         return Err(HandlerError::NotFound.into());
     }
     for placement in &lineage {
+        // Particular work is the caller's when every placement of the chain
+        // is owned by the identity the caller acts for.
         if placement.thread.chain_root_id != chain_root_id
-            || placement.thread.requested_by.as_deref() != Some(principal_id)
+            || ryeos_app::record_owner::thread_owner(
+                state,
+                chain_root_id,
+                &placement.thread.thread_id,
+            )?
+            .as_ref()
+                != Some(&identity)
         {
             return Err(HandlerError::NotFound.into());
         }
