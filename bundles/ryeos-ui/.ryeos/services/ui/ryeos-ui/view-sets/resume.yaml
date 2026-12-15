@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:13Z:8d1d4edab012e062ecf485cc1db046f1ae7cefb8aeee82b35bca29552326a113:6wy4m7oUz0FOMVnFjtHXQL9JC86fjbzKI11HRHMcGdJzF/ZQHQouWMJ9qdT7We0hkQLdgXamzvCZdMObAmTjAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T09:59:21Z:fd1158509699b6ff31ea235541b60dcdf8b70cf8ffea3d823450f69fed60ba36:9BM1LkWDwTSAZSzNJ9B+2mkslt9ERU5XvQ1N7f5XyhN2+XdKqShzq+DXDikyWo11bDsEqqFisc49ARPiPanMAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
 name: ryeos-ui/view-sets/resume
@@ -6,7 +6,8 @@ version: "1.0.0"
 description: Re-resolve and resume one durable particular view set without restoring session authority.
 endpoint: ui.ryeos.view-sets.resume
 owner:
-  none: true
+  record_kind: thread
+  of: caller
 issues_authority: false
 availability: daemon_only
 record_thread: false
