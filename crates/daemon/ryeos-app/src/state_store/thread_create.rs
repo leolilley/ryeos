@@ -598,6 +598,8 @@ impl StateStore {
                     thread.thread_id
                 )
             })?;
+        #[cfg(feature = "crash-qualification-test-support")]
+        crate::env_contract::reach_child_lineage_crash_cut();
         // The parent's lineage event is written in this same hold, before the
         // reservation leaves `pending`, so a running reservation has its link
         // and its event. A crash between the birth commit and this append
