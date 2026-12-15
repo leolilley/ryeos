@@ -1016,27 +1016,44 @@ impl HandlerContext {
         if let Some(identity) = self.acting_identity(trust) {
             return Ok(identity);
         }
-        use ryeos_engine::trust::OwnerRefusal;
-        let (code, status, message) = match trust.owner_for(&self.fingerprint) {
-            Ok(_) | Err(OwnerRefusal::Unavailable) => (
-                "owner_resolution_unavailable",
-                503,
-                "this node cannot resolve which identity the calling key acts for",
-            ),
-            Err(refusal @ OwnerRefusal::ChainCorrupt { .. }) => (
-                refusal.code(),
-                503,
-                "this node's succession records are damaged, so the calling key's identity cannot be resolved",
-            ),
-            Err(refusal) => (
-                refusal.code(),
-                403,
-                "the calling key acts for no identity on this node",
-            ),
-        };
-        Err(crate::handler_error::typed_refusal(code, status, message))
+        acting_identity_of_key(trust, &self.fingerprint)
     }
+}
 
+/// The identity `key` acts for in `trust`, refused typed by cause: a node that
+/// cannot resolve owners answers 503 with the resolver's code (the cause is
+/// the node's), a key that acts for no identity (retired or revoked, not a
+/// key, conflicting records) answers 403 with the resolver's code.
+pub fn acting_identity_of_key(
+    trust: &ryeos_engine::trust::TrustStore,
+    key: &str,
+) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+    use ryeos_engine::trust::OwnerRefusal;
+    let refusal = match trust.owner_for(key) {
+        Ok(owner) => return Ok(owner.principal),
+        Err(refusal) => refusal,
+    };
+    let (code, status, message) = match refusal {
+        OwnerRefusal::Unavailable => (
+            "owner_resolution_unavailable",
+            503,
+            "this node cannot resolve which identity the calling key acts for",
+        ),
+        refusal @ OwnerRefusal::ChainCorrupt { .. } => (
+            refusal.code(),
+            503,
+            "this node's succession records are damaged, so the calling key's identity cannot be resolved",
+        ),
+        refusal => (
+            refusal.code(),
+            403,
+            "the calling key acts for no identity on this node",
+        ),
+    };
+    Err(crate::handler_error::typed_refusal(code, status, message))
+}
+
+impl HandlerContext {
     /// Returns true when the caller is verified and acts for `owner`, the
     /// identity that owns a stored record (`crate::record_owner`). A caller
     /// with no identity owns nothing, and a record with no owner is nobody's.

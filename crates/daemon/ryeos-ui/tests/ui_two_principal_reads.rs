@@ -728,7 +728,7 @@ async fn another_principals_seat_reads_none_of_its_approval_history() {
 }
 
 #[tokio::test]
-async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thread_requester() {
+async fn a_dedicated_session_is_not_found_to_a_reader_of_another_identity() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let checkout = tempfile::TempDir::new().unwrap();
     let root = checkout.path().canonicalize().unwrap();
@@ -750,7 +750,7 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
     let params = json!({"thread_id": "T-alpha-owned"});
 
     // The session's owner reads its own session's candidate answer; B is
-    // refused at the thread.
+    // refused: the session is owned by its placement thread's stamp.
     let own = call_service(descriptor, &state, alpha_seat.clone(), params.clone())
         .await
         .expect("A reads its own session's candidate answer");
@@ -762,26 +762,85 @@ async fn a_dedicated_session_owned_by_another_principal_is_not_found_to_the_thre
     assert!(is_not_found(&read), "B must be refused: {read:?}");
     assert_foreign_answers_as_missing(descriptor, &state, beta_seat, &params, "T-alpha-owned")
         .await;
+}
 
-    // Hand the session itself to B while the thread stays A's: A still
-    // passes the thread read, and the session owner check then refuses it.
+#[tokio::test]
+async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys_session() {
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let signer = |key: &SigningKey, status| {
+        let mut record = SignerRecord::new(
+            &key.verifying_key(),
+            "identity-test-signer",
+            SignerRole::Operator,
+            SignerScope {
+                spaces: vec![SignerSpace::Bundle],
+                kinds: vec!["*".to_owned()],
+                projects: Vec::new(),
+            },
+            status,
+        );
+        record.event = "e".repeat(64);
+        record
+    };
+    let root = SigningKey::from_bytes(&[128u8; 32]);
+    let successor = SigningKey::from_bytes(&[129u8; 32]);
+    let fp_of = |key: &SigningKey| {
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        )
+    };
+    let (root_fp, successor_fp) = (fp_of(&root), fp_of(&successor));
+    let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    let succeeded = ryeos_engine::trust::TrustEvent {
+        schema: "x".into(),
+        seq: 1,
+        previous: None,
+        kind: ryeos_engine::trust::TrustEventKind::Succeeded,
+        signer: successor_fp.trim_start_matches("fp:").to_owned(),
+        record_digest: String::new(),
+        request_digest: String::new(),
+        operator: String::new(),
+        predecessor: Some(root_fp.trim_start_matches("fp:").to_owned()),
+    };
+    let mut records = records;
+    records.push(signer(&root, SignerStatus::Retired));
+    records.push(signer(&successor, SignerStatus::Active));
+    Arc::make_mut(&mut state.engine).trust_store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap()
+            .with_succession_chain(&[succeeded]);
+
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root_dir = checkout.path().canonicalize().unwrap();
     state
         .state_store
-        .with_runtime_sql_for_test(|connection| {
-            connection.execute(
-                "UPDATE dedicated_session SET owner_principal=?1 WHERE placement_thread_id=?2",
-                [BETA, "T-alpha-owned"],
-            )?;
-            Ok(())
-        })
-        .expect("reassign the session owner");
-    let read = call_service(descriptor, &state, alpha_seat.clone(), params.clone()).await;
-    assert!(
-        is_not_found(&read),
-        "a session owned by B is NotFound to the thread's requester: {read:?}"
+        .install_dedicated_session_with_settled_approvals(
+            "T-root-key",
+            "W-root-key",
+            "worker-root-key",
+            &root_fp,
+            &root_dir,
+            &[],
+        )
+        .expect("install the first key's dedicated session");
+    let successor_seat = seat_on(&state, &successor_fp, &root_dir);
+    let stranger_seat = seat_on(&state, BETA, &root_dir);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR;
+    let params = json!({"thread_id": "T-root-key"});
+
+    let read = call_service(descriptor, &state, successor_seat, params.clone())
+        .await
+        .expect("the same identity's second key reads the candidate answer");
+    assert_eq!(
+        read["availability"][0]["reason"], "candidate_not_captured",
+        "{read}"
     );
-    assert_foreign_answers_as_missing(descriptor, &state, alpha_seat, &params, "T-alpha-owned")
-        .await;
+    let refused = call_service(descriptor, &state, stranger_seat, params).await;
+    assert!(is_not_found(&refused), "another identity: {refused:?}");
 }
 
 /// A graph step event on `thread_id`'s chain, which the execution field

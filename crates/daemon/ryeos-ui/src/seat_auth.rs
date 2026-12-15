@@ -433,6 +433,19 @@ impl SeatCaller {
         }
     }
 
+    /// The identity the key this seat acts as acts for on this node now,
+    /// refused typed by cause as for any caller: a node that cannot resolve
+    /// owners answers 503, a key that acts for no identity 403.
+    pub fn require_identity(
+        &self,
+        state: &AppState,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+        ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            self.principal_id(),
+        )
+    }
+
     /// Exact descriptor-rooted project access with its owner retained.  This
     /// is for filesystem resolution only, never projection filtering.
     pub fn project_access(&self) -> Result<Option<RetainedProjectAccess>, HandlerError> {
