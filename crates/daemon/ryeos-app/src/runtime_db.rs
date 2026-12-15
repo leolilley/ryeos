@@ -14210,7 +14210,7 @@ impl RuntimeDb {
         &self,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
-        offset: usize,
+        after: Option<(i64, &str)>,
     ) -> Result<Vec<DedicatedSessionApprovalHistory>> {
         self.conn.with_sql(|conn| {
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
@@ -14220,7 +14220,10 @@ impl RuntimeDb {
                 .map(serde_json::to_string)
                 .transpose()?;
             let limit = i64::try_from(limit.clamp(1, 500))?;
-            let offset = i64::try_from(offset)?;
+            let (after_ms, after_id) = match after {
+                Some((ms, id)) => (Some(ms), Some(id)),
+                None => (None, None),
+            };
             let mut statement = conn.prepare(
                 "SELECT s.chain_root_id,
                     a.placement_thread_id, a.approval_id, a.worker_boot_epoch,
@@ -14233,12 +14236,17 @@ impl RuntimeDb {
                  ON s.placement_thread_id = a.placement_thread_id
               WHERE (?1 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND a.state IN ('delivery_settled','expired','stale_epoch')
+                AND (?3 IS NULL
+                     OR COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) < ?3
+                     OR (COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) = ?3
+                         AND a.approval_id > ?4))
               ORDER BY COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) DESC,
                        a.approval_id
-              LIMIT ?2 OFFSET ?3",
+              LIMIT ?2",
             )?;
-            let rows =
-                statement.query_map(params![placement_thread_ids, limit, offset], |row| {
+            let rows = statement.query_map(
+                params![placement_thread_ids, limit, after_ms, after_id],
+                |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
@@ -14255,7 +14263,8 @@ impl RuntimeDb {
                         row.get::<_, Option<i64>>(12)?,
                         row.get::<_, String>(13)?,
                     ))
-                })?;
+                },
+            )?;
             rows.map(|row| {
                 let row = row?;
                 let decision = row

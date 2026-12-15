@@ -1,19 +1,56 @@
 //! Dedicated session admission, commands, approvals and worker scopes.
 use super::*;
 
-/// Rows one owner-less runtime read returns for the attention queries. Each
-/// row is then kept or dropped by its thread's stamped owner, so a read that
-/// fills this many rows could be hiding the owner's rows and is refused.
-const OWNED_SCAN_ROWS: usize = 500;
+/// Threads of one owner read before an attention read gives up: the bound on
+/// how many of the caller's own threads one answer walks. Other identities'
+/// threads never count toward it.
+pub const OWNED_THREAD_SCAN_BOUND: usize = 2_048;
 
-fn ensure_scan_not_full(rows: usize, what: &str) -> Result<()> {
-    if rows >= OWNED_SCAN_ROWS {
-        anyhow::bail!(
-            "{what} reached the {OWNED_SCAN_ROWS}-row scan bound; the owner's rows may be missing"
-        );
-    }
-    Ok(())
+/// An owner's live threads outnumber [`OWNED_THREAD_SCAN_BOUND`]; the answer
+/// would silently miss rows, so the read is refused.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the caller holds more than {bound} live threads; the read is refused rather than answered short"
+)]
+pub struct OwnedThreadScanBound {
+    pub bound: usize,
 }
+
+/// One page of the owner's threads (newest first) and the cursor of the next
+/// page, `None` when the owner has no thread past this page.
+pub struct OwnedThreadPage {
+    pub threads: Vec<ThreadListItem>,
+    pub next: Option<queries::ThreadListCursor>,
+}
+
+/// The session rows of one page of the owner's threads and the cursor of the
+/// next page of threads (`None` when none remain). A page may hold no rows and
+/// still carry a cursor.
+pub struct OwnedSessionPage<T> {
+    pub rows: Vec<T>,
+    pub next: Option<queries::ThreadListCursor>,
+}
+
+/// Where an approval-history walk resumes: the last thread read in full (its
+/// keyset), and, when a thread's approvals did not all fit, that thread and
+/// the keyset of the last approval returned from it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalHistoryCursor {
+    pub after_thread: Option<(String, String)>,
+    pub resume: Option<ApprovalHistoryResume>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalHistoryResume {
+    pub thread_id: String,
+    pub time_ms: i64,
+    pub approval_id: String,
+}
+
+/// Session rows one page of threads can hold: one per thread.
+const SESSION_ROWS_PER_PAGE: usize = 256;
 
 impl StateStore {
     pub fn admit_dedicated_session(&self, session: NewDedicatedSession<'_>) -> Result<()> {
@@ -572,129 +609,174 @@ impl StateStore {
             .pending_dedicated_session_approvals(placement_thread_id)
     }
 
-    /// Pending approvals of sessions owned by `owner`, oldest first, at most
-    /// `limit`. The runtime query is read without an owner filter and each
-    /// row's placement thread is kept when its stamped owner is `owner`. A
-    /// scan that fills [`OWNED_SCAN_ROWS`] is refused rather than answered
-    /// with rows that may be missing.
-    pub fn pending_dedicated_session_approval_attention(
+    /// One page of the threads `scope` selects (its `owner` is required),
+    /// newest first by the projection keyset (`created_at`, `thread_id`).
+    pub fn owned_thread_page(
         &self,
-        owner: &ryeos_state::principal_id::PrincipalId,
-        placement_thread_ids: Option<&BTreeSet<String>>,
-        limit: usize,
-    ) -> Result<Vec<runtime_db::DedicatedSessionApprovalProjection>> {
-        let rows = {
-            let g = self.lock()?;
-            g.runtime_db.pending_dedicated_session_approval_attention(
-                placement_thread_ids,
-                OWNED_SCAN_ROWS,
-            )?
+        scope: &queries::ThreadListFilter,
+        after: Option<&queries::ThreadListCursor>,
+    ) -> Result<OwnedThreadPage> {
+        anyhow::ensure!(
+            scope.owner.is_some(),
+            "an owned thread page is read for one owner"
+        );
+        let page = queries::MAX_THREAD_CANDIDATE_PAGE;
+        let threads =
+            self.list_threads_candidate_page(page, scope, queries::ThreadSort::Newest, after)?;
+        let next = if threads.len() == page {
+            threads.last().map(|last| {
+                queries::ThreadListCursor::from_position(
+                    &last.created_at,
+                    &last.thread_id,
+                    &last.status,
+                )
+            })
+        } else {
+            None
         };
-        ensure_scan_not_full(rows.len(), "pending approvals")?;
-        let mut owned = self.owned_placements(owner);
-        let mut kept = Vec::new();
-        for row in rows {
-            if kept.len() >= limit {
-                break;
-            }
-            if owned(&row.chain_root_id, &row.approval.placement_thread_id)? {
-                kept.push(row);
-            }
-        }
-        Ok(kept)
+        Ok(OwnedThreadPage { threads, next })
     }
 
-    /// Retained candidates of sessions owned by `owner`, newest first, at most
-    /// `limit`; read as the pending approvals are.
+    /// Pending approvals of the sessions on the owner's live (non-terminal)
+    /// threads, oldest first, at most `limit`. The owner's live threads are read
+    /// from the projection; more than [`OWNED_THREAD_SCAN_BOUND`] of them is
+    /// refused with [`OwnedThreadScanBound`], never answered short.
+    pub fn pending_dedicated_session_approval_attention(
+        &self,
+        scope: &queries::ThreadListFilter,
+        limit: usize,
+    ) -> Result<Vec<runtime_db::DedicatedSessionApprovalProjection>> {
+        let mut live = scope.clone();
+        live.active_only = true;
+        let mut ids = BTreeSet::new();
+        let mut after = None;
+        loop {
+            let page = self.owned_thread_page(&live, after.as_ref())?;
+            ids.extend(page.threads.into_iter().map(|thread| thread.thread_id));
+            match page.next {
+                None => break,
+                Some(next) => {
+                    if ids.len() >= OWNED_THREAD_SCAN_BOUND {
+                        return Err(OwnedThreadScanBound {
+                            bound: OWNED_THREAD_SCAN_BOUND,
+                        }
+                        .into());
+                    }
+                    after = Some(next);
+                }
+            }
+        }
+        let g = self.lock()?;
+        g.runtime_db
+            .pending_dedicated_session_approval_attention(Some(&ids), limit)
+    }
+
+    /// Retained candidates of the sessions on one page of the owner's threads,
+    /// and the cursor of the next page of threads. A caller that must see the
+    /// whole queue follows the cursor.
     pub fn dedicated_session_candidate_attention(
         &self,
-        owner: &ryeos_state::principal_id::PrincipalId,
-        placement_thread_ids: Option<&BTreeSet<String>>,
-        limit: usize,
-    ) -> Result<Vec<runtime_db::DedicatedSessionCandidateAttention>> {
+        scope: &queries::ThreadListFilter,
+        after: Option<&queries::ThreadListCursor>,
+    ) -> Result<OwnedSessionPage<runtime_db::DedicatedSessionCandidateAttention>> {
+        let page = self.owned_thread_page(scope, after)?;
+        let ids = page
+            .threads
+            .into_iter()
+            .map(|thread| thread.thread_id)
+            .collect::<BTreeSet<_>>();
         let rows = {
             let g = self.lock()?;
             g.runtime_db
-                .dedicated_session_candidate_attention(placement_thread_ids, OWNED_SCAN_ROWS)?
+                .dedicated_session_candidate_attention(Some(&ids), SESSION_ROWS_PER_PAGE)?
         };
-        ensure_scan_not_full(rows.len(), "retained candidates")?;
-        let mut owned = self.owned_placements(owner);
-        let mut kept = Vec::new();
-        for row in rows {
-            if kept.len() >= limit {
-                break;
-            }
-            if owned(&row.chain_root_id, &row.placement_thread_id)? {
-                kept.push(row);
-            }
-        }
-        Ok(kept)
+        Ok(OwnedSessionPage {
+            rows,
+            next: page.next,
+        })
     }
 
-    /// One page of the approval history of sessions owned by `owner`, newest
-    /// first. `after` is the number of raw history rows already read (the
-    /// cursor a previous page returned). The second value is the cursor of the
-    /// next page, or `None` when no raw row remains after this one.
+    /// Settled approvals of the owner's sessions: newest thread first, then the
+    /// newest approval in it, at most `limit`, reading from `cursor`. The second
+    /// value is the cursor of the next walk, `None` when nothing remains. One
+    /// call reads one page of threads, so it may hold fewer than `limit` rows
+    /// and still return a cursor.
     pub fn dedicated_session_approval_history(
         &self,
-        owner: &ryeos_state::principal_id::PrincipalId,
-        placement_thread_ids: Option<&BTreeSet<String>>,
+        scope: &queries::ThreadListFilter,
         limit: usize,
-        after: usize,
+        cursor: &ApprovalHistoryCursor,
     ) -> Result<(
         Vec<runtime_db::DedicatedSessionApprovalHistory>,
-        Option<usize>,
+        Option<ApprovalHistoryCursor>,
     )> {
-        let mut owned = self.owned_placements(owner);
-        let mut kept = Vec::new();
-        let mut position = after;
-        loop {
-            let page = {
+        let limit = limit.clamp(1, 499);
+        let after =
+            cursor
+                .after_thread
+                .as_ref()
+                .map(|(created_at, thread_id)| queries::ThreadListCursor {
+                    created_at: created_at.clone(),
+                    thread_id: thread_id.clone(),
+                    watch_terminal: false,
+                });
+        let page = self.owned_thread_page(scope, after.as_ref())?;
+        let mut rows = Vec::new();
+        let mut last_full = cursor.after_thread.clone();
+        for thread in &page.threads {
+            if rows.len() == limit {
+                return Ok((
+                    rows,
+                    Some(ApprovalHistoryCursor {
+                        after_thread: last_full,
+                        resume: None,
+                    }),
+                ));
+            }
+            let remaining = limit - rows.len();
+            let resume = cursor
+                .resume
+                .as_ref()
+                .filter(|resume| resume.thread_id == thread.thread_id);
+            let ids = BTreeSet::from([thread.thread_id.clone()]);
+            let mut got = {
                 let g = self.lock()?;
                 g.runtime_db.dedicated_session_approval_history(
-                    placement_thread_ids,
-                    OWNED_SCAN_ROWS,
-                    position,
+                    Some(&ids),
+                    remaining + 1,
+                    resume.map(|resume| (resume.time_ms, resume.approval_id.as_str())),
                 )?
             };
-            let full = page.len() == OWNED_SCAN_ROWS;
-            let page_len = page.len();
-            for (index, row) in page.into_iter().enumerate() {
-                if owned(&row.chain_root_id, &row.placement_thread_id)? {
-                    kept.push(row);
-                    if kept.len() == limit {
-                        let consumed = position + index + 1;
-                        let more = index + 1 < page_len || full;
-                        return Ok((kept, more.then_some(consumed)));
-                    }
-                }
+            if got.len() > remaining {
+                got.truncate(remaining);
+                rows.extend(got);
+                let last = rows
+                    .last()
+                    .context("a thread with approvals past the limit returned none")?;
+                let resume = ApprovalHistoryResume {
+                    thread_id: thread.thread_id.clone(),
+                    time_ms: last
+                        .resolved_at_ms
+                        .or(last.delivery_settled_at_ms)
+                        .unwrap_or(last.created_at_ms),
+                    approval_id: last.approval_id.clone(),
+                };
+                return Ok((
+                    rows,
+                    Some(ApprovalHistoryCursor {
+                        after_thread: last_full,
+                        resume: Some(resume),
+                    }),
+                ));
             }
-            if !full {
-                return Ok((kept, None));
-            }
-            position += page_len;
+            rows.extend(got);
+            last_full = Some((thread.created_at.clone(), thread.thread_id.clone()));
         }
-    }
-
-    /// Whether the placement thread of a session belongs to `owner`, by the
-    /// identity stamped on its birth (its own, else its chain root's). Answers
-    /// are remembered for the lifetime of the closure.
-    fn owned_placements<'a>(
-        &'a self,
-        owner: &'a ryeos_state::principal_id::PrincipalId,
-    ) -> impl FnMut(&str, &str) -> Result<bool> + 'a {
-        let mut known = std::collections::BTreeMap::<String, bool>::new();
-        move |chain_root_id, placement_thread_id| {
-            if let Some(answer) = known.get(placement_thread_id) {
-                return Ok(*answer);
-            }
-            let answer = self
-                .thread_owner(chain_root_id, placement_thread_id)?
-                .as_ref()
-                == Some(owner);
-            known.insert(placement_thread_id.to_owned(), answer);
-            Ok(answer)
-        }
+        let next = page.next.map(|_| ApprovalHistoryCursor {
+            after_thread: last_full,
+            resume: None,
+        });
+        Ok((rows, next))
     }
 
     pub fn dedicated_session_approval(

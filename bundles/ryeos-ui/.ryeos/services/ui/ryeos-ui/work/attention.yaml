@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-15T02:47:18Z:43c071be9e30a2c210351e64372396c422a05e0c6720470f808176dabb598541:67fdbwDEXrqTehlQzoToaMz2bE2qos3faVxDNvP1RtTZZhQhI4lO6onx+o8Fck9z/dNUAR//lxJoDlh1UCl1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T04:19:10Z:bf32627b1862b52028b2d1e1b9bf6b5a0c634be3195ce72268779246d301ecd5:fUUV0aP1s0V0EH2aITYRLDVDOOgbnby23z4erahXzJpS3OEIcG2cPNADJLmdhNbUZdKwGcRLWsRxkOQpzOIjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/attention
 version: "1.0.0"
@@ -35,6 +35,7 @@ disclosure:
     - /attention/*/detail/candidate_evaluation_hash
     - /attention/*/detail/item_ref
     - /attention/*/detail/status
+    - /truncated
     - /counts/total
     - /counts/by_kind
     - /counts/chains

@@ -38,8 +38,9 @@ const ACK_PAGE_EVENTS: usize = 500;
 const ACK_PAGE_BYTES: usize = 512 * 1024;
 /// Pages read per chain; acknowledgements beyond this are not seen.
 const ACK_MAX_PAGES: usize = 8;
-/// Threads scanned to scope approvals and candidates to one project.
-const MAX_PROJECT_THREADS: usize = 2_000;
+/// Pages of the caller's threads read for retained candidates; past them the
+/// queue says that more remain (`truncated`) instead of reading on.
+const CANDIDATE_MAX_PAGES: usize = 8;
 /// Items scanned per source to find the one being acknowledged.
 const ACK_SCAN_LIMIT: usize = 500;
 
@@ -208,9 +209,16 @@ pub fn collect(
     project_root: Option<&Path>,
     limit: usize,
 ) -> Result<Vec<Value>> {
-    let mut items = collect_unacknowledged(state, config, owner, project_root, limit)?;
+    let mut items = collect_unacknowledged(state, config, owner, project_root, limit)?.items;
     items.truncate(limit);
     Ok(items)
+}
+
+/// A queue read: the items and whether the retained-candidate source stopped
+/// at its page bound with more of the caller's threads left unread.
+pub struct Raised {
+    pub items: Vec<Value>,
+    pub truncated: bool,
 }
 
 /// The same queue as [`collect`] without the final truncation, so a caller
@@ -222,11 +230,13 @@ pub fn collect_unacknowledged(
     owner: &PrincipalId,
     project_root: Option<&Path>,
     source_limit: usize,
-) -> Result<Vec<Value>> {
-    let mut items = collect_raised(state, config, owner, project_root, source_limit)?;
-    let acknowledgements = acknowledgements(state, owner, &items)?;
-    items.retain(|item| !is_acknowledged(item, &acknowledgements));
-    Ok(items)
+) -> Result<Raised> {
+    let mut raised = collect_raised(state, config, owner, project_root, source_limit)?;
+    let acknowledgements = acknowledgements(state, owner, &raised.items)?;
+    raised
+        .items
+        .retain(|item| !is_acknowledged(item, &acknowledgements));
+    Ok(raised)
 }
 
 /// Counts of a queue by kind, in the config's source order, for the bars.
@@ -358,28 +368,16 @@ fn collect_raised(
     owner: &PrincipalId,
     project_root: Option<&Path>,
     limit: usize,
-) -> Result<Vec<Value>> {
-    let placements = match project_root {
-        None => None,
-        Some(root) => Some(
-            state
-                .threads
-                .list_thread_views_query(
-                    MAX_PROJECT_THREADS,
-                    &ryeos_app::thread_lifecycle::ThreadListFilter {
-                        owner: Some(owner.clone()),
-                        project_roots: Some(vec![root.to_path_buf()]),
-                        // A seat is the UI's own session thread, not attention.
-                        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
-                        ..Default::default()
-                    },
-                    ryeos_app::thread_lifecycle::ThreadSort::Newest,
-                )?
-                .into_iter()
-                .map(|thread| thread.item.thread_id)
-                .collect::<BTreeSet<_>>(),
-        ),
+) -> Result<Raised> {
+    // The caller's own threads, seats excluded (a seat is the UI's own session
+    // thread, not attention); sessions are found on them, never by a key.
+    let scope = ryeos_app::thread_lifecycle::ThreadListFilter {
+        owner: Some(owner.clone()),
+        project_roots: project_root.map(|root| vec![root.to_path_buf()]),
+        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
+        ..Default::default()
     };
+    let mut truncated = false;
     let mut items = Vec::new();
     for source in &config.sources {
         match source.query {
@@ -387,11 +385,8 @@ fn collect_raised(
                 let from = items.len();
                 for entry in state
                     .state_store
-                    .pending_dedicated_session_approval_attention(
-                        owner,
-                        placements.as_ref(),
-                        limit,
-                    )?
+                    .pending_dedicated_session_approval_attention(&scope, limit)
+                    .map_err(scan_refusal)?
                 {
                     let profile_accept =
                         ryeos_app::dedicated_session_service::approval_accept_ceiling(
@@ -406,12 +401,22 @@ fn collect_raised(
             }
             Query::CandidatesReady => {
                 let from = items.len();
-                for entry in state.state_store.dedicated_session_candidate_attention(
-                    owner,
-                    placements.as_ref(),
-                    limit,
-                )? {
-                    items.push(candidate_item(source, &entry));
+                let mut after = None;
+                let mut pages = 0;
+                loop {
+                    let page = state
+                        .state_store
+                        .dedicated_session_candidate_attention(&scope, after.as_ref())?;
+                    for entry in &page.rows {
+                        items.push(candidate_item(source, entry));
+                    }
+                    let Some(next) = page.next else { break };
+                    pages += 1;
+                    if pages >= CANDIDATE_MAX_PAGES {
+                        truncated = true;
+                        break;
+                    }
+                    after = Some(next);
                 }
                 fill_placement_projects(state, &mut items[from..])?;
             }
@@ -433,7 +438,19 @@ fn collect_raised(
             .cmp(&right["since_ms"].as_i64())
             .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
     });
-    Ok(items)
+    Ok(Raised { items, truncated })
+}
+
+/// A read refused because the caller's live threads outnumber the scan bound
+/// is a typed refusal that names the bound; any other fault is unchanged.
+pub fn scan_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<ryeos_app::state_store::OwnedThreadScanBound>() {
+        Some(bound) => {
+            ryeos_app::handler_error::typed_refusal("attention_scan_bound", 413, bound.to_string())
+                .into()
+        }
+        None => error,
+    }
 }
 
 /// Give each approval or candidate item the project its placement thread ran
@@ -533,7 +550,9 @@ pub fn acknowledge(
     item_id: &str,
 ) -> Result<Value, HandlerError> {
     let internal = |error: anyhow::Error| HandlerError::Internal(format!("{error:#}"));
-    let items = collect_raised(state, config, owner, None, ACK_SCAN_LIMIT).map_err(internal)?;
+    let items = collect_raised(state, config, owner, None, ACK_SCAN_LIMIT)
+        .map_err(internal)?
+        .items;
     let item = items
         .iter()
         .find(|item| item["id"] == item_id)
@@ -1154,7 +1173,9 @@ mod tests {
         // The same item, read again after its activity moved even one
         // millisecond past the acknowledged time, is raised again; the recorded acknowledgement is
         // untouched.
-        let mut raised = collect_raised(&state, &config, &owner_id(), None, 50).unwrap();
+        let mut raised = collect_raised(&state, &config, &owner_id(), None, 50)
+            .unwrap()
+            .items;
         let acknowledgements = acknowledgements(&state, &owner_id(), &raised).unwrap();
         assert!(is_acknowledged(&raised[0], &acknowledgements));
         let since_ms = raised[0]["since_ms"].as_i64().unwrap();

@@ -95,6 +95,10 @@ mod credential_profiles;
 use credential_profiles::*;
 mod dedicated_candidates;
 mod dedicated_sessions;
+pub use dedicated_sessions::{
+    ApprovalHistoryCursor, ApprovalHistoryResume, OWNED_THREAD_SCAN_BOUND, OwnedSessionPage,
+    OwnedThreadPage, OwnedThreadScanBound,
+};
 mod process_resources;
 pub(crate) use process_resources::*;
 mod process_attachment;

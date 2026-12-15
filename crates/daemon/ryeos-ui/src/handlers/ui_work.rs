@@ -199,13 +199,15 @@ pub async fn handle_attention(
     let config = crate::handlers::ui_attention::load_config(&state)?;
     // Count the whole queue, then return only a page of it, so the bars and
     // the list can never disagree about what is raised.
-    let mut attention = crate::handlers::ui_attention::collect_unacknowledged(
+    let raised = crate::handlers::ui_attention::collect_unacknowledged(
         &state,
         &config,
         &identity,
         project_root.as_deref(),
         MAX_LIMIT,
     )?;
+    let truncated = raised.truncated;
+    let mut attention = raised.items;
     let counts = crate::handlers::ui_attention::counts(&config, &attention);
     attention.truncate(limit);
     let running = crate::handlers::ui_attention::running(
@@ -220,6 +222,7 @@ pub async fn handle_attention(
         "attention":attention,
         "counts":counts,
         "running":running,
+        "truncated":truncated,
         "next_cursor":null,
     }))
 }
@@ -276,9 +279,9 @@ pub async fn handle_approval_history(
         _ => None,
     };
     let identity = caller.require_identity(&state)?;
-    let after = match params.get("cursor") {
-        None | Some(Value::Null) => 0,
-        Some(Value::String(text)) => text.parse::<usize>().map_err(|_| {
+    let cursor = match params.get("cursor") {
+        None | Some(Value::Null) => ryeos_app::state_store::ApprovalHistoryCursor::default(),
+        Some(Value::String(text)) => serde_json::from_str(text).map_err(|_| {
             ryeos_app::handler_error::HandlerError::BadRequest(
                 "cursor is not a history cursor".into(),
             )
@@ -290,33 +293,16 @@ pub async fn handle_approval_history(
             .into());
         }
     };
-    let allowed_placements = if project_root.is_some() {
-        Some(
-            state
-                .threads
-                .list_thread_views_query(
-                    MAX_SOURCE_THREADS,
-                    &ryeos_app::thread_lifecycle::ThreadListFilter {
-                        owner: Some(identity.clone()),
-                        project_roots: project_root.map(|root| vec![root]),
-                        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
-                        ..Default::default()
-                    },
-                    ryeos_app::thread_lifecycle::ThreadSort::Newest,
-                )?
-                .into_iter()
-                .map(|thread| thread.item.thread_id)
-                .collect::<BTreeSet<_>>(),
-        )
-    } else {
-        None
+    // The caller's own threads, newest first; a page of them is read per call.
+    let scope = ryeos_app::thread_lifecycle::ThreadListFilter {
+        owner: Some(identity),
+        project_roots: project_root.map(|root| vec![root]),
+        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
+        ..Default::default()
     };
-    let (page, next_cursor) = state.state_store.dedicated_session_approval_history(
-        &identity,
-        allowed_placements.as_ref(),
-        limit,
-        after,
-    )?;
+    let (page, next_cursor) = state
+        .state_store
+        .dedicated_session_approval_history(&scope, limit, &cursor)?;
     let history = page
         .into_iter()
         .map(|entry| {
@@ -354,7 +340,7 @@ pub async fn handle_approval_history(
     Ok(serde_json::json!({
         "schema_version":"ryeos.ui.approval_history.v1",
         "history":history,
-        "next_cursor":next_cursor.map(|position| position.to_string()),
+        "next_cursor":next_cursor.map(|next| serde_json::to_string(&next)).transpose()?,
     }))
 }
 
