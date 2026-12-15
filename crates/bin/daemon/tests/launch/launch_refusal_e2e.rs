@@ -639,15 +639,6 @@ mod admitted_unrecorded {
         .await;
         let mut request = start_execute_request(&run, graph).await;
         wait_for_cut(&mut run, &mut request).await;
-        run.h.kill_daemon().await.expect("kill the node at the cut");
-        request.abort();
-        run.h
-            .respawn_with(|command| {
-                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
-            })
-            .await
-            .expect("respawn the node without the cut");
-        tokio::time::sleep(Duration::from_secs(10)).await;
         let parent = run
             .h
             .principal_events()
@@ -658,17 +649,46 @@ mod admitted_unrecorded {
             })
             .map(|(tid, _, _)| tid)
             .expect("the parent was created");
+        run.h.kill_daemon().await.expect("kill the node at the cut");
+        request.abort();
+        run.h
+            .respawn_with(|command| {
+                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
+            })
+            .await
+            .expect("respawn the node without the cut");
+        // Startup recovery settles the parent the stop left running; once it
+        // is terminal the restart pass has run over the parent's children.
+        assert!(
+            run.h
+                .wait_for_thread_terminal_event(&parent, Duration::from_secs(120))
+                .await,
+            "the parent is settled by the restart"
+        );
         let chains = run_chains(&run, &parent).await;
         (parent, chains)
     }
 
+    /// A follow child is admitted in one hold, so a stop at the cut leaves
+    /// either no child of the parent or a child listed with its event: never a
+    /// child with a link and no event.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_stop_between_a_follow_childs_admission_and_its_lineage_event_lists_no_link_only_child()
      {
-        let (_parent, chains) = chains_after_a_stop_at_the_cut("follow_parent").await;
+        let (parent, chains) = chains_after_a_stop_at_the_cut("follow_parent").await;
         assert!(
             chains.iter().all(|entry| entry["lineage"] != "link_only"),
             "a child has a link and no lineage event: {chains:#?}"
+        );
+        let children: Vec<&Value> = chains
+            .iter()
+            .filter(|entry| entry["parent_thread_id"] == parent)
+            .collect();
+        assert!(
+            children
+                .iter()
+                .all(|entry| entry["lineage"] == "signed" && !entry["spawned_event"].is_null()),
+            "every child of the parent is listed with its event: {chains:#?}"
         );
     }
 
