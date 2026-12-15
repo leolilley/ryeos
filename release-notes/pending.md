@@ -129,7 +129,7 @@ Operator steps: none
 
 ## A Python client for the node's signed API
 
-The `clients` bundle carries a Python client, `ryeos_client.py`, for programs that call a node: signed requests, typed refusals, launch cancel, stream reconnect, lost-acknowledgement discovery and exact 64-bit integers. The contract page's eight cases also run through it against a real node. It is part of the development bundle set only and needs the `cryptography` package, version 42 or later.
+The `clients` bundle carries a Python client, `ryeos_client.py`, for programs that call a node: signed requests, typed refusals, launch cancel, stream reconnect, lost-acknowledgement discovery and exact 64-bit integers. The contract page's eight cases also run through it against a real node. It is part of the development bundle set only and needs the `cryptography` package, version 42 or later. A TypeScript client (`ryeos_client.ts`, no dependency, Node 22.18.0 or later) covers the same guarantees.
 
 Detector: none: nothing existing changes
 Operator steps: none
