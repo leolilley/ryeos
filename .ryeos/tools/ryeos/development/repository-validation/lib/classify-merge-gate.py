@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T06:23:01Z:13172ebf697c2da0f3a72c179ba743ac572bea931c713cbb906439d6cfc5a78e:cQbKBqv7WFbSuHCh0bK4A5irLTQ4YaIUdJUldNCj50D3tbtEpT4X6TqCRWNCChLOKV1z9dYfVmRZ5dguq7/IDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T00:43:34Z:bc9f9a5048f0f2498dccc471a96bb62d57b5fcb2a0c6a2b8066b9eae7b33b276:/lGFYg3bb/+ZhpyrpdV1/ODvh4Bm8GN8byeNAbdpJ8yQfnnlCq5YdNVk4gD79Z38kz7WoaSeMz6uCsCinm/DBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -64,6 +64,17 @@ listed in `e2e_uncovered=<json>`, which the workflow prints as warnings.
                    bundles and .ryeos), which carries the earlier gate. Any
                    doubt, fault or unreadable ref answers `true`; the exit
                    code is 0 either way
+
+  --next-since MERGE_BASE
+                   the same question for a tip that has NOT re-merged the base
+                   ref: its gate was green on HEAD itself, and the base ref
+                   may have gained commits since the two diverged. MERGE_BASE
+                   must be the full 40-hex id of `git merge-base HEAD
+                   BASE_REF`. The delta is MERGE_BASE..BASE_REF, and every
+                   check after the merge-structure one is the --delta-since
+                   rule, unchanged. An unreadable or different merge base
+                   answers `true`. Pass the exact commit the merge will land
+                   on as --base-ref, not a branch name that can move.
 
   --base-ref REF   the ref the branch will merge into (default origin/next)
   --root DIR       repository to classify (default: this checkout)
@@ -1624,8 +1635,12 @@ def automatic_tree(root: str, first: str, second: str) -> str:
     return made.stdout.split("\n", 1)[0].strip() if made.returncode == 0 else ""
 
 
-def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], str]:
+def delta_since(root: str, old: str, base_ref: str, next_since: bool = False) -> tuple[bool, list[str], str]:
     """Decide whether a re-merged branch needs a fresh gate.
+
+    With `next_since`, `old` is instead the merge base of the gated tip (HEAD)
+    and the base ref: what the base ref gained since is the delta, and the
+    merge-structure checks are skipped, since HEAD is the gated tip itself.
 
     The branch's gate was green at `old`; HEAD is the tip after re-merging
     `base_ref`. Returns (regate, finding lines, case). It answers False only
@@ -1650,28 +1665,34 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
     short = old[:10]
     if not git_ok(root, "merge-base", "--is-ancestor", old, "HEAD"):
         return again("old tip is not an ancestor")
-    own = git(root, "rev-list", f"{old}..HEAD", "--not", base_ref).decode().split()
-    loose = []
-    for commit in own:
-        parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
-        if len(parents) < 2:
-            loose.append(commit[:10])
-            continue
-        if len(parents) > 2:
-            return again(f"merge {commit[:10]} has more than two parents")
-        if not git_ok(root, "merge-base", "--is-ancestor", old, parents[0]):
-            return again(f"merge {commit[:10]} does not keep the old tip on its first-parent line")
-        actual = git(root, "rev-parse", f"{commit}^{{tree}}").decode().strip()
-        forward = automatic_tree(root, parents[0], parents[1])
-        reverse = automatic_tree(root, parents[1], parents[0])
-        if not forward or forward != actual or reverse != actual:
-            return again(f"merge {commit[:10]} differs from the automatic merge")
-    if loose:
-        return again(f"branch commits since the old tip: {' '.join(loose)}")
+    if next_since:
+        # `old` must be exactly the merge base: the point the gated tip and the base ref share.
+        merge_base = subprocess.run(["git", "-C", root, "merge-base", "HEAD", base_ref], capture_output=True, text=True)
+        if merge_base.returncode != 0 or merge_base.stdout.strip() != old:
+            return again("the merge base of the tip and the base ref is missing or is not the given commit")
+    else:
+        own = git(root, "rev-list", f"{old}..HEAD", "--not", base_ref).decode().split()
+        loose = []
+        for commit in own:
+            parents = git(root, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
+            if len(parents) < 2:
+                loose.append(commit[:10])
+                continue
+            if len(parents) > 2:
+                return again(f"merge {commit[:10]} has more than two parents")
+            if not git_ok(root, "merge-base", "--is-ancestor", old, parents[0]):
+                return again(f"merge {commit[:10]} does not keep the old tip on its first-parent line")
+            actual = git(root, "rev-parse", f"{commit}^{{tree}}").decode().strip()
+            forward = automatic_tree(root, parents[0], parents[1])
+            reverse = automatic_tree(root, parents[1], parents[0])
+            if not forward or forward != actual or reverse != actual:
+                return again(f"merge {commit[:10]} differs from the automatic merge")
+        if loose:
+            return again(f"branch commits since the old tip: {' '.join(loose)}")
     mode, paths, reason, bundles_changed, _ = classify(root, base_ref)
     if not paths:
         return again(f"the branch has no changed paths ({reason})")
-    out = git(root, "diff", "--name-only", "--no-renames", "-z", old, "HEAD")
+    out = git(root, "diff", "--name-only", "--no-renames", "-z", old, base_ref if next_since else "HEAD")
     delta = sorted(name for name in out.decode().split("\0") if name)
     if not delta:
         return False, found, f"no re-gate: no paths changed since {short}"
@@ -1757,9 +1778,9 @@ def delta_since(root: str, old: str, base_ref: str) -> tuple[bool, list[str], st
     return False, found, f"no re-gate: next's commits since {short} touch none of the branch's selection"
 
 
-def print_delta_since(root: str, old: str, base_ref: str) -> None:
+def print_delta_since(root: str, old: str, base_ref: str, next_since: bool = False) -> None:
     try:
-        regate, found, case = delta_since(root, old, base_ref)
+        regate, found, case = delta_since(root, old, base_ref, next_since)
     except BaseException as error:  # any fault means a fresh gate
         regate, found, case = True, [f"classifier error: {error}"], f"re-gate: classifier error: {error}"
     print(f"regate={'true' if regate else 'false'}")
@@ -1776,7 +1797,11 @@ def main() -> None:
     parser.add_argument("--rule", choices=("wide", "narrow"), default="wide")
     parser.add_argument("--check-e2e-coverage", action="store_true")
     parser.add_argument("--delta-since", metavar="OLD")
+    parser.add_argument("--next-since", metavar="MERGE_BASE")
     args = parser.parse_args()
+    if args.next_since is not None:
+        print_delta_since(args.root, args.next_since, args.base_ref, next_since=True)
+        return
     if args.delta_since is not None:
         print_delta_since(args.root, args.delta_since, args.base_ref)
         return
