@@ -1,6 +1,7 @@
 //! The client contract's conformance cases, run through the Python client in
 //! the `clients` bundle. Each test starts a real daemon and runs one case of
 //! `bundles/clients/tests/conformance.py`, named as the contract page names it.
+//! The TypeScript module reuses `run_driver_case` with its own driver.
 //! The driver judges the case from the wire fields its client returns; this
 //! module only starts it and checks that it exited successfully.
 //!
@@ -24,9 +25,30 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Start a daemon with a key limited to the status read, write the tools the
-/// cases launch, and run the named case through the Python client.
+/// Which driver runs a case: the environment variable that names its program,
+/// the program used when that is unset, its flags, and its script under the
+/// workspace root.
+pub(crate) struct Driver {
+    pub(crate) program_env: &'static str,
+    pub(crate) default_program: &'static str,
+    pub(crate) flags: &'static [&'static str],
+    pub(crate) script: &'static str,
+}
+
+const PYTHON: Driver = Driver {
+    program_env: "RYEOS_CLIENTS_PYTHON",
+    default_program: "python3",
+    flags: &["-B"],
+    script: "bundles/clients/tests/conformance.py",
+};
+
 async fn run_case(case: &str) {
+    run_driver_case(&PYTHON, case).await;
+}
+
+/// Start a daemon with a key limited to the status read, write the tools the
+/// cases launch, and run the named case through the driver's client.
+pub(crate) async fn run_driver_case(driver: &Driver, case: &str) {
     let limited = limited_key();
     let (h, fixture) = DaemonHarness::start_fast_with(
         {
@@ -78,19 +100,21 @@ async fn run_case(case: &str) {
     })
     .to_string();
 
-    let python = std::env::var("RYEOS_CLIENTS_PYTHON").unwrap_or_else(|_| "python3".into());
-    let driver = common::workspace_root().join("bundles/clients/tests/conformance.py");
+    let program =
+        std::env::var(driver.program_env).unwrap_or_else(|_| driver.default_program.into());
+    let flags = driver.flags;
+    let script = common::workspace_root().join(driver.script);
     let case = case.to_owned();
     let output = tokio::task::spawn_blocking(move || {
-        let mut child = Command::new(python)
-            .arg("-B")
-            .arg(driver)
+        let mut child = Command::new(program)
+            .args(flags)
+            .arg(script)
             .arg(&case)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("start the Python driver");
+            .expect("start the driver");
         child
             .stdin
             .take()
@@ -103,7 +127,7 @@ async fn run_case(case: &str) {
     .expect("join the driver");
     assert!(
         output.status.success(),
-        "the Python driver failed ({}):\n{}\n{}",
+        "the driver failed ({}):\n{}\n{}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
