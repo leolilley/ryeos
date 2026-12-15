@@ -2595,6 +2595,18 @@ impl StateStore {
     pub fn register_service_owner(&self, name: &'static str) -> ServiceOwnerGuard {
         self.service_owners.register(name)
     }
+
+    /// The live service owners that hold a clone of this Store, as
+    /// "name xN, name xN" (empty when none is named), so an exit that stays
+    /// held can say what holds it.
+    pub fn service_owner_summary(&self) -> String {
+        self.service_owners
+            .names()
+            .iter()
+            .map(|(name, count)| format!("{name} x{count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 #[cfg(test)]

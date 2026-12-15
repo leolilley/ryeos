@@ -1,11 +1,12 @@
-# ryeos:signed:2026-12-13T08:01:13Z:79859cb3809d31c87765c079e0b3ed41f316519701438d528837d31186d7c6e6:EDEU/uJ81VQVAmDOLX8VLY/X53SX8EFxxGuMrW/Or4lf6MZrkOODWHSLcuj1TkzvJysLrIh/GrQNeqLLcZrrAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T08:08:37Z:54d10a66e95759155eb83dbec4a79c31d835a8dc0f5f348ed559dbb1fb8d44de:r+90mdOsjqfMh+Lm92nLrPCWC5mIf5JHSoUcrcn5bXYtMobaCDyM47Rkrf7COItLxNXMRpUrG7ssaNewhsYmDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-close
 version: "1.0.0"
 description: Finalize the session's seat thread; closed seats refuse further events
 endpoint: ui.seat.close
 owner:
-  none: true
+  record_kind: thread
+  of: caller
 issues_authority: false
 # Lifecycle routes preserve the authenticated browser context directly.
 # session_local is reserved for invocation through a compiled UI binding.
