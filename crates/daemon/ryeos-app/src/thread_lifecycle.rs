@@ -9234,11 +9234,9 @@ fn root_owner_in(
     match trust.owner_for(key) {
         Ok(owner) => Ok(Some(owner.principal)),
         Err(
-            ryeos_engine::trust::OwnerRefusal::Unavailable
-            | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. },
-        ) => Err(crate::handler_context::acting_identity_of_key(trust, key)
-            .expect_err("an owner that cannot be resolved refuses again")
-            .into()),
+            refusal @ (ryeos_engine::trust::OwnerRefusal::Unavailable
+            | ryeos_engine::trust::OwnerRefusal::ChainCorrupt { .. }),
+        ) => Err(crate::handler_context::owner_refusal_answer(&refusal).into()),
         Err(_) => Ok(None),
     }
 }
@@ -9254,7 +9252,10 @@ mod tests {
         // A store with no node registry cannot resolve any owner.
         let refused = root_owner_in(&ryeos_engine::trust::TrustStore::empty(), Some(KEY))
             .expect_err("the admission is refused");
-        match refused.downcast_ref::<crate::handler_error::HandlerError>() {
+        // The boundary reads the typed answer with `extract_handler_error`,
+        // which walks the error chain, so wrapping context does not hide it.
+        let refused = refused.context("create the root thread");
+        match crate::handler_error::extract_handler_error(&refused).as_ref() {
             Some(crate::handler_error::HandlerError::Structured { status, code, .. }) => {
                 assert_eq!(*status, 503);
                 assert_eq!(code, "owner_resolution_unavailable");
