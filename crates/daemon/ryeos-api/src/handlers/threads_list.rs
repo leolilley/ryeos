@@ -204,6 +204,7 @@ pub async fn handle(
     };
     let list_filter = ryeos_state::queries::ThreadListFilter {
         principal: narrowing.principal,
+        owner: None,
         status,
         kind,
         requested_by,
