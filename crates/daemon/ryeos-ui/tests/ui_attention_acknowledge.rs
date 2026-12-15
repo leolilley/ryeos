@@ -47,7 +47,10 @@ fn failed_run(state: &AppState, thread_id: &str, requested_by: &str) {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(requested_by.strip_prefix("fp:").unwrap())
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
     state

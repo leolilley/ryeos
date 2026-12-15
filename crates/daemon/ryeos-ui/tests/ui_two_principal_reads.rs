@@ -1217,7 +1217,8 @@ async fn approval_history_pages_by_thread_keyset_and_loses_or_repeats_no_row() {
 
 #[tokio::test]
 async fn another_identitys_many_live_threads_do_not_refuse_or_reach_the_callers_queue() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let checkout = tempfile::TempDir::new().unwrap();
     create_thread(&state, "T-alpha-q", ALPHA, checkout.path(), unstated());
     fail_thread(&state, "T-alpha-q");
