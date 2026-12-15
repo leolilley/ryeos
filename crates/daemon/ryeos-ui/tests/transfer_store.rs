@@ -1096,11 +1096,7 @@ async fn an_orphan_inbound_without_the_obligation_defers_once_its_source_is_rele
 
 /// A launch whose root is a shared-presentation Config: the only root kind a
 /// presentation can be admitted under.
-fn shared_launch_context() -> ryeos_ui::browser_session::LaunchContext {
-    shared_launch_context_as(None)
-}
-
-/// As [`shared_launch_context`], minted for the key `principal` when given.
+/// A shared-presentation launch, minted for the key `principal` when given.
 fn shared_launch_context_as(principal: Option<&str>) -> ryeos_ui::browser_session::LaunchContext {
     let mut context = launch_context(
         "surface:ryeos/ui/base",
