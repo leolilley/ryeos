@@ -3167,7 +3167,12 @@ jobs:
 
   process-scope-e2e:
     name: Process-scope e2e (real isolation) ${{ matrix.shard }}/${{ strategy.job-total }}
-    needs: [reuse, bundles, classify]
+    # The seven shards start after the workspace archive, so they take no runner
+    # from the archive and the eight workspace test shards, the chain that ends a
+    # full run. They run about 35 to 45 minutes and the chain's end is later than
+    # their end. A skipped archive (a gate that does not shard the workspace tests)
+    # does not hold them.
+    needs: [reuse, bundles, classify, workspace-archive]
     runs-on: ubuntu-24.04
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     # Shard 1 runs the session-secret suite and half of the handoff tests other
@@ -3186,7 +3191,7 @@ jobs:
     # (classify's process_scope_suites: then only the named smoke test), or that changes a source
     # the process-scope suites declare themselves (classify's process_scope, [full_ci] in the
     # coverage map: then the full matrix, as on next).
-    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
+    if: ${{ always() && needs.reuse.outputs.skip != 'true' && (needs.bundles.result == 'success' || needs.bundles.result == 'skipped') && (needs.workspace-archive.result == 'success' || needs.workspace-archive.result == 'skipped') && (inputs.process_scope_probe || github.event_name != 'workflow_dispatch' || (inputs.run_tests && !inputs.merge_gates) || (inputs.merge_gates && needs.classify.outputs.process_scope_suites != '[]') || (github.event_name == 'workflow_dispatch' && inputs.merge_gates && needs.classify.outputs.mode != 'ui-only' && needs.classify.outputs.process_scope != 'false')) }}
     env:
       # `true` runs the full matrix (every full CI, and a merge gate whose classify selected
       # process_scope or could not decide it); `false` is a gate that runs only the authority
