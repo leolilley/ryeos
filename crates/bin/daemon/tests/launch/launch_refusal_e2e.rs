@@ -639,6 +639,14 @@ mod admitted_unrecorded {
         .await;
         let mut request = start_execute_request(&run, graph).await;
         wait_for_cut(&mut run, &mut request).await;
+        run.h.kill_daemon().await.expect("kill the node at the cut");
+        request.abort();
+        run.h
+            .respawn_with(|command| {
+                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
+            })
+            .await
+            .expect("respawn the node without the cut");
         let parent = run
             .h
             .principal_events()
@@ -649,14 +657,6 @@ mod admitted_unrecorded {
             })
             .map(|(tid, _, _)| tid)
             .expect("the parent was created");
-        run.h.kill_daemon().await.expect("kill the node at the cut");
-        request.abort();
-        run.h
-            .respawn_with(|command| {
-                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
-            })
-            .await
-            .expect("respawn the node without the cut");
         // Startup recovery settles the parent the stop left running; once it
         // is terminal the restart pass has run over the parent's children.
         assert!(
