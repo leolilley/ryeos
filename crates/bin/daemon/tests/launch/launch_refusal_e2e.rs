@@ -164,10 +164,6 @@ struct Run {
 }
 
 async fn start() -> Run {
-    start_with(|_| {}).await
-}
-
-async fn start_with(tweak: impl FnOnce(&mut tokio::process::Command)) -> Run {
     let mock = MockProvider::start(Vec::new()).await;
     let url = mock.base_url.clone();
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
@@ -181,7 +177,7 @@ async fn start_with(tweak: impl FnOnce(&mut tokio::process::Command)) -> Run {
         plant_vault_with_zen_key(state_path)?;
         Ok(())
     };
-    let (h, fixture) = DaemonHarness::start_fast_with(plant, tweak)
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
         .expect("start daemon");
     let project = tempfile::tempdir().expect("project tempdir");
@@ -552,161 +548,4 @@ async fn an_ordinary_refused_launch_records_its_own_refusal_without_a_thread() {
             .is_some_and(|stage| !stage.is_empty()),
         "{ordinary:#}"
     );
-}
-
-#[cfg(all(unix, feature = "crash-qualification-test-support"))]
-mod admitted_unrecorded {
-    use super::*;
-
-    const CUT: &str = "linked_unrecorded";
-
-    /// The execute request for `graph`, sent on its own task: the parent is
-    /// parked at the cut and never answers.
-    async fn start_execute_request(
-        run: &Run,
-        graph: &str,
-    ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
-        let url = format!("http://{}/execute", run.h.bind);
-        let body = serde_json::json!({
-            "item_ref": format!("graph:{graph}"),
-            "ref_bindings": {},
-            "project_path": run.project.path().to_str().expect("UTF-8 project path"),
-            "parameters": {},
-            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
-                ryeos_app::execution_policy::ExecutionResponse::Wait,
-            ),
-        });
-        let body_bytes = serde_json::to_vec(&body).expect("serialize execute request");
-        let headers = ryeosd::test_support::build_signed_headers_for_bytes(
-            run.h.user_key.as_ref().expect("operator key"),
-            run.h.node_key.as_ref().expect("node key"),
-            "POST",
-            "/execute",
-            &body_bytes,
-        );
-        tokio::spawn(async move {
-            let mut request = reqwest::Client::new()
-                .post(url)
-                .header("content-type", "application/json")
-                .body(body_bytes);
-            for (name, value) in headers {
-                request = request.header(name, value);
-            }
-            let response = request.send().await.map_err(|error| error.to_string())?;
-            let status = response.status().as_u16();
-            Ok((status, response.text().await.unwrap_or_default()))
-        })
-    }
-
-    async fn wait_for_cut(
-        run: &mut Run,
-        request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
-    ) {
-        let marker = format!(
-            "{}child_lineage:{CUT}",
-            ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
-        );
-        let deadline = Instant::now() + Duration::from_secs(120);
-        let mut seen = String::new();
-        loop {
-            let stderr = run.h.drain_stderr_nonblocking().await;
-            seen.push_str(&stderr);
-            if seen.lines().any(|line| line.ends_with(&marker)) {
-                return;
-            }
-            if Instant::now() >= deadline {
-                let events = run.h.principal_events().await;
-                let answer = if request.is_finished() {
-                    format!("{:?}", request.await)
-                } else {
-                    "still waiting".to_owned()
-                };
-                panic!(
-                    "daemon did not reach the child lineage cut within 120s; the request: {answer}; events={events:#?}\nstderr:\n{seen}"
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    /// Stop the parent after the child's row and link are committed and
-    /// before its lineage event, start the node again, and list the run's
-    /// chains.
-    async fn chains_after_a_stop_at_the_cut(graph: &str) -> (String, Vec<Value>) {
-        let mut run = start_with(|command| {
-            command.env(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV, CUT);
-        })
-        .await;
-        let mut request = start_execute_request(&run, graph).await;
-        wait_for_cut(&mut run, &mut request).await;
-        run.h.kill_daemon().await.expect("kill the node at the cut");
-        request.abort();
-        run.h
-            .respawn_with(|command| {
-                command.env_remove(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV);
-            })
-            .await
-            .expect("respawn the node without the cut");
-        let parent = run
-            .h
-            .principal_events()
-            .await
-            .into_iter()
-            .find(|(_, ty, payload)| {
-                ty == "thread_created" && payload["item_ref"] == format!("graph:{graph}")
-            })
-            .map(|(tid, _, _)| tid)
-            .expect("the parent was created");
-        // Startup recovery settles the parent the stop left running; once it
-        // is terminal the restart pass has run over the parent's children.
-        assert!(
-            run.h
-                .wait_for_thread_terminal_event(&parent, Duration::from_secs(120))
-                .await,
-            "the parent is settled by the restart"
-        );
-        let chains = run_chains(&run, &parent).await;
-        (parent, chains)
-    }
-
-    /// A follow child is admitted in one hold, so a stop at the cut leaves
-    /// either no child of the parent or a child listed with its event: never a
-    /// child with a link and no event.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_stop_between_a_follow_childs_admission_and_its_lineage_event_lists_no_link_only_child()
-     {
-        let (parent, chains) = chains_after_a_stop_at_the_cut("follow_parent").await;
-        assert!(
-            chains.iter().all(|entry| entry["lineage"] != "link_only"),
-            "a child has a link and no lineage event: {chains:#?}"
-        );
-        let children: Vec<&Value> = chains
-            .iter()
-            .filter(|entry| entry["parent_thread_id"] == parent)
-            .collect();
-        assert!(
-            children
-                .iter()
-                .all(|entry| entry["lineage"] == "signed" && !entry["spawned_event"].is_null()),
-            "every child of the parent is listed with its event: {chains:#?}"
-        );
-    }
-
-    /// A dispatched child is born by two chain commits, its row and link and
-    /// then its lineage event. A stop between them leaves a member the
-    /// restart reports as `link_only` and does not give an event: the one
-    /// entry is listed with no spawned event, and its parent chain is not.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_stop_between_a_dispatched_childs_link_and_its_lineage_event_is_reported_not_upgraded()
-     {
-        let (parent, chains) = chains_after_a_stop_at_the_cut("detach_parent").await;
-        let link_only: Vec<&Value> = chains
-            .iter()
-            .filter(|entry| entry["lineage"] == "link_only")
-            .collect();
-        assert_eq!(link_only.len(), 1, "one reported child: {chains:#?}");
-        assert!(link_only[0]["spawned_event"].is_null(), "{chains:#?}");
-        assert_eq!(link_only[0]["parent_thread_id"], parent, "{chains:#?}");
-        assert_eq!(link_only[0]["relation"], "dispatch", "{chains:#?}");
-    }
 }

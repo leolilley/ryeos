@@ -2669,6 +2669,8 @@ jobs:
           - label: scheduler reset cuts (2/2)
             phase: reset-scheduler
             partition: hash:2/2
+          - label: child admission lineage cuts
+            phase: child-lineage
     env:
       RUSTC_WRAPPER: ""
     steps:
