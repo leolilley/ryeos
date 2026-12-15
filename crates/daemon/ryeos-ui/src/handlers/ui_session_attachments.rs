@@ -640,6 +640,9 @@ pub async fn handle_detach(
             .state_store
             .get_thread(&thread_id)?
             .ok_or_else(|| HandlerError::Internal("leased seat thread disappeared".into()))?;
+        // The lease table names seats this session holds; each must have been
+        // launched by this session's key. A consistency check inside one
+        // session, not an owner check (a seat's owner is its stamped identity).
         if detail.kind != seat_kind(&state)?
             || detail.requested_by.as_deref() != Some(launcher.as_str())
             || detail.executor_ref != exact_client_ref
