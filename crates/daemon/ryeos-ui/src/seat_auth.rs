@@ -433,6 +433,17 @@ impl SeatCaller {
         }
     }
 
+    /// The identity the key this seat acts as acts for on this node now, or
+    /// `None` when it acts for none (retired, revoked, no registry): such a
+    /// seat owns nothing and lists nothing.
+    pub fn identity(&self, state: &AppState) -> Option<ryeos_state::principal_id::PrincipalId> {
+        ryeos_node_runtime::identity::identity_of_key(
+            &state.engine.trust_store,
+            self.principal_id(),
+        )
+        .ok()
+    }
+
     /// Whether the key this seat acts as acts, on this node now, for `owner`,
     /// the identity that owns a stored record. A key that acts for no identity
     /// owns nothing, and a record with no owner is nobody's.

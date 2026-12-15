@@ -60,10 +60,17 @@ pub(crate) fn observe_authorized_subjects(
     caller: &crate::seat_auth::SeatCaller,
 ) -> Result<(BTreeMap<String, AuthoritativeThreadSubject>, usize, usize)> {
     let project_root = caller.project_query_identity()?;
+    // A seat with no project binding lists its own identity's threads; a seat
+    // whose key acts for no identity lists none.
+    let owner = match &project_root {
+        None => match caller.identity(state) {
+            Some(identity) => Some(identity),
+            None => return Ok((BTreeMap::new(), 0, 0)),
+        },
+        Some(_) => None,
+    };
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
-        principal: project_root
-            .is_none()
-            .then(|| caller.principal_id().to_string()),
+        owner,
         project_roots: project_root.map(|root| vec![root]),
         // A seat is the UI's own session thread, not observed activity.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
