@@ -8416,7 +8416,7 @@ rows:
   id: ui/ryeos-ui/work/candidate
   gap: no-caps
   today:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:request_field_missing
     g02_exact: refuse:missing_required_capability
     g03_none: refuse:missing_required_capability
     g04_other: refuse:missing_required_capability
@@ -8427,7 +8427,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
+    g01_full: stopped:request_field_missing
     g02_exact: refuse:missing_required_capability
     g03_none: refuse:missing_required_capability
     g04_other: refuse:missing_required_capability
