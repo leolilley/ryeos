@@ -1928,7 +1928,7 @@ fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Resu
         return Ok(());
     }
     ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
+        .map_err(|_| crate::seat_auth::operator_required())?;
     Ok(())
 }
 
