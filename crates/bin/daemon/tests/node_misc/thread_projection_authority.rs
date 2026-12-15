@@ -79,14 +79,19 @@ fn lifecycle_with_real_kinds() -> (TempDir, TestStateStore, Arc<ThreadLifecycleS
     let state_store = std::sync::Arc::clone(store_owner.store());
     let events = Arc::new(EventStoreService::new(state_store.clone()));
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
-    let engine = Arc::new(ryeos_engine::engine::Engine::new(
-        ryeos_engine::kind_registry::KindRegistry::empty(),
-        ryeos_engine::parsers::ParserDispatcher::new(
-            ryeos_engine::parsers::ParserRegistry::empty(),
-            Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-        ),
-        Vec::new(),
-    ));
+    let engine = Arc::new(
+        ryeos_engine::engine::Engine::new(
+            ryeos_engine::kind_registry::KindRegistry::empty(),
+            ryeos_engine::parsers::ParserDispatcher::new(
+                ryeos_engine::parsers::ParserRegistry::empty(),
+                Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+            ),
+            Vec::new(),
+        )
+        // Roots in these tests carry a requesting key, so the node must resolve
+        // owners: the registry store, which carries the succession graph.
+        .with_trust_store(trust_store),
+    );
     let threads = Arc::new(
         ThreadLifecycleService::new_for_test_with_site_id(
             state_store,

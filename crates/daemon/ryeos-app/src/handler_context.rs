@@ -1028,11 +1028,17 @@ pub fn acting_identity_of_key(
     trust: &ryeos_engine::trust::TrustStore,
     key: &str,
 ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+    trust
+        .owner_for(key)
+        .map(|owner| owner.principal)
+        .map_err(|refusal| owner_refusal_answer(&refusal))
+}
+
+/// The typed answer for a key whose owner cannot be resolved: 503 when the
+/// node cannot resolve owners at all or its succession records are damaged,
+/// 403 for a key that acts for no identity.
+pub fn owner_refusal_answer(refusal: &ryeos_engine::trust::OwnerRefusal) -> HandlerError {
     use ryeos_engine::trust::OwnerRefusal;
-    let refusal = match trust.owner_for(key) {
-        Ok(owner) => return Ok(owner.principal),
-        Err(refusal) => refusal,
-    };
     let (code, status, message) = match refusal {
         OwnerRefusal::Unavailable => (
             "owner_resolution_unavailable",
@@ -1050,7 +1056,7 @@ pub fn acting_identity_of_key(
             "the calling key acts for no identity on this node",
         ),
     };
-    Err(crate::handler_error::typed_refusal(code, status, message))
+    crate::handler_error::typed_refusal(code, status, message)
 }
 
 impl HandlerContext {

@@ -264,7 +264,7 @@ fn live_bundle_engine(
         },
     ];
     signers.extend(publisher.cloned());
-    let trust = ryeos_engine::trust::TrustStore::from_signers(signers);
+    let trust = ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
