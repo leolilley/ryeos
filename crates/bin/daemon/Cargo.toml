@@ -156,6 +156,11 @@ path = "tests/detached_birth_refusal_e2e.rs"
 
 # feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
+name = "child_lineage_crash_e2e"
+path = "tests/child_lineage_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
 name = "directive_compaction_crash_e2e"
 path = "tests/directive_compaction_crash_e2e.rs"
 
