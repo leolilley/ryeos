@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-14T22:04:35Z:75fc4f635703347674b9ea786ac84bb0d479ff2290302bb881b55654b20e4b09:ilM7q+nLZr7VMnErsuzOJtgz/rAqpNW6jD05EeDO6bvVsayYe4I0Hj0wBx4Y4LLnWPITYDJ5GPnKRiAHmrJiAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-15T00:40:57Z:4514973aedfab9c8e3bc3c071a88038196eeaa50d1a903aed4bb5ed83ad727e9:ZT5z/679xzQufRtp+vOaj0jhQYaErwqsXfdY4h3e5qDIEHsr0n4i/5gBnvAwYqYXDEmOuCctaWpyFDAYVGQXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, client, contract, errors, u64, reconnect]
@@ -87,3 +87,8 @@ a launch, resumes a stream after the last `chain_seq` it handled, keeps the
 cases named on this page are its exit test: each runs against a real node
 through that client, and a case passes when the client's own result shows the
 guarantee. The client needs the `cryptography` package, version 42 or later.
+
+The same bundle carries a TypeScript client, `ryeos_client.ts`, with no
+dependency. It needs Node 22.18.0 or later, returns an integer that a JavaScript
+number cannot hold as a `bigint`, and passes the same eight cases through its
+own driver.
