@@ -877,6 +877,8 @@ impl StateStore {
             relation,
             cancel_on_parent_end,
         )?;
+        #[cfg(feature = "crash-qualification-test-support")]
+        crate::env_contract::reach_child_lineage_crash_cut();
         // The parent's event is authored here, in the same hold, unless the
         // child is declared a hook's own dispatch, which is only linked.
         let (lineage, persisted) = match payload {
