@@ -1,6 +1,20 @@
 //! Dedicated session admission, commands, approvals and worker scopes.
 use super::*;
 
+/// Rows one owner-less runtime read returns for the attention queries. Each
+/// row is then kept or dropped by its thread's stamped owner, so a read that
+/// fills this many rows could be hiding the owner's rows and is refused.
+const OWNED_SCAN_ROWS: usize = 500;
+
+fn ensure_scan_not_full(rows: usize, what: &str) -> Result<()> {
+    if rows >= OWNED_SCAN_ROWS {
+        anyhow::bail!(
+            "{what} reached the {OWNED_SCAN_ROWS}-row scan bound; the owner's rows may be missing"
+        );
+    }
+    Ok(())
+}
+
 impl StateStore {
     pub fn admit_dedicated_session(&self, session: NewDedicatedSession<'_>) -> Result<()> {
         let g = self.lock()?;
@@ -558,46 +572,129 @@ impl StateStore {
             .pending_dedicated_session_approvals(placement_thread_id)
     }
 
+    /// Pending approvals of sessions owned by `owner`, oldest first, at most
+    /// `limit`. The runtime query is read without an owner filter and each
+    /// row's placement thread is kept when its stamped owner is `owner`. A
+    /// scan that fills [`OWNED_SCAN_ROWS`] is refused rather than answered
+    /// with rows that may be missing.
     pub fn pending_dedicated_session_approval_attention(
         &self,
-        owner_principal: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<runtime_db::DedicatedSessionApprovalProjection>> {
-        let g = self.lock()?;
-        g.runtime_db.pending_dedicated_session_approval_attention(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        let rows = {
+            let g = self.lock()?;
+            g.runtime_db.pending_dedicated_session_approval_attention(
+                placement_thread_ids,
+                OWNED_SCAN_ROWS,
+            )?
+        };
+        ensure_scan_not_full(rows.len(), "pending approvals")?;
+        let mut owned = self.owned_placements(owner);
+        let mut kept = Vec::new();
+        for row in rows {
+            if kept.len() >= limit {
+                break;
+            }
+            if owned(&row.chain_root_id, &row.approval.placement_thread_id)? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
     }
 
+    /// Retained candidates of sessions owned by `owner`, newest first, at most
+    /// `limit`; read as the pending approvals are.
     pub fn dedicated_session_candidate_attention(
         &self,
-        owner_principal: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<runtime_db::DedicatedSessionCandidateAttention>> {
-        let g = self.lock()?;
-        g.runtime_db.dedicated_session_candidate_attention(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        let rows = {
+            let g = self.lock()?;
+            g.runtime_db
+                .dedicated_session_candidate_attention(placement_thread_ids, OWNED_SCAN_ROWS)?
+        };
+        ensure_scan_not_full(rows.len(), "retained candidates")?;
+        let mut owned = self.owned_placements(owner);
+        let mut kept = Vec::new();
+        for row in rows {
+            if kept.len() >= limit {
+                break;
+            }
+            if owned(&row.chain_root_id, &row.placement_thread_id)? {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
     }
 
+    /// One page of the approval history of sessions owned by `owner`, newest
+    /// first. `after` is the number of raw history rows already read (the
+    /// cursor a previous page returned). The second value is the cursor of the
+    /// next page, or `None` when no raw row remains after this one.
     pub fn dedicated_session_approval_history(
         &self,
-        owner_principal: &str,
+        owner: &ryeos_state::principal_id::PrincipalId,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
-    ) -> Result<Vec<runtime_db::DedicatedSessionApprovalHistory>> {
-        let g = self.lock()?;
-        g.runtime_db.dedicated_session_approval_history(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        after: usize,
+    ) -> Result<(
+        Vec<runtime_db::DedicatedSessionApprovalHistory>,
+        Option<usize>,
+    )> {
+        let mut owned = self.owned_placements(owner);
+        let mut kept = Vec::new();
+        let mut position = after;
+        loop {
+            let page = {
+                let g = self.lock()?;
+                g.runtime_db.dedicated_session_approval_history(
+                    placement_thread_ids,
+                    OWNED_SCAN_ROWS,
+                    position,
+                )?
+            };
+            let full = page.len() == OWNED_SCAN_ROWS;
+            let page_len = page.len();
+            for (index, row) in page.into_iter().enumerate() {
+                if owned(&row.chain_root_id, &row.placement_thread_id)? {
+                    kept.push(row);
+                    if kept.len() == limit {
+                        let consumed = position + index + 1;
+                        let more = index + 1 < page_len || full;
+                        return Ok((kept, more.then_some(consumed)));
+                    }
+                }
+            }
+            if !full {
+                return Ok((kept, None));
+            }
+            position += page_len;
+        }
+    }
+
+    /// Whether the placement thread of a session belongs to `owner`, by the
+    /// identity stamped on its birth (its own, else its chain root's). Answers
+    /// are remembered for the lifetime of the closure.
+    fn owned_placements<'a>(
+        &'a self,
+        owner: &'a ryeos_state::principal_id::PrincipalId,
+    ) -> impl FnMut(&str, &str) -> Result<bool> + 'a {
+        let mut known = std::collections::BTreeMap::<String, bool>::new();
+        move |chain_root_id, placement_thread_id| {
+            if let Some(answer) = known.get(placement_thread_id) {
+                return Ok(*answer);
+            }
+            let answer = self
+                .thread_owner(chain_root_id, placement_thread_id)?
+                .as_ref()
+                == Some(owner);
+            known.insert(placement_thread_id.to_owned(), answer);
+            Ok(answer)
+        }
     }
 
     pub fn dedicated_session_approval(
