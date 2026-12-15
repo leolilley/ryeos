@@ -122,9 +122,6 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     let mut work = Vec::new();
     for chain_root_id in chain_roots {
         let placements = state.threads.continuation_lineage(&chain_root_id)?;
-        let root = placements
-            .first()
-            .context("continuation lineage unexpectedly has no root")?;
         let head = placements
             .last()
             .context("continuation lineage unexpectedly has no head")?;
