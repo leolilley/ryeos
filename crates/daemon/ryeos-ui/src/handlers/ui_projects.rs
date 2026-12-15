@@ -2889,4 +2889,50 @@ mod tests {
             "{refused:#}"
         );
     }
+    /// Work is the identity's, not one key's: a second key of the person who
+    /// owns it resolves it, another person's key is NotFound, and a node that
+    /// cannot say which identity a key acts for answers the typed 503.
+    #[test]
+    fn particular_work_follows_the_person_across_keys_and_refuses_when_owner_lookup_is_unavailable()
+    {
+        let (trust, [key_a, key_b, key_c]) = person_registry();
+        let owner = trust.owner_for(&key_a).unwrap().principal;
+        let (_dir, _owner, mut state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&{
+                let mut record = work_thread("T-person-work", &key_a);
+                record.owner = Some(owner);
+                record
+            })
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+            principal_id: key.to_owned(),
+        };
+        std::sync::Arc::make_mut(&mut state.engine).trust_store = trust;
+        let by_c = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect("the person's second key resolves the work");
+        assert_eq!(by_c["chain_root"], "T-person-work");
+        let by_b = resolve_particular_work(&state, &operator(&key_b), None, "T-person-work")
+            .expect_err("another person's key");
+        assert!(
+            matches!(
+                by_b.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{by_b:#}"
+        );
+        // A node with no succession graph cannot say who the key acts for.
+        std::sync::Arc::make_mut(&mut state.engine).trust_store =
+            ryeos_engine::trust::TrustStore::empty();
+        let unavailable = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect_err("owner lookup unavailable");
+        match unavailable.downcast_ref::<HandlerError>() {
+            Some(HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(*status, 503);
+                assert_eq!(code, "owner_resolution_unavailable");
+            }
+            other => panic!("expected the typed 503, got {other:?}"),
+        }
+    }
 }
