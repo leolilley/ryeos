@@ -1242,3 +1242,54 @@ async fn another_identitys_many_live_threads_do_not_refuse_or_reach_the_callers_
     assert!(!queue.contains("T-beta-live"), "{queue}");
     assert_eq!(alpha["truncated"], false);
 }
+
+#[tokio::test]
+async fn a_history_cursor_naming_another_identitys_thread_is_refused_and_reads_nothing() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root = checkout.path().canonicalize().unwrap();
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-beta-secret",
+            "W-beta-secret",
+            "worker-beta-secret",
+            BETA,
+            &root,
+            &[("beta-secret-approval", "fixture", json!({}))],
+        )
+        .expect("install B's dedicated session");
+    let alpha_seat = seat_on(&state, ALPHA, &root);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::APPROVAL_HISTORY_DESCRIPTOR;
+
+    for thread_id in ["T-beta-secret", "T-nobody"] {
+        let crafted = json!({
+            "after_thread": null,
+            "resume": {
+                "created_at": "9999-01-01T00:00:00Z",
+                "thread_id": thread_id,
+                "time_ms": i64::MAX,
+                "approval_id": "~",
+            },
+        })
+        .to_string();
+        let read = call_service(
+            descriptor,
+            &state,
+            alpha_seat.clone(),
+            json!({"cursor": crafted}),
+        )
+        .await;
+        let error = read.expect_err("a cursor outside the caller's scope is refused");
+        assert!(
+            matches!(
+                error.downcast_ref::<ryeos_app::handler_error::HandlerError>(),
+                Some(ryeos_app::handler_error::HandlerError::BadRequest(message))
+                    if message == "cursor is not a history cursor"
+            ),
+            "{error:#}"
+        );
+        assert!(!format!("{error:#}").contains("beta-secret-approval"));
+    }
+}

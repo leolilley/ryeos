@@ -302,7 +302,19 @@ pub async fn handle_approval_history(
     };
     let (page, next_cursor) = state
         .state_store
-        .dedicated_session_approval_history(&scope, limit, &cursor)?;
+        .dedicated_session_approval_history(&scope, limit, &cursor)
+        .map_err(|error| {
+            if error
+                .downcast_ref::<ryeos_app::state_store::InvalidApprovalHistoryCursor>()
+                .is_some()
+            {
+                anyhow::Error::from(ryeos_app::handler_error::HandlerError::BadRequest(
+                    "cursor is not a history cursor".into(),
+                ))
+            } else {
+                error
+            }
+        })?;
     let history = page
         .into_iter()
         .map(|entry| {

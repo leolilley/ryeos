@@ -16,6 +16,12 @@ pub struct OwnedThreadScanBound {
     pub bound: usize,
 }
 
+/// A history cursor names a thread outside the scope the walk reads (or none
+/// at all); it is refused exactly as a malformed cursor is.
+#[derive(Debug, thiserror::Error)]
+#[error("cursor is not a history cursor")]
+pub struct InvalidApprovalHistoryCursor;
+
 /// One page of the owner's threads (newest first) and the cursor of the next
 /// page, `None` when the owner has no thread past this page.
 pub struct OwnedThreadPage {
@@ -741,6 +747,10 @@ impl StateStore {
         // The keyset the next page of threads starts after.
         let mut last_full = cursor.after_thread.clone();
         if let Some(resume) = &cursor.resume {
+            // The cursor is client-supplied: the thread it resumes must be one
+            // the page would read for this owner and scope, and its keyset is
+            // read from the thread, never taken from the cursor.
+            let resume_created_at = self.thread_in_history_scope(scope, &resume.thread_id)?;
             let mut got = self.settled_approvals_of(
                 &resume.thread_id,
                 limit + 1,
@@ -749,11 +759,11 @@ impl StateStore {
             if got.len() > limit {
                 got.truncate(limit);
                 rows.extend(got);
-                let next = history_resume(&resume.created_at, &resume.thread_id, &rows)?;
+                let next = history_resume(&resume_created_at, &resume.thread_id, &rows)?;
                 return Ok((rows, Some(next)));
             }
             rows.extend(got);
-            last_full = Some((resume.created_at.clone(), resume.thread_id.clone()));
+            last_full = Some((resume_created_at, resume.thread_id.clone()));
         }
         let after = last_full
             .as_ref()
@@ -789,6 +799,35 @@ impl StateStore {
             resume: None,
         });
         Ok((rows, next))
+    }
+
+    /// The `created_at` of thread `thread_id` when it is one `scope` selects:
+    /// owned by the scope's owner, not of an excluded kind, inside its project
+    /// roots. Any other thread is [`InvalidApprovalHistoryCursor`].
+    fn thread_in_history_scope(
+        &self,
+        scope: &queries::ThreadListFilter,
+        thread_id: &str,
+    ) -> Result<String> {
+        let Some(thread) = self.get_thread(thread_id)? else {
+            return Err(InvalidApprovalHistoryCursor.into());
+        };
+        let owned = scope.owner.is_some()
+            && self
+                .thread_owner(&thread.chain_root_id, thread_id)?
+                .as_ref()
+                == scope.owner.as_ref();
+        let kind_allowed = !scope.exclude_kinds.contains(&thread.kind);
+        let project_allowed = scope.project_roots.as_ref().is_none_or(|roots| {
+            thread
+                .project_root
+                .as_deref()
+                .is_some_and(|root| roots.iter().any(|allowed| allowed.to_str() == Some(root)))
+        });
+        if !(owned && kind_allowed && project_allowed) {
+            return Err(InvalidApprovalHistoryCursor.into());
+        }
+        Ok(thread.created_at)
     }
 
     fn settled_approvals_of(
