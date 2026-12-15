@@ -96,5 +96,71 @@ class Frames(unittest.TestCase):
         self.assertRegex(a, r"^L-[0-9a-f]{32}$")
 
 
+class QuietStream(unittest.TestCase):
+    def test_a_stream_quiet_past_its_read_timeout_raises_timeout_error(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"id: 7\nevent: x\ndata: {}\n\n")
+                self.wfile.flush()
+                threading.Event().wait(1.5)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            key = client.key_from_seed(bytes([1]) * 32)
+            node = client.Client(f"http://127.0.0.1:{server.server_port}", "fp:x", key)
+            seen = []
+            with self.assertRaises(TimeoutError):
+                for frame in node.stream("/s", read_timeout=0.3):
+                    seen.append(frame.id)
+            self.assertEqual(seen, [7])
+        finally:
+            server.shutdown()
+
+
+class ReplyIntegers(unittest.TestCase):
+    def test_a_u64_in_a_node_reply_is_an_int_through_call(self):
+        import http.server
+        import threading
+
+        digits = (9007199254740993, 18446744073709551615)
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = ('{"a": %d, "b": %d, "nested": {"c": [%d]}}' % (digits + (digits[0],))).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            key = client.key_from_seed(bytes([1]) * 32)
+            node = client.Client(f"http://127.0.0.1:{server.server_port}", "fp:x", key)
+            got = node.call("GET", "/n")
+            self.assertIs(type(got["a"]), int)
+            self.assertEqual(got["a"], digits[0])
+            self.assertIs(type(got["b"]), int)
+            self.assertEqual(got["b"], digits[1])
+            self.assertIs(type(got["nested"]["c"][0]), int)
+            self.assertEqual(got["nested"]["c"][0], digits[0])
+        finally:
+            server.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
