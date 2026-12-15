@@ -71,6 +71,8 @@ struct Ownership {
     holder: String,
     item_ref: String,
     executor_ref: String,
+    /// Whether the seat thread's birth carries its launcher's identity.
+    stamped: bool,
 }
 
 impl Ownership {
@@ -81,6 +83,7 @@ impl Ownership {
             holder: "session:detached".to_string(),
             item_ref: SURFACE.to_string(),
             executor_ref: CLIENT.to_string(),
+            stamped: true,
         }
     }
 
@@ -102,6 +105,7 @@ impl Ownership {
                 "client:ryeos/ui-presentation/{presentation_id}/{}:{}:{}",
                 root.binding_attachment_id, root.binding_generation, root.binding_digest
             ),
+            stamped: true,
         }
     }
 }
@@ -126,8 +130,9 @@ fn thread_record(id: &str, ownership: &Ownership) -> NewThreadRecord {
         usage_subject_asserted_by: None,
         captured_history_policy: Some(history_policy(&ownership.item_ref)),
         owner: ownership
-            .launcher
-            .strip_prefix("fp:")
+            .stamped
+            .then_some(&ownership.launcher)
+            .and_then(|launcher| launcher.strip_prefix("fp:"))
             .and_then(|key| {
                 ryeos_engine::trust::SuccessionGraph::default()
                     .ownership_of(key)
@@ -243,6 +248,17 @@ fn live_seat(
     id: &str,
     incarnation: char,
 ) -> Seat {
+    live_seat_stamped(state, fixture, index, id, incarnation, true)
+}
+
+fn live_seat_stamped(
+    state: &AppState,
+    fixture: &SessionFixture,
+    index: usize,
+    id: &str,
+    incarnation: char,
+    stamped: bool,
+) -> Seat {
     let presentation_id = &fixture.presentations[index];
     let membership = ryeos_ui::state::get_ui_state(state)
         .unwrap()
@@ -256,7 +272,10 @@ fn live_seat(
         id,
         presentation_id,
         incarnation,
-        &Ownership::of_session(state, fixture, presentation_id),
+        &Ownership {
+            stamped,
+            ..Ownership::of_session(state, fixture, presentation_id)
+        },
         serde_json::to_value(membership.initialization()).unwrap(),
     )
 }
@@ -1078,6 +1097,11 @@ async fn an_orphan_inbound_without_the_obligation_defers_once_its_source_is_rele
 /// A launch whose root is a shared-presentation Config: the only root kind a
 /// presentation can be admitted under.
 fn shared_launch_context() -> ryeos_ui::browser_session::LaunchContext {
+    shared_launch_context_as(None)
+}
+
+/// As [`shared_launch_context`], minted for the key `principal` when given.
+fn shared_launch_context_as(principal: Option<&str>) -> ryeos_ui::browser_session::LaunchContext {
     let mut context = launch_context(
         "surface:ryeos/ui/base",
         None,
@@ -1088,6 +1112,11 @@ fn shared_launch_context() -> ryeos_ui::browser_session::LaunchContext {
         .binding
         .surface
         .canonical_ref = "config:ryeos/test/presentation".to_owned();
+    if let Some(principal) = principal {
+        Arc::make_mut(&mut context.compiled_binding)
+            .binding
+            .principal_id = principal.to_owned();
+    }
     let config = serde_json::from_value(json!({
         "category": "ryeos/test",
         "shared_presentation": {
@@ -1118,7 +1147,15 @@ struct SessionFixture {
 }
 
 fn session_with_presentations(state: &AppState, count: usize) -> SessionFixture {
-    let (session_id, token) = mint_launch(state, shared_launch_context());
+    session_with_presentations_as(state, count, None)
+}
+
+fn session_with_presentations_as(
+    state: &AppState,
+    count: usize,
+    principal: Option<&str>,
+) -> SessionFixture {
+    let (session_id, token) = mint_launch(state, shared_launch_context_as(principal));
     let ui = ryeos_ui::state::get_ui_state(state).unwrap();
     ui.browser_sessions.consume_launch_token(&token).unwrap();
     let session = ui.browser_sessions.get_session(&session_id).unwrap();
@@ -1433,4 +1470,72 @@ async fn session_current_does_not_report_an_ownership_failure_as_a_transfer_bear
         .await
         .expect_err("a foreign seat is not a paired read");
     assert!(error.to_string().contains("not found"), "{error}");
+}
+
+/// A seat is read only by the identity its birth stamps: a seat thread whose
+/// birth carries no identity is not found, and a session whose key was
+/// retired with no successor is refused with its typed 403.
+#[tokio::test]
+async fn a_seat_with_no_stamp_is_not_found_and_a_retired_key_is_refused_typed() {
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
+
+    install_composition();
+    let (_dir, _owner, state) = build_test_state();
+    let fixture = session_with_presentations(&state, 1);
+    let seat = live_seat_stamped(&state, &fixture, 0, "S-unstamped", 'b', false);
+    bind(&state, &fixture, &fixture.presentations[0], &seat);
+    let state = Arc::new(state);
+    let unstamped = current(&state, &fixture).await;
+    assert!(
+        matches!(
+            unstamped
+                .as_ref()
+                .err()
+                .and_then(|error| error.downcast_ref::<ryeos_app::handler_error::HandlerError>()),
+            Some(ryeos_app::handler_error::HandlerError::NotFound)
+        ),
+        "{unstamped:?}"
+    );
+
+    let (_dir, _owner, mut state) = build_test_state();
+    let key = SigningKey::from_bytes(&[131u8; 32]);
+    let key_fp = format!(
+        "fp:{}",
+        lillux::signature::compute_fingerprint(&key.verifying_key())
+    );
+    let fixture = session_with_presentations_as(&state, 1, Some(&key_fp));
+    let seat = live_seat(&state, &fixture, 0, "S-retired", 'c');
+    bind(&state, &fixture, &fixture.presentations[0], &seat);
+    // The key retires after its seat opened, with no successor named.
+    let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    let mut record = SignerRecord::new(
+        &key.verifying_key(),
+        "retired-seat-key",
+        SignerRole::Operator,
+        SignerScope {
+            spaces: vec![SignerSpace::Bundle],
+            kinds: vec!["*".to_owned()],
+            projects: Vec::new(),
+        },
+        SignerStatus::Retired,
+    );
+    record.event = "e".repeat(64);
+    records.push(record);
+    Arc::make_mut(&mut state.engine).trust_store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap();
+    let state = Arc::new(state);
+    let retired = current(&state, &fixture).await;
+    match retired
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<ryeos_app::handler_error::HandlerError>())
+    {
+        Some(ryeos_app::handler_error::HandlerError::Structured { status, code, .. }) => {
+            assert_eq!(*status, 403);
+            assert!(code.contains("not_active"), "{code}");
+        }
+        other => panic!("expected the typed 403, got {other:?} from {retired:?}"),
+    }
 }
