@@ -30,6 +30,10 @@ fn child(root: &std::path::Path) -> ! {
     trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
     let opened = TestStateStore::open(&store_root, signer, Arc::new(trust)).unwrap();
     let store = Arc::clone(opened.store());
+    // The daemon's exit runs this thread's destructors (libc `exit`), and the
+    // test host would refuse to end with a Store open: park it as leaked, the
+    // way a failed test does, so the exit stays 70.
+    opened.abandon();
     // A blocking worker: it holds a clone of the Store, and its name.
     let _holder = store.register_service_owner(HOLDER);
     composition.live_state_store_custody = Some(store);
