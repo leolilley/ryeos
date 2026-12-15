@@ -91,6 +91,18 @@ pub const SCENES: &[&str] = &[
     "overlay",
 ];
 
+/// The UI lab's scenes (`fixtures/lab-scenes/`): the look's pages on today's
+/// widgets, with every Surface, view set and view inline. They are loaded by
+/// name like any scene and are kept out of `SCENES`, so the checks that walk
+/// every scene are unchanged.
+#[allow(dead_code)]
+pub const LAB_SCENES: &[&str] = &[
+    "lab-shelf",
+    "lab-thing-page",
+    "lab-thing-board",
+    "lab-profile",
+];
+
 /// The text of the scene file for `name`.
 fn scene_text(name: &str) -> Option<&'static str> {
     Some(match name {
@@ -118,6 +130,10 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "switcher-top" => include_str!("scenes/switcher-top.json"),
         "bare" => include_str!("scenes/bare.json"),
         "overlay" => include_str!("scenes/overlay.json"),
+        "lab-shelf" => include_str!("lab-scenes/lab-shelf.json"),
+        "lab-thing-page" => include_str!("lab-scenes/lab-thing-page.json"),
+        "lab-thing-board" => include_str!("lab-scenes/lab-thing-board.json"),
+        "lab-profile" => include_str!("lab-scenes/lab-profile.json"),
         _ => return None,
     })
 }

@@ -1333,3 +1333,46 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
         );
     }
 }
+
+/// The UI lab's scenes, drawn at a desktop and a phone size. Prints every
+/// drawn text with its rectangle, top to bottom, so a run's log shows what
+/// today's widgets made of each scene. Run with `-- lab_scenes --nocapture`.
+#[test]
+fn lab_scenes_draw() {
+    for scene in presentation::LAB_SCENES {
+        presentation::core(scene).unwrap_or_else(|error| panic!("scene {scene}: {error}"));
+        for size in [(1600.0, 1000.0), (390.0, 844.0)] {
+            let rt = shell(scene, size);
+            let mut texts = drawn_texts(&rt);
+            texts.sort_by(|a, b| {
+                (a.1[1], a.1[0])
+                    .partial_cmp(&(b.1[1], b.1[0]))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            let tiles = rt
+                .elements()
+                .into_iter()
+                .filter(|element| {
+                    element
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("tile:"))
+                })
+                .count();
+            println!(
+                "LAB-SCENE {scene} {}x{} tiles={tiles} texts={}",
+                size.0,
+                size.1,
+                texts.len()
+            );
+            for (text, [x, y, w, h]) in &texts {
+                println!(
+                    "LAB-TEXT {scene} {} | {x:.0},{y:.0} {w:.0}x{h:.0} | {text}",
+                    size.0
+                );
+            }
+            assert!(tiles > 0, "scene {scene} draws no tile at {size:?}");
+            assert!(!texts.is_empty(), "scene {scene} draws no text at {size:?}");
+        }
+    }
+}

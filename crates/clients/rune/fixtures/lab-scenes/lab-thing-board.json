@@ -1,0 +1,1008 @@
+{
+ "format": 1,
+ "scene": "lab-thing-board",
+ "provenance": "synthetic",
+ "clock_ms": 1797298320000,
+ "session": {
+  "session_id": "S-fixture",
+  "project_path": "/home/fixture/ryeos-next",
+  "thread_id": "fixture-seat",
+  "chain_root_id": "fixture-chain"
+ },
+ "viewport": {
+  "width": 0,
+  "height": 0,
+  "device_pixel_ratio": 1.0
+ },
+ "surface": {
+  "root_ref": "surface:lab/project",
+  "title": "ryeos",
+  "current": "last",
+  "definition": {
+   "name": "lab-thing-board",
+   "title": "ryeos",
+   "version": "1.0.0",
+   "tiling": {
+    "mode": "master_stack",
+    "master": {
+     "side": "left",
+     "arrange": "vertical",
+     "ratio": 0.6,
+     "count": 1
+    },
+    "stack": {
+     "arrange": "vertical"
+    },
+    "insert": "end"
+   },
+   "tiles": [],
+   "views": {
+    "view:lab/project/hero": {
+     "name": "lab-project-hero",
+     "title": "Project",
+     "version": "1.0.0",
+     "description": "A project at display size, with the look's four numbers.",
+     "widget": "hero",
+     "sources": {
+      "default": {
+       "ref": "service:projects/list",
+       "collection": "projects"
+      }
+     },
+     "affordances": [
+      {
+       "id": "enter",
+       "label": "Enter",
+       "primary": true,
+       "key": "enter",
+       "enabled_when": {
+        "field": "registered",
+        "equals": true
+       },
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:projects/open",
+        "args": {
+         "placement": {
+          "kind": "new_surface"
+         },
+         "local_id": "{record.local_id}",
+         "selection": {
+          "kind": "authored",
+          "surface_ref": "surface:ryeos/ui/project"
+         }
+        },
+        "notice": "Opened {result.project.name}."
+       }
+      },
+      {
+       "id": "new-thread",
+       "label": "New thread",
+       "key": "n",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/threads/new",
+        "args": {
+         "project": "{record.local_id}"
+        }
+       }
+      },
+      {
+       "id": "publish",
+       "label": "Publish",
+       "key": "p",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/publish",
+        "args": {
+         "project": "{record.local_id}"
+        }
+       }
+      }
+     ],
+     "hero": {
+      "eyebrow": [
+       {
+        "text": "Project"
+       }
+      ],
+      "title": [
+       {
+        "field": "name"
+       }
+      ],
+      "line": [
+       {
+        "field": "lab.summary"
+       }
+      ],
+      "numerals": [
+       {
+        "label": "Running",
+        "field": "lab.running"
+       },
+       {
+        "label": "Need you",
+        "field": "lab.need_you"
+       },
+       {
+        "label": "Spend today",
+        "field": "lab.spend_today",
+        "format": "amount"
+       },
+       {
+        "label": "Threads this week",
+        "field": "lab.threads_week"
+       }
+      ],
+      "actions": [
+       "enter",
+       "new-thread",
+       "publish"
+      ],
+      "provenance": {
+       "signer": "signer"
+      },
+      "units": {
+       "usd": {
+        "symbol": "$"
+       }
+      }
+     }
+    },
+    "view:lab/project/activity": {
+     "name": "lab-project-activity",
+     "title": "Activity",
+     "version": "1.0.0",
+     "description": "The project's recent threads, from the real threads read.",
+     "widget": "table",
+     "sources": {
+      "default": {
+       "ref": "service:threads/list",
+       "params": {
+        "limit": 5,
+        "sort": "watch"
+       },
+       "collection": "rows",
+       "coverage": "coverage"
+      }
+     },
+     "projections": {
+      "columns": [
+       {
+        "label": "item",
+        "field": "item_ref",
+        "role": "ref",
+        "present": "leaf"
+       },
+       {
+        "label": "status",
+        "field": "status",
+        "role": "status",
+        "present": "words"
+       },
+       {
+        "label": "created",
+        "field": "created_at",
+        "role": "time",
+        "present": "time_relative"
+       }
+      ],
+      "tone": {
+       "field": "status",
+       "map": {
+        "running": "accent",
+        "failed": "danger",
+        "completed": "good"
+       },
+       "default": "neutral"
+      }
+     }
+    },
+    "view:lab/project/bundles": {
+     "name": "lab-project-bundles",
+     "title": "Bundles it uses",
+     "version": "1.0.0",
+     "description": "Installed bundles, from the real bundle read.",
+     "widget": "table",
+     "sources": {
+      "default": {
+       "ref": "service:bundle/list",
+       "params": {},
+       "collection": "bundles"
+      }
+     },
+     "projections": {
+      "columns": [
+       {
+        "label": "bundle",
+        "field": "name",
+        "role": "text"
+       },
+       {
+        "label": "status",
+        "field": "status",
+        "role": "status",
+        "present": "words"
+       }
+      ]
+     }
+    },
+    "view:lab/project/nodes": {
+     "name": "lab-project-nodes",
+     "title": "Where it lives",
+     "version": "1.0.0",
+     "description": "The nodes that hold this project.",
+     "widget": "sections",
+     "sources": {
+      "default": {
+       "ref": "service:lab/project/get",
+       "params": {
+        "project": "leo/ryeos"
+       }
+      }
+     },
+     "affordances": [
+      {
+       "id": "send",
+       "label": "Send",
+       "key": "s",
+       "enabled_when": {
+        "field": "presence",
+        "equals": "absent"
+       },
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/send",
+        "args": {
+         "project": "leo/ryeos",
+         "node": "{record.id}"
+        }
+       }
+      }
+     ],
+     "sections": [
+      {
+       "title": "Nodes",
+       "source_channel": "default",
+       "collection": "lives_on",
+       "activate": "send",
+       "projection": {
+        "primary": "title",
+        "meta": "presence",
+        "tone": {
+         "field": "presence",
+         "map": {
+          "author": "good",
+          "synced": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      }
+     ]
+    },
+    "view:lab/project/signers": {
+     "name": "lab-project-signers",
+     "title": "Signed by",
+     "version": "1.0.0",
+     "description": "Who signs this project.",
+     "widget": "table",
+     "sources": {
+      "default": {
+       "ref": "service:lab/project/get",
+       "params": {
+        "project": "leo/ryeos"
+       },
+       "collection": "signed_by"
+      }
+     },
+     "projections": {
+      "columns": [
+       {
+        "label": "signer",
+        "field": "title",
+        "role": "text"
+       },
+       {
+        "label": "role",
+        "field": "role",
+        "role": "text"
+       },
+       {
+        "label": "fingerprint",
+        "field": "fingerprint",
+        "role": "hash"
+       }
+      ]
+     }
+    },
+    "view:lab/project/board": {
+     "name": "lab-project-board",
+     "title": "Threads",
+     "version": "1.0.0",
+     "description": "The same project's threads, by what they need.",
+     "widget": "sections",
+     "sources": {
+      "default": {
+       "ref": "service:lab/threads/by_state",
+       "params": {
+        "project": "leo/ryeos"
+       }
+      }
+     },
+     "sections": [
+      {
+       "title": "Needs you",
+       "source_channel": "default",
+       "collection": "needs_you",
+       "projection": {
+        "primary": "title",
+        "meta": "branch",
+        "tone": {
+         "field": "state",
+         "map": {
+          "needs_you": "warn",
+          "running": "accent",
+          "failed": "danger",
+          "merged": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      },
+      {
+       "title": "Working",
+       "source_channel": "default",
+       "collection": "working",
+       "projection": {
+        "primary": "title",
+        "meta": "branch",
+        "tone": {
+         "field": "state",
+         "map": {
+          "needs_you": "warn",
+          "running": "accent",
+          "failed": "danger",
+          "merged": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      },
+      {
+       "title": "Failed",
+       "source_channel": "default",
+       "collection": "failed",
+       "projection": {
+        "primary": "title",
+        "meta": "branch",
+        "tone": {
+         "field": "state",
+         "map": {
+          "needs_you": "warn",
+          "running": "accent",
+          "failed": "danger",
+          "merged": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      },
+      {
+       "title": "Settled",
+       "source_channel": "default",
+       "collection": "settled",
+       "projection": {
+        "primary": "title",
+        "meta": "branch",
+        "tone": {
+         "field": "state",
+         "map": {
+          "needs_you": "warn",
+          "running": "accent",
+          "failed": "danger",
+          "merged": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "view_sets": [
+    {
+     "schema": 2,
+     "id": "page",
+     "title": "Project",
+     "presentation": "page",
+     "root": {
+      "type": "split",
+      "axis": "horizontal",
+      "ratio": 0.55,
+      "first": {
+       "type": "group",
+       "views": [
+        "view:lab/project/hero"
+       ],
+       "active": 0
+      },
+      "second": {
+       "type": "split",
+       "axis": "vertical",
+       "ratio": 0.3,
+       "first": {
+        "type": "group",
+        "views": [
+         "view:lab/project/activity"
+        ],
+        "active": 0
+       },
+       "second": {
+        "type": "split",
+        "axis": "vertical",
+        "ratio": 0.34,
+        "first": {
+         "type": "group",
+         "views": [
+          "view:lab/project/bundles"
+         ],
+         "active": 0
+        },
+        "second": {
+         "type": "split",
+         "axis": "vertical",
+         "ratio": 0.5,
+         "first": {
+          "type": "group",
+          "views": [
+           "view:lab/project/nodes"
+          ],
+          "active": 0
+         },
+         "second": {
+          "type": "group",
+          "views": [
+           "view:lab/project/signers"
+          ],
+          "active": 0
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "schema": 2,
+     "id": "board",
+     "title": "Board",
+     "root": {
+      "type": "group",
+      "views": [
+       "view:lab/project/board"
+      ],
+      "active": 0
+     }
+    }
+   ]
+  }
+ },
+ "shared": {
+  "binding_attachment_id": "shared-attachment",
+  "binding_generation": 2,
+  "binding_digest": "shared-binding",
+  "root_ref": "config:fixture/presentation",
+  "root_generation": "shared-generation",
+  "project_path": "/home/fixture/ryeos-next",
+  "subject": {
+   "kind": "unregistered_project"
+  },
+  "posture": "observation_only",
+  "seat_project": {
+   "state": "projectless"
+  },
+  "named_items": [],
+  "binding_request_bounds": {
+   "max_request_bytes": 4096,
+   "max_input_bytes": 1024,
+   "max_seat_append_bytes": 65536
+  },
+  "presentation": {
+   "definition": {
+    "kind": "shared_presentation",
+    "config": {
+     "category": "ui",
+     "shared_presentation": {
+      "schema": 2,
+      "title": "Fixture",
+      "launcher": "launcher",
+      "dialogs": [
+       {
+        "id": "launcher",
+        "title": "Launch",
+        "view": "view:ryeos/ui/launcher"
+       }
+      ],
+      "capabilities": {
+       "sources": [],
+       "affordances": []
+      }
+     }
+    }
+   },
+   "views": {
+    "view:ryeos/ui/launcher": {
+     "from_bundle": "views/ryeos/ui/launcher.yaml"
+    }
+   }
+  }
+ },
+ "steps": [],
+ "sources": [
+  {
+   "view": "view:lab/project/hero",
+   "channel": "default",
+   "service": "service:projects/list",
+   "params": {},
+   "response": {
+    "version": 1,
+    "projects": [
+     {
+      "local_id": "prj_ryeos",
+      "name": "ryeos",
+      "root": "/home/fixture/ryeos-next",
+      "added_at": "2026-11-12T07:03:00Z",
+      "tags": [],
+      "exists": true,
+      "current": true,
+      "registered": true,
+      "signer": {
+       "fingerprint": "82970d668dcc39d3",
+       "name": "leo",
+       "trusted": true
+      },
+      "lab": {
+       "schema": "lab.read.project.totals/v1",
+       "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+       "running": 3,
+       "need_you": 2,
+       "spend_today": {
+        "unit": "usd",
+        "value": "4.18"
+       },
+       "threads_week": 47
+      }
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/project/activity",
+   "channel": "default",
+   "service": "service:threads/list",
+   "params": {
+    "limit": 5,
+    "sort": "watch"
+   },
+   "response": {
+    "schema": "ryeos.read.threads.list/v1",
+    "coverage": {
+     "state": "observed",
+     "reason": "projection_locator_not_exhaustive"
+    },
+    "rows": [
+     {
+      "thread_id": "T-1f3a",
+      "kind": "directive_run",
+      "item_ref": "directive:ryeos/ui/refine-header",
+      "project": {
+       "name": "ryeos"
+      },
+      "status": "running",
+      "created_at": "2026-12-15T01:20:00Z"
+     },
+     {
+      "thread_id": "T-2f3a",
+      "kind": "directive_run",
+      "item_ref": "directive:ryeos/ui/timeline-folds",
+      "project": {
+       "name": "ryeos"
+      },
+      "status": "running",
+      "created_at": "2026-12-15T01:28:00Z"
+     },
+     {
+      "thread_id": "T-3f3a",
+      "kind": "graph_run",
+      "item_ref": "graph:ryeos/release/bake",
+      "project": {
+       "name": "ryeos"
+      },
+      "status": "failed",
+      "created_at": "2026-12-15T01:14:00Z"
+     },
+     {
+      "thread_id": "T-4f3a",
+      "kind": "directive_run",
+      "item_ref": "directive:ryeos/hosted/re-sign",
+      "project": {
+       "name": "ryeos"
+      },
+      "status": "completed",
+      "created_at": "2026-12-14T23:32:00Z"
+     },
+     {
+      "thread_id": "T-5f3a",
+      "kind": "directive_run",
+      "item_ref": "directive:ryeos/turns/durable-records",
+      "project": {
+       "name": "ryeos"
+      },
+      "status": "completed",
+      "created_at": "2026-12-14T20:32:00Z"
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/project/bundles",
+   "channel": "default",
+   "service": "service:bundle/list",
+   "params": {},
+   "response": {
+    "bundles": [
+     {
+      "name": "atelier",
+      "path": "/var/lib/fixture/bundles/atelier",
+      "status": "installed"
+     },
+     {
+      "name": "ledger",
+      "path": "/var/lib/fixture/bundles/ledger",
+      "status": "installed"
+     },
+     {
+      "name": "field-notes",
+      "path": "/var/lib/fixture/bundles/field-notes",
+      "status": "installed"
+     },
+     {
+      "name": "glasshouse",
+      "path": "/var/lib/fixture/bundles/glasshouse",
+      "status": "installed"
+     }
+    ],
+    "staged": []
+   }
+  },
+  {
+   "view": "view:lab/project/nodes",
+   "channel": "default",
+   "service": "service:lab/project/get",
+   "params": {
+    "project": "leo/ryeos"
+   },
+   "response": {
+    "schema": "lab.read.project.get/v1",
+    "project": [
+     {
+      "kind": "project",
+      "id": "leo/ryeos",
+      "title": "ryeos",
+      "picture": "eros-sleeping.jpg",
+      "type": "Project",
+      "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+      "running": 3,
+      "need_you": 2,
+      "spend_today": {
+       "unit": "usd",
+       "value": 4.18
+      },
+      "tokens_today": 1200000,
+      "threads_week": 47,
+      "lives_on": [
+       {
+        "kind": "node",
+        "id": "rye",
+        "title": "rye",
+        "presence": "author"
+       },
+       {
+        "kind": "node",
+        "id": "dev",
+        "title": "dev machine",
+        "presence": "synced",
+        "synced_at": "2026-12-15T01:30:00Z"
+       },
+       {
+        "kind": "node",
+        "id": "railway",
+        "title": "railway",
+        "presence": "absent"
+       }
+      ],
+      "inside": {
+       "views": 3,
+       "directives": 24,
+       "tools": 61,
+       "graphs": 9,
+       "knowledge": 118
+      },
+      "last_used": "2026-12-15T01:30:00Z",
+      "last_node": {
+       "kind": "node",
+       "id": "rye",
+       "title": "rye"
+      },
+      "signed_by": [
+       {
+        "kind": "identity",
+        "id": "leo",
+        "title": "leo",
+        "role": "author",
+        "fingerprint": "8297 0d66 8dcc 39d3"
+       },
+       {
+        "kind": "identity",
+        "id": "ryeos",
+        "title": "ryeos",
+        "role": "release authority",
+        "fingerprint": "741a 8bc6 09b3 98aa"
+       }
+      ]
+     }
+    ],
+    "lives_on": [
+     {
+      "kind": "node",
+      "id": "rye",
+      "title": "rye",
+      "presence": "author"
+     },
+     {
+      "kind": "node",
+      "id": "dev",
+      "title": "dev machine",
+      "presence": "synced",
+      "synced_at": "2026-12-15T01:30:00Z"
+     },
+     {
+      "kind": "node",
+      "id": "railway",
+      "title": "railway",
+      "presence": "absent"
+     }
+    ],
+    "signed_by": [
+     {
+      "kind": "identity",
+      "id": "leo",
+      "title": "leo",
+      "role": "author",
+      "fingerprint": "8297 0d66 8dcc 39d3"
+     },
+     {
+      "kind": "identity",
+      "id": "ryeos",
+      "title": "ryeos",
+      "role": "release authority",
+      "fingerprint": "741a 8bc6 09b3 98aa"
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/project/signers",
+   "channel": "default",
+   "service": "service:lab/project/get",
+   "params": {
+    "project": "leo/ryeos"
+   },
+   "response": {
+    "schema": "lab.read.project.get/v1",
+    "project": [
+     {
+      "kind": "project",
+      "id": "leo/ryeos",
+      "title": "ryeos",
+      "picture": "eros-sleeping.jpg",
+      "type": "Project",
+      "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+      "running": 3,
+      "need_you": 2,
+      "spend_today": {
+       "unit": "usd",
+       "value": 4.18
+      },
+      "tokens_today": 1200000,
+      "threads_week": 47,
+      "lives_on": [
+       {
+        "kind": "node",
+        "id": "rye",
+        "title": "rye",
+        "presence": "author"
+       },
+       {
+        "kind": "node",
+        "id": "dev",
+        "title": "dev machine",
+        "presence": "synced",
+        "synced_at": "2026-12-15T01:30:00Z"
+       },
+       {
+        "kind": "node",
+        "id": "railway",
+        "title": "railway",
+        "presence": "absent"
+       }
+      ],
+      "inside": {
+       "views": 3,
+       "directives": 24,
+       "tools": 61,
+       "graphs": 9,
+       "knowledge": 118
+      },
+      "last_used": "2026-12-15T01:30:00Z",
+      "last_node": {
+       "kind": "node",
+       "id": "rye",
+       "title": "rye"
+      },
+      "signed_by": [
+       {
+        "kind": "identity",
+        "id": "leo",
+        "title": "leo",
+        "role": "author",
+        "fingerprint": "8297 0d66 8dcc 39d3"
+       },
+       {
+        "kind": "identity",
+        "id": "ryeos",
+        "title": "ryeos",
+        "role": "release authority",
+        "fingerprint": "741a 8bc6 09b3 98aa"
+       }
+      ]
+     }
+    ],
+    "lives_on": [
+     {
+      "kind": "node",
+      "id": "rye",
+      "title": "rye",
+      "presence": "author"
+     },
+     {
+      "kind": "node",
+      "id": "dev",
+      "title": "dev machine",
+      "presence": "synced",
+      "synced_at": "2026-12-15T01:30:00Z"
+     },
+     {
+      "kind": "node",
+      "id": "railway",
+      "title": "railway",
+      "presence": "absent"
+     }
+    ],
+    "signed_by": [
+     {
+      "kind": "identity",
+      "id": "leo",
+      "title": "leo",
+      "role": "author",
+      "fingerprint": "8297 0d66 8dcc 39d3"
+     },
+     {
+      "kind": "identity",
+      "id": "ryeos",
+      "title": "ryeos",
+      "role": "release authority",
+      "fingerprint": "741a 8bc6 09b3 98aa"
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/project/board",
+   "channel": "default",
+   "service": "service:lab/threads/by_state",
+   "params": {
+    "project": "leo/ryeos"
+   },
+   "response": {
+    "schema": "lab.read.threads.by_state/v1",
+    "needs_you": [
+     {
+      "kind": "thread",
+      "id": "t0",
+      "title": "Composer model and effort chips",
+      "state": "needs_you",
+      "branch": "work/composer",
+      "where": "local",
+      "started": "2026-12-15T01:26:00Z",
+      "added": 87,
+      "removed": 10
+     }
+    ],
+    "working": [
+     {
+      "kind": "thread",
+      "id": "t1",
+      "title": "Refine the workspace header",
+      "state": "running",
+      "branch": "work/header",
+      "where": "local",
+      "started": "2026-12-15T01:20:00Z",
+      "added": 65,
+      "removed": 7
+     },
+     {
+      "kind": "thread",
+      "id": "t2",
+      "title": "Timeline folds for finished turns",
+      "state": "running",
+      "branch": "work/folds",
+      "where": "dev machine",
+      "started": "2026-12-15T01:28:00Z",
+      "added": 182,
+      "removed": 20
+     }
+    ],
+    "failed": [
+     {
+      "kind": "thread",
+      "id": "t3",
+      "title": "Release bake",
+      "state": "failed",
+      "branch": "work/bake",
+      "where": "local",
+      "started": "2026-12-15T01:14:00Z",
+      "added": 0,
+      "removed": 0
+     }
+    ],
+    "settled": [
+     {
+      "kind": "thread",
+      "id": "t6",
+      "title": "Usage view for the node",
+      "state": "merged",
+      "branch": "work/usage",
+      "where": "local",
+      "started": "2026-12-15T00:30:00Z",
+      "added": 198,
+      "removed": 22
+     },
+     {
+      "kind": "thread",
+      "id": "t7",
+      "title": "Seat record size",
+      "state": "merged",
+      "branch": "work/seat",
+      "where": "local",
+      "started": "2026-12-14T22:30:00Z",
+      "added": 64,
+      "removed": 7
+     },
+     {
+      "kind": "thread",
+      "id": "t8",
+      "title": "Attention queue on Home",
+      "state": "merged",
+      "branch": "work/attention",
+      "where": "local",
+      "started": "2026-12-14T03:00:00Z",
+      "added": 320,
+      "removed": 35
+     }
+    ]
+   }
+  }
+ ]
+}

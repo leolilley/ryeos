@@ -1,0 +1,727 @@
+{
+ "format": 1,
+ "scene": "lab-shelf",
+ "provenance": "synthetic",
+ "clock_ms": 1797298320000,
+ "session": {
+  "session_id": "S-fixture",
+  "project_path": "/home/fixture/ryeos-next",
+  "thread_id": "fixture-seat",
+  "chain_root_id": "fixture-chain"
+ },
+ "viewport": {
+  "width": 0,
+  "height": 0,
+  "device_pixel_ratio": 1.0
+ },
+ "surface": {
+  "root_ref": "surface:lab/library",
+  "title": "Library",
+  "current": "first",
+  "definition": {
+   "name": "lab-shelf",
+   "title": "Library",
+   "version": "1.0.0",
+   "tiling": {
+    "mode": "master_stack",
+    "master": {
+     "side": "left",
+     "arrange": "vertical",
+     "ratio": 0.6,
+     "count": 1
+    },
+    "stack": {
+     "arrange": "vertical"
+    },
+    "insert": "end"
+   },
+   "tiles": [],
+   "views": {
+    "view:lab/library/shelf": {
+     "name": "lab-library-shelf",
+     "title": "Library",
+     "version": "1.0.0",
+     "description": "What you author and what you have installed, on every node you own.",
+     "widget": "sections",
+     "sources": {
+      "default": {
+       "ref": "service:lab/library/list",
+       "params": {
+        "scope": "nodes",
+        "sort": "recent"
+       }
+      }
+     },
+     "sections": [
+      {
+       "title": "Yours",
+       "source_channel": "default",
+       "collection": "yours",
+       "projection": {
+        "primary": "title",
+        "meta": "type"
+       }
+      },
+      {
+       "title": "Installed",
+       "source_channel": "default",
+       "collection": "installed",
+       "projection": {
+        "primary": "title",
+        "meta": "publisher.title",
+        "tone": {
+         "field": "state",
+         "map": {
+          "update_available": "warn"
+         },
+         "default": "neutral"
+        }
+       }
+      }
+     ]
+    },
+    "view:lab/library/lives-on": {
+     "name": "lab-library-lives-on",
+     "title": "Project",
+     "version": "1.0.0",
+     "description": "The chosen project: where it lives.",
+     "widget": "sections",
+     "sources": {
+      "default": {
+       "ref": "service:lab/project/get",
+       "params": {
+        "project": "leo/ryeos"
+       }
+      }
+     },
+     "affordances": [
+      {
+       "id": "enter",
+       "label": "Enter",
+       "primary": true,
+       "key": "enter",
+       "enabled_when": {
+        "field": "kind",
+        "equals": "project"
+       },
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/enter",
+        "args": {
+         "project": "{record.id}"
+        }
+       }
+      },
+      {
+       "id": "publish",
+       "label": "Publish",
+       "key": "p",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/publish",
+        "args": {
+         "project": "{record.id}"
+        }
+       }
+      },
+      {
+       "id": "send",
+       "label": "Send to node",
+       "key": "s",
+       "enabled_when": {
+        "field": "presence",
+        "equals": "absent"
+       },
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/send",
+        "args": {
+         "project": "leo/ryeos",
+         "node": "{record.id}"
+        }
+       }
+      }
+     ],
+     "sections": [
+      {
+       "title": "ryeos",
+       "source_channel": "default",
+       "collection": "project",
+       "activate": "enter",
+       "projection": {
+        "primary": "title",
+        "meta": "summary"
+       }
+      },
+      {
+       "title": "Lives on",
+       "source_channel": "default",
+       "collection": "lives_on",
+       "activate": "send",
+       "projection": {
+        "primary": "title",
+        "meta": "presence",
+        "tone": {
+         "field": "presence",
+         "map": {
+          "author": "good",
+          "synced": "good"
+         },
+         "default": "neutral"
+        }
+       }
+      }
+     ]
+    },
+    "view:lab/library/inside": {
+     "name": "lab-library-inside",
+     "title": "Inside",
+     "version": "1.0.0",
+     "description": "The chosen project: what is inside it, and when it was last used.",
+     "widget": "key_value",
+     "sources": {
+      "default": {
+       "ref": "service:lab/project/get",
+       "params": {
+        "project": "leo/ryeos"
+       },
+       "collection": "project"
+      }
+     },
+     "projections": {
+      "detail": [
+       "inside.views",
+       "inside.directives",
+       "inside.tools",
+       "inside.graphs",
+       "inside.knowledge",
+       "last_used",
+       "last_node.title"
+      ]
+     }
+    }
+   },
+   "view_sets": [
+    {
+     "schema": 2,
+     "id": "library",
+     "title": "Library",
+     "presentation": "page",
+     "root": {
+      "type": "split",
+      "axis": "horizontal",
+      "ratio": 0.7,
+      "first": {
+       "type": "group",
+       "views": [
+        "view:lab/library/shelf"
+       ],
+       "active": 0
+      },
+      "second": {
+       "type": "split",
+       "axis": "vertical",
+       "ratio": 0.55,
+       "first": {
+        "type": "group",
+        "views": [
+         "view:lab/library/lives-on"
+        ],
+        "active": 0
+       },
+       "second": {
+        "type": "group",
+        "views": [
+         "view:lab/library/inside"
+        ],
+        "active": 0
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "shared": {
+  "binding_attachment_id": "shared-attachment",
+  "binding_generation": 2,
+  "binding_digest": "shared-binding",
+  "root_ref": "config:fixture/presentation",
+  "root_generation": "shared-generation",
+  "project_path": "/home/fixture/ryeos-next",
+  "subject": {
+   "kind": "unregistered_project"
+  },
+  "posture": "observation_only",
+  "seat_project": {
+   "state": "projectless"
+  },
+  "named_items": [],
+  "binding_request_bounds": {
+   "max_request_bytes": 4096,
+   "max_input_bytes": 1024,
+   "max_seat_append_bytes": 65536
+  },
+  "presentation": {
+   "definition": {
+    "kind": "shared_presentation",
+    "config": {
+     "category": "ui",
+     "shared_presentation": {
+      "schema": 2,
+      "title": "Fixture",
+      "launcher": "launcher",
+      "dialogs": [
+       {
+        "id": "launcher",
+        "title": "Launch",
+        "view": "view:ryeos/ui/launcher"
+       }
+      ],
+      "capabilities": {
+       "sources": [],
+       "affordances": []
+      }
+     }
+    }
+   },
+   "views": {
+    "view:ryeos/ui/launcher": {
+     "from_bundle": "views/ryeos/ui/launcher.yaml"
+    }
+   }
+  }
+ },
+ "steps": [],
+ "sources": [
+  {
+   "view": "view:lab/library/shelf",
+   "channel": "default",
+   "service": "service:lab/library/list",
+   "params": {
+    "scope": "nodes",
+    "sort": "recent"
+   },
+   "response": {
+    "schema": "lab.read.library.list/v1",
+    "yours": [
+     {
+      "kind": "project",
+      "id": "leo/ryeos",
+      "title": "ryeos",
+      "picture": "eros-sleeping.jpg",
+      "type": "Project"
+     },
+     {
+      "kind": "project",
+      "id": "leo/snap-track",
+      "title": "snap-track",
+      "picture": "martin-joshua.jpg",
+      "type": "Project"
+     },
+     {
+      "kind": "project",
+      "id": "leo/wandr",
+      "title": "wandr",
+      "picture": "hokusai-wave.jpg",
+      "type": "Research"
+     },
+     {
+      "kind": "project",
+      "id": "leo/arc",
+      "title": "arc",
+      "picture": "piranesi-well.jpg",
+      "type": "Experiments"
+     },
+     {
+      "kind": "project",
+      "id": "leo/moth-room",
+      "title": "moth room",
+      "picture": "dore-tomb.jpg",
+      "type": "Space"
+     }
+    ],
+    "installed": [
+     {
+      "kind": "bundle",
+      "id": "north-studio/atelier",
+      "title": "atelier",
+      "picture": "marble-polykleitos.jpg",
+      "type": "Kit",
+      "publisher": {
+       "kind": "identity",
+       "id": "north-studio",
+       "title": "north-studio"
+      },
+      "state": "on_2_nodes"
+     },
+     {
+      "kind": "bundle",
+      "id": "mara/field-notes",
+      "title": "field-notes",
+      "picture": "michelangelo-sibyl.jpg",
+      "type": "Knowledge",
+      "publisher": {
+       "kind": "identity",
+       "id": "mara",
+       "title": "mara"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "ines/cartographer",
+      "title": "cartographer",
+      "picture": "piranesi-tower.jpg",
+      "type": "Kit",
+      "publisher": {
+       "kind": "identity",
+       "id": "ines",
+       "title": "ines"
+      },
+      "state": "update_available"
+     },
+     {
+      "kind": "bundle",
+      "id": "okonkwo/night-desk",
+      "title": "night-desk",
+      "picture": "martin-feast.jpg",
+      "type": "Knowledge",
+      "publisher": {
+       "kind": "identity",
+       "id": "okonkwo",
+       "title": "okonkwo"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/ledger",
+      "title": "ledger",
+      "picture": "piranesi-well.jpg",
+      "type": "Tools",
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "tovah/glasshouse",
+      "title": "glasshouse",
+      "picture": "piranesi-tower.jpg",
+      "type": "Surface",
+      "publisher": {
+       "kind": "identity",
+       "id": "tovah",
+       "title": "tovah"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "wandr/tide-tables",
+      "title": "tide tables",
+      "picture": "hokusai-wave.jpg",
+      "type": "Knowledge",
+      "publisher": {
+       "kind": "identity",
+       "id": "wandr",
+       "title": "wandr"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "ines/harbour",
+      "title": "harbour",
+      "picture": "martin-joshua.jpg",
+      "type": "Tools",
+      "publisher": {
+       "kind": "identity",
+       "id": "ines",
+       "title": "ines"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "tovah/lantern",
+      "title": "lantern",
+      "picture": "piranesi-well.jpg",
+      "type": "Surface",
+      "publisher": {
+       "kind": "identity",
+       "id": "tovah",
+       "title": "tovah"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "north-studio/pressroom",
+      "title": "pressroom",
+      "picture": "marble-youth.jpg",
+      "type": "Kit",
+      "publisher": {
+       "kind": "identity",
+       "id": "north-studio",
+       "title": "north-studio"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "mara/salt-marsh",
+      "title": "salt marsh",
+      "picture": "hokusai-wave.jpg",
+      "type": "Knowledge",
+      "publisher": {
+       "kind": "identity",
+       "id": "mara",
+       "title": "mara"
+      }
+     },
+     {
+      "kind": "bundle",
+      "id": "okonkwo/orrery",
+      "title": "orrery",
+      "picture": "dore-tomb.jpg",
+      "type": "Space",
+      "publisher": {
+       "kind": "identity",
+       "id": "okonkwo",
+       "title": "okonkwo"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/library/lives-on",
+   "channel": "default",
+   "service": "service:lab/project/get",
+   "params": {
+    "project": "leo/ryeos"
+   },
+   "response": {
+    "schema": "lab.read.project.get/v1",
+    "project": [
+     {
+      "kind": "project",
+      "id": "leo/ryeos",
+      "title": "ryeos",
+      "picture": "eros-sleeping.jpg",
+      "type": "Project",
+      "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+      "running": 3,
+      "need_you": 2,
+      "spend_today": {
+       "unit": "usd",
+       "value": 4.18
+      },
+      "tokens_today": 1200000,
+      "threads_week": 47,
+      "lives_on": [
+       {
+        "kind": "node",
+        "id": "rye",
+        "title": "rye",
+        "presence": "author"
+       },
+       {
+        "kind": "node",
+        "id": "dev",
+        "title": "dev machine",
+        "presence": "synced",
+        "synced_at": "2026-12-15T01:30:00Z"
+       },
+       {
+        "kind": "node",
+        "id": "railway",
+        "title": "railway",
+        "presence": "absent"
+       }
+      ],
+      "inside": {
+       "views": 3,
+       "directives": 24,
+       "tools": 61,
+       "graphs": 9,
+       "knowledge": 118
+      },
+      "last_used": "2026-12-15T01:30:00Z",
+      "last_node": {
+       "kind": "node",
+       "id": "rye",
+       "title": "rye"
+      },
+      "signed_by": [
+       {
+        "kind": "identity",
+        "id": "leo",
+        "title": "leo",
+        "role": "author",
+        "fingerprint": "8297 0d66 8dcc 39d3"
+       },
+       {
+        "kind": "identity",
+        "id": "ryeos",
+        "title": "ryeos",
+        "role": "release authority",
+        "fingerprint": "741a 8bc6 09b3 98aa"
+       }
+      ]
+     }
+    ],
+    "lives_on": [
+     {
+      "kind": "node",
+      "id": "rye",
+      "title": "rye",
+      "presence": "author"
+     },
+     {
+      "kind": "node",
+      "id": "dev",
+      "title": "dev machine",
+      "presence": "synced",
+      "synced_at": "2026-12-15T01:30:00Z"
+     },
+     {
+      "kind": "node",
+      "id": "railway",
+      "title": "railway",
+      "presence": "absent"
+     }
+    ],
+    "signed_by": [
+     {
+      "kind": "identity",
+      "id": "leo",
+      "title": "leo",
+      "role": "author",
+      "fingerprint": "8297 0d66 8dcc 39d3"
+     },
+     {
+      "kind": "identity",
+      "id": "ryeos",
+      "title": "ryeos",
+      "role": "release authority",
+      "fingerprint": "741a 8bc6 09b3 98aa"
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/library/inside",
+   "channel": "default",
+   "service": "service:lab/project/get",
+   "params": {
+    "project": "leo/ryeos"
+   },
+   "response": {
+    "schema": "lab.read.project.get/v1",
+    "project": [
+     {
+      "kind": "project",
+      "id": "leo/ryeos",
+      "title": "ryeos",
+      "picture": "eros-sleeping.jpg",
+      "type": "Project",
+      "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+      "running": 3,
+      "need_you": 2,
+      "spend_today": {
+       "unit": "usd",
+       "value": 4.18
+      },
+      "tokens_today": 1200000,
+      "threads_week": 47,
+      "lives_on": [
+       {
+        "kind": "node",
+        "id": "rye",
+        "title": "rye",
+        "presence": "author"
+       },
+       {
+        "kind": "node",
+        "id": "dev",
+        "title": "dev machine",
+        "presence": "synced",
+        "synced_at": "2026-12-15T01:30:00Z"
+       },
+       {
+        "kind": "node",
+        "id": "railway",
+        "title": "railway",
+        "presence": "absent"
+       }
+      ],
+      "inside": {
+       "views": 3,
+       "directives": 24,
+       "tools": 61,
+       "graphs": 9,
+       "knowledge": 118
+      },
+      "last_used": "2026-12-15T01:30:00Z",
+      "last_node": {
+       "kind": "node",
+       "id": "rye",
+       "title": "rye"
+      },
+      "signed_by": [
+       {
+        "kind": "identity",
+        "id": "leo",
+        "title": "leo",
+        "role": "author",
+        "fingerprint": "8297 0d66 8dcc 39d3"
+       },
+       {
+        "kind": "identity",
+        "id": "ryeos",
+        "title": "ryeos",
+        "role": "release authority",
+        "fingerprint": "741a 8bc6 09b3 98aa"
+       }
+      ]
+     }
+    ],
+    "lives_on": [
+     {
+      "kind": "node",
+      "id": "rye",
+      "title": "rye",
+      "presence": "author"
+     },
+     {
+      "kind": "node",
+      "id": "dev",
+      "title": "dev machine",
+      "presence": "synced",
+      "synced_at": "2026-12-15T01:30:00Z"
+     },
+     {
+      "kind": "node",
+      "id": "railway",
+      "title": "railway",
+      "presence": "absent"
+     }
+    ],
+    "signed_by": [
+     {
+      "kind": "identity",
+      "id": "leo",
+      "title": "leo",
+      "role": "author",
+      "fingerprint": "8297 0d66 8dcc 39d3"
+     },
+     {
+      "kind": "identity",
+      "id": "ryeos",
+      "title": "ryeos",
+      "role": "release authority",
+      "fingerprint": "741a 8bc6 09b3 98aa"
+     }
+    ]
+   }
+  }
+ ]
+}

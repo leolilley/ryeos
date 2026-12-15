@@ -1,0 +1,647 @@
+{
+ "format": 1,
+ "scene": "lab-profile",
+ "provenance": "synthetic",
+ "clock_ms": 1797298320000,
+ "session": {
+  "session_id": "S-fixture",
+  "project_path": "/home/fixture/ryeos-next",
+  "thread_id": "fixture-seat",
+  "chain_root_id": "fixture-chain"
+ },
+ "viewport": {
+  "width": 0,
+  "height": 0,
+  "device_pixel_ratio": 1.0
+ },
+ "surface": {
+  "root_ref": "surface:lab/profile",
+  "title": "workbench",
+  "current": "first",
+  "definition": {
+   "name": "lab-profile",
+   "title": "workbench",
+   "version": "1.0.0",
+   "tiling": {
+    "mode": "master_stack",
+    "master": {
+     "side": "left",
+     "arrange": "vertical",
+     "ratio": 0.6,
+     "count": 1
+    },
+    "stack": {
+     "arrange": "vertical"
+    },
+    "insert": "end"
+   },
+   "tiles": [],
+   "views": {
+    "view:lab/profile/hero": {
+     "name": "lab-profile-hero",
+     "title": "Profile",
+     "version": "1.0.0",
+     "description": "A profile at display size.",
+     "widget": "hero",
+     "sources": {
+      "default": {
+       "ref": "service:lab/profile/get",
+       "params": {
+        "profile": "leo/workbench"
+       },
+       "collection": "profiles"
+      }
+     },
+     "affordances": [
+      {
+       "id": "start",
+       "label": "Start a new node from this",
+       "primary": true,
+       "key": "n",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/profile/start_node",
+        "args": {
+         "profile": "{record.id}"
+        }
+       }
+      },
+      {
+       "id": "publish",
+       "label": "Publish",
+       "key": "p",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/profile/publish",
+        "args": {
+         "profile": "{record.id}"
+        }
+       }
+      },
+      {
+       "id": "fork",
+       "label": "Fork",
+       "key": "f",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/profile/fork",
+        "args": {
+         "profile": "{record.id}"
+        }
+       }
+      },
+      {
+       "id": "compare",
+       "label": "Compare",
+       "key": "c",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/profile/compare",
+        "args": {
+         "profile": "{record.id}"
+        }
+       }
+      }
+     ],
+     "hero": {
+      "eyebrow": [
+       {
+        "text": "Profile"
+       }
+      ],
+      "title": [
+       {
+        "field": "title"
+       }
+      ],
+      "line": [
+       {
+        "text": "by"
+       },
+       {
+        "field": "by.title"
+       },
+       {
+        "text": "starts from"
+       },
+       {
+        "field": "starts_from.title"
+       }
+      ],
+      "quiet": [
+       {
+        "field": "summary"
+       }
+      ],
+      "numerals": [
+       {
+        "label": "Bundles",
+        "field": "bundles"
+       },
+       {
+        "label": "Added by you",
+        "field": "added"
+       },
+       {
+        "label": "Policies you changed",
+        "field": "policies_changed"
+       },
+       {
+        "label": "Nodes started from it",
+        "field": "nodes_started"
+       }
+      ],
+      "actions": [
+       "start",
+       "publish",
+       "fork",
+       "compare"
+      ]
+     }
+    },
+    "view:lab/profile/made-of": {
+     "name": "lab-profile-made-of",
+     "title": "Made of",
+     "version": "1.0.0",
+     "description": "The bundles a profile is made of, in order.",
+     "widget": "table",
+     "sources": {
+      "default": {
+       "ref": "service:lab/profile/bundles",
+       "params": {
+        "profile": "leo/workbench"
+       },
+       "collection": "bundles"
+      }
+     },
+     "projections": {
+      "columns": [
+       {
+        "label": "bundle",
+        "field": "title",
+        "role": "text"
+       },
+       {
+        "label": "provides",
+        "field": "provides",
+        "role": "text"
+       },
+       {
+        "label": "publisher",
+        "field": "publisher.title",
+        "role": "text"
+       },
+       {
+        "label": "fit",
+        "field": "fit",
+        "role": "status",
+        "present": "words"
+       },
+       {
+        "label": "reason",
+        "field": "reason",
+        "role": "text"
+       }
+      ],
+      "tone": {
+       "field": "fit",
+       "map": {
+        "fits": "good",
+        "missing_need": "warn"
+       },
+       "default": "neutral"
+      }
+     }
+    },
+    "view:lab/profile/behaves": {
+     "name": "lab-profile-behaves",
+     "title": "Behaves",
+     "version": "1.0.0",
+     "description": "A profile's policies and what it needs from a host.",
+     "widget": "sections",
+     "sources": {
+      "default": {
+       "ref": "service:lab/profile/policy",
+       "params": {
+        "profile": "leo/workbench"
+       }
+      }
+     },
+     "sections": [
+      {
+       "title": "Policies",
+       "source_channel": "default",
+       "collection": "policies",
+       "projection": {
+        "primary": "name",
+        "meta": "value",
+        "tone": {
+         "field": "origin",
+         "map": {
+          "yours": "accent"
+         },
+         "default": "neutral"
+        }
+       }
+      },
+      {
+       "title": "Needs from a host",
+       "source_channel": "default",
+       "collection": "needs",
+       "projection": {
+        "primary": "name",
+        "meta": "met",
+        "tone": {
+         "field": "met",
+         "map": {
+          "met": "good"
+         },
+         "default": "warn"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "view_sets": [
+    {
+     "schema": 2,
+     "id": "profile",
+     "title": "Profile",
+     "presentation": "page",
+     "root": {
+      "type": "split",
+      "axis": "horizontal",
+      "ratio": 0.3,
+      "first": {
+       "type": "group",
+       "views": [
+        "view:lab/profile/hero"
+       ],
+       "active": 0
+      },
+      "second": {
+       "type": "split",
+       "axis": "horizontal",
+       "ratio": 0.5,
+       "first": {
+        "type": "group",
+        "views": [
+         "view:lab/profile/made-of"
+        ],
+        "active": 0
+       },
+       "second": {
+        "type": "group",
+        "views": [
+         "view:lab/profile/behaves"
+        ],
+        "active": 0
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "shared": {
+  "binding_attachment_id": "shared-attachment",
+  "binding_generation": 2,
+  "binding_digest": "shared-binding",
+  "root_ref": "config:fixture/presentation",
+  "root_generation": "shared-generation",
+  "project_path": "/home/fixture/ryeos-next",
+  "subject": {
+   "kind": "unregistered_project"
+  },
+  "posture": "observation_only",
+  "seat_project": {
+   "state": "projectless"
+  },
+  "named_items": [],
+  "binding_request_bounds": {
+   "max_request_bytes": 4096,
+   "max_input_bytes": 1024,
+   "max_seat_append_bytes": 65536
+  },
+  "presentation": {
+   "definition": {
+    "kind": "shared_presentation",
+    "config": {
+     "category": "ui",
+     "shared_presentation": {
+      "schema": 2,
+      "title": "Fixture",
+      "launcher": "launcher",
+      "dialogs": [
+       {
+        "id": "launcher",
+        "title": "Launch",
+        "view": "view:ryeos/ui/launcher"
+       }
+      ],
+      "capabilities": {
+       "sources": [],
+       "affordances": []
+      }
+     }
+    }
+   },
+   "views": {
+    "view:ryeos/ui/launcher": {
+     "from_bundle": "views/ryeos/ui/launcher.yaml"
+    }
+   }
+  }
+ },
+ "steps": [],
+ "sources": [
+  {
+   "view": "view:lab/profile/hero",
+   "channel": "default",
+   "service": "service:lab/profile/get",
+   "params": {
+    "profile": "leo/workbench"
+   },
+   "response": {
+    "schema": "lab.read.profile.get/v1",
+    "profiles": [
+     {
+      "kind": "profile",
+      "id": "leo/workbench",
+      "title": "workbench",
+      "summary": "What a node is made of and how it behaves. A node starts from a profile.",
+      "by": {
+       "kind": "identity",
+       "id": "leo",
+       "title": "leo"
+      },
+      "starts_from": {
+       "kind": "profile",
+       "id": "ryeos/standard",
+       "title": "standard"
+      },
+      "bundles": 11,
+      "added": 4,
+      "policies_changed": 3,
+      "nodes_started": 2
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/profile/made-of",
+   "channel": "default",
+   "service": "service:lab/profile/bundles",
+   "params": {
+    "profile": "leo/workbench"
+   },
+   "response": {
+    "schema": "lab.read.profile.bundles/v1",
+    "bundles": [
+     {
+      "kind": "bundle",
+      "id": "ryeos/core",
+      "title": "core",
+      "provides": [
+       "tool",
+       "service",
+       "node",
+       "config"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/scheduling",
+      "title": "scheduling",
+      "provides": [
+       "schedule"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/knowledge",
+      "title": "knowledge",
+      "provides": [
+       "knowledge"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/directive",
+      "title": "directive",
+      "provides": [
+       "directive"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/graph",
+      "title": "graph",
+      "provides": [
+       "graph"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/ryeos-ui",
+      "title": "ryeos-ui",
+      "provides": [
+       "surface",
+       "view"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/codex",
+      "title": "codex",
+      "provides": [
+       "hosted worker"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits"
+     },
+     {
+      "kind": "bundle",
+      "id": "ryeos/claude-code",
+      "title": "claude-code",
+      "provides": [
+       "hosted worker"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ryeos",
+       "title": "ryeos"
+      },
+      "fit": "fits",
+      "added": true
+     },
+     {
+      "kind": "bundle",
+      "id": "north-studio/atelier",
+      "title": "atelier",
+      "provides": [
+       "directive",
+       "surface"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "north-studio",
+       "title": "north-studio"
+      },
+      "fit": "fits",
+      "added": true
+     },
+     {
+      "kind": "bundle",
+      "id": "mara/field-notes",
+      "title": "field-notes",
+      "provides": [
+       "knowledge"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "mara",
+       "title": "mara"
+      },
+      "fit": "fits",
+      "added": true
+     },
+     {
+      "kind": "bundle",
+      "id": "ines/cartographer",
+      "title": "cartographer",
+      "provides": [
+       "directive"
+      ],
+      "publisher": {
+       "kind": "identity",
+       "id": "ines",
+       "title": "ines"
+      },
+      "fit": "missing_need",
+      "added": true,
+      "reason": "needs browser, which is not in this set"
+     }
+    ]
+   }
+  },
+  {
+   "view": "view:lab/profile/behaves",
+   "channel": "default",
+   "service": "service:lab/profile/policy",
+   "params": {
+    "profile": "leo/workbench"
+   },
+   "response": {
+    "schema": "lab.read.profile.policy/v1",
+    "policies": [
+     {
+      "name": "Isolation",
+      "value": "every job contained",
+      "origin": "standard"
+     },
+     {
+      "name": "Network",
+      "value": "host, each item may narrow it",
+      "origin": "standard"
+     },
+     {
+      "name": "Capacity",
+      "value": "12 threads at once",
+      "origin": "standard"
+     },
+     {
+      "name": "Spend",
+      "value": "ask above $2.00 a thread",
+      "origin": "yours"
+     },
+     {
+      "name": "Who may call",
+      "value": "you, and nodes you grant",
+      "origin": "standard"
+     },
+     {
+      "name": "Whose signatures may run",
+      "value": "keys you pinned only",
+      "origin": "yours"
+     },
+     {
+      "name": "Outside content",
+      "value": "refused unless qualified",
+      "origin": "standard"
+     },
+     {
+      "name": "Hosted workers",
+      "value": "contained variant only",
+      "origin": "yours"
+     },
+     {
+      "name": "Publishing",
+      "value": "off until you name a release node",
+      "origin": "standard"
+     },
+     {
+      "name": "History",
+      "value": "keep everything",
+      "origin": "standard"
+     }
+    ],
+    "needs": [
+     {
+      "name": "Each job kept apart",
+      "met": "met"
+     },
+     {
+      "name": "Its own memory and process limits",
+      "met": "met"
+     },
+     {
+      "name": "State survives a restart",
+      "met": "met"
+     }
+    ]
+   }
+  }
+ ]
+}
