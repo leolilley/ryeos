@@ -672,13 +672,21 @@ mod admitted_unrecorded {
         );
     }
 
+    /// A dispatched child is born by two chain commits, its row and link and
+    /// then its lineage event. A stop between them leaves a member the
+    /// restart reports as `link_only` and does not give an event: the one
+    /// entry is listed with no spawned event, and its parent chain is not.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_stop_between_a_detached_childs_admission_and_its_lineage_event_lists_no_link_only_child()
+    async fn a_stop_between_a_dispatched_childs_link_and_its_lineage_event_is_reported_not_upgraded()
      {
-        let (_parent, chains) = chains_after_a_stop_at_the_cut("detach_parent").await;
-        assert!(
-            chains.iter().all(|entry| entry["lineage"] != "link_only"),
-            "a child has a link and no lineage event: {chains:#?}"
-        );
+        let (parent, chains) = chains_after_a_stop_at_the_cut("detach_parent").await;
+        let link_only: Vec<&Value> = chains
+            .iter()
+            .filter(|entry| entry["lineage"] == "link_only")
+            .collect();
+        assert_eq!(link_only.len(), 1, "one reported child: {chains:#?}");
+        assert!(link_only[0]["spawned_event"].is_null(), "{chains:#?}");
+        assert_eq!(link_only[0]["parent_thread_id"], parent, "{chains:#?}");
+        assert_eq!(link_only[0]["relation"], "dispatch", "{chains:#?}");
     }
 }
