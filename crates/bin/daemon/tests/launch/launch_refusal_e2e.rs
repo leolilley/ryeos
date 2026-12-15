@@ -568,7 +568,7 @@ mod admitted_unrecorded {
     ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
         let url = format!("http://{}/execute", run.h.bind);
         let body = serde_json::json!({
-            "item_ref": graph,
+            "item_ref": format!("graph:{graph}"),
             "ref_bindings": {},
             "project_path": run.project.path().to_str().expect("UTF-8 project path"),
             "parameters": {},
