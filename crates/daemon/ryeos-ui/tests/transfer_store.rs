@@ -125,7 +125,15 @@ fn thread_record(id: &str, ownership: &Ownership) -> NewThreadRecord {
         usage_subject: None,
         usage_subject_asserted_by: None,
         captured_history_policy: Some(history_policy(&ownership.item_ref)),
-        owner: None,
+        owner: ownership
+            .launcher
+            .strip_prefix("fp:")
+            .and_then(|key| {
+                ryeos_engine::trust::SuccessionGraph::default()
+                    .ownership_of(key)
+                    .ok()
+            })
+            .map(|owner| owner.principal),
     }
 }
 
