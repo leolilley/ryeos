@@ -476,15 +476,6 @@ pub fn seat_thread_reader(
     crate::thread_authorization::thread_reader(&SeatCaller::Attachment(attachment.clone()))
 }
 
-/// The refusal for a caller that is no admitted operator, with its own code.
-pub fn operator_required() -> HandlerError {
-    ryeos_app::handler_error::typed_refusal(
-        "operator_required",
-        403,
-        "admitted operator required",
-    )
-}
-
 /// Require the verified principal restored by signed execution or compiled
 /// binding dispatch. Raw browser-session principals are deliberately refused.
 pub fn require_seat_caller(
@@ -507,7 +498,7 @@ pub fn require_seat_caller(
         }));
     }
     let fingerprint = ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| operator_required())?;
+        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
     // Admission answers with the bare key fingerprint; durable owners, thread
     // subjects and compiled bindings all name principals in `fp:` form.
     Ok(SeatCaller::Operator {
