@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-14T11:07:19Z:6f6719f82414e69bc42b59f0793358b28330170e6ab5a741002b5f945f37e96a:rEft92hK03K/Ar5O4E8pqT3vcx3ZoMZuN2LlKXDdtoY3aa2ZWtfPJoThEHorIYuqhTx6XK4w+EESs1wCk+iBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-14T22:04:35Z:75fc4f635703347674b9ea786ac84bb0d479ff2290302bb881b55654b20e4b09:ilM7q+nLZr7VMnErsuzOJtgz/rAqpNW6jD05EeDO6bvVsayYe4I0Hj0wBx4Y4LLnWPITYDJ5GPnKRiAHmrJiAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, client, contract, errors, u64, reconnect]
@@ -77,3 +77,13 @@ then fails, `ryeos` exits 76, not 1 and not 75. The run finished, so a program
 that sees 76 reads the record (`ryeos thread tail <thread>`, or
 `GET /threads/<thread>`) and does not run the command again, which a 75 would
 invite. The full table is in the [CLI reference](../cli-reference.md#exit-statuses).
+
+## Clients that pass the cases
+
+The `clients` bundle carries a Python client, `ryeos_client.py`. It signs its
+requests, reads a refusal's type in the order above (`NodeError.kind`), cancels
+a launch, resumes a stream after the last `chain_seq` it handled, keeps the
+`launch_id` a lost answer needs (`AckLost`) and reads integers as `int`. The
+cases named on this page are its exit test: each runs against a real node
+through that client, and a case passes when the client's own result shows the
+guarantee. The client needs the `cryptography` package, version 42 or later.
