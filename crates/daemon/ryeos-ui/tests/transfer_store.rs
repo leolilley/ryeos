@@ -1525,7 +1525,8 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     records.push(record);
     Arc::make_mut(&mut state.engine).trust_store =
         ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap();
+            .unwrap()
+            .with_succession_chain(&[]);
     let state = Arc::new(state);
     let retired = current(&state, &fixture).await;
     match retired
