@@ -789,7 +789,20 @@
       "role": "release authority",
       "fingerprint": "741a 8bc6 09b3 98aa"
      }
-    ]
+    ],
+    "inside": {
+     "views": 3,
+     "directives": 24,
+     "tools": 61,
+     "graphs": 9,
+     "knowledge": 118
+    },
+    "last_used": "2026-12-15T01:30:00Z",
+    "last_node": {
+     "kind": "node",
+     "id": "rye",
+     "title": "rye"
+    }
    }
   },
   {
@@ -905,7 +918,20 @@
       "role": "release authority",
       "fingerprint": "741a 8bc6 09b3 98aa"
      }
-    ]
+    ],
+    "inside": {
+     "views": 3,
+     "directives": 24,
+     "tools": 61,
+     "graphs": 9,
+     "knowledge": 118
+    },
+    "last_used": "2026-12-15T01:30:00Z",
+    "last_node": {
+     "kind": "node",
+     "id": "rye",
+     "title": "rye"
+    }
    }
   },
   {

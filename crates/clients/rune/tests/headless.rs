@@ -1341,7 +1341,7 @@ fn the_project_chip_draws_each_seat_project_state_in_both_status_places() {
 fn lab_scenes_draw() {
     for scene in presentation::LAB_SCENES {
         presentation::core(scene).unwrap_or_else(|error| panic!("scene {scene}: {error}"));
-        for size in [(1600.0, 1000.0), (390.0, 844.0)] {
+        for size in [(1600.0, 1000.0), (860.0, 1000.0), (390.0, 844.0)] {
             let rt = shell(scene, size);
             let mut texts = drawn_texts(&rt);
             texts.sort_by(|a, b| {
@@ -1365,6 +1365,19 @@ fn lab_scenes_draw() {
                 size.1,
                 texts.len()
             );
+            for element in rt.elements() {
+                if let Some(key) = element
+                    .key
+                    .as_deref()
+                    .filter(|key| key.starts_with("tile:"))
+                {
+                    let [x, y, w, h] = element.rect;
+                    println!(
+                        "LAB-TILE {scene} {} | {x:.0},{y:.0} {w:.0}x{h:.0} | {key}",
+                        size.0
+                    );
+                }
+            }
             for (text, [x, y, w, h]) in &texts {
                 println!(
                     "LAB-TEXT {scene} {} | {x:.0},{y:.0} {w:.0}x{h:.0} | {text}",
