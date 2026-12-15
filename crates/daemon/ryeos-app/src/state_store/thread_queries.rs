@@ -1572,45 +1572,13 @@ impl StateStore {
     }
 }
 
-/// The largest `thread_created` payload read for its owner stamp.
-const BIRTH_EVENT_BYTES: usize = 1024 * 1024;
-
-/// [`StateStore::thread_owner`] under a held lock. A thread whose own birth
-/// carries a stamp is owned by that identity; a thread whose birth carries
-/// none (a child or continuation admitted without one) is owned by its
-/// chain's owner, the identity stamped on the chain root's birth.
+/// [`StateStore::thread_owner`] under a held lock: the owner the thread
+/// projection records (its own birth stamp, else its chain root's, else none),
+/// so an owner check and an owner list read one answer.
 pub(super) fn thread_owner_in(
     projection: &ryeos_state::projection::ProjectionDb,
     chain_root_id: &str,
     thread_id: &str,
 ) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
-    match birth_stamp(projection, chain_root_id, thread_id)? {
-        Some(owner) => Ok(Some(owner)),
-        None if thread_id != chain_root_id => birth_stamp(projection, chain_root_id, chain_root_id),
-        None => Ok(None),
-    }
-}
-
-/// The owner stamped on `thread_id`'s own `thread_created` event.
-fn birth_stamp(
-    projection: &ryeos_state::projection::ProjectionDb,
-    chain_root_id: &str,
-    thread_id: &str,
-) -> Result<Option<ryeos_state::principal_id::PrincipalId>> {
-    let page = queries::replay_events_of_types_bounded(
-        projection,
-        chain_root_id,
-        Some(thread_id),
-        None,
-        1,
-        BIRTH_EVENT_BYTES,
-        Some(&["thread_created".to_owned()]),
-    )?;
-    let Some(birth) = page.rows.first() else {
-        return Ok(None);
-    };
-    let payload: Value = serde_json::from_slice(&birth.payload)
-        .with_context(|| format!("malformed birth payload of thread {thread_id}"))?;
-    ryeos_state::owner_stamp::read(&payload)
-        .map_err(|error| anyhow!("thread `{thread_id}`: {error}"))
+    ryeos_state::projection::thread_owner(projection, chain_root_id, thread_id)
 }
