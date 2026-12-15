@@ -13,6 +13,7 @@ mod cleanup_invariants;
 mod client_contract_e2e;
 mod client_contract_launch_e2e;
 mod client_contract_python_e2e;
+mod client_contract_typescript_e2e;
 mod config_schema_validation_e2e;
 mod dispatch_pin;
 mod event_storage_policy_e2e;
