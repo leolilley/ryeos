@@ -1,6 +1,89 @@
 //! Dedicated session admission, commands, approvals and worker scopes.
 use super::*;
 
+/// Threads of one owner read before an attention read gives up: the bound on
+/// how many of the caller's own threads one answer walks. Other identities'
+/// threads never count toward it.
+pub const OWNED_THREAD_SCAN_BOUND: usize = 2_048;
+
+/// An owner's live threads outnumber [`OWNED_THREAD_SCAN_BOUND`]; the answer
+/// would silently miss rows, so the read is refused.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "the caller holds more than {bound} live threads; the read is refused rather than answered short"
+)]
+pub struct OwnedThreadScanBound {
+    pub bound: usize,
+}
+
+/// A history cursor names a thread outside the scope the walk reads (or none
+/// at all); it is refused exactly as a malformed cursor is.
+#[derive(Debug, thiserror::Error)]
+#[error("cursor is not a history cursor")]
+pub struct InvalidApprovalHistoryCursor;
+
+/// One page of the owner's threads (newest first) and the cursor of the next
+/// page, `None` when the owner has no thread past this page.
+pub struct OwnedThreadPage {
+    pub threads: Vec<ThreadListItem>,
+    pub next: Option<queries::ThreadListCursor>,
+}
+
+/// The session rows of one page of the owner's threads and the cursor of the
+/// next page of threads (`None` when none remain). A page may hold no rows and
+/// still carry a cursor.
+pub struct OwnedSessionPage<T> {
+    pub rows: Vec<T>,
+    pub next: Option<queries::ThreadListCursor>,
+}
+
+/// Where an approval-history walk resumes: the keyset of the last thread read
+/// in full, or, when a thread's approvals did not all fit, `resume` naming that
+/// thread (its own keyset too) and the keyset of the last approval returned
+/// from it; the walk then finishes that thread and goes on after it.
+/// `after_thread` is not read when `resume` is set.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalHistoryCursor {
+    pub after_thread: Option<(String, String)>,
+    pub resume: Option<ApprovalHistoryResume>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalHistoryResume {
+    pub created_at: String,
+    pub thread_id: String,
+    pub time_ms: i64,
+    pub approval_id: String,
+}
+
+/// Session rows one page of threads can hold: one per thread.
+const SESSION_ROWS_PER_PAGE: usize = 256;
+
+/// The cursor that resumes `thread_id` after the last row of `rows`.
+fn history_resume(
+    created_at: &str,
+    thread_id: &str,
+    rows: &[runtime_db::DedicatedSessionApprovalHistory],
+) -> Result<ApprovalHistoryCursor> {
+    let last = rows
+        .last()
+        .context("a thread with approvals past the limit returned none")?;
+    Ok(ApprovalHistoryCursor {
+        after_thread: None,
+        resume: Some(ApprovalHistoryResume {
+            created_at: created_at.to_owned(),
+            thread_id: thread_id.to_owned(),
+            time_ms: last
+                .resolved_at_ms
+                .or(last.delivery_settled_at_ms)
+                .unwrap_or(last.created_at_ms),
+            approval_id: last.approval_id.clone(),
+        }),
+    })
+}
+
 impl StateStore {
     pub fn admit_dedicated_session(&self, session: NewDedicatedSession<'_>) -> Result<()> {
         let g = self.lock()?;
@@ -558,46 +641,205 @@ impl StateStore {
             .pending_dedicated_session_approvals(placement_thread_id)
     }
 
+    /// One page of the threads `scope` selects (its `owner` is required),
+    /// newest first by the projection keyset (`created_at`, `thread_id`).
+    pub fn owned_thread_page(
+        &self,
+        scope: &queries::ThreadListFilter,
+        after: Option<&queries::ThreadListCursor>,
+    ) -> Result<OwnedThreadPage> {
+        anyhow::ensure!(
+            scope.owner.is_some(),
+            "an owned thread page is read for one owner"
+        );
+        let page = queries::MAX_THREAD_CANDIDATE_PAGE;
+        let threads =
+            self.list_threads_candidate_page(page, scope, queries::ThreadSort::Newest, after)?;
+        let next = if threads.len() == page {
+            threads.last().map(|last| {
+                queries::ThreadListCursor::from_position(
+                    &last.created_at,
+                    &last.thread_id,
+                    &last.status,
+                )
+            })
+        } else {
+            None
+        };
+        Ok(OwnedThreadPage { threads, next })
+    }
+
+    /// Pending approvals of the sessions on the owner's live (non-terminal)
+    /// threads, oldest first, at most `limit`. The owner's live threads are read
+    /// from the projection; more than [`OWNED_THREAD_SCAN_BOUND`] of them is
+    /// refused with [`OwnedThreadScanBound`], never answered short.
     pub fn pending_dedicated_session_approval_attention(
         &self,
-        owner_principal: &str,
-        placement_thread_ids: Option<&BTreeSet<String>>,
+        scope: &queries::ThreadListFilter,
         limit: usize,
     ) -> Result<Vec<runtime_db::DedicatedSessionApprovalProjection>> {
+        let mut live = scope.clone();
+        live.active_only = true;
+        let mut ids = BTreeSet::new();
+        let mut after = None;
+        loop {
+            let page = self.owned_thread_page(&live, after.as_ref())?;
+            ids.extend(page.threads.into_iter().map(|thread| thread.thread_id));
+            match page.next {
+                None => break,
+                Some(next) => {
+                    if ids.len() >= OWNED_THREAD_SCAN_BOUND {
+                        return Err(OwnedThreadScanBound {
+                            bound: OWNED_THREAD_SCAN_BOUND,
+                        }
+                        .into());
+                    }
+                    after = Some(next);
+                }
+            }
+        }
         let g = self.lock()?;
-        g.runtime_db.pending_dedicated_session_approval_attention(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        g.runtime_db
+            .pending_dedicated_session_approval_attention(Some(&ids), limit)
     }
 
+    /// Retained candidates of the sessions on one page of the owner's threads,
+    /// and the cursor of the next page of threads. A caller that must see the
+    /// whole queue follows the cursor.
     pub fn dedicated_session_candidate_attention(
         &self,
-        owner_principal: &str,
-        placement_thread_ids: Option<&BTreeSet<String>>,
-        limit: usize,
-    ) -> Result<Vec<runtime_db::DedicatedSessionCandidateAttention>> {
-        let g = self.lock()?;
-        g.runtime_db.dedicated_session_candidate_attention(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        scope: &queries::ThreadListFilter,
+        after: Option<&queries::ThreadListCursor>,
+    ) -> Result<OwnedSessionPage<runtime_db::DedicatedSessionCandidateAttention>> {
+        let page = self.owned_thread_page(scope, after)?;
+        let ids = page
+            .threads
+            .into_iter()
+            .map(|thread| thread.thread_id)
+            .collect::<BTreeSet<_>>();
+        let rows = {
+            let g = self.lock()?;
+            g.runtime_db
+                .dedicated_session_candidate_attention(Some(&ids), SESSION_ROWS_PER_PAGE)?
+        };
+        Ok(OwnedSessionPage {
+            rows,
+            next: page.next,
+        })
     }
 
+    /// Settled approvals of the owner's sessions: newest thread first, then the
+    /// newest approval in it, at most `limit`, reading from `cursor`. The second
+    /// value is the cursor of the next walk, `None` when nothing remains. One
+    /// call reads one page of threads, so it may hold fewer than `limit` rows
+    /// and still return a cursor.
     pub fn dedicated_session_approval_history(
         &self,
-        owner_principal: &str,
-        placement_thread_ids: Option<&BTreeSet<String>>,
+        scope: &queries::ThreadListFilter,
         limit: usize,
+        cursor: &ApprovalHistoryCursor,
+    ) -> Result<(
+        Vec<runtime_db::DedicatedSessionApprovalHistory>,
+        Option<ApprovalHistoryCursor>,
+    )> {
+        let limit = limit.clamp(1, 499);
+        let mut rows = Vec::new();
+        // The keyset the next page of threads starts after.
+        let mut last_full = cursor.after_thread.clone();
+        if let Some(resume) = &cursor.resume {
+            // The cursor is client-supplied: the thread it resumes must be one
+            // the page would read for this owner and scope, and its keyset is
+            // read from the thread, never taken from the cursor.
+            let resume_created_at = self.thread_in_history_scope(scope, &resume.thread_id)?;
+            let mut got = self.settled_approvals_of(
+                &resume.thread_id,
+                limit + 1,
+                Some((resume.time_ms, resume.approval_id.as_str())),
+            )?;
+            if got.len() > limit {
+                got.truncate(limit);
+                rows.extend(got);
+                let next = history_resume(&resume_created_at, &resume.thread_id, &rows)?;
+                return Ok((rows, Some(next)));
+            }
+            rows.extend(got);
+            last_full = Some((resume_created_at, resume.thread_id.clone()));
+        }
+        let after = last_full
+            .as_ref()
+            .map(|(created_at, thread_id)| queries::ThreadListCursor {
+                created_at: created_at.clone(),
+                thread_id: thread_id.clone(),
+                watch_terminal: false,
+            });
+        let page = self.owned_thread_page(scope, after.as_ref())?;
+        for thread in &page.threads {
+            if rows.len() == limit {
+                return Ok((
+                    rows,
+                    Some(ApprovalHistoryCursor {
+                        after_thread: last_full,
+                        resume: None,
+                    }),
+                ));
+            }
+            let remaining = limit - rows.len();
+            let mut got = self.settled_approvals_of(&thread.thread_id, remaining + 1, None)?;
+            if got.len() > remaining {
+                got.truncate(remaining);
+                rows.extend(got);
+                let next = history_resume(&thread.created_at, &thread.thread_id, &rows)?;
+                return Ok((rows, Some(next)));
+            }
+            rows.extend(got);
+            last_full = Some((thread.created_at.clone(), thread.thread_id.clone()));
+        }
+        let next = page.next.map(|_| ApprovalHistoryCursor {
+            after_thread: last_full,
+            resume: None,
+        });
+        Ok((rows, next))
+    }
+
+    /// The `created_at` of thread `thread_id` when it is one `scope` selects:
+    /// owned by the scope's owner, not of an excluded kind, inside its project
+    /// roots. Any other thread is [`InvalidApprovalHistoryCursor`].
+    fn thread_in_history_scope(
+        &self,
+        scope: &queries::ThreadListFilter,
+        thread_id: &str,
+    ) -> Result<String> {
+        let Some(thread) = self.get_thread(thread_id)? else {
+            return Err(InvalidApprovalHistoryCursor.into());
+        };
+        let owned = scope.owner.is_some()
+            && self
+                .thread_owner(&thread.chain_root_id, thread_id)?
+                .as_ref()
+                == scope.owner.as_ref();
+        let kind_allowed = !scope.exclude_kinds.contains(&thread.kind);
+        let project_allowed = scope.project_roots.as_ref().is_none_or(|roots| {
+            thread
+                .project_root
+                .as_deref()
+                .is_some_and(|root| roots.iter().any(|allowed| allowed.to_str() == Some(root)))
+        });
+        if !(owned && kind_allowed && project_allowed) {
+            return Err(InvalidApprovalHistoryCursor.into());
+        }
+        Ok(thread.created_at)
+    }
+
+    fn settled_approvals_of(
+        &self,
+        thread_id: &str,
+        limit: usize,
+        after: Option<(i64, &str)>,
     ) -> Result<Vec<runtime_db::DedicatedSessionApprovalHistory>> {
+        let ids = BTreeSet::from([thread_id.to_owned()]);
         let g = self.lock()?;
-        g.runtime_db.dedicated_session_approval_history(
-            owner_principal,
-            placement_thread_ids,
-            limit,
-        )
+        g.runtime_db
+            .dedicated_session_approval_history(Some(&ids), limit, after)
     }
 
     pub fn dedicated_session_approval(
