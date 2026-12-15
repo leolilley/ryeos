@@ -27,6 +27,40 @@ pub fn check_service_owner(
     }
 }
 
+/// Refuses a service item that carries a top-level field its kind's contract
+/// does not declare (a leftover `class`, a misspelt key). The declared keys
+/// are read from the contract, the one source; no field is named here.
+pub fn check_service_fields(
+    service_ref: &str,
+    source_path: &std::path::Path,
+    contract: &ryeos_engine::contracts::ValueShape,
+) -> Result<(), String> {
+    let text = std::fs::read_to_string(source_path).map_err(|error| {
+        format!("service_field_unreadable: {service_ref}: read the item: {error}")
+    })?;
+    let value: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|error| {
+        format!("service_field_unreadable: {service_ref}: parse the item: {error}")
+    })?;
+    let Some(fields) = value.as_mapping() else {
+        return Err(format!(
+            "service_field_unreadable: {service_ref}: the item is not a mapping"
+        ));
+    };
+    for key in fields.keys() {
+        let Some(name) = key.as_str() else {
+            return Err(format!(
+                "service_field_unknown: {service_ref}: a field name is not a string"
+            ));
+        };
+        if !contract.required.contains_key(name) && !contract.optional.contains_key(name) {
+            return Err(format!(
+                "service_field_unknown: {service_ref}: unknown field `{name}`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The service namespaces of every installed bundle, read once at start.
 pub struct InstalledServiceNamespaces {
     bundles: Vec<(
@@ -238,5 +272,69 @@ mod tests {
                 &extra,
             )
             .unwrap();
+    }
+    fn shipped_service_contract() -> ryeos_engine::contracts::ValueShape {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let schema = std::fs::read_to_string(
+            root.join("bundles/core/.ryeos/node/engine/kinds/service/service.kind-schema.yaml"),
+        )
+        .unwrap();
+        let value: serde_yaml::Value = serde_yaml::from_str(&schema).unwrap();
+        serde_yaml::from_value(value["composed_value_contract"].clone()).unwrap()
+    }
+
+    fn item_file(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.yaml");
+        std::fs::write(&path, body).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn a_leftover_class_field_refuses_the_start_naming_item_and_field() {
+        let contract = shipped_service_contract();
+        let (_dir, path) =
+            item_file("kind: service\nname: x/read\nendpoint: x.read\nclass: operator_only\n");
+        let message = check_service_fields("service:x/read", &path, &contract).unwrap_err();
+        assert!(message.starts_with("service_field_unknown"), "{message}");
+        assert!(message.contains("service:x/read"), "{message}");
+        assert!(message.contains("`class`"), "{message}");
+    }
+
+    #[test]
+    fn any_other_stray_field_is_refused_the_same_way() {
+        let contract = shipped_service_contract();
+        let (_dir, path) =
+            item_file("kind: service\nname: x/read\nendpoint: x.read\nrequired_cap: []\n");
+        let message = check_service_fields("service:x/read", &path, &contract).unwrap_err();
+        assert!(message.contains("`required_cap`"), "{message}");
+    }
+
+    #[test]
+    fn every_shipped_service_item_carries_only_declared_fields() {
+        let contract = shipped_service_contract();
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let mut checked = 0;
+        let mut stack = vec![bundles];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "yaml")
+                    && path.components().any(|part| part.as_os_str() == ".ryeos")
+                    && path.components().any(|part| part.as_os_str() == "services")
+                    && std::fs::read_to_string(&path)
+                        .unwrap()
+                        .lines()
+                        .any(|line| line == "kind: service")
+                {
+                    check_service_fields(&path.display().to_string(), &path, &contract)
+                        .unwrap_or_else(|message| panic!("{message}"));
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 300, "walked {checked} items");
     }
 }

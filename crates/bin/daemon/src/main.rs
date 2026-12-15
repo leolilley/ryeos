@@ -3665,6 +3665,22 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    let Some(schema) = engine.kinds.get(&verified.resolved.kind) else {
+        let message = format!(
+            "service_field_unreadable: {}: no kind schema `{}` to read its fields from",
+            desc.service_ref, verified.resolved.kind
+        );
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    };
+    if let Err(message) = ryeosd::service_owner_check::check_service_fields(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &schema.composed_value_contract,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,
