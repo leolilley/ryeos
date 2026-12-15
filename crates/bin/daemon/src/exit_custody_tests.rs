@@ -34,9 +34,20 @@ fn child(root: &std::path::Path) -> ! {
     // test host would refuse to end with a Store open: park it as leaked, the
     // way a failed test does, so the exit stays 70.
     opened.abandon();
-    // A blocking worker: it holds a clone of the Store, and its name.
-    let _holder = store.register_service_owner(HOLDER);
-    composition.live_state_store_custody = Some(store);
+    // A blocking worker: a real thread that holds its own clone of the Store
+    // and its registered name, and blocks on a channel nothing ever sends on.
+    // It is what keeps the Store from being closed, and what the exit names.
+    let (_never_sent, parked) = std::sync::mpsc::channel::<()>();
+    let worker_store = Arc::clone(&store);
+    let worker_name = store.register_service_owner(HOLDER);
+    std::thread::spawn(move || {
+        let _held = (worker_store, worker_name);
+        let _ = parked.recv();
+    });
+    composition.live_state_store_custody = Some(Arc::clone(&store));
+    // The worker's clone, the composition's, and this thread's: the Store has
+    // more than one strong holder, the condition a close refuses on.
+    assert!(Arc::strong_count(&store) >= 3);
     composition.native_finalizer_attempts.0 =
         ryeos_node::native_capacity::MAX_FINALIZATION_ATTEMPTS;
     assert!(composition.has_unresolved_custody());
