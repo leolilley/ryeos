@@ -1469,13 +1469,9 @@ async fn session_current_does_not_report_an_ownership_failure_as_a_transfer_bear
 }
 
 /// A seat is read only by the identity its birth stamps: a seat thread whose
-/// birth carries no identity is not found, and a session whose key was
-/// retired with no successor is refused with its typed 403.
+/// birth carries no identity is not found.
 #[tokio::test]
-async fn a_seat_with_no_stamp_is_not_found_and_a_retired_key_is_refused_typed() {
-    use lillux::crypto::SigningKey;
-    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
-
+async fn a_seat_with_no_stamp_is_not_found() {
     install_composition();
     let (_dir, _owner, state) = build_test_state();
     let fixture = session_with_presentations(&state, 1);
@@ -1493,7 +1489,16 @@ async fn a_seat_with_no_stamp_is_not_found_and_a_retired_key_is_refused_typed() 
         ),
         "{unstamped:?}"
     );
+}
 
+/// A session whose key was retired after its seat opened, with no successor,
+/// is refused with its typed 403.
+#[tokio::test]
+async fn a_retired_key_with_no_successor_is_refused_typed() {
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
+
+    install_composition();
     let (_dir, _owner, mut state) = build_test_state();
     let key = SigningKey::from_bytes(&[131u8; 32]);
     let key_fp = format!(
