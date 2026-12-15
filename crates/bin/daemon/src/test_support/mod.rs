@@ -681,7 +681,6 @@ pub fn fixture_trust_store() -> ryeos_engine::trust::TrustStore {
     populate_trusted_keys(&app_root);
     ryeos_engine::trust::TrustStore::load_node_registry(&app_root)
         .expect("load fixture signer registry")
-        .with_succession_chain(&[])
 }
 
 /// A live ryeosd daemon child process bound to `bind`, with state under
