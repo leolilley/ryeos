@@ -565,26 +565,16 @@ mod admitted_unrecorded {
     async fn start_execute_request(
         run: &Run,
         graph: &str,
-    ) -> tokio::task::JoinHandle<Result<u16, String>> {
+    ) -> tokio::task::JoinHandle<Result<(u16, String), String>> {
         let url = format!("http://{}/execute", run.h.bind);
         let body = serde_json::json!({
             "item_ref": graph,
             "ref_bindings": {},
             "project_path": run.project.path().to_str().expect("UTF-8 project path"),
             "parameters": {},
-            "execution_policy": {
-                "schema_version": 2,
-                "ownership": "daemon_owned",
-                "recovery": "restart_recoverable",
-                "response": "wait",
-                "target": {"kind": "here"},
-                "environment": {"kind": "none"},
-                "project": {
-                    "kind": "live_direct",
-                    "access": "read_write",
-                    "child_policy": {"kind": "inherit"}
-                }
-            }
+            "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+                ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ),
         });
         let body_bytes = serde_json::to_vec(&body).expect("serialize execute request");
         let headers = ryeosd::test_support::build_signed_headers_for_bytes(
@@ -603,11 +593,15 @@ mod admitted_unrecorded {
                 request = request.header(name, value);
             }
             let response = request.send().await.map_err(|error| error.to_string())?;
-            Ok(response.status().as_u16())
+            let status = response.status().as_u16();
+            Ok((status, response.text().await.unwrap_or_default()))
         })
     }
 
-    async fn wait_for_cut(run: &mut Run, request: &tokio::task::JoinHandle<Result<u16, String>>) {
+    async fn wait_for_cut(
+        run: &mut Run,
+        request: &mut tokio::task::JoinHandle<Result<(u16, String), String>>,
+    ) {
         let marker = format!(
             "{}child_lineage:{CUT}",
             ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
@@ -622,9 +616,13 @@ mod admitted_unrecorded {
             }
             if Instant::now() >= deadline {
                 let events = run.h.principal_events().await;
+                let answer = if request.is_finished() {
+                    format!("{:?}", request.await)
+                } else {
+                    "still waiting".to_owned()
+                };
                 panic!(
-                    "daemon did not reach the child lineage cut within 120s; request finished: {}; events={events:#?}\nstderr:\n{seen}",
-                    request.is_finished()
+                    "daemon did not reach the child lineage cut within 120s; the request: {answer}; events={events:#?}\nstderr:\n{seen}"
                 );
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -639,8 +637,8 @@ mod admitted_unrecorded {
             command.env(ryeos_app::env_contract::CHILD_LINEAGE_TEST_CUT_ENV, CUT);
         })
         .await;
-        let request = start_execute_request(&run, graph).await;
-        wait_for_cut(&mut run, &request).await;
+        let mut request = start_execute_request(&run, graph).await;
+        wait_for_cut(&mut run, &mut request).await;
         run.h.kill_daemon().await.expect("kill the node at the cut");
         request.abort();
         run.h
