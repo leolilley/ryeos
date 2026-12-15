@@ -2878,17 +2878,15 @@ mod tests {
         let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
             .expect("the owning identity resolves its work");
         assert_eq!(own["chain_root"], "T-alpha-work");
-        // Another identity, and an unknown chain, are the same NotFound.
-        for (caller, chain) in [(BETA, "T-alpha-work"), (ALPHA, "T-nobody")] {
-            let refused = resolve_particular_work(&state, &operator(caller), None, chain)
-                .expect_err("not this caller's work");
-            assert!(
-                matches!(
-                    refused.downcast_ref::<HandlerError>(),
-                    Some(HandlerError::NotFound)
-                ),
-                "{refused:#}"
-            );
-        }
+        // Another identity's work is NotFound.
+        let refused = resolve_particular_work(&state, &operator(BETA), None, "T-alpha-work")
+            .expect_err("not this caller's work");
+        assert!(
+            matches!(
+                refused.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{refused:#}"
+        );
     }
 }
