@@ -764,6 +764,85 @@ async fn a_dedicated_session_is_not_found_to_a_reader_of_another_identity() {
         .await;
 }
 
+#[tokio::test]
+async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys_session() {
+    use lillux::crypto::SigningKey;
+    use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
+    let (_tmp, _owner, mut state) = test_state::build_test_state();
+    let signer = |key: &SigningKey, status| {
+        let mut record = SignerRecord::new(
+            &key.verifying_key(),
+            "identity-test-signer",
+            SignerRole::Operator,
+            SignerScope {
+                spaces: vec![SignerSpace::Bundle],
+                kinds: vec!["*".to_owned()],
+                projects: Vec::new(),
+            },
+            status,
+        );
+        record.event = "e".repeat(64);
+        record
+    };
+    let root = SigningKey::from_bytes(&[128u8; 32]);
+    let successor = SigningKey::from_bytes(&[129u8; 32]);
+    let fp_of = |key: &SigningKey| {
+        format!(
+            "fp:{}",
+            lillux::signature::compute_fingerprint(&key.verifying_key())
+        )
+    };
+    let (root_fp, successor_fp) = (fp_of(&root), fp_of(&successor));
+    let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
+    let succeeded = ryeos_engine::trust::TrustEvent {
+        schema: "x".into(),
+        seq: 1,
+        previous: None,
+        kind: ryeos_engine::trust::TrustEventKind::Succeeded,
+        signer: successor_fp.trim_start_matches("fp:").to_owned(),
+        record_digest: String::new(),
+        request_digest: String::new(),
+        operator: String::new(),
+        predecessor: Some(root_fp.trim_start_matches("fp:").to_owned()),
+    };
+    let mut records = records;
+    records.push(signer(&root, SignerStatus::Retired));
+    records.push(signer(&successor, SignerStatus::Active));
+    Arc::make_mut(&mut state.engine).trust_store =
+        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
+            .unwrap()
+            .with_succession_chain(&[succeeded]);
+
+    let checkout = tempfile::TempDir::new().unwrap();
+    let root_dir = checkout.path().canonicalize().unwrap();
+    state
+        .state_store
+        .install_dedicated_session_with_settled_approvals(
+            "T-root-key",
+            "W-root-key",
+            "worker-root-key",
+            &root_fp,
+            &root_dir,
+            &[],
+        )
+        .expect("install the first key's dedicated session");
+    let successor_seat = seat_on(&state, &successor_fp, &root_dir);
+    let stranger_seat = seat_on(&state, BETA, &root_dir);
+    let state = Arc::new(state);
+    let descriptor = &ryeos_ui::handlers::ui_work::CANDIDATE_DESCRIPTOR;
+    let params = json!({"thread_id": "T-root-key"});
+
+    let read = call_service(descriptor, &state, successor_seat, params.clone())
+        .await
+        .expect("the same identity's second key reads the candidate answer");
+    assert_eq!(
+        read["availability"][0]["reason"], "candidate_not_captured",
+        "{read}"
+    );
+    let refused = call_service(descriptor, &state, stranger_seat, params).await;
+    assert!(is_not_found(&refused), "another identity: {refused:?}");
+}
+
 /// A graph step event on `thread_id`'s chain, which the execution field
 /// reports as the occurrence `occurrence:<thread_id>:G-1:4:0:0`.
 fn append_graph_step(state: &AppState, thread_id: &str) {

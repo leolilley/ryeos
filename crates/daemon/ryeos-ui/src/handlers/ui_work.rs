@@ -384,12 +384,6 @@ pub async fn handle_candidate(
             "not_dedicated_session",
         ));
     };
-    if !caller.acts_for(
-        &state,
-        ryeos_app::record_owner::session_owner(&state, &session)?.as_ref(),
-    ) {
-        return Err(ryeos_app::handler_error::HandlerError::NotFound.into());
-    }
     let Some(candidate_snapshot_hash) = session.candidate_snapshot_hash.as_deref() else {
         return Ok(unavailable_candidate("pending", "candidate_not_captured"));
     };

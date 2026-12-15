@@ -433,31 +433,17 @@ impl SeatCaller {
         }
     }
 
-    /// The identity the key this seat acts as acts for on this node now, or
-    /// `None` when it acts for none (retired, revoked, no registry): such a
-    /// seat owns nothing and lists nothing.
-    pub fn identity(&self, state: &AppState) -> Option<ryeos_state::principal_id::PrincipalId> {
-        ryeos_node_runtime::identity::identity_of_key(
-            &state.engine.trust_store,
-            self.principal_id(),
-        )
-        .ok()
-    }
-
-    /// Whether the key this seat acts as acts, on this node now, for `owner`,
-    /// the identity that owns a stored record. A key that acts for no identity
-    /// owns nothing, and a record with no owner is nobody's.
-    pub fn acts_for(
+    /// The identity the key this seat acts as acts for on this node now,
+    /// refused typed by cause as for any caller: a node that cannot resolve
+    /// owners answers 503, a key that acts for no identity 403.
+    pub fn require_identity(
         &self,
         state: &AppState,
-        owner: Option<&ryeos_state::principal_id::PrincipalId>,
-    ) -> bool {
-        ryeos_node_runtime::identity::identity_of_key(
+    ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+        ryeos_app::handler_context::acting_identity_of_key(
             &state.engine.trust_store,
             self.principal_id(),
         )
-        .ok()
-        .is_some_and(|identity| ryeos_runtime::grant_check::is_own(Some(&identity), owner))
     }
 
     /// Exact descriptor-rooted project access with its owner retained.  This
