@@ -1,4 +1,3 @@
-use anyhow::Context;
 use reqwest::StatusCode;
 
 use super::RemoteHttpError;
