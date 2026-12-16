@@ -673,7 +673,7 @@ mod tests {
         let body = "an item body\n";
         let hash = content_hash(body);
         let (public, bytes) = crate::crypto::key::tests::non_strict_only_signature(hash.as_bytes());
-        let key = public.as_ed25519().copied().unwrap();
+        let key = public;
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
         let fingerprint = compute_fingerprint(&key);
         let refused = check_signature(&hash, &encoded, &key).unwrap_err();
