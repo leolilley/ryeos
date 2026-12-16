@@ -1150,7 +1150,7 @@ pub(crate) mod tests {
     #[test]
     fn an_ed25519_fingerprint_is_unchanged_and_tags_separate_equal_bytes() {
         let (_, ed) = ed25519_pair();
-        let today = crate::crypto::fingerprint(ed.as_ed25519().unwrap());
+        let today = crate::crypto::raw_fingerprint(ed.as_ed25519().unwrap());
         assert_eq!(ed.fingerprint().to_hex(), today);
         assert_eq!(Fingerprint::parse(&today).unwrap(), ed.fingerprint());
 

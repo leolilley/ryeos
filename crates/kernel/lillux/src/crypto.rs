@@ -131,6 +131,11 @@ pub fn load_signing_key_from_pinned_file(
     Ed25519SigningKey::from_pkcs8_pem(pem).context("failed to decode signing key")
 }
 
+/// The fingerprint of a library key, for Lillux's own code that still holds one.
+pub(crate) fn raw_fingerprint(key: &VerifyingKey) -> String {
+    crate::sha256_hex(key.as_bytes())
+}
+
 /// Compute the fingerprint (SHA256 hex) of a verifying key.
 pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint().to_hex()

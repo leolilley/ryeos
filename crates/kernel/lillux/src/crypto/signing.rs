@@ -116,7 +116,7 @@ mod tests {
         );
         assert_eq!(
             key.fingerprint().to_hex(),
-            super::super::fingerprint(&library.verifying_key())
+            super::super::raw_fingerprint(&library.verifying_key())
         );
     }
 
