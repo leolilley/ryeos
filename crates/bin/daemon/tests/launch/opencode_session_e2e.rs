@@ -453,7 +453,7 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
     let control = common::process_scopes::tempdir()?;
     let control_path: PathBuf = control.path().to_path_buf();
     let planted_control = control_path.clone();
-    let (mut daemon, _fixture) = DaemonHarness::start_fast_development_hosted_with(
+    let (mut daemon, _fixture) = DaemonHarness::start_fast_development_with(
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_opencode_double(state_path, fixture, &planted_control)
         },
