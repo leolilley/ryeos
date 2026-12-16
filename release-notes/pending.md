@@ -284,7 +284,8 @@ finding, its genesis or the key's pinned record contradicts is refused at the
 write (`grant_custody_conflict`) or, when a record pinned later disagrees, at
 use with `custody_conflict`.
 
-A first holder's genesis grant carries the genesis custody rule (`file`,
+A first holder's genesis grant carries the custody condition its role item
+names, read from the installed item at init (the full role's: `file`,
 `hardware_store` or `node_volume_file`), not the holder's own custody, so what
 it passes on can be met by a receiver held off the node; the holder's custody
 is stated on the grant's issuance (`issued.custody`), and rotating the

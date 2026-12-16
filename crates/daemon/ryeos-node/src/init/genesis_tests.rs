@@ -123,10 +123,15 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
             (&b, 'b', KeyCustody::HardwareStore),
         ],
     );
+    // A role's rule, whatever it accepts, is what each holder's grant states.
+    let rule = Condition::Custody {
+        accepted: vec![KeyCustody::HardwareStore, KeyCustody::NodeVolumeFile],
+    };
     write_genesis_grants(
         &dir,
         &written,
         &[a.verifying_key(), b.verifying_key()],
+        Some(&rule),
         &node,
     )
     .unwrap();
@@ -146,10 +151,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         .expect("a grant for every holder");
         assert_eq!(grant.content.roles, ["full"]);
         assert!(grant.content.capabilities.is_empty());
-        assert_eq!(
-            grant.content.conditions,
-            vec![super::genesis_custody_condition()]
-        );
+        assert_eq!(grant.content.conditions, vec![rule.clone()]);
         assert_eq!(
             grant.issued,
             Issuance::genesis(identity('e')).with_receiver_custody(custody)
@@ -177,8 +179,33 @@ fn a_public_key_that_is_not_the_holders_is_refused() {
         &root.path().join("authorized_keys"),
         &genesis(&node, &[(&a, 'a', KeyCustody::NodeVolumeFile)]),
         &[b.verifying_key()],
+        None,
         &node,
     )
     .unwrap_err();
     assert_eq!(code(&error), "genesis_invalid");
+}
+
+fn role(yaml: &str) -> Role {
+    Role::parse("planted", &serde_yaml::from_str(yaml).unwrap()).unwrap()
+}
+
+#[test]
+fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
+    let one = role(
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+    );
+    assert_eq!(
+        first_holder_custody_rule(&one).unwrap(),
+        Some(Condition::Custody {
+            accepted: vec![KeyCustody::HardwareStore]
+        })
+    );
+    let none = role("capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n");
+    assert_eq!(first_holder_custody_rule(&none).unwrap(), None);
+    let two = role(
+        "capabilities:\n  - name: a.b\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: c.d\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+    );
+    let error = first_holder_custody_rule(&two).unwrap_err();
+    assert_eq!(code(&error), "profile_genesis_role_custody_ambiguous");
 }

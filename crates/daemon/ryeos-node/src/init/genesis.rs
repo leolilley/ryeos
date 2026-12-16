@@ -24,6 +24,7 @@ use ryeos_node_runtime::node_genesis::{
     NodeGenesisDocument, canonical_body, encode_signature, node_genesis_path,
 };
 use ryeos_node_runtime::node_policy::generation::GenesisRoles;
+use ryeos_node_runtime::role::Role;
 use ryeos_state::principal_id::PrincipalId;
 
 /// The label every genesis grant carries; display text only.
@@ -61,31 +62,60 @@ pub fn write_node_genesis(
         .map_err(|error| anyhow::anyhow!("write genesis {}: {error}", path.display()))
 }
 
-/// The custody condition a first holder's grant carries: a key held on a
-/// device or on the node, never in a browser. It is a rule, not the holder's
-/// own custody, so a grant passed on from it can be met by a receiver held
-/// elsewhere than the holder; the holder's own custody is stated on the
-/// grant's issuance.
-pub fn genesis_custody_condition() -> Condition {
-    Condition::Custody {
-        accepted: vec![
-            KeyCustody::File,
-            KeyCustody::HardwareStore,
-            KeyCustody::NodeVolumeFile,
-        ],
+/// The custody rule a first holder's grant carries: the custody condition
+/// the holder's role item names, read from the installed item, so a change
+/// to the role's rule changes what new genesis grants say. It is a rule, not
+/// the holder's own custody, so a grant passed on from it can be met by a
+/// receiver held elsewhere than the holder; the holder's own custody is
+/// stated on the grant's issuance. A role that names no custody condition
+/// gives none; one whose entries name different custody conditions is
+/// refused, since the grant could state only one of them.
+pub fn first_holder_custody_rule(role: &Role) -> Result<Option<Condition>> {
+    let mut rule: Option<&Condition> = None;
+    for condition in role
+        .capabilities
+        .iter()
+        .flat_map(|capability| &capability.conditions)
+        .filter(|condition| matches!(condition, Condition::Custody { .. }))
+    {
+        match rule {
+            Some(seen) if seen != condition => bail!(
+                "profile_genesis_role_custody_ambiguous: role `{}` names more than one custody \
+                 condition; a first holder's grant states one",
+                role.name
+            ),
+            _ => rule = Some(condition),
+        }
     }
+    Ok(rule.cloned())
 }
 
+/// Read the role item `name` as an installed bundle provides it.
+pub fn read_installed_role(app_root: &Path, name: &str) -> Result<Role> {
+    let path = installed_role_path(app_root, name)?.with_context(|| {
+        format!("profile_genesis_role_unknown: no installed bundle provides role `{name}`")
+    })?;
+    let text = lillux::read_regular_file_bounded_no_follow(&path, ROLE_ITEM_MAX_BYTES)
+        .with_context(|| format!("read role item {}", path.display()))?;
+    let body: serde_yaml::Value = serde_yaml::from_slice(&text)
+        .with_context(|| format!("role item {} is not YAML", path.display()))?;
+    Role::parse(name, &body)
+        .map_err(|error| anyhow::anyhow!("profile_genesis_role_invalid: role `{name}`: {error}"))
+}
+
+const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
+
 /// The grant genesis writes for `identity`'s `key`: the role and nothing
-/// else, issued at genesis by the node and never lapsing. A holder's grant
-/// (one with a stated `custody`) carries [`genesis_custody_condition`] and
-/// states that custody on its issuance; the node's own grant carries none.
+/// else, with `conditions`, issued at genesis by the node and never lapsing.
+/// A holder's grant states the holder's `custody` on its issuance; the
+/// node's own grant states none.
 #[allow(clippy::too_many_arguments)]
 fn write_genesis_grant(
     authorized_keys_dir: &Path,
     key: &VerifyingKey,
     identity: &PrincipalId,
     role: &str,
+    conditions: Vec<Condition>,
     custody: Option<KeyCustody>,
     node_identity: &PrincipalId,
     node_key: &SigningKey,
@@ -103,9 +133,7 @@ fn write_genesis_grant(
             label: GENESIS_GRANT_LABEL.to_owned(),
             roles: vec![role.to_owned()],
             capabilities: Vec::new(),
-            conditions: custody
-                .map(|_| vec![genesis_custody_condition()])
-                .unwrap_or_default(),
+            conditions,
         },
         now,
         // Genesis has no signed request: the holder of the first grant asks
@@ -130,13 +158,15 @@ fn write_genesis_grant(
     Ok(())
 }
 
-/// Write the grants `genesis` names: one for each holder's key, recording
-/// the custody it stated, and one for the node's own key. `holder_keys`
-/// gives each holder's public key, in the record's order.
+/// Write the grants `genesis` names: one for each holder's key, carrying
+/// `holder_rule` (the holder role's custody rule) and stating the custody the
+/// holder stated, and one for the node's own key. `holder_keys` gives each
+/// holder's public key, in the record's order.
 pub fn write_genesis_grants(
     authorized_keys_dir: &Path,
     genesis: &NodeGenesis,
     holder_keys: &[VerifyingKey],
+    holder_rule: Option<&Condition>,
     node_key: &SigningKey,
 ) -> Result<()> {
     genesis.validate()?;
@@ -159,6 +189,7 @@ pub fn write_genesis_grants(
             key,
             &holder.identity,
             &holder.role,
+            holder_rule.into_iter().cloned().collect(),
             Some(holder.custody),
             &genesis.node.identity,
             node_key,
@@ -170,6 +201,7 @@ pub fn write_genesis_grants(
         &node_key.verifying_key(),
         &genesis.node.identity,
         &genesis.node.role,
+        Vec::new(),
         None,
         &genesis.node.identity,
         node_key,
@@ -210,13 +242,15 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
         ryeos_node_runtime::grant_body::validate_roles(std::slice::from_ref(role)).map_err(
             |error| anyhow::anyhow!("profile_genesis_role_unknown: genesis_roles.{whose}: {error}"),
         )?;
-        if !role_item_installed(first.app_root, role)? {
+        if installed_role_path(first.app_root, role)?.is_none() {
             bail!(
                 "profile_genesis_role_unknown: genesis_roles.{whose} names role `{role}`, which \
                  no installed bundle provides"
             );
         }
     }
+    let holder_rule =
+        first_holder_custody_rule(&read_installed_role(first.app_root, &roles.first_holder)?)?;
     let node_fp = compute_fingerprint(&first.node_key.verifying_key());
     let mut holders = vec![(*first.holder_key, first.holder_custody)];
     holders.extend(
@@ -263,6 +297,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             .join("node/auth/authorized_keys"),
         &genesis,
         &holders.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        holder_rule.as_ref(),
         first.node_key,
     )
 }
@@ -413,7 +448,7 @@ pub fn parse_key_custody(word: &str) -> Result<KeyCustody> {
 }
 
 /// Whether an installed bundle provides the role item `role`.
-fn role_item_installed(app_root: &Path, role: &str) -> Result<bool> {
+fn installed_role_path(app_root: &Path, role: &str) -> Result<Option<std::path::PathBuf>> {
     let bundles = app_root.join(ryeos_engine::AI_DIR).join("bundles");
     for bundle in super::installed_bundle_names(app_root)? {
         let path = bundles
@@ -422,10 +457,10 @@ fn role_item_installed(app_root: &Path, role: &str) -> Result<bool> {
             .join("node/roles")
             .join(format!("{role}.yaml"));
         if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-            return Ok(true);
+            return Ok(Some(path));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn identity_of_key(trust: &TrustStore, fingerprint: &str) -> Result<PrincipalId> {
