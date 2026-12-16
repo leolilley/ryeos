@@ -13464,7 +13464,7 @@ recording_depth: {depth}\n"
         );
         for rendered in [
             serde_json::to_string(&ended).unwrap(),
-            serde_json::to_string(&terminal).unwrap(),
+            format!("{terminal:?}"),
         ] {
             assert!(!rendered.contains("sandbox setup failed"), "{rendered}");
         }
