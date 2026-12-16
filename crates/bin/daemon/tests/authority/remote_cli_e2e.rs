@@ -14,10 +14,19 @@ use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
 use serde_json::Value;
 
-use super::remote_delegation_e2e::{fingerprint, hosted_node_key, start_pair_with};
+use super::remote_delegation_e2e::{
+    HOSTED_REMOTE, STAGED_BUNDLE, fingerprint, hosted_node_key, start_pair_admitting,
+    start_pair_with,
+};
 
 /// A remote name the pair's fixture does not write.
 const CLI_REMOTE: &str = "by-cli";
+
+/// What a bundle fetch needs on the peer: the export, then the object reads.
+const FETCH_SCOPES: &[&str] = &[
+    "ryeos.execute.service.bundle/export",
+    "ryeos.execute.service.objects/get",
+];
 
 fn ryeos(origin: &DaemonHarness, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
@@ -76,8 +85,7 @@ async fn the_cli_pins_a_live_peer_and_reads_its_status() -> Result<()> {
         "remote configure",
     )?;
     let vault = configured
-        .pointer("/result/vault_fingerprint")
-        .or_else(|| configured.get("vault_fingerprint"))
+        .get("vault_fingerprint")
         .and_then(Value::as_str)
         .with_context(|| format!("configure returned no vault fingerprint: {configured}"))?;
     ensure!(!vault.is_empty(), "empty vault fingerprint: {configured}");
@@ -86,12 +94,100 @@ async fn the_cli_pins_a_live_peer_and_reads_its_status() -> Result<()> {
         &ryeos(&pair.origin, &["remote", "status", CLI_REMOTE]),
         "remote status",
     )?;
-    let matches = status
-        .pointer("/result/remote/configured_vault_matches")
-        .or_else(|| status.pointer("/remote/configured_vault_matches"));
     ensure!(
-        matches == Some(&Value::Bool(true)),
+        status.pointer("/remote/configured_vault_matches") == Some(&Value::Bool(true)),
         "the live peer's vault fingerprint is not the pinned one: {status}"
+    );
+    Ok(())
+}
+
+/// A wrong expected fingerprint is refused by the real verb and pins nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> Result<()> {
+    let pair = start_pair_with(None, &[]).await?;
+    let url = format!("http://{}", pair.hosted.bind);
+    let wrong = fingerprint(&common::fast_fixture::user_signing_key());
+    let refused = ryeos(
+        &pair.origin,
+        &[
+            "remote",
+            "configure",
+            "by-cli-wrong",
+            "--url",
+            &url,
+            "--expect-fingerprint",
+            &wrong,
+        ],
+    );
+    ensure!(
+        !refused.status.success(),
+        "a wrong expected fingerprint was accepted: {}",
+        printed(&refused)
+    );
+    let status = ryeos(&pair.origin, &["remote", "status", "by-cli-wrong"]);
+    ensure!(
+        !status.status.success(),
+        "a refused configure left a pin behind: {}",
+        printed(&status)
+    );
+    Ok(())
+}
+
+/// Sign a delegation for HOSTED, then fetch a bundle from it, through the real
+/// verbs. `admit_origin` says whether HOSTED has admitted this node.
+async fn delegate_then_install(admit_origin: bool) -> Result<Output> {
+    let pair = start_pair_admitting(None, FETCH_SCOPES, admit_origin).await?;
+    json_of(
+        &ryeos(
+            &pair.origin,
+            &[
+                "remote",
+                "delegate",
+                "--remote",
+                HOSTED_REMOTE,
+                "--scopes",
+                &FETCH_SCOPES.join(","),
+            ],
+        ),
+        "remote delegate",
+    )?;
+    Ok(ryeos(
+        &pair.origin,
+        &["remote", "bundle-install", HOSTED_REMOTE, STAGED_BUNDLE],
+    ))
+}
+
+/// A peer that never admitted this node refuses the verb that needs the
+/// relation (a bundle fetch). The delegation is signed locally first, so the
+/// install does go out to the peer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Result<()> {
+    let refused = delegate_then_install(false).await?;
+    ensure!(
+        !refused.status.success(),
+        "a peer that never admitted this node accepted a bundle install: {}",
+        printed(&refused)
+    );
+    // Today the peer's 401 reaches the CLI wrapped in the origin's own 500
+    // `internal` answer; the test pins that the peer refused, not its code.
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    ensure!(
+        stderr.contains("/bundle/export returned 401 Unauthorized"),
+        "the refusal was not the peer's: {}",
+        printed(&refused)
+    );
+    Ok(())
+}
+
+/// The control: the same two verbs against a peer that has admitted this node
+/// succeed, so the refusal above comes from the missing relation.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_steps_succeed_once_the_peer_admits_this_node() -> Result<()> {
+    let installed = delegate_then_install(true).await?;
+    ensure!(
+        installed.status.success(),
+        "an admitted peer refused the bundle install: {}",
+        printed(&installed)
     );
     Ok(())
 }
