@@ -106,7 +106,8 @@ async fn start() -> World {
                 &fixture.user,
                 &[&p2_pin],
             )
-            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            Ok(())
         };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
