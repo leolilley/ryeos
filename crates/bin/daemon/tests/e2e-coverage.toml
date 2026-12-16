@@ -219,7 +219,7 @@ authority = true
 
 [tests.remote_cli_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
-paths = ["crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/remote_*.rs"]
+paths = ["bundles/core/.ryeos/node/commands/remote-*.yaml", "crates/bin/cli/src/dispatcher.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/remote_*.rs"]
 authority = true
 
 [tests.credential_backup_cli_e2e]

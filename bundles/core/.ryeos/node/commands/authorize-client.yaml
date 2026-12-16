@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-05T22:07:50Z:19b0de58f713092f6b84c01a9f133226d8804529b817cbf742ef6ee72131e737:GPD5JxIvvU6pQIcnb518gIG7RbVkwnLojyafEkOz9lX8bzJwtzhskZ8QbTabXyJsOwE0lpKUbn7CtYHGUKl9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T09:20:40Z:ca46dce694b877a4cd02d7254a6867733fdc2f388c84588577646491e76fbb43:czsE+C0f60yOujxDRTlPG2mdq6Rp+0A+BD4YnjiFz6Ma6Og2JlGnoWEaMAF7tPleJNs2ZjFqFRn0DaeeiBKQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - authorize-client
-description: Reconcile one authorized client grant with local node authority
+description: "Reconcile one authorized client grant with local node authority. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
 help:
   usage: "ryeos authorize-client --public-key <raw-ed25519-base64> --scopes <scope,...> [--label <label>] [--origin-site-id <site:id> | --remote-node-origin-site-id <site:id>] [--allow-semantic-conversion] [--merge-scopes] [--lifetime-secs <seconds>]"
 parameter_binding:
