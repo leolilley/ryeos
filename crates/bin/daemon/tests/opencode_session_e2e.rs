@@ -27,8 +27,13 @@
 //! `ryeos worker session` CLI verb (requests here are posted to the daemon),
 //! restart recovery, and anything the real OpenCode server does.
 //!
-//! The Core and `opencode` bundles must be prepared. Nothing here skips: a node
-//! that cannot start the session fails the test.
+//! The Core and `opencode` bundles must be prepared, and the host must qualify
+//! process scopes for a dedicated worker session: the shipped OpenCode worker
+//! has no trusted lane. A host that cannot qualify them skips the session case;
+//! a run in the real process-scope mode fails instead of skipping.
+
+#![cfg(unix)]
+#![recursion_limit = "256"]
 
 use ryeosd::test_support as common;
 
@@ -480,6 +485,16 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
             }),
         )
         .await?;
+    if launch
+        .to_string()
+        .contains("qualified node process-scope support")
+    {
+        // Fails the test when the real process-scope mode is selected.
+        common::process_scopes::skip_or_fail_unqualified(
+            "opencode session suite: no qualified node process-scope support",
+        );
+        return Ok(());
+    }
     anyhow::ensure!(
         matches!(
             status,
