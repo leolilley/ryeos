@@ -397,3 +397,31 @@ fn only_the_key_that_passed_a_grant_on_granted_it() {
     let grant = fx.load().unwrap().unwrap();
     assert!(!grant.was_granted_by(&fx.fingerprint));
 }
+
+#[test]
+fn a_genesis_grant_is_refused_once_its_key_acts_for_another_identity() {
+    let holder = crate::grant_body::test_identity();
+    let other: PrincipalId = format!("pid:v1:{}", "8".repeat(64)).parse().unwrap();
+    let content = GrantContent::for_tests("genesis", &["*".to_owned()]);
+    assert_eq!(content.identity, holder);
+    let genesis = Issuance::genesis(other.clone());
+    let fp = "a".repeat(64);
+    refuse_moved_genesis_holder(&fp, &content, &genesis, Some(&holder))
+        .expect("the key still acts for the identity genesis named");
+    refuse_moved_genesis_holder(&fp, &content, &genesis, None)
+        .expect("a node that resolves no identity judges nothing here");
+    let refusal = refuse_moved_genesis_holder(&fp, &content, &genesis, Some(&other)).unwrap_err();
+    assert_eq!(refusal.code(), "genesis_holder_moved");
+    assert!(
+        refusal.to_string().contains(&other.to_string()),
+        "{refusal}"
+    );
+    // A grant issued by an act is not judged by this rule.
+    refuse_moved_genesis_holder(
+        &fp,
+        &content,
+        &Issuance::admission(other.clone(), "admission-token"),
+        Some(&other),
+    )
+    .expect("only a genesis grant is tied to the identity it names");
+}

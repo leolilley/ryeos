@@ -631,6 +631,16 @@ pub enum AuthorizedKeyError {
          gives capabilities its issuer holds, never a role: re-issue it naming the capabilities"
     )]
     RoleNotPassable { fingerprint: String },
+    #[error(
+        "authorized-key grant {fingerprint} was written at genesis for identity {holder}, and the \
+         key now acts for {owner}; a genesis grant is not carried to another identity. Grant that \
+         identity's key what it should hold by an act"
+    )]
+    GenesisHolderMoved {
+        fingerprint: String,
+        holder: String,
+        owner: String,
+    },
 }
 
 impl AuthorizedKeyError {
@@ -653,7 +663,32 @@ impl AuthorizedKeyError {
             Self::NeverExpiresNotOperator { .. } => "grant_never_expires_not_operator",
             Self::GrantFieldInvalid { .. } => "grant_field_invalid",
             Self::RoleNotPassable { .. } => "issue_role_not_passable",
+            Self::GenesisHolderMoved { .. } => "genesis_holder_moved",
         }
+    }
+}
+
+/// A grant written at genesis stands for the identity it names. When the
+/// key now acts for another identity (a record pinned later put it under
+/// another principal), the grant is refused, not carried over. `owner` is
+/// the key's identity now; `None` where the node resolves none.
+pub fn refuse_moved_genesis_holder(
+    fingerprint: &str,
+    content: &GrantContent,
+    issued: &Issuance,
+    owner: Option<&PrincipalId>,
+) -> Result<(), AuthorizedKeyError> {
+    let genesis = issued.kind == IssueKind::Admission
+        && issued.evidence.as_deref() == Some(crate::grant_body::GENESIS_EVIDENCE);
+    match owner {
+        Some(owner) if genesis && *owner != content.identity => {
+            Err(AuthorizedKeyError::GenesisHolderMoved {
+                fingerprint: fingerprint.to_owned(),
+                holder: content.identity.to_string(),
+                owner: owner.to_string(),
+            })
+        }
+        _ => Ok(()),
     }
 }
 

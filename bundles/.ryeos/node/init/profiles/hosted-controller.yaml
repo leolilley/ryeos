@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T03:52:57Z:365e4da25f74d8ca9b31a1df41bc217aa682625d96fe7b2304f785b60805623f:WazPA2PSLKkmM0ipk+chnxJ3aT5uybLjFQOM5kvO5BFMao+J1aAxvmlbOBlr66lL4C1LZzwtoFbaHuFbwDjDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T00:11:54Z:22ea3b7c50687fd12ed7797bc6d9d6c4c7f2829029a1fd83c7c589b0db9f4150:3w9p7AnXQvvQXFZFtHHPM9+fONgzwcJc7xwwZsq9eqxwUre94yoEKhp6TLvOrEEs+hx7uuvycVdE23AEKhErAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -8,6 +8,11 @@ exact_bundles:
   - graph
   - knowledge
   - render-sandbox
+# The role items the first grants name: the identity that runs first run
+# takes the full role, and the node's own key the node-own role.
+genesis_roles:
+  first_holder: full
+  node: node-own
 policies:
   bundle_publication:
     schema: 2

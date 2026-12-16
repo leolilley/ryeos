@@ -302,6 +302,7 @@ async fn run_core_initialization(
         profile: profile.profile,
         entropy_contribution: profile.contribution,
         supplied_key: None,
+        holders: Vec::new(),
     };
     let mut task = tokio::task::spawn_blocking(move || {
         ryeos_node::run_init_with_operator_ceremony(&options, ceremony, |progress| {

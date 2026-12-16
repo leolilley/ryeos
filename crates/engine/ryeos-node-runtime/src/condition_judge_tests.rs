@@ -152,3 +152,51 @@ fn judge_all_refuses_on_the_first_unmet_condition() {
     );
     judge_all(&[], &RequestFacts::default()).unwrap();
 }
+
+#[test]
+fn a_custody_stated_at_genesis_is_labelled_so_and_never_counts_as_found() {
+    let custody = condition("fact: custody\naccepted: [file, node_volume_file]");
+    let at_genesis = |value| RequestFacts {
+        custody: Some((value, CustodyProof::StatedAtGenesis)),
+        ..RequestFacts::default()
+    };
+    custody.judge(&at_genesis(KeyCustody::File)).unwrap();
+    let error = refused(&custody, &at_genesis(KeyCustody::NodeVolumeFile));
+    assert!(error.found.contains("stated at genesis"), "{error}");
+    assert!(error.found.contains("not found by the node"), "{error}");
+}
+
+#[test]
+fn genesis_and_a_pinned_record_that_disagree_are_refused_naming_both() {
+    use crate::condition::stated_custody;
+    assert_eq!(
+        stated_custody(Some(KeyCustody::File), None),
+        Some((KeyCustody::File, CustodyProof::StatedAtGenesis))
+    );
+    assert_eq!(
+        stated_custody(None, Some(KeyCustody::HardwareStore)),
+        Some((KeyCustody::HardwareStore, CustodyProof::StatedByDevice))
+    );
+    assert_eq!(
+        stated_custody(Some(KeyCustody::File), Some(KeyCustody::File)),
+        Some((KeyCustody::File, CustodyProof::StatedAtGenesis))
+    );
+    assert_eq!(stated_custody(None, None), None);
+    let conflict = stated_custody(Some(KeyCustody::File), Some(KeyCustody::HardwareStore));
+    let custody = condition("fact: custody\naccepted: [file, hardware_store]");
+    let error = refused(
+        &custody,
+        &RequestFacts {
+            custody: conflict,
+            ..RequestFacts::default()
+        },
+    );
+    assert!(error.found.starts_with("custody_conflict"), "{error}");
+    assert!(error.found.contains("genesis states file"), "{error}");
+    assert!(
+        error
+            .found
+            .contains("the pinned record states hardware_store"),
+        "{error}"
+    );
+}

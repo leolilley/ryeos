@@ -69,6 +69,13 @@ pub(crate) fn operator_caller(
             refusal.code()
         ),
     };
+    ryeos_node_runtime::identity::refuse_moved_genesis_holder(
+        operator_fingerprint,
+        &stored.content,
+        &stored.issued,
+        identity.as_ref(),
+    )
+    .map_err(|error| anyhow::anyhow!("{}: {error}", error.code()))?;
     let refused = |refusal: RoleRefusal| anyhow::anyhow!("{}: {refusal}", refusal.code());
     let roles = stored
         .content

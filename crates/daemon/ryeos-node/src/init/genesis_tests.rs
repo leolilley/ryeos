@@ -1,0 +1,183 @@
+use super::*;
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn fp(key: &SigningKey) -> String {
+    format!(
+        "fp:{}",
+        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+    )
+}
+
+fn identity(digit: char) -> PrincipalId {
+    format!("pid:v1:{}", digit.to_string().repeat(64))
+        .parse()
+        .unwrap()
+}
+
+fn genesis(node: &SigningKey, holders: &[(&SigningKey, char, KeyCustody)]) -> NodeGenesis {
+    NodeGenesis {
+        schema: NODE_GENESIS_SCHEMA.to_owned(),
+        node: GenesisNode {
+            identity: identity('e'),
+            key: fp(node),
+            role: "node-own".to_owned(),
+        },
+        holders: holders
+            .iter()
+            .map(|(key, digit, custody)| GenesisHolder {
+                identity: identity(*digit),
+                key: fp(key),
+                role: "full".to_owned(),
+                custody: *custody,
+            })
+            .collect(),
+    }
+}
+
+fn code(error: &anyhow::Error) -> String {
+    format!("{error:#}")
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn the_record_round_trips_under_the_node_key_and_names_two_holders() {
+    let (node, a, b) = (key(1), key(2), key(3));
+    let root = tempfile::tempdir().unwrap();
+    let written = genesis(
+        &node,
+        &[
+            (&a, 'a', KeyCustody::NodeVolumeFile),
+            (&b, 'b', KeyCustody::HardwareStore),
+        ],
+    );
+    write_node_genesis(root.path(), &node, &written).unwrap();
+    let read = read_node_genesis(root.path(), &node.verifying_key())
+        .unwrap()
+        .unwrap();
+    assert_eq!(read, written);
+    assert!(
+        read_node_genesis(root.path(), &key(9).verifying_key()).is_err(),
+        "a genesis is read only under the node key that signed it"
+    );
+}
+
+#[test]
+fn a_genesis_naming_no_holder_is_refused_typed_and_nothing_is_written() {
+    let node = key(1);
+    let root = tempfile::tempdir().unwrap();
+    let error = write_node_genesis(root.path(), &node, &genesis(&node, &[])).unwrap_err();
+    assert_eq!(code(&error), "genesis_no_holder");
+    assert!(!node_genesis_path(root.path()).exists());
+}
+
+#[test]
+fn a_holder_stating_no_known_custody_is_refused_typed() {
+    let (node, a) = (key(1), key(2));
+    let root = tempfile::tempdir().unwrap();
+    let error = write_node_genesis(
+        root.path(),
+        &node,
+        &genesis(&node, &[(&a, 'a', KeyCustody::Unknown)]),
+    )
+    .unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_custody_missing");
+}
+
+#[test]
+fn the_same_genesis_again_is_kept_and_a_different_one_is_refused() {
+    let (node, a, b) = (key(1), key(2), key(3));
+    let root = tempfile::tempdir().unwrap();
+    let first = genesis(&node, &[(&a, 'a', KeyCustody::NodeVolumeFile)]);
+    write_node_genesis(root.path(), &node, &first).unwrap();
+    write_node_genesis(root.path(), &node, &first).unwrap();
+    let error = write_node_genesis(
+        root.path(),
+        &node,
+        &genesis(&node, &[(&b, 'b', KeyCustody::NodeVolumeFile)]),
+    )
+    .unwrap_err();
+    assert_eq!(code(&error), "genesis_mismatch");
+    assert_eq!(
+        read_node_genesis(root.path(), &node.verifying_key())
+            .unwrap()
+            .unwrap(),
+        first
+    );
+}
+
+#[test]
+fn each_genesis_grant_names_its_role_and_nothing_else_and_records_the_custody_stated() {
+    let (node, a, b) = (key(1), key(2), key(3));
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("authorized_keys");
+    let written = genesis(
+        &node,
+        &[
+            (&a, 'a', KeyCustody::NodeVolumeFile),
+            (&b, 'b', KeyCustody::HardwareStore),
+        ],
+    );
+    write_genesis_grants(
+        &dir,
+        &written,
+        &[a.verifying_key(), b.verifying_key()],
+        &node,
+    )
+    .unwrap();
+    let node_identity =
+        ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node.clone()).unwrap();
+    for (holder, custody) in [
+        (&a, KeyCustody::NodeVolumeFile),
+        (&b, KeyCustody::HardwareStore),
+    ] {
+        let hex = ryeos_engine::trust::compute_fingerprint(&holder.verifying_key());
+        let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+            &hex,
+            &dir,
+            &node_identity,
+        )
+        .unwrap()
+        .expect("a grant for every holder");
+        assert_eq!(grant.content.roles, ["full"]);
+        assert!(grant.content.capabilities.is_empty());
+        assert_eq!(
+            grant.content.conditions,
+            vec![Condition::Custody {
+                accepted: vec![custody]
+            }]
+        );
+        assert_eq!(grant.issued, Issuance::genesis(identity('e')));
+        assert_eq!(grant.expires_at, GrantExpiry::None);
+    }
+    let node_hex = ryeos_engine::trust::compute_fingerprint(&node.verifying_key());
+    let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+        &node_hex,
+        &dir,
+        &node_identity,
+    )
+    .unwrap()
+    .expect("a grant for the node's own key");
+    assert_eq!(own.content.roles, ["node-own"]);
+    assert!(own.content.capabilities.is_empty());
+    assert!(own.content.conditions.is_empty());
+}
+
+#[test]
+fn a_public_key_that_is_not_the_holders_is_refused() {
+    let (node, a, b) = (key(1), key(2), key(3));
+    let root = tempfile::tempdir().unwrap();
+    let error = write_genesis_grants(
+        &root.path().join("authorized_keys"),
+        &genesis(&node, &[(&a, 'a', KeyCustody::NodeVolumeFile)]),
+        &[b.verifying_key()],
+        &node,
+    )
+    .unwrap_err();
+    assert_eq!(code(&error), "genesis_invalid");
+}
