@@ -50,7 +50,7 @@ pub(crate) async fn check(app_root: &Path) -> CheckResult {
     .await
     {
         Ok(Ok(answer)) => from_answer(&answer),
-        Ok(Err(error)) => unanswered(&format!("{error:#}")),
+        Ok(Err(error)) => from_error(&error),
         Err(_) => unanswered(&format!(
             "the daemon did not answer within {} s",
             DEADLINE.as_secs()
@@ -58,13 +58,59 @@ pub(crate) async fn check(app_root: &Path) -> CheckResult {
     }
 }
 
+/// The capability the service declares for its caller.
+const REQUIRED_CAP: &str = "ryeos.execute.service.graph/replay-report";
+
 fn unanswered(error: &str) -> CheckResult {
     row(
         NA,
         json!({
             "state": "not_checked",
             "error": error,
-            "note": "the running daemon did not answer the replay report; the graph bundle may not be installed",
+            "note": "the running daemon did not answer the replay report",
+        }),
+    )
+}
+
+/// An error from asking the daemon. A daemon that answers with a refusal is
+/// not a node without the graph bundle: only an absent service is that.
+fn from_error(error: &crate::error::CliError) -> CheckResult {
+    use ryeos_client_transport::TransportError;
+    match error {
+        crate::error::CliError::Transport(TransportError::HttpError { status, body }) => {
+            from_http_error(*status, body)
+        }
+        other => unanswered(&format!("{other:#}")),
+    }
+}
+
+fn from_http_error(status: u16, body: &str) -> CheckResult {
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let code = parsed["code"]
+        .as_str()
+        .or_else(|| parsed["error"]["code"].as_str())
+        .unwrap_or("");
+    let absent = status == 404 || code.contains("not_found") || code.contains("unknown_endpoint");
+    if absent {
+        return row(
+            NA,
+            json!({
+                "state": "not_checked",
+                "http_status": status,
+                "code": code,
+                "note": "the replay report service is not installed on this node; the graph bundle may not be installed",
+            }),
+        );
+    }
+    row(
+        NA,
+        json!({
+            "state": "not_checked",
+            "http_status": status,
+            "code": code,
+            "error": body,
+            "note": "the running daemon refused the replay report",
+            "fix": format!("grant the operator `{REQUIRED_CAP}`, then run `ryeos node doctor` again"),
         }),
     )
 }
@@ -141,6 +187,36 @@ mod tests {
                 .unwrap()
                 .contains("run-scoped")
         );
+    }
+
+    #[test]
+    fn a_refusal_is_not_reported_as_a_missing_bundle() {
+        let refused = from_http_error(
+            403,
+            r#"{"code":"insufficient_capability","message":"caller lacks a capability"}"#,
+        );
+        assert_eq!(refused.status, NA);
+        assert_eq!(refused.detail["code"], "insufficient_capability");
+        assert!(
+            refused.detail["fix"]
+                .as_str()
+                .unwrap()
+                .contains("ryeos.execute.service.graph/replay-report")
+        );
+        assert!(!refused.detail["note"].as_str().unwrap().contains("bundle"));
+    }
+
+    #[test]
+    fn an_absent_service_says_the_graph_bundle_may_not_be_installed() {
+        let absent = from_http_error(404, r#"{"code":"item_not_found"}"#);
+        assert_eq!(absent.status, NA);
+        assert!(
+            absent.detail["note"]
+                .as_str()
+                .unwrap()
+                .contains("graph bundle")
+        );
+        assert!(absent.detail.get("fix").is_none());
     }
 
     #[test]
