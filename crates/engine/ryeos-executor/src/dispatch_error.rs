@@ -524,7 +524,10 @@ impl DispatchError {
             error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
                 Self::LaunchPreparationFailed {
                     code: "config_root_ambiguous".to_owned(),
-                    message: error.to_string(),
+                    message: {
+                        tracing::warn!(error = %error, "node config root is ambiguous");
+                        "the node-config directory is ambiguous".to_owned()
+                    },
                     classification: "configuration".to_owned(),
                     binding: None,
                     details: Box::new(BTreeMap::new()),
@@ -1479,5 +1482,28 @@ mod tests {
             body["details"],
             serde_json::json!({"dimension": "service_seconds", "declared": 3700, "remaining": 3000})
         );
+    }
+}
+
+/// A schema or resolution failure answered to the caller as the kind and the
+/// step that failed. The cause (paths, engine text) goes to the node log only.
+pub(crate) fn schema_misconfigured(
+    kind: &str,
+    step: &str,
+    cause: &dyn std::fmt::Display,
+) -> DispatchError {
+    tracing::warn!(kind, step, error = %cause, "schema misconfigured");
+    DispatchError::SchemaMisconfigured {
+        kind: kind.to_owned(),
+        detail: format!("{step} failed"),
+    }
+}
+
+/// A capability admission failure answered with the step; the cause goes to
+/// the node log only.
+pub(crate) fn capability_rejected(step: &str, cause: &dyn std::fmt::Display) -> DispatchError {
+    tracing::warn!(step, error = %cause, "capability rejected");
+    DispatchError::CapabilityRejected {
+        reason: format!("{step} failed"),
     }
 }

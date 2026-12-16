@@ -154,9 +154,12 @@ pub(crate) fn host_direct_provenance_before_admission(
     };
     let posture = execution
         .project_execution_posture(&output.composed.composed)
-        .map_err(|error| DispatchError::SchemaMisconfigured {
-            kind: item.kind.clone(),
-            detail: error.to_string(),
+        .map_err(|error| {
+            crate::dispatch_error::schema_misconfigured(
+                &item.kind,
+                "execution posture projection",
+                &error,
+            )
         })?;
     if !posture.is_host_direct() {
         return Ok(None);

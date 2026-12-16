@@ -284,9 +284,12 @@ pub(crate) async fn dispatch_subprocess(
                         .subject_resolution_authority
                         .clone(),
                 })
-                .map_err(|error| DispatchError::SchemaMisconfigured {
-                    kind: current_ref.kind.clone(),
-                    detail: format!("resolve subprocess protocol selection: {error}"),
+                .map_err(|error| {
+                    crate::dispatch_error::schema_misconfigured(
+                        &current_ref.kind,
+                        "resolve subprocess protocol selection",
+                        &error,
+                    )
                 })?;
             if effective.source.content_hash != verified.resolved.content_hash {
                 return Err(DispatchError::SchemaMisconfigured {
@@ -336,9 +339,12 @@ pub(crate) async fn dispatch_subprocess(
         exec,
         &composed_value,
     )
-    .map_err(|error| DispatchError::SchemaMisconfigured {
-        kind: current_ref.kind.clone(),
-        detail: error.to_string(),
+    .map_err(|error| {
+        crate::dispatch_error::schema_misconfigured(
+            &current_ref.kind,
+            "subprocess protocol validation",
+            &error,
+        )
     })?;
     check_dispatch_capabilities(&protocol.descriptor, request, declares_pushed_head)?;
 
@@ -705,7 +711,10 @@ fn report_preview_secret_presence(
         }
         error => DispatchError::LaunchPreparationFailed {
             code: "launch_secret_check_failed".to_owned(),
-            message: error.to_string(),
+            message: {
+                tracing::warn!(error = %error, "launch secret check failed");
+                "the launch secret check failed".to_owned()
+            },
             classification: "internal".to_owned(),
             binding: None,
             details: Box::new(std::collections::BTreeMap::new()),
@@ -836,9 +845,7 @@ fn validate_managed_effective_program(
     let resolution = admission.resolution_output().clone();
     let declared_caps = launch::derive_effective_caps(&resolution.composed);
     ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(&declared_caps).map_err(
-        |error| DispatchError::CapabilityRejected {
-            reason: error.to_string(),
-        },
+        |error| crate::dispatch_error::capability_rejected("composed grant check", &error),
     )?;
     let runtime_caps = crate::dispatch::mint_runtime_capability_caps(
         resolution.composed.composed.get("requires"),
@@ -1021,10 +1028,11 @@ async fn dispatch_tool_subprocess(
     )
     .map_err(|e| {
         super::reserved_namespace_shadow_error(&e).unwrap_or_else(|| {
-            DispatchError::SchemaMisconfigured {
-                kind: current_ref.kind.clone(),
-                detail: format!("failed to resolve executor-chain terminal for '{item_ref}': {e}"),
-            }
+            crate::dispatch_error::schema_misconfigured(
+                &current_ref.kind,
+                "resolve the executor-chain terminal",
+                &e,
+            )
         })
     })?;
     // The launch root and every executor hop must be admitted for their kind
@@ -1156,9 +1164,12 @@ async fn dispatch_tool_subprocess(
             )
         })
         .await
-        .map_err(|e| DispatchError::SubprocessRunFailed {
-            item_ref: resolved.item_ref.clone(),
-            detail: format!("validate_only join failure: {e}"),
+        .map_err(|e| {
+            tracing::warn!(item_ref = %resolved.item_ref, error = %e, "validate_only join failure");
+            DispatchError::SubprocessRunFailed {
+                item_ref: resolved.item_ref.clone(),
+                detail: "the validate-only run failed at step `join`".to_owned(),
+            }
         })?
         .map_err(|error| {
             typed_interpreter_refusal(&error).unwrap_or(DispatchError::Internal(error))
