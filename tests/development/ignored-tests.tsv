@@ -1,5 +1,5 @@
 file	count	reason	group	disposition
-crates/bin/daemon/tests/capacity_rollover_e2e.rs	1	runs 21 real service windows, about 14 minutes; set RYEOS_LONG_E2E=1 and run with --ignored	operator-measurement	needs:operator-measurement
+crates/bin/daemon/tests/capacity_rollover_e2e.rs	1	runs 21 real service windows, about 14 minutes; set RYEOS_LONG_E2E=1 and run with --ignored	long-e2e	job:long-e2e:1
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	build synthetic adapter bins and set RYEOS_TEST_SYNTHETIC_BIN_DIR	pinned-binary	needs:pinned-binary
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires a host-backed disposable harness plus exact Codex/producer/verifier binaries; current fast fixture refuses scope preflight	pinned-binary	needs:pinned-binary
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires an explicitly prepared disposable supervised node, pinned final installed image and exact signed fixture	pinned-binary	needs:pinned-binary
@@ -7,10 +7,10 @@ crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current daemo
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	2	requires current populated signed core/standard daemon test artifacts	signed-artifacts	needs:signed-artifacts
 crates/bin/daemon/tests/external_adapter_restart_e2e.rs	1	requires exact predownloaded Codex, static producer artifact/hash and current populated bundles	pinned-binary	needs:pinned-binary
 crates/bin/daemon/tests/leased_session_startup_e2e.rs	9	needs the built synthetic adapter binaries; see the module doc	pinned-binary	needs:pinned-binary
-crates/bin/daemon/tests/stub_probes_e2e.rs	9	measurement	operator-measurement	needs:operator-measurement
+crates/bin/daemon/tests/stub_probes_e2e.rs	9	measurement	kept-by-design-open: X-8 acceptance 2 allows a job or deletion, not needs:	needs:operator-measurement
 crates/daemon/ryeos-app/src/launch_stage_timings.rs	1	operator-run Phase 0 instrumentation overhead gate	operator-measurement	needs:operator-measurement
 crates/daemon/ryeos-app/src/scoped_producer_authority.rs	1	requires native local socket authority	native-authority	needs:native-authority
-crates/daemon/ryeos-bundle/src/preflight.rs	1	requires populated source-local core bundle	signed-artifacts	needs:signed-artifacts
+crates/daemon/ryeos-bundle/src/preflight.rs	1	requires populated source-local core bundle	bundle-state-job-candidate: needs derived bundle binaries in the source tree, which the bundles job restores; no job runs it yet	needs:signed-artifacts
 crates/daemon/ryeos-ui/tests/ui_hardening.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:1
 crates/daemon/ryeos-ui/tests/ui_invocations_dispatch.rs	3	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:3
 crates/daemon/ryeos-ui/tests/ui_project_authority.rs	1	requires populated handler binaries via scripts/populate-bundles.sh	needs a built binary	job:ui-ignored-tests:1

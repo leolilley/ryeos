@@ -11,7 +11,7 @@ guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
 
-def run(files, table):
+def run(files, table, workflow=None):
     """Check a throwaway tree: `files` is {path: text}, `table` is the tsv body under its header."""
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
@@ -22,7 +22,7 @@ def run(files, table):
         guard.TABLE = root / "t.tsv"
         guard.tracked_rust_files = lambda: sorted(files)
         guard.TOP = root
-        return guard.check()
+        return guard.check(workflow if workflow is not None else "")
 
 
 class IgnoredTestsGuard(unittest.TestCase):
@@ -57,6 +57,19 @@ class IgnoredTestsGuard(unittest.TestCase):
     def test_a_cfg_attr_ignore_is_seen(self):
         files = {"crates/a.rs": '#[cfg_attr(unix, ignore = "x")]\nfn t() {}\n'}
         self.assertTrue(run(files, ""))
+
+    def test_a_job_row_sum_that_differs_from_the_jobs_assert_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
+        row = "crates/a.rs\t1\tx\tg\tjob:ui-ignored-tests:1\n"
+        flow = "jobs:\n  ui-ignored-tests:\n    env:\n      EXPECTED: \"2\"\n"
+        problems = run(files, row, flow)
+        self.assertTrue(any("asserts 2" in p for p in problems), problems)
+        self.assertEqual(run(files, row, flow.replace('"2"', '"1"')), [])
+
+    def test_a_job_row_naming_a_job_with_no_assertion_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
+        problems = run(files, "crates/a.rs\t1\tx\tg\tjob:no-such-job:1\n", "jobs:\n  other:\n    x: 1\n")
+        self.assertTrue(any("no count assertion" in p for p in problems), problems)
 
     def test_a_needs_row_naming_no_known_input_fails(self):
         files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}

@@ -20,6 +20,7 @@ TABLE = Path(__file__).with_name("ignored-tests.tsv")
 HEADER = "file\tcount\treason\tgroup\tdisposition"
 ATTR = re.compile(r'(?m)^[ \t]*#\[(?:cfg_attr\([^\]]*?,\s*)?ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?[^\]]*\]')
 SCOPES = ("crates", "tests")
+WORKFLOW = Path(".github/workflows/ci.yml")
 INPUTS = ("pinned-binary", "paid-service", "operator-measurement", "signed-artifacts", "native-authority")
 
 
@@ -37,6 +38,41 @@ def scan():
             reason = m.group(1) if m.group(1) is not None else ""
             found[(f, reason)] = found.get((f, reason), 0) + 1
     return found
+
+
+def job_blocks(text):
+    """A workflow's top-level jobs as {name: its text}: a job key is a line `  name:` at two spaces."""
+    blocks, name, buf = {}, None, []
+    for line in text.splitlines():
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            if name:
+                blocks[name] = "\n".join(buf)
+            name, buf = m.group(1), []
+        elif name:
+            buf.append(line)
+    if name:
+        blocks[name] = "\n".join(buf)
+    return blocks
+
+
+def asserted_counts(text):
+    """The ignored-test count each counting CI job asserts, read from the workflow itself (never from the table)."""
+    jobs = job_blocks(text)
+    counts = {}
+    ui = [int(n) for n in re.findall(r'EXPECTED:\s*"(\d+)"', jobs.get("ui-ignored-tests", ""))]
+    touched = [int(n) for n in re.findall(r'EXPECTED:\s*"(\d+)"', jobs.get("touched-ui-ignored", ""))]
+    if ui:
+        counts["ui-ignored-tests"] = sum(ui)
+    if touched:
+        counts["touched-ui-ignored"] = sum(touched)
+    native = [int(n) for n in re.findall(r'/run-ignored"\s+(\d+)', jobs.get("process-scope-native", ""))]
+    if native:
+        counts["process-scope-native"] = sum(native)
+    long_e2e = [int(n) for n in re.findall(r"test result: ok\\\. (\d+) passed", jobs.get("long-e2e", ""))]
+    if long_e2e:
+        counts["long-e2e"] = sum(long_e2e)
+    return counts
 
 
 def read_table():
@@ -59,7 +95,24 @@ def write():
     print(f"wrote {len(new)} rows, {sum(new.values())} ignored tests")
 
 
-def check():
+def check_job_counts(table, asserted):
+    """Each `job:<name>:<count>` row's job must exist and assert exactly the sum of its rows' counts."""
+    problems, rows = [], {}
+    for (f, _), (n, _, disp) in table.items():
+        if disp.startswith("job:") and disp.count(":") == 2 and disp.rsplit(":", 1)[1].isdigit():
+            _, job, stated = disp.split(":")
+            if int(stated) != n:
+                problems.append(f"{f}: disposition says {stated} but the row counts {n}")
+            rows[job] = rows.get(job, 0) + n
+    for job, total in sorted(rows.items()):
+        if job not in asserted:
+            problems.append(f"job {job!r} is named by table rows but ci.yml has no count assertion for it")
+        elif asserted[job] != total:
+            problems.append(f"job {job!r} asserts {asserted[job]} in ci.yml but its table rows sum to {total}")
+    return problems
+
+
+def check(workflow_text=None):
     table = read_table(); tree = scan(); problems = []
     for key, n in tree.items():
         if key not in table:
@@ -82,6 +135,7 @@ def check():
                 problems.append(f"{key[0]}: a needs: row has an empty reason")
         elif not (disp.startswith("job:") and disp.count(":") == 2 and disp.rsplit(":", 1)[1].isdigit()):
             problems.append(f"{key[0]}: disposition {disp!r} is not job:<name>:<count> or needs:<input>")
+    problems += check_job_counts(table, asserted_counts(workflow_text if workflow_text is not None else (TOP / WORKFLOW).read_text()))
     return problems
 
 
