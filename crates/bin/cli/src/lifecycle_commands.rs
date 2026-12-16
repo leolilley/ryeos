@@ -2666,6 +2666,13 @@ struct InitArgs {
     #[arg(long)]
     operator_key: Option<PathBuf>,
 
+    /// Where the key given with --operator-key is held: `file` or
+    /// `hardware_store`. The node's genesis records it as you state it, and
+    /// the first grant's custody condition accepts only it. Required with
+    /// --operator-key.
+    #[arg(long, requires = "operator_key")]
+    operator_custody: Option<String>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     json: bool,
@@ -2740,7 +2747,15 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     let supplied_key = args
         .operator_key
         .as_deref()
-        .map(|path| ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root))
+        .map(|path| -> anyhow::Result<ryeos_node::SuppliedOperatorKey> {
+            let key = ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root)?;
+            match args.operator_custody.as_deref() {
+                Some(word) => {
+                    Ok(key.with_custody(ryeos_node::init::genesis::parse_key_custody(word)?))
+                }
+                None => Ok(key),
+            }
+        })
         .transpose()?;
     let interactive = supplied_key.is_none()
         && !args.json
@@ -10489,12 +10504,27 @@ mod tests {
             "local",
             "--operator-key",
             "/keys/roadmap-operator.pem",
+            "--operator-custody",
+            "file",
             "--non-interactive",
         ])
         .unwrap();
         assert_eq!(
             parsed.operator_key.as_deref(),
             Some(Path::new("/keys/roadmap-operator.pem"))
+        );
+        assert_eq!(parsed.operator_custody.as_deref(), Some("file"));
+        assert!(
+            InitArgs::try_parse_from([
+                "--node-profile",
+                "core",
+                "--host-class",
+                "local",
+                "--operator-custody",
+                "file",
+            ])
+            .is_err(),
+            "a custody with no supplied key is refused"
         );
     }
 

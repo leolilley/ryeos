@@ -192,9 +192,9 @@ node wrote for the operator's key at its first start. A stopped-node service
 whose capability that grant does not hold is refused with
 `service_cap_denied`, naming the capability; before, a stopped-node call was
 not checked at all. A node whose operator grant file is missing gets it back
-by starting the daemon once (`ryeos start`, then `ryeos stop`), which writes
-it; an operator whose grant was narrowed is given the capability with a new
-grant.
+with `ryeos node reset authorization --confirm` on the stopped node; starting
+the daemon no longer writes it. An operator whose grant was narrowed is given
+the capability with a new grant.
 
 ## The UI's pages refuse to be framed
 
@@ -228,6 +228,37 @@ Detector: none: the refusal codes are the signal.
 Operator steps:
 - Correct any directive whose `outputs` name a type outside the JSON Schema types.
 - Re-launch a run that fails on resume for a return it settled before this change.
+
+## First grants come from the node's genesis
+
+`ryeos init` now writes the node's grants. A first initialization writes a
+node-signed genesis record (`.ryeos/node/genesis.json`, schema
+`ryeos/node-genesis/v1`) naming the node's identity and key with the role its
+own grant holds, and the identity that ran first run with its key, its role
+and the custody stated for that key; then one grant per entry, naming only
+the role. The profile names the roles (`genesis_roles`: `full` for the first
+holder, `node-own` for the node); a profile without them, or naming a role no
+installed bundle provides, is refused (`profile_genesis_role_missing`,
+`profile_genesis_role_unknown`). The record is written once: an
+initialization that would write a different one is refused with
+`genesis_mismatch`, and a run over an initialized node writes no grant.
+Daemon start no longer writes the operator's grant.
+
+The operator key init makes is stated as a file on the node's volume. A key
+given with `--operator-key` needs `--operator-custody file` or
+`--operator-custody hardware_store`; without it init is refused with
+`genesis_holder_custody_missing`. Admission reads the custody genesis states
+only for the keys it names as holders, labelled "stated at genesis"; a value
+the node must find itself (`node_volume_file`) is never met by a statement.
+A statement that differs from what the node finds is refused at init
+(`genesis_custody_conflicts_with_node`); where genesis and a key's pinned
+principal record state different custodies, the key's custody is refused
+with `custody_conflict`, naming both. A real change of custody is a new key
+with its own pinned record, the old one retired.
+
+The full role's wildcard is passed on (`pass_on: true`): a holder of the full
+role may pass on what it holds, and no more. Rotating the operator key keeps
+the grant's roles and states the new key's custody, never the old one's.
 
 ## Cuts
 
@@ -530,6 +561,8 @@ Operator steps:
 - None: nothing needs doing on an existing node. To start the comparison on a node with no record, run the node's next policy generation replacement (`ryeos node reset policy-generation --node-profile <profile> --host-class <class> --confirm`).
 
 ### node-policy profile release-authority.yaml
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The release-authority profile's seven release-build recipe grants move from
 `ryeos.execute.config.bundle-release/<recipe>` to `ryeos.execute.config.release-execution/<recipe>`;
 a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
@@ -1090,6 +1123,8 @@ Operator steps:
 
 ### node-policy profile bundle-source.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1098,6 +1133,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile central-host.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1108,6 +1145,8 @@ Operator steps:
 
 ### node-policy profile contained-workflow.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1116,6 +1155,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile core-knowledge.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1126,6 +1167,8 @@ Operator steps:
 
 ### node-policy profile core-scheduling.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1134,6 +1177,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile core-workflow.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1144,6 +1189,8 @@ Operator steps:
 
 ### node-policy profile core.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1152,6 +1199,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile development.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1162,6 +1211,8 @@ Operator steps:
 
 ### node-policy profile hosted-controller.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1170,6 +1221,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile hosted-node.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1180,6 +1233,8 @@ Operator steps:
 
 ### node-policy profile hosted-workflow.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1188,6 +1243,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile local-inference.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
@@ -1198,6 +1255,8 @@ Operator steps:
 
 ### node-policy profile member.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1207,6 +1266,8 @@ Operator steps:
 
 ### node-policy profile standard-central-auth.yaml
 
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
+
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
 Detector: D4b
@@ -1215,6 +1276,8 @@ Operator steps:
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
 ### node-policy profile standard.yaml
+
+The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the roles of the grants a first initialization writes; see "First grants come from the node's genesis". An existing node is not changed: its grants stay as they are.
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 

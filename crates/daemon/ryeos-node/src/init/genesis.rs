@@ -8,162 +8,26 @@
 //! grant comes from; every later grant is issued by an act. The record never
 //! changes: an initialization that would write a different one is refused.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
-use ryeos_node_runtime::condition::{Condition, KeyCustody};
+use ryeos_engine::trust::{TrustStore, compute_fingerprint};
+use ryeos_node_runtime::condition::{Condition, CustodyProof, KeyCustody};
 use ryeos_node_runtime::identity::{
     AuthorizedBy, GrantContent, GrantExpiry, GrantTerms, Issuance, WildcardPolicy,
 };
+pub use ryeos_node_runtime::node_genesis::{
+    GenesisHolder, GenesisNode, NODE_GENESIS_SCHEMA, NodeGenesis, read_node_genesis,
+};
+use ryeos_node_runtime::node_genesis::{
+    NodeGenesisDocument, canonical_body, encode_signature, node_genesis_path,
+};
+use ryeos_node_runtime::node_policy::generation::GenesisRoles;
 use ryeos_state::principal_id::PrincipalId;
-use serde::{Deserialize, Serialize};
-
-use crate::offline_operation::contract::{decode_signature, encode_signature};
-
-/// Schema of the record's body.
-pub const NODE_GENESIS_SCHEMA: &str = "ryeos/node-genesis/v1";
-
-const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
 /// The label every genesis grant carries; display text only.
 const GENESIS_GRANT_LABEL: &str = "genesis";
-
-/// The node's own entry: its identity, its key and the role its key holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenesisNode {
-    pub identity: PrincipalId,
-    /// `fp:<sha256 hex>` of the node key.
-    pub key: String,
-    pub role: String,
-}
-
-/// One identity that holds a first grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenesisHolder {
-    pub identity: PrincipalId,
-    /// `fp:<sha256 hex>` of the key the grant is written for.
-    pub key: String,
-    pub role: String,
-    /// Where the holder said the key is held.
-    pub custody: KeyCustody,
-}
-
-/// The record's body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NodeGenesis {
-    pub schema: String,
-    pub node: GenesisNode,
-    pub holders: Vec<GenesisHolder>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NodeGenesisDocument {
-    body: NodeGenesis,
-    /// `ed25519:<base64>` by the node key over the canonical body.
-    signature: String,
-}
-
-/// Where the record lives.
-pub fn node_genesis_path(app_root: &Path) -> PathBuf {
-    app_root
-        .join(ryeos_engine::AI_DIR)
-        .join("node/genesis.json")
-}
-
-fn validate_key(key: &str, whose: &str) -> Result<()> {
-    let hex = key
-        .strip_prefix("fp:")
-        .with_context(|| format!("genesis_invalid: the {whose} key must be `fp:<sha256 hex>`"))?;
-    if hex.len() != 64
-        || !hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        bail!("genesis_invalid: the {whose} key must be `fp:<sha256 hex>`");
-    }
-    Ok(())
-}
-
-fn validate_role(role: &str, whose: &str) -> Result<()> {
-    ryeos_node_runtime::grant_body::validate_roles(&[role.to_owned()])
-        .map_err(|error| anyhow::anyhow!("genesis_invalid: the {whose} role: {error}"))
-}
-
-impl NodeGenesis {
-    /// Refuse a record that names no holder, a holder whose custody is not a
-    /// value this build knows, or a malformed key or role.
-    pub fn validate(&self) -> Result<()> {
-        if self.schema != NODE_GENESIS_SCHEMA {
-            bail!(
-                "genesis_invalid: schema `{}` is not {NODE_GENESIS_SCHEMA}",
-                self.schema
-            );
-        }
-        validate_key(&self.node.key, "node")?;
-        validate_role(&self.node.role, "node")?;
-        if self.holders.is_empty() {
-            bail!(
-                "genesis_no_holder: genesis names no identity to hold the first grant; \
-                 a node needs at least one"
-            );
-        }
-        for holder in &self.holders {
-            validate_key(&holder.key, "holder")?;
-            validate_role(&holder.role, "holder")?;
-            if holder.custody == KeyCustody::Unknown {
-                bail!(
-                    "genesis_holder_custody_missing: holder key {} states no custody this \
-                     release knows",
-                    holder.key
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
-fn canonical_body(genesis: &NodeGenesis) -> Result<String> {
-    Ok(lillux::canonical_json(&serde_json::to_value(genesis)?)?)
-}
-
-fn record_present(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_file() => Ok(true),
-        Ok(_) => bail!(
-            "genesis_invalid: {} is present and is not a regular file",
-            path.display()
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error).with_context(|| format!("inspect {}", path.display())),
-    }
-}
-
-/// The recorded genesis, verified under `node_key`; `None` when none exists.
-pub fn read_node_genesis(app_root: &Path, node_key: &VerifyingKey) -> Result<Option<NodeGenesis>> {
-    let path = node_genesis_path(app_root);
-    if !record_present(&path)? {
-        return Ok(None);
-    }
-    let bytes = lillux::read_regular_file_bounded_no_follow(&path, MAX_RECORD_BYTES)
-        .map_err(|error| anyhow::anyhow!("read genesis {}: {error}", path.display()))?;
-    let document: NodeGenesisDocument = serde_json::from_slice(&bytes)
-        .with_context(|| format!("genesis_invalid: parse {}", path.display()))?;
-    document.body.validate()?;
-    let signature = decode_signature(&document.signature)
-        .context("genesis_invalid: the genesis signature is not readable")?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .context("genesis_invalid: the genesis is not signed by this node")?;
-    Ok(Some(document.body))
-}
 
 /// Write `genesis`, signed by `node_key`. A record already present that
 /// equals it is left as it is; one that differs is refused, and nothing is
@@ -287,6 +151,161 @@ pub fn write_genesis_grants(
         node_key,
         &now,
     )
+}
+
+/// What a first initialization's genesis is made from.
+pub(super) struct FirstGenesis<'a> {
+    pub app_root: &'a Path,
+    /// The selected profile's genesis roles; a profile that names none is
+    /// refused.
+    pub roles: Option<&'a GenesisRoles>,
+    /// The node's trust as initialization leaves it, which names both keys'
+    /// identities.
+    pub trust: &'a TrustStore,
+    pub node_key: &'a SigningKey,
+    /// The key of the identity that ran first run.
+    pub holder_key: &'a VerifyingKey,
+    /// Where that identity said its key is held.
+    pub holder_custody: KeyCustody,
+}
+
+/// Write the node's genesis and the grants it names. Runs on a first
+/// initialization, after the bundles are installed and the keys are
+/// recorded: the roles the profile names must be role items installed by
+/// then, and the custody stated for the holder's key must agree with what
+/// the node finds and with what a pinned record states.
+pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
+    let roles = first.roles.context(
+        "profile_genesis_role_missing: the selected node profile names no genesis_roles; a \
+         first initialization needs the role its first holder's grant names and the role the \
+         node's own grant names",
+    )?;
+    for (whose, role) in [("first_holder", &roles.first_holder), ("node", &roles.node)] {
+        ryeos_node_runtime::grant_body::validate_roles(std::slice::from_ref(role)).map_err(
+            |error| anyhow::anyhow!("profile_genesis_role_unknown: genesis_roles.{whose}: {error}"),
+        )?;
+        if !role_item_installed(first.app_root, role)? {
+            bail!(
+                "profile_genesis_role_unknown: genesis_roles.{whose} names role `{role}`, which \
+                 no installed bundle provides"
+            );
+        }
+    }
+    let node_fp = compute_fingerprint(&first.node_key.verifying_key());
+    let holder_fp = compute_fingerprint(first.holder_key);
+    require_custody_agrees(
+        first.app_root,
+        &node_fp,
+        first.trust,
+        &holder_fp,
+        first.holder_custody,
+    )?;
+    let genesis = NodeGenesis {
+        schema: NODE_GENESIS_SCHEMA.to_owned(),
+        node: GenesisNode {
+            identity: identity_of_key(first.trust, &node_fp)?,
+            key: format!("fp:{node_fp}"),
+            role: roles.node.clone(),
+        },
+        holders: vec![GenesisHolder {
+            identity: identity_of_key(first.trust, &holder_fp)?,
+            key: format!("fp:{holder_fp}"),
+            role: roles.first_holder.clone(),
+            custody: first.holder_custody,
+        }],
+    };
+    write_node_genesis(first.app_root, first.node_key, &genesis)?;
+    write_genesis_grants(
+        &first
+            .app_root
+            .join(ryeos_engine::AI_DIR)
+            .join("node/auth/authorized_keys"),
+        &genesis,
+        std::slice::from_ref(first.holder_key),
+        first.node_key,
+    )
+}
+
+/// Refuse a stated custody that differs from what the node finds for the
+/// key, or from what the key's pinned record states. A key file on the
+/// node's volume is stated only where the node finds it.
+fn require_custody_agrees(
+    app_root: &Path,
+    node_fp: &str,
+    trust: &TrustStore,
+    holder_fp: &str,
+    stated: KeyCustody,
+) -> Result<()> {
+    let found =
+        match ryeos_node_runtime::condition::key_custody(app_root, node_fp, trust, holder_fp) {
+            Some((found, CustodyProof::FoundByNode)) => Some(found),
+            _ => None,
+        };
+    match found {
+        Some(found) if found != stated => bail!(
+            "genesis_custody_conflicts_with_node: the holder key fp:{holder_fp} is stated as {} \
+             but the node finds it as {}",
+            custody_word(stated),
+            custody_word(found)
+        ),
+        None if stated == KeyCustody::NodeVolumeFile => bail!(
+            "genesis_custody_conflicts_with_node: the holder key fp:{holder_fp} is stated as \
+             node_volume_file but the node finds no key file of it on its volume"
+        ),
+        _ => {}
+    }
+    if let Some(record) = trust.stated_custody(holder_fp)
+        && record != stated
+    {
+        bail!(
+            "genesis_custody_conflicts_with_record: the holder key fp:{holder_fp} is stated as {} \
+             and its pinned record states {}",
+            custody_word(stated),
+            custody_word(record)
+        );
+    }
+    Ok(())
+}
+
+fn custody_word(custody: KeyCustody) -> String {
+    serde_json::to_value(custody)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("{custody:?}"))
+}
+
+/// The custody a command line names, by its data word (`file`,
+/// `hardware_store`, ...). `unknown` is no custody and is refused.
+pub fn parse_key_custody(word: &str) -> Result<KeyCustody> {
+    let custody: KeyCustody = serde_json::from_value(serde_json::Value::String(word.to_owned()))
+        .map_err(|_| {
+            anyhow::anyhow!("genesis_holder_custody_missing: `{word}` is not a custody")
+        })?;
+    if custody == KeyCustody::Unknown {
+        bail!("genesis_holder_custody_missing: `{word}` states no custody");
+    }
+    Ok(custody)
+}
+
+/// Whether an installed bundle provides the role item `role`.
+fn role_item_installed(app_root: &Path, role: &str) -> Result<bool> {
+    let bundles = app_root.join(ryeos_engine::AI_DIR).join("bundles");
+    for bundle in super::installed_bundle_names(app_root)? {
+        let path = bundles
+            .join(&bundle)
+            .join(ryeos_engine::AI_DIR)
+            .join("node/roles")
+            .join(format!("{role}.yaml"));
+        if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn identity_of_key(trust: &TrustStore, fingerprint: &str) -> Result<PrincipalId> {
+    ryeos_node_runtime::identity::identity_of_key(trust, fingerprint)
+        .with_context(|| format!("the identity of key fp:{fingerprint}"))
 }
 
 #[cfg(test)]
