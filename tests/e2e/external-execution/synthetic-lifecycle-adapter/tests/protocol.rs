@@ -576,6 +576,45 @@ fn shipped_external_codex_profile_is_explicit_and_closed() {
     assert!(profile["credential_subject"].is_object());
 }
 
+/// Wait until no process holds `path` open. A file this test just wrote is
+/// executed next; a child forked by another test thread while the write was
+/// open keeps the descriptor until it execs, and executing the file in that
+/// window fails with ETXTBSY (exit 126 from a shell). Every other holder is
+/// named if one stays past the deadline.
+fn wait_until_no_process_holds_open(path: &Path) {
+    let target = path.canonicalize().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let mut holders = Vec::new();
+        for process in std::fs::read_dir("/proc").unwrap().flatten() {
+            let name = process.file_name();
+            let Some(pid) = name
+                .to_str()
+                .filter(|name| name.bytes().all(|b| b.is_ascii_digit()))
+            else {
+                continue;
+            };
+            let Ok(descriptors) = std::fs::read_dir(process.path().join("fd")) else {
+                continue;
+            };
+            if descriptors.flatten().any(|descriptor| {
+                std::fs::read_link(descriptor.path()).is_ok_and(|link| link == target)
+            }) {
+                holders.push(pid.to_owned());
+            }
+        }
+        if holders.is_empty() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} is still held open by processes {holders:?}",
+            target.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn install_joined_runtime_files(runtime: &Path) {
     std::fs::create_dir_all(runtime.join("bin")).unwrap();
     let candidate = Path::new(env!(
@@ -590,6 +629,7 @@ fn install_joined_runtime_files(runtime: &Path) {
     ] {
         std::fs::copy(source, &destination).unwrap();
         std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o700)).unwrap();
+        wait_until_no_process_holds_open(&destination);
     }
     lillux::platform::install_native_runtime_libraries(runtime, &[candidate, provider]).unwrap();
 }
@@ -4497,6 +4537,7 @@ async fn run_production_tls_candidate(
             std::fs::Permissions::from_mode(0o700),
         )
         .unwrap();
+        wait_until_no_process_holds_open(&runtime.path().join("bin/codex"));
     } else {
         install_joined_runtime_files(runtime.path());
     }
