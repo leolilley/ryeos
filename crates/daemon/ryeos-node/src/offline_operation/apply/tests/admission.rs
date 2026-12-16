@@ -107,7 +107,7 @@ fn a_genesis_grant_whose_key_now_acts_for_another_identity_is_refused() {
 }
 
 /// Overwrite every signer record so the node's trust registry does not load.
-fn break_the_registry(fx: &Fixture) {
+fn break_the_signer_records(fx: &Fixture) {
     let signers = ryeos_engine::trust::signers_dir(fx.path());
     for entry in std::fs::read_dir(&signers).unwrap() {
         let path = entry.unwrap().path();
@@ -118,15 +118,43 @@ fn break_the_registry(fx: &Fixture) {
     assert!(ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).is_err());
 }
 
+/// Put an event that does not read into the registry's event chain, so the
+/// registry does not load while the signer records still do.
+fn break_the_registry(fx: &Fixture) {
+    let events = ryeos_engine::trust::events_dir(fx.path());
+    std::fs::create_dir_all(&events).unwrap();
+    std::fs::write(events.join("unreadable.json"), b"not a trust event").unwrap();
+    assert!(ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).is_err());
+}
+
 #[test]
 fn with_an_unloadable_registry_the_first_holders_direct_entries_still_admit() {
     let fx = fixture();
     break_the_registry(&fx);
-    // The grant's custody condition is met from the custody its genesis
-    // issuance states, with no registry to read.
+    // The operator's key is still found on the node's volume (its record
+    // reads), so the grant's custody condition is met with no registry.
     fx.drop_request(&fx.sign(fx.restart_body()));
     let report = fx.run();
     assert_eq!(report.applied.len(), 1, "{:?}", fx.refusals());
+}
+
+#[test]
+fn with_unreadable_signer_records_a_key_file_on_the_volume_is_not_found() {
+    let fx = fixture();
+    break_the_signer_records(&fx);
+    // A key file on the node's volume counts only when the node finds it,
+    // and with no operator record the node cannot tell the key is its
+    // operator's: stated at genesis, it is not accepted.
+    fx.drop_request(&fx.sign(fx.restart_body()));
+    fx.run();
+    let refusals = fx.refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].body.reason, RefusalReason::ConditionUnmet);
+    assert!(
+        refusals[0].body.detail.contains("not found by the node"),
+        "{}",
+        refusals[0].body.detail
+    );
 }
 
 #[test]
