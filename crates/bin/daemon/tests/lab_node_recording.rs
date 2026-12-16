@@ -205,6 +205,13 @@ fn list_files(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
 
 /// Whether a file's text may be printed: small, a text form, and nothing
 /// that holds a private key or a secret.
+/// The name in a "missing field `name`" refusal, when an answer carries one.
+fn missing_field(body: &Value) -> Option<String> {
+    let text = body.get("error")?.as_str()?;
+    let rest = text.split("missing field `").nth(1)?;
+    Some(rest.split('`').next()?.to_string())
+}
+
 fn printable(relative: &str, size: u64) -> bool {
     if size > MAX_FILE_BYTES {
         return false;
@@ -219,8 +226,10 @@ fn printable(relative: &str, size: u64) -> bool {
         return false;
     }
     // Installed bundle content is the repository's own; only the node's own
-    // records are worth printing.
-    if lower.contains("/bundles/") || lower.contains("/objects/") {
+    // records are worth printing. The node's record of each installed bundle
+    // is one of those.
+    let registration = lower.starts_with(".ryeos/node/bundles/");
+    if (lower.contains("/bundles/") && !registration) || lower.contains("/objects/") {
         return false;
     }
     [".yaml", ".yml", ".json", ".toml", ".md"]
@@ -354,7 +363,30 @@ async fn record_a_node() {
     }
     for item in &services {
         match params_for(item, &known, false) {
-            Ok(params) => call(&rig, &mut recorder, "required_only", &item.item_ref, params).await,
+            Ok(mut params) => {
+                // Some reads name an input only in their handler: fill what a
+                // refusal asks for, when its value is known, and ask again.
+                for _ in 0..4 {
+                    let outcome = tokio::time::timeout(
+                        Duration::from_secs(60),
+                        rig.h.post_execute(&item.item_ref, ".", params.clone()),
+                    )
+                    .await;
+                    let asked = match &outcome {
+                        Ok(Ok((status, body))) if status.as_u16() == 400 => missing_field(body),
+                        _ => None,
+                    };
+                    let found =
+                        asked.and_then(|name| known.get(&name).cloned().map(|value| (name, value)));
+                    match found {
+                        Some((name, value)) if params.is_object() => {
+                            params[name.as_str()] = value;
+                        }
+                        _ => break,
+                    }
+                }
+                call(&rig, &mut recorder, "required_only", &item.item_ref, params).await
+            }
             Err(missing) => recorder.put(json!({
                 "record": "skipped",
                 "read": item.item_ref,
@@ -382,6 +414,58 @@ async fn record_a_node() {
                 call(&rig, &mut recorder, label, &item.item_ref, params).await;
             }
         }
+    }
+
+    // Pass three: the whole event chain of every thread the node lists, with
+    // its folded timeline and its detail. A tool a run calls is a thread of
+    // its own, so this reaches chains the runs above did not name.
+    let listed = tokio::time::timeout(
+        Duration::from_secs(60),
+        rig.h.post_execute("service:threads/list", ".", json!({})),
+    )
+    .await;
+    let mut roots: Vec<String> = Vec::new();
+    if let Ok(Ok((_, body))) = listed {
+        let rows = body
+            .pointer("/result/rows")
+            .or_else(|| body.pointer("/rows"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for row in rows {
+            if let Some(root) = row.get("chain_root_id").and_then(Value::as_str) {
+                if !roots.iter().any(|seen| seen == root) {
+                    roots.push(root.to_string());
+                }
+            }
+        }
+    }
+    for root in &roots {
+        let chain = json!({"chain_root_id": root});
+        call(
+            &rig,
+            &mut recorder,
+            "every_chain",
+            "service:events/chain_replay",
+            chain.clone(),
+        )
+        .await;
+        call(
+            &rig,
+            &mut recorder,
+            "every_chain",
+            "service:threads/timeline",
+            chain,
+        )
+        .await;
+        call(
+            &rig,
+            &mut recorder,
+            "every_chain",
+            "service:threads/get",
+            json!({"thread_id": root}),
+        )
+        .await;
     }
 
     record_files(&mut recorder, "node", &rig.h.state_path);
