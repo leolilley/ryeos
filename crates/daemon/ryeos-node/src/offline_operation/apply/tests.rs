@@ -62,8 +62,8 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &S
         &crate::init::genesis::first_holder_content(
             &ryeos_node_runtime::grant_body::test_identity(),
             "full",
-            ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
         ),
+        Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
         node.signing_key(),
         "2026-01-01T00:00:00Z",

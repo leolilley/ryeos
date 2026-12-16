@@ -63,10 +63,21 @@ pub fn write_node_genesis(
         .map_err(|error| anyhow::anyhow!("write genesis {}: {error}", path.display()))
 }
 
-/// The grant genesis writes for `identity`'s `key`: the role and nothing
-/// else, with any `conditions` the entry records, issued at genesis by the
-/// node and never lapsing.
-#[allow(clippy::too_many_arguments)]
+/// The custody condition a first holder's grant carries: a key held on a
+/// device or on the node, never in a browser. It is a rule, not the holder's
+/// own custody, so a grant passed on from it can be met by a receiver held
+/// elsewhere than the holder; the holder's own custody is stated on the
+/// grant's issuance.
+pub fn genesis_custody_condition() -> Condition {
+    Condition::Custody {
+        accepted: vec![
+            KeyCustody::File,
+            KeyCustody::HardwareStore,
+            KeyCustody::NodeVolumeFile,
+        ],
+    }
+}
+
 /// The offline operations as direct capabilities of a first holder's grant,
 /// from the operation table: each exact scope at scope any. One only the
 /// local signer may ask for is kept, never passed on.
@@ -85,30 +96,28 @@ pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
 }
 
 /// A first holder's grant content: `role`, the offline operations, and the
-/// custody condition stating where its key is held.
-pub fn first_holder_content(
-    identity: &PrincipalId,
-    role: &str,
-    custody: KeyCustody,
-) -> GrantContent {
+/// genesis custody rule. The holder's own custody is stated on the grant's
+/// issuance, not here.
+pub fn first_holder_content(identity: &PrincipalId, role: &str) -> GrantContent {
     GrantContent {
         identity: identity.clone(),
         label: GENESIS_GRANT_LABEL.to_owned(),
         roles: vec![role.to_owned()],
         capabilities: first_holder_offline_capabilities(),
-        conditions: vec![Condition::Custody {
-            accepted: vec![custody],
-        }],
+        conditions: vec![genesis_custody_condition()],
     }
 }
 
-/// Write one genesis grant for `key`, giving `content`, issued by the node.
-/// `request_digest` names the signed request that asked for it, when one did.
+/// Write one genesis grant for `key`, giving `content`, issued by the node
+/// and never lapsing. A first holder's grant states the holder's `custody`
+/// on its issuance; the node's own grant states none. `request_digest`
+/// names the signed request that asked for it, when one did.
 #[allow(clippy::too_many_arguments)]
 pub fn write_genesis_grant(
     authorized_keys_dir: &Path,
     key: &VerifyingKey,
     content: &GrantContent,
+    custody: Option<KeyCustody>,
     node_identity: &PrincipalId,
     node_key: &SigningKey,
     now: &str,
@@ -117,6 +126,10 @@ pub fn write_genesis_grant(
     let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
     let key_b64 =
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes());
+    let issued = match custody {
+        Some(custody) => Issuance::genesis(node_identity.clone()).with_receiver_custody(custody),
+        None => Issuance::genesis(node_identity.clone()),
+    };
     ryeos_node_runtime::identity::write_authorized_key_toml(
         authorized_keys_dir,
         &fingerprint,
@@ -129,7 +142,7 @@ pub fn write_genesis_grant(
         &GrantTerms {
             expires_at: GrantExpiry::None,
             authorized_by: AuthorizedBy::principal_request(&fingerprint, request_digest),
-            issued: Issuance::genesis(node_identity.clone()),
+            issued,
         },
         node_key,
         // Genesis grants are the node's first grants and never lapse; the
@@ -169,7 +182,8 @@ pub fn write_genesis_grants(
         write_genesis_grant(
             authorized_keys_dir,
             key,
-            &first_holder_content(&holder.identity, &holder.role, holder.custody),
+            &first_holder_content(&holder.identity, &holder.role),
+            Some(holder.custody),
             &genesis.node.identity,
             node_key,
             &now,
@@ -186,6 +200,7 @@ pub fn write_genesis_grants(
             capabilities: Vec::new(),
             conditions: Vec::new(),
         },
+        None,
         &genesis.node.identity,
         node_key,
         &now,

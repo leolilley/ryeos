@@ -1089,6 +1089,22 @@ pub fn write_authorized_key_with_scopes(
     signer_sk: &SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
+    let capabilities = scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
+        .collect::<Vec<_>>();
+    write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
+}
+
+/// Like [`write_authorized_key_with_scopes`] with each capability's scope
+/// stated, for tests that judge scope own against another identity's record.
+/// `signer_sk` MUST be the node identity.
+pub fn write_authorized_key_with_capabilities(
+    state_path: &Path,
+    subject_sk: &SigningKey,
+    signer_sk: &SigningKey,
+    capabilities: &[ryeos_node_runtime::grant_body::GrantCapability],
+) -> Result<()> {
     let vk = subject_sk.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let auth_dir = state_path
@@ -1101,14 +1117,13 @@ pub fn write_authorized_key_with_scopes(
         &auth_dir,
         &fp,
         &key_b64,
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            solo_identity(&fp)?,
-            "fast-fixture-authorized-key",
-            &scopes
-                .iter()
-                .map(|scope| (*scope).to_string())
-                .collect::<Vec<_>>(),
-        ),
+        &ryeos_node_runtime::identity::GrantContent {
+            identity: solo_identity(&fp)?,
+            label: "fast-fixture-authorized-key".to_owned(),
+            roles: Vec::new(),
+            capabilities: capabilities.to_vec(),
+            conditions: Vec::new(),
+        },
         FAST_FIXTURE_TIME,
         // Fixture grants outlive any test run; they exercise nothing about
         // expiry.

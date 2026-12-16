@@ -112,7 +112,7 @@ fn the_same_genesis_again_is_kept_and_a_different_one_is_refused() {
 }
 
 #[test]
-fn each_genesis_grant_names_its_role_and_nothing_else_and_records_the_custody_stated() {
+fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders_custody() {
     let (node, a, b) = (key(1), key(2), key(3));
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("authorized_keys");
@@ -151,11 +151,12 @@ fn each_genesis_grant_names_its_role_and_nothing_else_and_records_the_custody_st
         );
         assert_eq!(
             grant.content.conditions,
-            vec![Condition::Custody {
-                accepted: vec![custody]
-            }]
+            vec![super::genesis_custody_condition()]
         );
-        assert_eq!(grant.issued, Issuance::genesis(identity('e')));
+        assert_eq!(
+            grant.issued,
+            Issuance::genesis(identity('e')).with_receiver_custody(custody)
+        );
         assert_eq!(grant.expires_at, GrantExpiry::None);
     }
     let node_hex = ryeos_engine::trust::compute_fingerprint(&node.verifying_key());

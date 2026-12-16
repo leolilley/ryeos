@@ -133,9 +133,10 @@ pub struct Issuance {
     /// self-enrolment evidence, or `genesis`. Absent on a passed-on grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
-    /// Where the receiving key's private half is held, as the issuer stated
-    /// it when it passed the grant on. Stated only on a passed-on grant; the
-    /// node cannot check it, and a custody condition judges it as stated.
+    /// Where the receiving key's private half is held, as stated when the
+    /// grant was issued: by the issuer of a passed-on grant, or at genesis
+    /// for a first holder's key. Stated on no other admission; the node
+    /// cannot check it, and a custody condition judges it as stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custody: Option<ryeos_engine::trust::KeyCustody>,
 }
@@ -157,8 +158,8 @@ impl Issuance {
         }
     }
 
-    /// This passed-on grant with the receiving key's custody as the issuer
-    /// states it.
+    /// This passed-on or genesis grant with the receiving key's custody as
+    /// it is stated when the grant is issued.
     pub fn with_receiver_custody(mut self, custody: ryeos_engine::trust::KeyCustody) -> Self {
         self.custody = Some(custody);
         self
@@ -228,10 +229,12 @@ impl Issuance {
             _ => {}
         }
         match (self.kind, self.custody) {
-            (IssueKind::Admission, Some(_)) => {
+            (IssueKind::Admission, Some(_))
+                if self.evidence.as_deref() != Some(GENESIS_EVIDENCE) =>
+            {
                 return Err(GrantFieldError::new(
                     "issued.custody",
-                    "is stated only on a passed-on grant",
+                    "is stated only on a passed-on or genesis grant",
                 ));
             }
             (_, Some(ryeos_engine::trust::KeyCustody::Unknown)) => {
