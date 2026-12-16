@@ -114,6 +114,13 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(length) if length else b''
         return json.loads(raw) if raw else {}
 
+    def trace(self):
+        # Refused events are recorded with their type, so the worker's
+        # requests show up in the chain's events (the only channel out).
+        if self.path == '/global/health':
+            return
+        emit('double.saw.%s.%s' % (self.command, self.path.replace('/', '_')[:100]), {})
+
     def fail(self, error):
         # The only channel out of the isolated worker is the event stream: an
         # event of an unknown type is refused by the bridge and recorded with
@@ -128,6 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(error)
 
     def do_GET_inner(self):
+        self.trace()
         if not self.authorized():
             return
         if self.path == '/global/health':
@@ -154,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(error)
 
     def do_POST_inner(self):
+        self.trace()
         if not self.authorized():
             return
         body = self.read_body()
@@ -177,6 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(error)
 
     def do_PATCH_inner(self):
+        self.trace()
         if not self.authorized():
             return
         body = self.read_body()
