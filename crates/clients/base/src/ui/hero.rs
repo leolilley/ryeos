@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::content::field_path;
+use crate::signature_wording::SignatureWording;
 
 /// At most this many numerals and actions on one hero.
 pub const HERO_MAX_NUMERALS: usize = 4;
@@ -221,25 +222,16 @@ pub struct RyeosHeroProvenanceVm {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer_name: Option<String>,
     pub text: String,
+    /// The line drawn, worded by the signed signature entry.
+    pub line: String,
 }
 
 impl RyeosHeroProvenanceVm {
-    /// The provenance line every renderer draws: `signed by <signer>` and the
-    /// authored parts, the signer named by the node's label or, without one,
-    /// the first eight characters of its fingerprint.
+    /// The provenance line every renderer draws, worded by the signed
+    /// signature entry: the signer named by the node's label or, without
+    /// one, by its key, then the authored parts.
     pub fn line(&self) -> String {
-        let signer = self.signer_name.clone().unwrap_or_else(|| {
-            self.signer_fingerprint
-                .trim_start_matches("fp:")
-                .chars()
-                .take(SHORT_FINGERPRINT_CHARS)
-                .collect()
-        });
-        if self.text.is_empty() {
-            format!("signed by {signer}")
-        } else {
-            format!("signed by {signer}{HERO_PART_SEPARATOR}{}", self.text)
-        }
+        self.line.clone()
     }
 }
 
@@ -274,6 +266,7 @@ pub fn build_hero(
     affordances: &[Value],
     position: Option<&str>,
     now_ms: u64,
+    wording: &SignatureWording,
 ) -> RyeosHeroVm {
     let empty = Value::Null;
     let record = record.unwrap_or(&empty);
@@ -303,7 +296,7 @@ pub fn build_hero(
         provenance: spec
             .provenance
             .as_ref()
-            .and_then(|provenance| build_provenance(provenance, record, now_ms)),
+            .and_then(|provenance| build_provenance(provenance, record, now_ms, wording)),
         view_ref: String::new(),
         record: record.clone(),
     }
@@ -521,6 +514,7 @@ fn build_provenance(
     provenance: &HeroProvenance,
     record: &Value,
     now_ms: u64,
+    wording: &SignatureWording,
 ) -> Option<RyeosHeroProvenanceVm> {
     let signer = field_path(record, &provenance.signer)?;
     if signer.get("trusted").and_then(Value::as_bool) != Some(true) {
@@ -530,14 +524,21 @@ fn build_provenance(
         .get("fingerprint")
         .and_then(Value::as_str)
         .filter(|fingerprint| !fingerprint.is_empty())?;
+    let name = signer
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty());
+    let text = join_parts(&provenance.parts, record, now_ms);
+    let short: String = fingerprint
+        .trim_start_matches("fp:")
+        .chars()
+        .take(SHORT_FINGERPRINT_CHARS)
+        .collect();
     Some(RyeosHeroProvenanceVm {
         signer_fingerprint: fingerprint.to_owned(),
-        signer_name: signer
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned),
-        text: join_parts(&provenance.parts, record, now_ms),
+        signer_name: name.map(str::to_owned),
+        line: wording.signed_by_line(name, &short, &text),
+        text,
     })
 }
 
@@ -578,7 +579,14 @@ mod tests {
             "running": 3, "need_you": 2, "spend": {"unit": "usd", "value": "4.1800000"},
             "signer": {"fingerprint": "fp:abc", "name": "leo", "trusted": true}
         });
-        let hero = build_hero(&home(), Some(&record), &enter(), Some("01 / 05"), 0);
+        let hero = build_hero(
+            &home(),
+            Some(&record),
+            &enter(),
+            Some("01 / 05"),
+            0,
+            SignatureWording::shipped_ref(),
+        );
         assert_eq!(hero.eyebrow, "PROJECT · 01 / 05");
         assert_eq!(hero.title, "ryeos");
         assert_eq!(
@@ -604,12 +612,26 @@ mod tests {
 
     #[test]
     fn absence_is_a_dash_and_never_a_zero() {
-        let hero = build_hero(&home(), Some(&json!({"name": "x"})), &enter(), None, 0);
+        let hero = build_hero(
+            &home(),
+            Some(&json!({"name": "x"})),
+            &enter(),
+            None,
+            0,
+            SignatureWording::shipped_ref(),
+        );
         for numeral in &hero.numerals[..3] {
             assert_eq!(numeral.value, HERO_ABSENT, "{}", numeral.label);
             assert_eq!(numeral.state, RyeosHeroNumeralState::Absent);
         }
-        let before_answer = build_hero(&home(), None, &enter(), None, 0);
+        let before_answer = build_hero(
+            &home(),
+            None,
+            &enter(),
+            None,
+            0,
+            SignatureWording::shipped_ref(),
+        );
         assert_eq!(before_answer.title, "");
         assert!(
             before_answer.numerals[..3]
@@ -682,9 +704,16 @@ mod tests {
         ] {
             let record = json!({"name": "x", "signer": signer});
             assert!(
-                build_hero(&home(), Some(&record), &enter(), None, 0)
-                    .provenance
-                    .is_none(),
+                build_hero(
+                    &home(),
+                    Some(&record),
+                    &enter(),
+                    None,
+                    0,
+                    SignatureWording::shipped_ref()
+                )
+                .provenance
+                .is_none(),
                 "{signer}"
             );
         }
@@ -727,6 +756,7 @@ mod tests {
             &affordances,
             None,
             0,
+            SignatureWording::shipped_ref(),
         );
         assert!(hidden.actions.is_empty());
         let shown = build_hero(
@@ -735,6 +765,7 @@ mod tests {
             &affordances,
             None,
             0,
+            SignatureWording::shipped_ref(),
         );
         assert_eq!(shown.actions.len(), 1);
         assert!(!shown.actions[0].primary);
