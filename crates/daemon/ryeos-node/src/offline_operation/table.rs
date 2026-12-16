@@ -256,7 +256,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.policy-apply",
         authority_bearing: true,
-        local_signer_only: false,
+        local_signer_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,

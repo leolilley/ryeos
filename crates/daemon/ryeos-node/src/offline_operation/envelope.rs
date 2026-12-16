@@ -1,13 +1,19 @@
 //! Envelope checks: who signed a request and whether they may ask for it.
 //!
-//! The order is fixed. The node fingerprint comes first, then the signature,
-//! then the signer's grant, read from disk afresh for every request. Then the
-//! operation's exact scope, the authority-bearing rule, the request's time
-//! window, and its schema.
+//! The order is fixed. The node fingerprint comes first, then the signer's
+//! grant, read from disk afresh for every request, then the signature. Then
+//! the one check judges the grant for the operation's exact scope, then the
+//! delivery rule and the authority-bearing rule, the request's time window,
+//! and its schema.
 //!
-//! Remote operators are verified here directly against their grant's key and
-//! origin site. That is deliberately not the online admission path, which
-//! needs a forwarding proof an offline document cannot carry.
+//! Every signer, the node's operator included, acts by its stored grant. The
+//! check reads only the grant's direct capabilities: offline operations are
+//! judged before the node's bundles are read, so no role gives one. A signer
+//! on the node's own machine names no grant digest and is judged against its
+//! grant as it stands; a remote operator names the digest and origin site of
+//! the grant it signed under, and is verified here directly against them.
+//! That is deliberately not the online admission path, which needs a
+//! forwarding proof an offline document cannot carry.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -68,6 +74,35 @@ fn refuse<T>(reason: RefusalReason, detail: impl Into<String>) -> Result<T, Refu
     Err(Refusal::new(reason, detail))
 }
 
+/// The envelope's refusal for what the one check answered about `spec`.
+fn offline_refusal(
+    spec: &OperationSpec,
+    refusal: ryeos_node_runtime::offline_admission::OfflineRefusal,
+) -> Refusal {
+    use ryeos_node_runtime::offline_admission::OfflineRefusal;
+    match refusal {
+        OfflineRefusal::Condition(unmet) => Refusal::new(
+            RefusalReason::ConditionUnmet,
+            format!("{}: `{}`: {unmet}", unmet.code(), spec.id),
+        ),
+        OfflineRefusal::Refused { code, detail } => Refusal::new(
+            RefusalReason::ScopeNotGranted,
+            format!(
+                "{code}: the grant does not give `{}` (operation `{}`): {detail}",
+                spec.scope(),
+                spec.id
+            ),
+        ),
+        OfflineRefusal::Unavailable(cause) => Refusal::retryable(
+            RefusalReason::ScopeNotGranted,
+            format!(
+                "authority_unavailable: the signer's grant cannot be judged for `{}`: {cause}",
+                spec.id
+            ),
+        ),
+    }
+}
+
 /// The authority-bearing operations this node's signed policy lets a remote
 /// operator request. Read only when a remote signer asks for one; a policy
 /// that cannot be read delegates nothing.
@@ -121,28 +156,22 @@ impl Envelope<'_> {
                 format!("this node has no operation `{}`", body.operation),
             );
         };
-        if let Some(grant) = &grant {
-            // Wildcards never satisfy an offline scope: the exact scope must
-            // be named by the grant.
-            if !grant
-                .gate_scopes()
-                .iter()
-                .any(|scope| *scope == spec.scope())
-            {
-                return refuse(
-                    RefusalReason::ScopeNotGranted,
-                    format!("the grant does not name the scope `{}`", spec.scope()),
-                );
-            }
-            // The local form is exactly the key whose fingerprint is the
-            // node's operator genesis, signing with no grant (`admit_signer`
-            // returns `None` for it and for nothing else). Every other signer
-            // reaches this point holding a verified `remote_principal` grant,
-            // and that includes another key of the operator's held on another
-            // machine: a grant never satisfies the local form, so
-            // an operation marked `local_signer_only` is refused to all of
-            // them whatever scope they hold. The scope check above runs first,
-            // so a grant without the scope is told `ScopeNotGranted`.
+        // The one check, on the grant's direct capabilities. Wildcards never
+        // satisfy an offline scope: the exact scope must be named.
+        ryeos_node_runtime::offline_admission::judge_offline_signer(
+            self.app_root,
+            &authorized_keys_dir(self.app_root),
+            self.node,
+            self.now,
+            &grant,
+            &spec.scope(),
+        )
+        .map_err(|refusal| offline_refusal(spec, refusal))?;
+        if grant.principal_class == AuthorizedKeyPrincipalClass::RemotePrincipal {
+            // A remote operator signs on another machine, whatever key it
+            // holds: an operation marked `local_signer_only` is refused to it
+            // whatever scope its grant names. The check above runs first, so
+            // a grant without the scope is told so.
             if spec.local_signer_only {
                 return refuse(
                     RefusalReason::LocalSignerOnly,
@@ -179,33 +208,13 @@ impl Envelope<'_> {
         check_shape(spec, body)
     }
 
-    /// The signer's grant, or `None` for the local operator, whose authority
-    /// is the key on this node's volume.
+    /// The signer's grant, verified against the request's signature and, for
+    /// a remote operator, against the grant it was signed under.
     pub(super) fn admit_signer(
         &self,
         request: &SignedRequest,
-    ) -> Result<Option<VerifiedAuthorizedKeyGrant>, Refusal> {
+    ) -> Result<VerifiedAuthorizedKeyGrant, Refusal> {
         let body = &request.body;
-        let local = local_operator(self.app_root).map_err(|error| {
-            Refusal::retryable(
-                RefusalReason::UnknownSigner,
-                format!("the local operator identity cannot be read: {error:#}"),
-            )
-        })?;
-        if let Some((fingerprint, key)) = local
-            && fingerprint == body.signer_fingerprint
-        {
-            request
-                .verify_signature(&key)
-                .map_err(|e| Refusal::new(RefusalReason::BadSignature, format!("{e:#}")))?;
-            if body.signer_grant_digest.is_some() {
-                return refuse(
-                    RefusalReason::UnknownSigner,
-                    "the local operator signs without a grant",
-                );
-            }
-            return Ok(None);
-        }
         let directory = authorized_keys_dir(self.app_root);
         let grant =
             match load_verified_authorized_key(&body.signer_fingerprint, &directory, self.node) {
@@ -223,20 +232,34 @@ impl Envelope<'_> {
                     ));
                 }
             };
-        // Never a remote node, and no ordinary client: only a remote
-        // operator may sign an offline operation from outside the volume.
-        if grant.principal_class != AuthorizedKeyPrincipalClass::RemotePrincipal {
-            return refuse(
-                RefusalReason::SignerClassNotPermitted,
-                format!(
-                    "a `{}` grant may not sign offline operations",
-                    grant.principal_class.as_str()
-                ),
-            );
-        }
+        // Never a remote node: a key on this machine or a remote operator.
+        let remote = match grant.principal_class {
+            AuthorizedKeyPrincipalClass::LocalClient => false,
+            AuthorizedKeyPrincipalClass::RemotePrincipal => true,
+            _ => {
+                return refuse(
+                    RefusalReason::SignerClassNotPermitted,
+                    format!(
+                        "a `{}` grant may not sign offline operations",
+                        grant.principal_class.as_str()
+                    ),
+                );
+            }
+        };
         request
             .verify_signature(&grant.public_key)
             .map_err(|e| Refusal::new(RefusalReason::BadSignature, format!("{e:#}")))?;
+        if !remote {
+            // A signer on this machine is judged against its grant as it
+            // stands; it names no grant and no origin site.
+            if body.signer_grant_digest.is_some() {
+                return refuse(
+                    RefusalReason::OriginMismatch,
+                    "a signer on this node's own machine names no grant digest or origin site",
+                );
+            }
+            return Ok(grant);
+        }
         let Some(signed_under) = &body.signer_grant_digest else {
             return refuse(
                 RefusalReason::GrantChanged,
@@ -256,7 +279,7 @@ impl Envelope<'_> {
                 "the request names another origin site than the grant is bound to",
             );
         }
-        Ok(Some(grant))
+        Ok(grant)
     }
 
     fn check_time(&self, body: &RequestBody) -> Result<(), Refusal> {

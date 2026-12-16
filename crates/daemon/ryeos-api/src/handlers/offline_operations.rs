@@ -105,6 +105,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::GrantChanged
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted
+        | RefusalReason::ConditionUnmet
         | RefusalReason::LocalSignerOnly
         | RefusalReason::NotDelegable => 403,
         RefusalReason::Expired

@@ -40,6 +40,7 @@ fn named_owners_must_name_someone() {
         name: "ryeos.execute.service.vault/list".to_owned(),
         scope: GrantScope::NamedOwners(Vec::new()),
         resources: None,
+        pass_on: true,
     }])
     .unwrap_err();
     assert_eq!(error.field, "capabilities[0].scope.named_owners");

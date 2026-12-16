@@ -70,6 +70,18 @@ const ROLE_KEYS: &[&str] = &["capabilities", "limits", "expiry_required", "lifet
 const CAPABILITY_KEYS: &[&str] = &["name", "scope", "conditions", "pass_on", "max_hops"];
 
 impl Role {
+    /// A role named `name` that gives nothing: how a role counts where roles
+    /// are not read, such as an offline operation's issuer chain.
+    pub fn holding_nothing(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            capabilities: Vec::new(),
+            limits: BTreeMap::new(),
+            expiry_required: false,
+            lifetime: None,
+        }
+    }
+
     /// Read the role named `name` (its item's file name) from the item body.
     pub fn parse(name: &str, body: &serde_yaml::Value) -> Result<Self, RoleFieldError> {
         validate_role_name(name).map_err(|problem| RoleFieldError::new("name", problem))?;

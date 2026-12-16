@@ -58,6 +58,18 @@ pub struct GrantCapability {
     /// kind the service's owner declaration names. Absent means no narrowing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<Vec<String>>,
+    /// Whether the holder may pass this capability on. Absent means it may;
+    /// a grant says `false` only for a capability its holder must not share.
+    #[serde(default = "passed_on_by_default", skip_serializing_if = "is_passed_on")]
+    pub pass_on: bool,
+}
+
+fn passed_on_by_default() -> bool {
+    true
+}
+
+fn is_passed_on(pass_on: &bool) -> bool {
+    *pass_on
 }
 
 impl GrantCapability {
@@ -67,7 +79,14 @@ impl GrantCapability {
             name: name.into(),
             scope: GrantScope::Any,
             resources: None,
+            pass_on: true,
         }
+    }
+
+    /// This capability, kept by its holder: it may not be passed on.
+    pub fn kept(mut self) -> Self {
+        self.pass_on = false;
+        self
     }
 }
 
@@ -451,7 +470,12 @@ const BODY_KEYS: &[(&str, bool)] = &[
     ("issued", true),
     ("authorized_by", true),
 ];
-const CAPABILITY_KEYS: &[(&str, bool)] = &[("name", true), ("scope", true), ("resources", false)];
+const CAPABILITY_KEYS: &[(&str, bool)] = &[
+    ("name", true),
+    ("scope", true),
+    ("resources", false),
+    ("pass_on", false),
+];
 const ISSUED_KEYS: &[(&str, bool)] = &[
     ("kind", true),
     ("issuer", true),

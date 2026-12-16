@@ -40,6 +40,7 @@ fn fixture() -> Fixture {
         &operator,
     );
     std::fs::create_dir_all(runtime.state()).unwrap();
+    write_operator_first_grant(root.path(), &node, &operator);
     let store = Store::for_app_root(root.path());
     store.create_layout().unwrap();
     Fixture {
@@ -48,6 +49,27 @@ fn fixture() -> Fixture {
         operator,
         store,
     }
+}
+
+/// The grant genesis writes for the node's first holder: the full role and
+/// every offline operation as a direct capability, its key on the volume.
+fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
+    let directory = authorized_keys_dir(app_root);
+    std::fs::create_dir_all(&directory).unwrap();
+    crate::init::genesis::write_genesis_grant(
+        &directory,
+        &operator.verifying_key(),
+        &crate::init::genesis::first_holder_content(
+            &ryeos_node_runtime::grant_body::test_identity(),
+            "full",
+            ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+        ),
+        &ryeos_node_runtime::grant_body::test_identity(),
+        node.signing_key(),
+        "2026-01-01T00:00:00Z",
+        None,
+    )
+    .unwrap();
 }
 
 fn fingerprint(key: &SigningKey) -> String {

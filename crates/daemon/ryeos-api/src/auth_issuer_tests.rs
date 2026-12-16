@@ -97,6 +97,7 @@ fn grant_requiring(
                     name: (*name).to_owned(),
                     scope: scope.clone(),
                     resources: None,
+                    pass_on: true,
                 })
                 .collect(),
             conditions,
