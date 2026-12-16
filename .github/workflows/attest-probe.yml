@@ -1,6 +1,7 @@
 name: attest-probe
 on:
-  workflow_dispatch:
+  push:
+    branches: [work/X-130a-attest]
 permissions:
   contents: read
   id-token: write
