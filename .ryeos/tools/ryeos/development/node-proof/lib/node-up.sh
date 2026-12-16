@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-06T21:05:20Z:9d63bd9f268766192f36a4db5b30377e14cf3f837b16b0223dca23fa75146b7c:gwiafHl0EEKMosbpf625scOUDCrKm872t/IgV4w5qi7t1N6J4SWf+Jf1LWSie6Kl0+942Z5QgOl9j71cKfGsCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:48:17Z:20023d19f6c33d24620344e389a8a335457c0947da73b83951595b59c0846f34:5h4k9kMhq+d0g59rifAZAFaokp70xbJiqIRdyJvqtsTTXUIbkL+kk2gk8WNvTUbQgd88A3USt7i6WlQqxX8TBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -57,8 +57,11 @@
 #
 # Usage: node-up.sh --name N --bind ADDR --profile P --host-class C
 #          --source DIR --ryeos BIN --ryeosd BIN --work DIR [--trust-file FILE]
+#          [--init-arg ARG]...
 #   --work is an existing directory used as this node's own directory; the
 #   app root is <work>/app.
+#   --init-arg adds one argument to `ryeos init`, after the ones named below
+#   (for example `--init-arg --holder --init-arg <key file>=file`).
 
 set -euo pipefail
 export LC_ALL=C
@@ -72,6 +75,7 @@ trust_file=""
 ryeos_src=""
 ryeosd_src=""
 work=""
+extra_init_args=()
 ready_seconds=300
 node_memory_bytes=8589934592
 node_processes=8192
@@ -101,6 +105,7 @@ while (($#)); do
         --ryeos) ryeos_src="${2:-}"; shift 2 ;;
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
+        --init-arg) extra_init_args+=("${2:-}"); shift 2 ;;
         --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
         --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
@@ -312,6 +317,7 @@ init_args=(init --non-interactive --app-root "$app_root" --source "$source_dir"
     --substrate-protocol 1 --node-profile "$profile" --host-class "$host_class"
     --bind "$bind")
 [[ -z "$trust_file" ]] || init_args+=(--trust-file "$trust_file")
+((${#extra_init_args[@]} == 0)) || init_args+=("${extra_init_args[@]}")
 timeout 600 "${ryeos_cmd[@]}" "${init_args[@]}" >"$work/init.log" 2>&1 || {
     sed 's/^/    /' "$work/init.log" >&2
     fail "init of the $profile profile failed"
