@@ -69,6 +69,8 @@ pub struct FinalizationAuthorityProof {
 pub struct EffectiveValidationSuccess {
     normalized_digest: String,
     effect_authorizations: Vec<ryeos_effect_contract::EffectAuthorizationProjection>,
+    /// Callees the validator named for recorded nodes. Not part of the digest.
+    recorded_callees: Vec<ryeos_handler_protocol::RecordedCallee>,
 }
 
 /// Engine-owned capture of the reserved derived projection carried by an
@@ -95,6 +97,7 @@ impl EffectiveValidationSuccess {
     pub(crate) fn from_normalized(
         normalized: &serde_json::Value,
         effect_authorizations: Vec<ryeos_effect_contract::EffectAuthorizationProjection>,
+        recorded_callees: Vec<ryeos_handler_protocol::RecordedCallee>,
     ) -> Result<Self, EngineError> {
         ryeos_effect_contract::validate_authorization_projections(&effect_authorizations).map_err(
             |error| {
@@ -111,6 +114,7 @@ impl EffectiveValidationSuccess {
         Ok(Self {
             normalized_digest: lillux::cas::sha256_hex(canonical.as_bytes()),
             effect_authorizations,
+            recorded_callees,
         })
     }
 
@@ -120,7 +124,13 @@ impl EffectiveValidationSuccess {
         Self {
             normalized_digest: lillux::cas::sha256_hex(b"ryeos.no_declared_effective_validator.v1"),
             effect_authorizations: Vec::new(),
+            recorded_callees: Vec::new(),
         }
+    }
+
+    /// The recorded nodes' statically named callees, as the validator listed them.
+    pub fn recorded_callees(&self) -> &[ryeos_handler_protocol::RecordedCallee] {
+        &self.recorded_callees
     }
 }
 
@@ -477,6 +487,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn recorded_callees_never_change_the_validation_digest() {
+        let normalized = serde_json::json!({"kind": "fixture"});
+        let callee = |item: &str| ryeos_handler_protocol::RecordedCallee {
+            node: "call".to_string(),
+            callee_ref: item.to_string(),
+        };
+        let none = EffectiveValidationSuccess::from_normalized(&normalized, Vec::new(), Vec::new())
+            .unwrap();
+        let one = EffectiveValidationSuccess::from_normalized(
+            &normalized,
+            Vec::new(),
+            vec![callee("tool:a/one")],
+        )
+        .unwrap();
+        let other = EffectiveValidationSuccess::from_normalized(
+            &normalized,
+            Vec::new(),
+            vec![callee("tool:a/two")],
+        )
+        .unwrap();
+        assert_eq!(none.normalized_digest, one.normalized_digest);
+        assert_eq!(one.normalized_digest, other.normalized_digest);
+        assert_eq!(one.effect_authorizations, other.effect_authorizations);
+    }
+
     fn effect_validation(authorization_id: &str, policy_seed: char) -> EffectiveValidationSuccess {
         EffectiveValidationSuccess::from_normalized(
             &serde_json::json!({"kind": "fixture"}),
@@ -486,6 +522,7 @@ mod tests {
                 action_contract_digest: "c".repeat(64),
                 class: ryeos_effect_contract::EffectClass::Recorded,
             }],
+            Vec::new(),
         )
         .unwrap()
     }

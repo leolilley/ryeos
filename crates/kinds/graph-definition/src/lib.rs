@@ -355,6 +355,17 @@ pub struct ValidationSummary {
 pub struct EffectiveGraphValidation {
     pub summary: ValidationSummary,
     pub effect_authorizations: Vec<ryeos_effect_contract::EffectAuthorizationProjection>,
+    /// Statically named callees of recorded and sealed nodes.
+    #[serde(default)]
+    pub recorded_callees: Vec<RecordedNodeCallee>,
+}
+
+/// A recorded or sealed node and the item ref its authored action names.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedNodeCallee {
+    pub node: String,
+    pub callee_ref: String,
 }
 
 /// One kind-owned preparation result consumed both at admission and by the
@@ -449,6 +460,7 @@ pub fn prepare_effective_graph(
         })
         .sum();
     let effect_authorizations = compile_effect_authorizations(&file)?;
+    let recorded_callees = collect_recorded_callees(&file);
     let validation = EffectiveGraphValidation {
         summary: ValidationSummary {
             schema: GRAPH_EFFECTIVE_VALIDATION_SCHEMA.to_string(),
@@ -462,6 +474,7 @@ pub fn prepare_effective_graph(
                 .collect(),
         },
         effect_authorizations,
+        recorded_callees,
     };
     Ok(PreparedEffectiveGraph {
         canonical_ref: canonical,
@@ -492,6 +505,21 @@ fn validate_extends_provenance(
             "effective graph `extends` provenance mismatch: composed={declared}, admitted={parent}"
         ),
     }
+}
+
+fn collect_recorded_callees(file: &GraphFile) -> Vec<RecordedNodeCallee> {
+    file.config
+        .nodes
+        .iter()
+        .filter(|(_, node)| !matches!(node.effects, EffectClass::Live))
+        .filter_map(|(name, node)| {
+            let callee = node.action.as_ref()?.get("item_id")?.as_str()?;
+            Some(RecordedNodeCallee {
+                node: name.clone(),
+                callee_ref: callee.to_string(),
+            })
+        })
+        .collect()
 }
 
 fn compile_effect_authorizations(
@@ -1362,6 +1390,25 @@ mod tests {
         let mut graph = composed_graph();
         graph["config"]["hooks"] = serde_json::to_value([hook]).unwrap();
         graph
+    }
+
+    #[test]
+    fn recorded_and_sealed_nodes_list_their_named_callees_and_live_nodes_do_not() {
+        let mut graph = composed_graph();
+        graph["config"]["nodes"]["inherited"]["action"] =
+            serde_json::json!({"item_id": "tool:test/audit"});
+        let live = validate_view(&view(graph.clone(), Vec::new())).unwrap();
+        assert!(live.recorded_callees.is_empty());
+
+        graph["config"]["nodes"]["inherited"]["effects"] = serde_json::json!("recorded");
+        let recorded = validate_view(&view(graph, Vec::new())).unwrap();
+        assert_eq!(
+            recorded.recorded_callees,
+            vec![RecordedNodeCallee {
+                node: "inherited".to_string(),
+                callee_ref: "tool:test/audit".to_string(),
+            }]
+        );
     }
 
     #[test]
