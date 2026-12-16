@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T08:19:15Z:87fe55b0cfde36020203a7482e0f08abc5662c0d5705cc3b2b6d459bc10aae60:9/u7Es3HoiTFHecb0ufGL6kapvLWFO8A6oLvkAGDmdgl+Ek8vdsdqqYIF5nKx8DA9R7GaFyve/GWzYhT7Y5HBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T14:01:17Z:c2cbce0813b84392e2fb9735679a82a48e8495a99731eca63ecd929333eb4331:P29nv4zys7J+vru9OOF4Z1+mvqR4ehR/51W0DXUeoBG0ug7eK6gGxzQ702GTRfl1Whi/wD4WPw4X7mBTBxV8AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -55,7 +55,9 @@ cleanup() {
     for node_work in "${nodes[@]}"; do
         "$here/../lib/node-down.sh" --work "$node_work" --logs "$logs" >/dev/null 2>&1 || true
     done
-    rm -rf "$work"
+    # A node's state can hold files its service user wrote; removing the
+    # scratch tree never decides the proof's answer.
+    rm -rf "$work" 2>/dev/null || sudo -n rm -rf "$work" 2>/dev/null || true
 }
 trap cleanup EXIT
 # shellcheck source=../lib/member.sh
