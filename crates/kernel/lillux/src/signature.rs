@@ -1,5 +1,5 @@
-use base64::Engine as _;
 use crate::crypto::{Ed25519SigningKey, PublicKey};
+use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 /// Canonical prefix for the Ed25519 signature envelope.
@@ -697,8 +697,7 @@ mod tests {
         for body in ["{\"text\":\"é\"}", "first\r\nsecond\r\n"] {
             let signed = sign_content(body, &key, "#", None);
             let borrowed =
-                verified_leading_body(&signed, "#", None, &key.public_key(), &fingerprint)
-                    .unwrap();
+                verified_leading_body(&signed, "#", None, &key.public_key(), &fingerprint).unwrap();
             assert_eq!(borrowed, body);
             assert_eq!(
                 borrowed.as_ptr(),
@@ -709,13 +708,11 @@ mod tests {
         // body content. Preserve canonical resolution's refusal, not stripping.
         let embedded = sign_content("text\n# ryeos:signed malformed\n", &key, "#", None);
         assert!(
-            verified_leading_body(&embedded, "#", None, &key.public_key(), &fingerprint)
-                .is_err()
+            verified_leading_body(&embedded, "#", None, &key.public_key(), &fingerprint).is_err()
         );
         let valid = sign_content("payload", &key, "#", None);
         assert!(
-            verified_leading_body(&valid, "#", None, &key.public_key(), &"0".repeat(64))
-                .is_err()
+            verified_leading_body(&valid, "#", None, &key.public_key(), &"0".repeat(64)).is_err()
         );
     }
 
@@ -908,11 +905,7 @@ mod tests {
         let hash = content_hash(body);
         let sig = sk.sign(hash.as_bytes());
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
-        assert!(!verify_signature(
-            "wrong_hash",
-            &sig_b64,
-            &sk.public_key()
-        ));
+        assert!(!verify_signature("wrong_hash", &sig_b64, &sk.public_key()));
     }
 
     #[test]
