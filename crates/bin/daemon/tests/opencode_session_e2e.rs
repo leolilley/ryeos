@@ -321,8 +321,24 @@ async fn evidence(daemon: &DaemonHarness, chain_root_id: &str, control: &Path) -
         "double transcript:\n{}\n",
         std::fs::read_to_string(control.join("transcript.jsonl")).unwrap_or_default()
     ));
-    text.push_str("daemon log tail:\n");
-    text.push_str(&daemon.stderr_tail(80));
+    if let Ok(Some(events)) = daemon.chain_events(chain_root_id).await {
+        text.push_str("chain events:\n");
+        for (_, kind, payload) in events {
+            let mut line = format!("{kind} {payload}");
+            line.truncate(600);
+            text.push_str(&line);
+            text.push('\n');
+        }
+    }
+    text.push_str("daemon log, without the per-launch context lines:\n");
+    for line in daemon.stderr_tail(3000).lines().filter(|line| {
+        !line.contains("resolved project execution context")
+            && !line.contains("cache metric aggregate")
+            && !line.contains("StateStore contention")
+    }) {
+        text.push_str(line);
+        text.push('\n');
+    }
     text
 }
 
