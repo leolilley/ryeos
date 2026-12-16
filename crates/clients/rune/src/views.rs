@@ -650,7 +650,7 @@ fn hero_view(
     }
     block = block.child(
         text(hero.title.clone())
-            .font(theme::ui(h.title).tracking(L.px.type_scale.tracking_display))
+            .font(theme::name(h.title))
             .color(p.text)
             .truncate()
             .mt(h.eyebrow_to_title),

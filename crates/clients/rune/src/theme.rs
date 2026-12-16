@@ -258,6 +258,30 @@ impl Tokens {
     }
 }
 
+// ---- Lab: the typeface for names ----
+
+/// Lab: the style a name is set in at display size. `RYEOS_LAB_NAME_FACE`
+/// names a family (registered, or installed on a native host) and
+/// `RYEOS_LAB_NAME_WEIGHT` its weight; without them a name is set in the UI
+/// face at the display tracking, as shipped.
+pub fn name(size: f32) -> TextStyle {
+    static FACE: OnceLock<Option<(&'static str, f32)>> = OnceLock::new();
+    let face = FACE.get_or_init(|| {
+        let family = std::env::var("RYEOS_LAB_NAME_FACE")
+            .ok()
+            .filter(|v| !v.is_empty())?;
+        let weight = std::env::var("RYEOS_LAB_NAME_WEIGHT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(LAYOUT.px.type_scale.regular_weight);
+        Some((&*Box::leak(family.into_boxed_str()), weight))
+    });
+    match face {
+        Some((family, weight)) => TextStyle::new(size, *weight).family(Family::Named(family)),
+        None => ui(size).tracking(LAYOUT.px.type_scale.tracking_display),
+    }
+}
+
 // ---- Lab: one meaning for the accent ----
 
 /// Lab: `RYEOS_LAB_ACCENT=asks` gives the accent one meaning, "needs you".
