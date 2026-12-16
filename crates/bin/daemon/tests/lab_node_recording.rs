@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use lillux::crypto::SigningKey;
 use serde_json::{Value, json};
 
 /// Longest piece of one printed line, in characters.
@@ -205,6 +207,86 @@ fn list_files(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
 
 /// Whether a file's text may be printed: small, a text form, and nothing
 /// that holds a private key or a secret.
+/// One act on the node (not a read), recorded with its answer under the pass
+/// `acts`. Returns the answer's body when the node gave one.
+async fn act(
+    rig: &Rig,
+    recorder: &mut Recorder,
+    item_ref: &str,
+    project: &str,
+    params: Value,
+) -> Option<Value> {
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(120),
+        rig.h.post_execute(item_ref, project, params.clone()),
+    )
+    .await;
+    let (record, body) = match outcome {
+        Err(_) => (
+            json!({"record": "read", "pass": "acts", "read": item_ref, "params": params,
+                   "error": "no answer in 120 seconds"}),
+            None,
+        ),
+        Ok(Err(error)) => (
+            json!({"record": "read", "pass": "acts", "read": item_ref, "params": params,
+                   "error": format!("{error:#}")}),
+            None,
+        ),
+        Ok(Ok((status, body))) => (
+            json!({"record": "read", "pass": "acts", "read": item_ref, "params": params,
+                   "status": status.as_u16(), "body": body.clone()}),
+            Some(body),
+        ),
+    };
+    recorder.put(record);
+    body
+}
+
+/// One call signed by `key` instead of the node's first holder, with no
+/// project, recorded under `pass`.
+async fn call_as(
+    rig: &Rig,
+    recorder: &mut Recorder,
+    pass: &str,
+    key: &SigningKey,
+    item_ref: &str,
+    params: Value,
+) {
+    let path = "/execute";
+    let request_body = json!({
+        "item_ref": item_ref,
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": params,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&request_body).expect("the request body serialises");
+    let node_key = rig.h.node_key.as_ref().expect("node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}{path}", rig.h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in common::build_signed_headers_for_bytes(key, node_key, "POST", path, &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let record = match tokio::time::timeout(Duration::from_secs(60), request.send()).await {
+        Err(_) => json!({"record": "read", "pass": pass, "read": item_ref, "params": params,
+                         "error": "no answer in 60 seconds"}),
+        Ok(Err(error)) => json!({"record": "read", "pass": pass, "read": item_ref,
+                                 "params": params, "error": format!("{error:#}")}),
+        Ok(Ok(response)) => {
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.unwrap_or_else(|_| json!({}));
+            json!({"record": "read", "pass": pass, "read": item_ref, "params": params,
+                   "status": status, "body": body})
+        }
+    };
+    recorder.put(record);
+}
+
 /// The name in a "missing field `name`" refusal, when an answer carries one.
 fn missing_field(body: &Value) -> Option<String> {
     let text = body.get("error")?.as_str()?;
@@ -333,6 +415,129 @@ async fn record_a_node() {
             Err(error) => runs.push((label.to_string(), String::new(), format!("{error:#}"))),
         }
     }
+    // A fifth run, started the way a person starts one: by an input, with no
+    // title given, so the node stamps one.
+    let launched = act(
+        &rig,
+        &mut recorder,
+        "service:threads/input",
+        &rig.project_str(),
+        json!({
+            "input": "Fold the page header to one line on a narrow screen.",
+            "target": {
+                "kind": "fresh",
+                "item_ref": "directive:probe/run",
+                "project_path": rig.project_str(),
+                "ref_bindings": {},
+            },
+        }),
+    )
+    .await;
+    if let Some(id) = launched
+        .as_ref()
+        .and_then(|body| body.pointer("/result/thread_id"))
+        .and_then(Value::as_str)
+    {
+        let (status, took) = wait_terminal(&rig.h, id, Duration::from_secs(240)).await;
+        runs.push((
+            "started_by_input".to_string(),
+            id.to_string(),
+            format!("status={status} seconds={:.1}", took.as_secs_f64()),
+        ));
+    }
+
+    // A second key that holds four capabilities and nothing else.
+    let second = SigningKey::from_bytes(&[0x74_u8; 32]);
+    let second_public = format!(
+        "ed25519:{}",
+        base64::engine::general_purpose::STANDARD.encode(second.verifying_key().as_bytes())
+    );
+    act(
+        &rig,
+        &mut recorder,
+        "service:identity/authorize-key",
+        ".",
+        json!({
+            "public_key": second_public,
+            "label": "second key, four capabilities",
+            "scopes": [
+                "ryeos.execute.service.identity/grants/list",
+                "ryeos.execute.service.scheduler/list",
+                "ryeos.execute.service.threads/get",
+                "ryeos.execute.service.threads/list",
+            ],
+        }),
+    )
+    .await;
+
+    // A name in the vault. The value is not a secret.
+    act(
+        &rig,
+        &mut recorder,
+        "service:vault/set",
+        ".",
+        json!({"name": "LAB_EXAMPLE_NAME", "value": "not-a-secret"}),
+    )
+    .await;
+
+    // Two schedules of the project's own tool: one that fires in a few
+    // seconds, and one that only stands registered.
+    let schedule_of = |schedule_id: &str, schedule_type: &str, expression: String| {
+        json!({
+            "schedule_id": schedule_id,
+            "item_ref": "tool:noop/noop",
+            "ref_bindings": {},
+            "schedule_type": schedule_type,
+            "expression": expression,
+            "params": {},
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": rig.project_str(),
+            "capabilities": [
+                "ryeos.execute.tool.noop/noop",
+                ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY,
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_only",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        })
+    };
+    let fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
+        lillux::time::timestamp_millis() + 4_000,
+    )
+    .unwrap_or_default();
+    act(
+        &rig,
+        &mut recorder,
+        "service:scheduler/register",
+        ".",
+        schedule_of("lab-fires-once", "at", fire_at),
+    )
+    .await;
+    act(
+        &rig,
+        &mut recorder,
+        "service:scheduler/register",
+        ".",
+        schedule_of("lab-every-hour", "interval", "3600".to_string()),
+    )
+    .await;
+    // Long enough for the first to come due, be dispatched and end.
+    tokio::time::sleep(Duration::from_secs(20)).await;
+
     let run_list: Vec<Value> = runs
         .iter()
         .map(|(label, id, note)| json!({"label": label, "thread_id": id, "note": note}))
@@ -357,6 +562,7 @@ async fn record_a_node() {
     let mut known: BTreeMap<String, Value> = BTreeMap::new();
     known.insert("window".to_string(), json!("today"));
     known.insert("record_kind".to_string(), json!("capability_report"));
+    known.insert("schedule_id".to_string(), json!("lab-fires-once"));
     if let Some((_, id, _)) = runs.iter().find(|(label, _, _)| label == "one_tool_call") {
         known.insert("thread_id".to_string(), json!(id));
         known.insert("chain_root_id".to_string(), json!(id));
@@ -466,6 +672,22 @@ async fn record_a_node() {
             json!({"thread_id": root}),
         )
         .await;
+    }
+
+    // Pass four: every read again, asked by the second key. What it is told
+    // and what it is refused show the check from the narrow side.
+    for item in &services {
+        if let Ok(params) = params_for(item, &known, false) {
+            call_as(
+                &rig,
+                &mut recorder,
+                "second_key",
+                &second,
+                &item.item_ref,
+                params,
+            )
+            .await;
+        }
     }
 
     record_files(&mut recorder, "node", &rig.h.state_path);
