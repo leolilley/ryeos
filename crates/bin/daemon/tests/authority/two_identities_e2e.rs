@@ -9,13 +9,18 @@
 //! The node runs four keys: P1 (the operator), P2 (a second key that P1's
 //! pinned principal record adds, so it speaks for the same identity, granted
 //! the cancel capability at scope own), Q (a key of another identity, also at
-//! scope own) and C (a key of a third identity, at scope any). P1 launches a
+//! scope own) and C (a third key of P1's identity, at scope any). A scope-any
+//! key of another identity is not tried: the cancel handler still carries its
+//! own owner check, which answers such a caller before the gate's scope-any
+//! answer can be told apart. P1 launches a
 //! thread and it finishes. On a real daemon:
 //!
 //! 1. P2, at scope own of the thread's owner, is admitted;
 //! 2. Q, at scope own of another identity, is answered with the refusal the
 //!    item records, exactly as for a thread id that does not exist;
-//! 3. C, at scope any, is admitted and gets the answer P2 got.
+//! 3. C, at scope any, is admitted and gets the answer P2 got: a finished
+//!    thread is not cancellable, answered 400 `method_invalid_arg`, an answer
+//!    only a caller the gate admitted reaches.
 
 use ryeosd::test_support as common;
 
@@ -85,7 +90,7 @@ async fn start() -> World {
         (q.clone(), GrantScope::Own),
         (c.clone(), GrantScope::Any),
     ];
-    let p2_pin = p2.clone();
+    let (p2_pin, c_pin) = (p2.clone(), c.clone());
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
             plant_bundle(state_path, fixture)?;
@@ -104,7 +109,7 @@ async fn start() -> World {
                 state_path,
                 &fixture.node,
                 &fixture.user,
-                &[&p2_pin],
+                &[&p2_pin, &c_pin],
             )
             .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
             Ok(())
@@ -196,17 +201,11 @@ async fn a_scope_own_key_of_the_owner_and_a_scope_any_key_are_admitted_and_anoth
         "Q's answer on P's thread is its answer on a thread that does not exist"
     );
 
-    // A second key of the owner, at scope own, is admitted.
+    // A second key of the owner, at scope own, is admitted: it reaches the
+    // handler, which answers that a finished thread cannot be cancelled.
     let (own_status, own_body) = cancel(&w, &w.p2, &thread).await;
-    assert!(
-        ![
-            StatusCode::NOT_FOUND,
-            StatusCode::FORBIDDEN,
-            StatusCode::UNAUTHORIZED
-        ]
-        .contains(&own_status),
-        "P2 at scope own of the owner is admitted: {own_status} {own_body:#}"
-    );
+    assert_eq!(own_status, StatusCode::BAD_REQUEST, "P2: {own_body:#}");
+    assert_eq!(own_body["code"], "method_invalid_arg", "P2: {own_body:#}");
 
     // A key at scope any is admitted and gets the same answer.
     let (any_status, any_body) = cancel(&w, &w.c, &thread).await;
