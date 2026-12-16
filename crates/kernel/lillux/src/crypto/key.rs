@@ -390,7 +390,10 @@ impl PublicKey {
     pub fn to_public_key_pem(&self) -> Option<String> {
         use ed25519_dalek::pkcs8::EncodePublicKey as _;
         match &self.0 {
-            KeyInner::Ed25519(key) => key.to_public_key_pem(Default::default()).ok(),
+            KeyInner::Ed25519(key) => Some(
+                key.to_public_key_pem(Default::default())
+                    .expect("encoding a valid Ed25519 public key to SPKI PEM cannot fail"),
+            ),
             KeyInner::P256(_) => None,
         }
     }
