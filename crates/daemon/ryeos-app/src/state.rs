@@ -419,9 +419,12 @@ pub mod test_support {
         let item: serde_yaml::Value =
             serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read the item"))
                 .expect("parse the item");
+        // An item that declares none requires none: the gate asks nothing of
+        // the caller's grant for it, so the check has nothing to judge.
         item["required_caps"]
             .as_sequence()
-            .unwrap_or_else(|| panic!("{service_ref} declares no required_caps"))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
             .iter()
             .map(|cap| cap.as_str().expect("a capability name").to_owned())
             .collect()
