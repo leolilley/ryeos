@@ -66,10 +66,15 @@ look:
       wash_bottom: 0.90
     behind_page:
       opacity: 0.92
-      shade_left: 0.94
-      shade_third: 0.70
-      shade_clear: 0.62
-      vignette: 0.88
+      shade:
+        left: 0.94
+        third: 0.70
+        clear_at: 0.62
+      vignette:
+        strength: 0.88
+        center: [0.62, 0.45]
+        radius: [0.62, 0.75]
+        clear_until: 0.55
   lettering:
     reading:
       family: Inter

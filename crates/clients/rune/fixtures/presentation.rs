@@ -686,6 +686,7 @@ fn dress_named(name: &str) -> ryeos_client_rune::Dress {
             dress_status(vm);
         },
         "tabs" | "page" => dress_tabs,
+        "lab-status" => dress_lab_status,
         "switcher-right" => |vm| {
             vm.presentation.chrome.switcher.edge = Edge::Right;
             vm.presentation.chrome.status_bar.edge = Edge::Top;
@@ -759,6 +760,27 @@ fn dress_status(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
     vm.presentation.chrome.status_bar.segments = vec![
         segment("running", "3 running", RyeosTone::Accent),
         segment("needs-you", "3 need you", RyeosTone::Warn),
+        segment("operator", "leo", RyeosTone::Neutral),
+        segment("time", "14:32", RyeosTone::Neutral),
+    ];
+}
+
+/// Lab: the status island as the look study draws it, with the lab Home
+/// scene's own counts. A node gives the client only the counts of what needs
+/// you; the running count, the node, the person and the time are set here.
+fn dress_lab_status(vm: &mut ryeos_client_base::ui::view_model::RyeosViewModel) {
+    use ryeos_client_base::ui::view_model::{RyeosStatusSegmentVm, RyeosTone};
+    let segment = |id: &str, value: &str, tone| RyeosStatusSegmentVm {
+        id: id.to_owned(),
+        label: None,
+        value: value.to_owned(),
+        tone,
+        grow: false,
+    };
+    vm.presentation.chrome.status_bar.segments = vec![
+        segment("running", "3 running", RyeosTone::Accent),
+        segment("attention:asks", "2 need you", RyeosTone::Warn),
+        segment("node", "rye", RyeosTone::Good),
         segment("operator", "leo", RyeosTone::Neutral),
         segment("time", "14:32", RyeosTone::Neutral),
     ];

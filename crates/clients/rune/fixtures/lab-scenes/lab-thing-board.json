@@ -485,7 +485,10 @@
       "active": 0
      }
     }
-   ]
+   ],
+   "style": {
+    "view_set_tabs": true
+   }
   }
  },
  "shared": {

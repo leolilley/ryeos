@@ -176,14 +176,36 @@ pub struct BehindTiles {
 #[serde(deny_unknown_fields)]
 pub struct BehindPage {
     pub opacity: f32,
-    /// The shade of ground colour at the left edge, and at a third of the
-    /// width.
-    pub shade_left: f32,
-    pub shade_third: f32,
-    /// How far across the shade ends, as a part of the width.
-    pub shade_clear: f32,
-    /// The ground colour at the corners.
-    pub vignette: f32,
+    pub shade: PageShade,
+    pub vignette: PageVignette,
+}
+
+/// The ground colour laid over the left of a page's picture, behind the
+/// heading. `left` and `third` at 0 turn it off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageShade {
+    /// How strong at the left edge, and at a third of the width.
+    pub left: f32,
+    pub third: f32,
+    /// How far across it ends, as a part of the width.
+    pub clear_at: f32,
+}
+
+/// The ground colour laid around the edges of a page's picture. A
+/// `strength` of 0 turns it off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PageVignette {
+    /// How strong at its outer edge.
+    pub strength: f32,
+    /// Its centre, as parts of the width and the height.
+    pub center: [f32; 2],
+    /// How far it reaches from the centre, as parts of the width and the
+    /// height.
+    pub radius: [f32; 2],
+    /// How far out the picture stays clear, as a part of the reach.
+    pub clear_until: f32,
 }
 
 /// The theme's typefaces, by what they set.
@@ -266,16 +288,24 @@ impl ThemeLook {
                 self.pictures.behind_page.opacity,
             ),
             (
-                "pictures.behind_page.shade_left",
-                self.pictures.behind_page.shade_left,
+                "pictures.behind_page.shade.left",
+                self.pictures.behind_page.shade.left,
             ),
             (
-                "pictures.behind_page.shade_third",
-                self.pictures.behind_page.shade_third,
+                "pictures.behind_page.shade.third",
+                self.pictures.behind_page.shade.third,
             ),
             (
-                "pictures.behind_page.vignette",
-                self.pictures.behind_page.vignette,
+                "pictures.behind_page.vignette.strength",
+                self.pictures.behind_page.vignette.strength,
+            ),
+            (
+                "pictures.behind_page.vignette.center x",
+                self.pictures.behind_page.vignette.center[0],
+            ),
+            (
+                "pictures.behind_page.vignette.center y",
+                self.pictures.behind_page.vignette.center[1],
             ),
         ];
         for (name, value) in opacities {
@@ -288,10 +318,24 @@ impl ThemeLook {
             return Err(format!("pictures.behind_tiles.blur is {blur}; 0 to 64"));
         }
         // The shade passes a third of the width before it clears.
-        let clear = self.pictures.behind_page.shade_clear;
+        let clear = self.pictures.behind_page.shade.clear_at;
         if !(clear > 0.33 && clear <= 1.0) {
             return Err(format!(
-                "pictures.behind_page.shade_clear is {clear}; above 0.33, at most 1"
+                "pictures.behind_page.shade.clear_at is {clear}; above 0.33, at most 1"
+            ));
+        }
+        let vignette = &self.pictures.behind_page.vignette;
+        for reach in vignette.radius {
+            if !(reach > 0.0 && reach <= 4.0) {
+                return Err(format!(
+                    "pictures.behind_page.vignette.radius has {reach}; above 0, at most 4"
+                ));
+            }
+        }
+        if !(0.0..1.0).contains(&vignette.clear_until) {
+            return Err(format!(
+                "pictures.behind_page.vignette.clear_until is {}; 0 to under 1",
+                vignette.clear_until
             ));
         }
         for (name, family) in [

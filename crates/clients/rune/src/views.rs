@@ -130,10 +130,13 @@ pub fn frame(spec: FrameSpec<'_>, local: &crate::Local) -> El {
     if spec.transparent {
         fill = fill.alpha(fill.a * L.px.tile.transparent_fill);
     }
-    if spec.page {
+    // A page's tiles are bare. Under the lab switch only its heading is.
+    let bare =
+        spec.page && !(theme::lab_page_sheets() && !matches!(spec.view, RyeosViewVm::Hero { .. }));
+    if bare {
         fill = fill.alpha(0.0);
     }
-    let edge = frame_edge(&t, spec.page, spec.focused && !spec.sole);
+    let edge = frame_edge(&t, bare, spec.focused && !spec.sole);
     let mut frame = col()
         .key(spec.key.clone())
         .w_full()

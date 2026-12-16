@@ -301,7 +301,10 @@
       }
      }
     }
-   ]
+   ],
+   "style": {
+    "view_set_tabs": true
+   }
   }
  },
  "shared": {

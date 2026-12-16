@@ -17,7 +17,7 @@
  "surface": {
   "root_ref": "surface:ryeos/ui/base-observe",
   "title": "Home",
-  "current": "last",
+  "current": "first",
   "definition": {
    "name": "home",
    "title": "Home",
@@ -101,6 +101,14 @@
       }
      ],
      "hero": {
+      "eyebrow": [
+       {
+        "text": "Project"
+       },
+       {
+        "text": "01 / 05"
+       }
+      ],
       "title": [
        {
         "field": "name"
@@ -157,7 +165,7 @@
     {
      "schema": 2,
      "id": "overview",
-     "title": "Overview",
+     "title": "Home",
      "root": {
       "type": "group",
       "views": [
@@ -166,8 +174,49 @@
       "active": 0
      },
      "presentation": "page"
+    },
+    {
+     "schema": 2,
+     "id": "running",
+     "title": "Running"
+    },
+    {
+     "schema": 2,
+     "id": "library",
+     "title": "Library"
+    },
+    {
+     "schema": 2,
+     "id": "nodes",
+     "title": "Nodes"
+    },
+    {
+     "schema": 2,
+     "id": "identity",
+     "title": "Identity"
+    },
+    {
+     "schema": 2,
+     "id": "vault",
+     "title": "Vault"
+    },
+    {
+     "schema": 2,
+     "id": "usage",
+     "title": "Usage"
+    },
+    {
+     "schema": 2,
+     "id": "settings",
+     "title": "Settings"
     }
-   ]
+   ],
+   "style": {
+    "view_set_tabs": true
+   },
+   "chip": {
+    "mark": "grid"
+   }
   }
  },
  "shared": {
@@ -263,5 +312,5 @@
    }
   }
  ],
- "dress": "page"
+ "dress": "lab-status"
 }

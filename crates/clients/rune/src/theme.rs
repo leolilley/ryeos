@@ -161,6 +161,9 @@ pub struct Look {
     pub hero_shade_third: f32,
     pub hero_shade_clear: f32,
     pub hero_vignette: f32,
+    pub hero_vignette_center: [f32; 2],
+    pub hero_vignette_radius: [f32; 2],
+    pub hero_vignette_clear: f32,
     /// The families behind the working and code faces.
     pub reading: &'static str,
     pub code: &'static str,
@@ -211,6 +214,9 @@ impl Look {
         hero_shade_third: HERO_SHADE_THIRD,
         hero_shade_clear: HERO_SHADE_CLEAR,
         hero_vignette: HERO_VIGNETTE,
+        hero_vignette_center: HERO_VIGNETTE_CENTER,
+        hero_vignette_radius: HERO_VIGNETTE_RADIUS,
+        hero_vignette_clear: HERO_VIGNETTE_CLEAR,
         reading: READING_FAMILY,
         code: CODE_FAMILY,
         name_face: None,
@@ -254,10 +260,13 @@ impl Look {
             ground_wash_top: look.pictures.behind_tiles.wash_top,
             ground_wash_bottom: look.pictures.behind_tiles.wash_bottom,
             hero_opacity: look.pictures.behind_page.opacity,
-            hero_shade_left: look.pictures.behind_page.shade_left,
-            hero_shade_third: look.pictures.behind_page.shade_third,
-            hero_shade_clear: look.pictures.behind_page.shade_clear,
-            hero_vignette: look.pictures.behind_page.vignette,
+            hero_shade_left: look.pictures.behind_page.shade.left,
+            hero_shade_third: look.pictures.behind_page.shade.third,
+            hero_shade_clear: look.pictures.behind_page.shade.clear_at,
+            hero_vignette: look.pictures.behind_page.vignette.strength,
+            hero_vignette_center: look.pictures.behind_page.vignette.center,
+            hero_vignette_radius: look.pictures.behind_page.vignette.radius,
+            hero_vignette_clear: look.pictures.behind_page.vignette.clear_until,
             reading,
             code: family(&look.lettering.code.family),
             // A name in the working face is set through the working slot,
@@ -316,6 +325,11 @@ pub const HERO_SHADE_LEFT: f32 = 0.94;
 pub const HERO_SHADE_THIRD: f32 = 0.70;
 pub const HERO_SHADE_CLEAR: f32 = 0.62;
 pub const HERO_VIGNETTE: f32 = 0.88;
+/// The vignette's centre and reach as parts of the width and the height, and
+/// how far out the picture stays clear, as a part of the reach.
+pub const HERO_VIGNETTE_CENTER: [f32; 2] = [0.62, 0.45];
+pub const HERO_VIGNETTE_RADIUS: [f32; 2] = [0.62, 0.75];
+pub const HERO_VIGNETTE_CLEAR: f32 = 0.55;
 
 /// `sheet.fill`: `bg` at this opacity over the picture.
 pub const SHEET_FILL: f32 = 0.58;
@@ -519,6 +533,13 @@ impl Tokens {
 pub fn lab_heading_line() -> bool {
     static LINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *LINE.get_or_init(|| std::env::var("RYEOS_LAB_HEADING").is_ok_and(|v| v == "line"))
+}
+/// Lab: whether a page's tiles other than its heading keep their sheet
+/// (`RYEOS_LAB_PAGE_TILES=sheet`), so their text is not laid straight on the
+/// picture; the default leaves every tile of a page bare.
+pub fn lab_page_sheets() -> bool {
+    static SHEETS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHEETS.get_or_init(|| std::env::var("RYEOS_LAB_PAGE_TILES").is_ok_and(|v| v == "sheet"))
 }
 /// Lab: the gap between the parts of that line, the dot's size, and the gap
 /// between the dot and its words.

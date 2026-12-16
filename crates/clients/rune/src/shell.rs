@@ -237,11 +237,14 @@ impl GroundMode {
                 let (width, height) = viewport;
                 vec![
                     GroundLayer::Radial {
-                        center: [0.62, 0.45],
-                        radius: [width * 0.62, height * 0.75],
+                        center: t.look.hero_vignette_center,
+                        radius: [
+                            width * t.look.hero_vignette_radius[0],
+                            height * t.look.hero_vignette_radius[1],
+                        ],
                         stops: vec![
                             (0.0, t.bg_at(0.0)),
-                            (0.55, t.bg_at(0.0)),
+                            (t.look.hero_vignette_clear, t.bg_at(0.0)),
                             (1.0, t.bg_at(t.look.hero_vignette)),
                         ],
                     },
@@ -1447,7 +1450,14 @@ fn status_bar(vm: &RyeosViewModel, edges: Edges, narrow: bool) -> El {
     }
     for segment in &model.segments {
         let mut part = row().gap(6.0).center_y();
-        if let Some(color) = t.tone(segment.tone) {
+        // Lab: a count from the attention queue is a count of what needs the
+        // person, so it takes the ask colour whatever tone it came with.
+        let color = if theme::lab_accent_asks() && segment.id.starts_with("attention:") {
+            Some(t.ask())
+        } else {
+            t.tone(segment.tone)
+        };
+        if let Some(color) = color {
             part = part.child(dot(color));
         }
         if let Some(label) = segment.label.as_deref().filter(|label| !label.is_empty()) {
