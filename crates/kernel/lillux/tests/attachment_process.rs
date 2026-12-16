@@ -585,9 +585,18 @@ fn supervised_output_overflow_before_release_fails_closed() {
     };
     assert!(error.result.stderr.contains("output exceeded"));
     assert!(!marker.exists(), "overflowed supervised target executed");
+    // The refusal returns once cleanup has signalled the target; its exit is
+    // observed a moment later on a busy host, so wait for it as the sibling
+    // tests do instead of reading it once.
+    let waited = std::time::Instant::now();
+    let deadline = waited + Duration::from_secs(10);
+    while is_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
         !is_alive(pid),
-        "overflowed supervised target survived cleanup"
+        "overflowed supervised target survived cleanup after {:?}",
+        waited.elapsed()
     );
 }
 

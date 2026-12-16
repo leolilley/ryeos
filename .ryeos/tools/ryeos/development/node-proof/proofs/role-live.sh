@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-12T04:09:20Z:7bdbe9920eaf3bd8c019ca1129f11006a500df160da4caa9c80c079c6ea45632:8GZH0U0/uOCe1iRqk0iJweMyj/ScReZYC6trN4gBJK6Otc2ngM1wLLXyg3oHbn4P2vgOW/f/4/OlJKUnFjz/Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:852356c8db7f5ce1fec37b749f2767b7807077ae7bf709d02d6e13664c95708b:uUolx5/YdlRSw4geNhWjMbDf7lDjrkfT6L50auRNorU6RPFCPMK8fmqX/NrpPDS4qtFFgfMLl6Cxha1ZOXNmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -155,11 +155,11 @@ expect() {
 
 make_key holder
 make_key plain
-op authorize-client --public-key "$(public_key_b64 holder)" \
+op authorize-client --custody file --public-key "$(public_key_b64 holder)" \
     --scopes "ryeos.execute.service.$direct" --label role-live-holder \
     >"$work/holder.grant.json" 2>"$work/holder.grant.err" \
     || { note "FAIL authorizing the holder: $(tail -c 400 "$work/holder.grant.err")"; exit 1; }
-op authorize-client --public-key "$(public_key_b64 plain)" \
+op authorize-client --custody file --public-key "$(public_key_b64 plain)" \
     --scopes "ryeos.execute.service.$covered" --label role-live-plain \
     >"$work/plain.grant.json" 2>"$work/plain.grant.err" \
     || { note "FAIL authorizing the plain key: $(tail -c 400 "$work/plain.grant.err")"; exit 1; }

@@ -17,7 +17,7 @@ on:
         default: true
         type: boolean
       merge_gates:
-        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy, browser-policy, secrets, ui-assets and dockerfile-apt-retry. By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
+        description: "Branch pre-merge mode: run the gate jobs only. Always: classify, static policy, rust-policy and secrets. Also browser-policy, ui-assets and dockerfile-apt-retry, unless the classifier proves every changed path is a Rust file of a package they are not built from (select_always_jobs). By what the branch changes: ui-gate (a UI-only branch), or touched-tests (the changed crates' tests) with touched-ui-ignored (ryeos-ui's ignored tests, when ryeos-ui is selected) and e2e-archive with e2e-shard (the daemon e2e binaries crates/bin/daemon/tests/e2e-coverage.toml selects), and, when a changed path matches a [full_ci.<suite>] list in that map, the process-scope jobs (bundles, process-scope-native, process-scope-e2e) or the crash qualification chain (bundles, crash-archive, crash-phase), which take hours. Skipped: bundle refresh, the workspace test archive and shards, the scheduler compositions. Full tests run on next after merge."
         required: true
         default: false
         type: boolean
@@ -206,6 +206,13 @@ jobs:
       # merge gate: non-empty only when the branch touches operator authority or the trust store
       # (the [authority] table of the coverage map). ERROR fails that job.
       process_scope_suites: ${{ steps.classify.outputs.process_scope_suites || 'ERROR' }}
+      # `false` only when every changed path is a file of a root-workspace package the job is not
+      # built from (classify-merge-gate.py select_always_jobs); a merge gate then skips the job and
+      # the Merge gate job accepts that skip. Unset or ERROR (a fault, .github/, Cargo.lock, an
+      # unplaced path) runs it. Pushes and full runs always run all three.
+      browser_policy: ${{ steps.classify.outputs.browser_policy || 'ERROR' }}
+      ui_assets: ${{ steps.classify.outputs.ui_assets || 'ERROR' }}
+      dockerfile_apt: ${{ steps.classify.outputs.dockerfile_apt || 'ERROR' }}
     steps:
       - name: Check out repository history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -241,7 +248,7 @@ jobs:
             echo "### Gate: full (classifier failed)" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
+          grep -E '^(mode|bundles_changed|test_packages|test_legs|test_sharded|e2e_tests|e2e_shards|e2e_binaries|e2e_filter|e2e_routed|e2e_routed_all|e2e_exclude|process_scope_suites|process_scope|crash|browser_policy|ui_assets|dockerfile_apt)=' "$RUNNER_TEMP/classification" >> "$GITHUB_OUTPUT"
           # A changed package no coverage-map entry names runs no daemon e2e test; say so.
           sed -n 's/^e2e_uncovered=//p' "$RUNNER_TEMP/classification" | jq -r '.[]?' | while IFS= read -r package; do
             echo "::warning title=No daemon e2e coverage::$package changed, but no entry in crates/bin/daemon/tests/e2e-coverage.toml covers it, so no daemon e2e test runs for it."
@@ -466,6 +473,9 @@ jobs:
       - name: Check the ignored-tests guard fails on each way a test goes unaccounted
         run: python3 -B tests/development/test_ignored_tests.py
 
+      - name: Check the gate leaves out the browser and Dockerfile jobs only for a Rust-only change
+        run: python3 -B tests/development/test_always_job_selection.py
+
       - name: Check composition daemon features match their bundle sets
         run: |
           python3 -B scripts/release/test-check-composition-daemon-features.py
@@ -595,6 +605,9 @@ jobs:
       - name: Check CLI presentation boundaries
         run: python3 .ryeos/tools/ryeos/development/repository-validation/cli-presentation.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
+      - name: Check direct system calls stay inside Lillux
+        run: python3 .ryeos/tools/ryeos/development/repository-validation/os-calls-outside-lillux.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
+
       - name: Check shell terminal presentation
         timeout-minutes: 3
         run: ./scripts/pkg/test-ryeos-terminal.sh
@@ -657,10 +670,10 @@ jobs:
 
   dockerfile-apt-retry:
     name: Dockerfile apt-get update retries
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.dockerfile_apt != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -787,11 +800,11 @@ jobs:
   # neither reaches the time limit under runner load.
   browser-policy:
     name: Browser renderer lint and tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates)) }}
+    if: ${{ (needs.reuse.outputs.skip != 'true' && (!(github.event_name == 'workflow_dispatch' && inputs.process_scope_probe && !inputs.run_tests && !inputs.merge_gates))) && (github.event_name != 'workflow_dispatch' || !inputs.merge_gates || needs.classify.outputs.browser_policy != 'false') }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -1743,11 +1756,11 @@ jobs:
   # that runs this crate, so without this job a manifest/code disagreement passed the gate.
   ui-assets:
     name: Browser asset registry tests
-    needs: [reuse]
+    needs: [reuse, classify]
     runs-on: ubuntu-latest
     environment: ${{ github.ref == 'refs/heads/next' && 'sccache-next' || '' }}
     timeout-minutes: 45
-    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) }}
+    if: ${{ needs.reuse.outputs.skip != 'true' && (github.event_name == 'workflow_dispatch' && inputs.merge_gates) && needs.classify.outputs.ui_assets != 'false' }}
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -4186,10 +4199,23 @@ jobs:
       - name: Require every selected job to succeed
         env:
           NEEDS: ${{ toJSON(needs) }}
-          ALWAYS: reuse classify static-policy rust-policy browser-policy secrets ui-assets
+          ALWAYS: reuse classify static-policy rust-policy secrets
+          # Jobs the classifier may leave out of a gate (select_always_jobs): `job=output`. One of
+          # these is a success, or it is skipped AND the classifier said `false`; a skip with any
+          # other classifier word, and any other result, fails the gate.
+          CLASSIFIED: browser-policy=browser_policy ui-assets=ui_assets dockerfile-apt-retry=dockerfile_apt
+          CLASSIFY_OUTPUTS: ${{ toJSON(needs.classify.outputs) }}
         run: |
           printf '%s\n' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           printf '%s\n' "$NEEDS" | jq -e 'all(.[]; .result != "failure" and .result != "cancelled")' > /dev/null
           for j in $ALWAYS; do
             printf '%s\n' "$NEEDS" | jq -e --arg j "$j" '.[$j].result == "success"' > /dev/null || { echo "::error::$j is not a success; every merge gate runs it"; exit 1; }
+          done
+          for pair in $CLASSIFIED; do
+            j=${pair%%=*}; o=${pair#*=}
+            result=$(printf '%s\n' "$NEEDS" | jq -r --arg j "$j" '.[$j].result')
+            word=$(printf '%s\n' "$CLASSIFY_OUTPUTS" | jq -r --arg o "$o" '.[$o]')
+            if [ "$result" = success ]; then continue; fi
+            if [ "$result" = skipped ] && [ "$word" = false ]; then echo "$j: skipped by the classifier ($o=false), accepted"; continue; fi
+            echo "::error::$j is $result with classifier word $o=$word; it must succeed unless the classifier said false"; exit 1
           done
