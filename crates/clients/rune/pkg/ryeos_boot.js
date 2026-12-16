@@ -14,7 +14,7 @@ async function font(name) {
     if (!response.ok) throw new Error(`${response.status}`);
     return new Uint8Array(await response.arrayBuffer());
   } catch (error) {
-    console.warn(`Ryeos font ${name} did not load: ${error}`);
+    console.warn(`RyeOS font ${name} did not load: ${error}`);
     return null;
   }
 }
@@ -30,7 +30,7 @@ try {
   requestAnimationFrame(() => requestAnimationFrame(() => boot?.remove()));
 } catch (error) {
   const head = boot?.querySelector(".ryeos-head");
-  if (head) head.textContent = "Ryeos could not start";
+  if (head) head.textContent = "RyeOS could not start";
   const status = document.getElementById("ryeos-status");
   if (status) status.textContent = `${error}`;
   console.error(error);
