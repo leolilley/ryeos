@@ -282,3 +282,38 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
     };
     first(Some(&known)).expect("the installed roles are accepted, and the same genesis kept");
 }
+
+#[test]
+fn every_shipped_profile_names_genesis_roles_its_own_bundles_install() {
+    let bundles = workspace_root().join("bundles");
+    let profiles = bundles.join(".ryeos/node/init/profiles");
+    let mut seen = 0;
+    for entry in fs::read_dir(&profiles).expect("the shipped profiles") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("yaml") {
+            continue;
+        }
+        seen += 1;
+        let raw = fs::read_to_string(&path).unwrap();
+        let profile: ryeos_node_runtime::node_policy::generation::NodeInitProfile =
+            serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let roles = profile
+            .genesis_roles
+            .as_ref()
+            .unwrap_or_else(|| panic!("{} names no genesis_roles", path.display()));
+        for role in [&roles.first_holder, &roles.node] {
+            assert!(
+                profile.exact_bundles.iter().any(|bundle| bundles
+                    .join(bundle)
+                    .join(".ryeos/node/roles")
+                    .join(format!("{role}.yaml"))
+                    .is_file()),
+                "{}: role `{role}` is in none of its bundles {:?}",
+                path.display(),
+                profile.exact_bundles
+            );
+        }
+    }
+    assert_eq!(seen, 16, "every shipped profile is read");
+}
