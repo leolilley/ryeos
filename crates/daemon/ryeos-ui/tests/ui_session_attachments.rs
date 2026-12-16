@@ -165,7 +165,7 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
     });
     let descriptor = &ryeos_ui::handlers::ui_session_attachments::OPEN_SURFACE_DESCRIPTOR;
     ryeos_app::state::test_support::call_service(
-        &descriptor,
+        descriptor,
         params.clone(),
         ctx.clone(),
         Arc::new(state.clone()),
@@ -181,7 +181,7 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
         "thread_id":"T-not-a-seat", "producer_incarnation":"11".repeat(32)
     });
     let error = ryeos_app::state::test_support::call_service(
-        &descriptor,
+        descriptor,
         predecessor,
         ctx.clone(),
         Arc::new(state.clone()),
@@ -192,7 +192,7 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
     let mut project_params = params.clone();
     project_params["project_path"] = serde_json::json!("/another-project");
     let error = ryeos_app::state::test_support::call_service(
-        &descriptor,
+        descriptor,
         project_params,
         ctx,
         Arc::new(state.clone()),
@@ -201,7 +201,7 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
     .expect_err("Surface open never accepts a browser-selected project path");
     assert!(format!("{error:#}").contains("unknown field"));
     ryeos_app::state::test_support::call_service(
-        &descriptor,
+        descriptor,
         params,
         HandlerContext::new("fp:operator".into(), vec!["*".into()], true),
         Arc::new(state.clone()),

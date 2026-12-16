@@ -295,7 +295,7 @@ async fn call_service(
     );
     ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(&descriptor, params, ctx, state.clone()),
+        ryeos_app::state::test_support::call_service(descriptor, params, ctx, state.clone()),
     )
     .await
 }
@@ -315,7 +315,7 @@ async fn call_core_read(
         true,
     )
     .with_seat_reader(reader);
-    ryeos_app::state::test_support::call_service(&descriptor, params, ctx, state.clone()).await
+    ryeos_app::state::test_support::call_service(descriptor, params, ctx, state.clone()).await
 }
 
 /// Call the core thread list as the compiled dispatch calls it for `attachment`.
