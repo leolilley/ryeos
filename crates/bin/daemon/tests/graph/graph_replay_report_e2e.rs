@@ -1,13 +1,20 @@
-//! `ryeos node doctor` names a recorded graph node that never replays.
+//! The replay report through a running node: its service, its doctor row and
+//! the refusal of a key that lacks the service's capability.
 //!
-//! A graph's recorded node calls a tool with a value that differs on every
-//! run (an input the caller changes each time), so each run publishes a new
-//! durable record and none replays. After three runs:
+//! A graph with a live node runs three times. Its node receipts exist but
+//! carry no durable-dispatch evidence, so the report reads all three runs and
+//! names no node: a live node is unobserved, never a miss.
 //!
-//! - `service:graph/replay-report` names the graph and the node;
-//! - `ryeos node doctor` carries a `graph_replay` row that warns about it;
-//! - a key that does not hold the service's capability is refused by the
-//!   service and its doctor-visible refusal is not "the bundle is missing".
+//! - `service:graph/replay-report` answers the operator with the bounds it
+//!   judged under, the three runs it read and no node;
+//! - `ryeos node doctor` carries an OK `graph_replay` row that states its window;
+//! - a key without `ryeos.execute.service.graph/replay-report` is refused by
+//!   the service with `missing_required_capability`.
+//!
+//! What this does not prove: that a node which publishes a new record on every
+//! run is named. A recorded dispatch completes only for an admitted
+//! retained-product launch, which no daemon fixture has, so that half is
+//! proved by the judgement's unit tests over receipt evidence.
 
 use ryeosd::test_support as common;
 
@@ -24,6 +31,7 @@ use serde_json::{Value, json};
 const REPORT_REF: &str = "service:graph/replay-report";
 const REPORT_CAP: &str = "ryeos.execute.service.graph/replay-report";
 const GRAPH_REF: &str = "graph:replay_probe";
+const REFUSAL_CODE: &str = "missing_required_capability";
 
 fn second_key() -> SigningKey {
     SigningKey::from_bytes(&[0x41_u8; 32])
@@ -50,10 +58,7 @@ print(json.dumps({"msg": "ok"}))
     Ok(())
 }
 
-/// A graph whose one recorded node's action carries an input the caller
-/// changes on every run, so its key differs each time. (The compile refuses
-/// the run's own identity there, so a changing input is how a node comes to
-/// never replay.)
+/// A graph with one live node that calls the echo tool.
 fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
@@ -67,12 +72,11 @@ config:
   start: fetch
   nodes:
     fetch:
-      effects: recorded
       action:
         item_id: "tool:echo/echo"
         ref_bindings: {}
         params:
-          run: "${inputs.token}"
+          msg: "hello"
       next:
         type: unconditional
         to: done
@@ -161,16 +165,12 @@ fn doctor_row(h: &DaemonHarness, name: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_recorded_node_that_never_replays_is_named_by_the_service_and_by_doctor() {
+async fn the_report_reads_graph_runs_and_refuses_a_key_without_its_capability() {
     let (mut h, _fixture, project) = start_node().await;
 
     for run in 0..3 {
         let (status, body) = h
-            .post_execute(
-                GRAPH_REF,
-                project.path().to_str().unwrap(),
-                json!({"token": format!("run-{run}")}),
-            )
+            .post_execute(GRAPH_REF, project.path().to_str().unwrap(), json!({}))
             .await
             .unwrap_or_else(|error| panic!("run {run}: {error:#}"));
         assert!(
@@ -184,7 +184,8 @@ async fn a_recorded_node_that_never_replays_is_named_by_the_service_and_by_docto
         );
     }
 
-    // The service names the node, with the bounds it judged under.
+    // The service answers with its bounds and the runs it read, and names no
+    // node: a live node's receipts carry no durable-dispatch evidence.
     let (status, body) = h
         .post_execute(REPORT_REF, ".", json!({}))
         .await
@@ -193,17 +194,21 @@ async fn a_recorded_node_that_never_replays_is_named_by_the_service_and_by_docto
     let report = &body["result"];
     assert_eq!(report["never_replayed_after_runs"], 3, "{report:#}");
     assert_eq!(report["max_runs_per_graph"], 50, "{report:#}");
-    let nodes = report["nodes"].as_array().expect("nodes");
-    assert_eq!(nodes.len(), 1, "{report:#}");
-    assert_eq!(nodes[0]["graph"], GRAPH_REF, "{report:#}");
-    assert_eq!(nodes[0]["node"], "fetch", "{report:#}");
-    assert_eq!(nodes[0]["runs_observed"], 3, "{report:#}");
+    assert_eq!(report["max_threads_scanned"], 2000, "{report:#}");
+    assert_eq!(report["runs_with_receipts"], 3, "{report:#}");
+    assert_eq!(report["runs_without_graph_name"], 0, "{report:#}");
+    assert_eq!(report["nodes"], json!([]), "{report:#}");
 
-    // Doctor warns, naming the same node.
+    // Doctor is OK and says what its window is.
     let row = doctor_row(&h, "graph_replay");
-    assert_eq!(row["status"], "warn", "{row:#}");
-    assert_eq!(row["detail"]["nodes"][0]["node"], "fetch", "{row:#}");
-    assert_eq!(row["detail"]["nodes"][0]["graph"], GRAPH_REF, "{row:#}");
+    assert_eq!(row["status"], "ok", "{row:#}");
+    assert_eq!(row["detail"]["runs_with_receipts"], 3, "{row:#}");
+    assert!(
+        row["detail"]["window"]
+            .as_str()
+            .is_some_and(|window| window.contains("unobserved")),
+        "{row:#}"
+    );
 
     // A key without the service's capability is refused.
     let (status, refusal) = post_as(
