@@ -1911,7 +1911,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/install",
     endpoint: "bundle.install",
     availability: ServiceAvailability::StoppedNodeOnly,
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = serde_json::from_value(params)
                 .context("bundle.install requires { name, source_path, replace? }")?;

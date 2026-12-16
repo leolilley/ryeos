@@ -636,3 +636,21 @@ pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Iss
     .expect("the operator's grant");
     ryeos_node_runtime::identity::Issuance::passed_on(identity, operator.fingerprint())
 }
+
+/// Call the shipped handler of `endpoint` as the gate would have: the real
+/// check judges the context's grant against the capabilities its service item
+/// requires and the handler receives the proof that check made. See
+/// [`ryeos_app::state::test_support::call_service`].
+pub fn call_endpoint(
+    endpoint: &str,
+    params: serde_json::Value,
+    ctx: ryeos_app::handler_context::HandlerContext,
+    state: Arc<AppState>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>>
+{
+    let descriptor = crate::handlers::ALL
+        .iter()
+        .find(|descriptor| descriptor.endpoint == endpoint)
+        .unwrap_or_else(|| panic!("no shipped service serves {endpoint}"));
+    ryeos_app::state::test_support::call_service(descriptor, params, ctx, state)
+}

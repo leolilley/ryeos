@@ -1092,7 +1092,8 @@ pub async fn execute_service_verified(
     // 5. Cap enforcement, in every mode: a stopped-node call is judged by
     // the same check as a live one, from the caller's stored grant.
     let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
-    crate::service_gate::judge(&state.authorizer, ctx, service_ref, &required_caps, &acts)?;
+    let proof =
+        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &required_caps, &acts)?;
     let effective_caps = required_caps.clone();
 
     // 5b. Disclosure: a caller other than the operator receives only the
@@ -1384,6 +1385,7 @@ pub async fn execute_service_verified(
         let task_metadata = verified.resolved.metadata.extra.clone();
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
+        let task_proof = proof.clone();
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
@@ -1405,7 +1407,12 @@ pub async fn execute_service_verified(
                     })?
                     .clone();
                 let scope = hctx.task_scope().cloned();
-                let call = handler(task_params.clone(), hctx, Arc::new(task_state.clone()));
+                let call = handler(
+                    task_params.clone(),
+                    hctx,
+                    task_proof,
+                    Arc::new(task_state.clone()),
+                );
                 let result = match scope {
                     Some(scope) => scope.enter(call).await,
                     None => call.await,
@@ -1506,7 +1513,7 @@ pub async fn execute_service_verified(
             .get(&endpoint)
             .ok_or_else(|| anyhow::anyhow!("service handler '{}' not registered", endpoint))?
             .clone();
-        let result = handler(params, hctx, Arc::new(state.clone())).await;
+        let result = handler(params, hctx, proof, Arc::new(state.clone())).await;
         drop(handler);
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };

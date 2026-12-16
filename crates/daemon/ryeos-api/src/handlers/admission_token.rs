@@ -103,7 +103,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/mint-admission-token",
     endpoint: "identity.mint-admission-token",
     availability: ServiceAvailability::Both,
-    handler: |params, context, state| {
+    handler: |params, context, _proof, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;
             handle(request, context, state).await

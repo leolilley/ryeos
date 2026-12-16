@@ -182,7 +182,8 @@ async fn a_dispatch_to_a_surface_the_class_no_longer_names_is_refused() {
         .coordinate();
     std::fs::remove_dir_all(state.config.app_root.join(".ryeos/node/admission/tokens"))
         .expect("remove the retained admission records");
-    let refused = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let refused = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {
