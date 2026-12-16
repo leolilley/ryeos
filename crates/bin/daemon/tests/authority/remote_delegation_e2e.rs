@@ -49,7 +49,7 @@ const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
 /// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
 const STAGED_BUNDLE: &str = "staged-demo";
 
-fn hosted_node_key() -> SigningKey {
+pub(super) fn hosted_node_key() -> SigningKey {
     SigningKey::from_bytes(&[171_u8; 32])
 }
 
