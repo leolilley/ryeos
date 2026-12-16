@@ -376,6 +376,25 @@ impl PublicKey {
         Ok(PublicKey(KeyInner::Ed25519(key)))
     }
 
+    /// An Ed25519 public key from SubjectPublicKeyInfo PEM text, refusing a
+    /// small-order key (the form the platform's published keys are kept in).
+    pub fn from_public_key_pem(pem: &str) -> anyhow::Result<Self> {
+        use ed25519_dalek::pkcs8::DecodePublicKey as _;
+        let key = ed25519_dalek::VerifyingKey::from_public_key_pem(pem)
+            .map_err(|error| anyhow::anyhow!("failed to decode public key: {error}"))?;
+        Self::from_ed25519(key).map_err(|error| anyhow::anyhow!("refused public key: {error}"))
+    }
+
+    /// The SubjectPublicKeyInfo PEM text of an Ed25519 key; `None` for another
+    /// algorithm.
+    pub fn to_public_key_pem(&self) -> Option<String> {
+        use ed25519_dalek::pkcs8::EncodePublicKey as _;
+        match &self.0 {
+            KeyInner::Ed25519(key) => key.to_public_key_pem(Default::default()).ok(),
+            KeyInner::P256(_) => None,
+        }
+    }
+
     pub fn algorithm(&self) -> KeyAlgorithm {
         match &self.0 {
             KeyInner::Ed25519(_) => KeyAlgorithm::Ed25519,
