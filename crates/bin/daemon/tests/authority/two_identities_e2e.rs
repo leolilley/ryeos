@@ -48,21 +48,25 @@ async fn start() -> World {
         (b.clone(), GrantScope::Own),
         (c.clone(), GrantScope::Any),
     ];
-    let plant =
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            for (key, scope) in &planted {
-                write_authorized_key_with_capabilities(
-                    state_path,
-                    key,
-                    &fixture.node,
-                    &[GrantCapability {
-                        scope: scope.clone(),
-                        ..GrantCapability::any("ryeos.execute.*")
-                    }],
-                )?;
-            }
-            Ok(())
-        };
+    let plant = move |state_path: &Path,
+                      _user: &Path,
+                      fixture: &FastFixture|
+          -> anyhow::Result<()> {
+        for (key, scope) in &planted {
+            let capabilities = [
+                "ryeos.execute.service.scheduler/register",
+                "ryeos.execute.service.scheduler/pause",
+                "ryeos.execute.service.scheduler/resume",
+                "ryeos.execute.directive.test/*",
+            ]
+            .map(|name| GrantCapability {
+                scope: scope.clone(),
+                ..GrantCapability::any(name)
+            });
+            write_authorized_key_with_capabilities(state_path, key, &fixture.node, &capabilities)?;
+        }
+        Ok(())
+    };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
         .expect("start a daemon with three identities");
