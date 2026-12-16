@@ -108,15 +108,20 @@ pub fn observe(dispatch: Option<&RuntimeDispatchEvidence>) -> RunObservation {
     if matches!(evidence.effect_class, RuntimeDispatchEffectClass::Live) {
         return RunObservation::Unobserved;
     }
+    use RuntimeDispatchPublication as Publication;
+    use RuntimeDispatchSource as Source;
+    // Every pair is named, so a variant added to either enum fails to compile
+    // until it is classified here.
     match (evidence.source, evidence.publication) {
-        (RuntimeDispatchSource::EffectRecord, _) => RunObservation::Replay,
-        (RuntimeDispatchSource::Executed, RuntimeDispatchPublication::Inserted) => {
-            RunObservation::Miss
-        }
-        (RuntimeDispatchSource::Executed, RuntimeDispatchPublication::Folded) => {
-            RunObservation::Folded
-        }
-        _ => RunObservation::Unobserved,
+        (Source::EffectRecord, Publication::NotApplicable)
+        | (Source::EffectRecord, Publication::Inserted)
+        | (Source::EffectRecord, Publication::Folded) => RunObservation::Replay,
+        (Source::Executed, Publication::Inserted) => RunObservation::Miss,
+        (Source::Executed, Publication::Folded) => RunObservation::Folded,
+        (Source::Executed, Publication::NotApplicable)
+        | (Source::ExecutionCache, Publication::NotApplicable)
+        | (Source::ExecutionCache, Publication::Inserted)
+        | (Source::ExecutionCache, Publication::Folded) => RunObservation::Unobserved,
     }
 }
 
