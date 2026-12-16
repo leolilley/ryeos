@@ -122,10 +122,41 @@ fn without_comments(text: &str, marker: &str) -> String {
         .join("\n")
 }
 
-/// A Rust source without its test module, which is not shipped text.
+/// A Rust source without its `#[cfg(test)]` items, which are not shipped
+/// text. Only the item the attribute marks is dropped (a `mod`, `fn` or `use`
+/// to its closing brace or semicolon); shipped code after a mid-file test
+/// block is still scanned.
 fn shipped_rust(text: &str) -> String {
-    let cut = text.find("\n#[cfg(test)]").unwrap_or(text.len());
-    without_comments(&text[..cut], "//")
+    let mut kept = Vec::new();
+    let mut depth = 0usize;
+    let mut skipping = false;
+    let mut opened = false;
+    for line in text.lines() {
+        if !skipping && line.trim_start().starts_with("#[cfg(test)]") {
+            skipping = true;
+            opened = false;
+            depth = 0;
+            continue;
+        }
+        if skipping {
+            for ch in line.chars() {
+                match ch {
+                    '{' => {
+                        depth += 1;
+                        opened = true;
+                    }
+                    '}' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            if (opened && depth == 0) || (!opened && line.trim_end().ends_with(';')) {
+                skipping = false;
+            }
+            continue;
+        }
+        kept.push(line);
+    }
+    without_comments(&kept.join("\n"), "//")
 }
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -176,6 +207,12 @@ fn a_planted_literal_beside_a_signature_fails_for_each_pattern() {
         rust_offences("fn f() {}\n#[cfg(test)]\nmod t { const A: &str = \"signed by x\"; }")
             .is_empty()
     );
+    // A test block in the middle hides only itself: shipped text after it is
+    // still scanned.
+    let mid = "#[cfg(test)]\nmod t {\n    const A: &str = \"signed by x\";\n}\nfn g() { let _ = \"signed by {s}\"; }";
+    assert_eq!(rust_offences(mid), ["signed by "]);
+    let attribute_use = "#[cfg(test)]\nuse a::b;\nfn g() { let _ = \"signer not trusted\"; }";
+    assert_eq!(rust_offences(attribute_use), ["signer not trusted"]);
 }
 
 #[test]
