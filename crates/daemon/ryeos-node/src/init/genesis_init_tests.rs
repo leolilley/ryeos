@@ -101,7 +101,10 @@ fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
     .unwrap()
     .expect("the operator's genesis grant");
     assert_eq!(grant.content.roles, ["full"]);
-    assert!(grant.content.capabilities.is_empty());
+    assert_eq!(
+        grant.content.capabilities,
+        super::genesis::first_holder_offline_capabilities()
+    );
     // The rule is the full role's custody condition, as its item says.
     assert_eq!(
         grant.content.conditions,

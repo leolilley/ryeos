@@ -11,7 +11,11 @@ const FOLDED: RunObservation = RunObservation::Folded;
 const UNOBSERVED: RunObservation = RunObservation::Unobserved;
 
 fn config(runs: u64) -> ReplayReportConfig {
-    ReplayReportConfig::from_yaml(&format!("never_replayed_after_runs: {runs}\n")).unwrap()
+    ReplayReportConfig::from_yaml(&format!(
+        "never_replayed_after_runs: {runs}\nmax_runs_per_graph: {}\nmax_threads_scanned: 1000\n",
+        runs.max(100)
+    ))
+    .unwrap()
 }
 
 fn evidence(
@@ -109,10 +113,27 @@ fn the_threshold_outside_its_bound_is_refused_at_load() {
     let missing = ReplayReportConfig::from_yaml("description: nothing here\n").unwrap_err();
     assert_eq!(missing.code, THRESHOLD_MISSING);
     for runs in [0u64, 1] {
-        let refused =
-            ReplayReportConfig::from_yaml(&format!("never_replayed_after_runs: {runs}\n"))
-                .unwrap_err();
+        let refused = ReplayReportConfig::from_yaml(&format!(
+            "never_replayed_after_runs: {runs}\nmax_runs_per_graph: 50\nmax_threads_scanned: 1000\n"
+        ))
+        .unwrap_err();
         assert_eq!(refused.code, THRESHOLD_BELOW_TWO, "{runs}");
+    }
+    for (text, code) in [
+        (
+            "never_replayed_after_runs: 3\nmax_threads_scanned: 1000\n",
+            BOUND_MISSING,
+        ),
+        (
+            "never_replayed_after_runs: 3\nmax_runs_per_graph: 50\n",
+            BOUND_MISSING,
+        ),
+        (
+            "never_replayed_after_runs: 3\nmax_runs_per_graph: 0\nmax_threads_scanned: 1000\n",
+            BOUND_MISSING,
+        ),
+    ] {
+        assert_eq!(ReplayReportConfig::from_yaml(text).unwrap_err().code, code);
     }
     assert_eq!(config(2).runs(), 2);
     assert_eq!(config(500).runs(), 500);
@@ -121,8 +142,26 @@ fn the_threshold_outside_its_bound_is_refused_at_load() {
 }
 
 #[test]
+fn a_window_smaller_than_the_threshold_is_refused_at_load() {
+    let refused = ReplayReportConfig::from_yaml(
+        "never_replayed_after_runs: 5\nmax_runs_per_graph: 4\nmax_threads_scanned: 1000\n",
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, WINDOW_BELOW_THRESHOLD);
+    // Equal is allowed: the window then holds exactly the runs judged.
+    let equal = ReplayReportConfig::from_yaml(
+        "never_replayed_after_runs: 4\nmax_runs_per_graph: 4\nmax_threads_scanned: 1000\n",
+    )
+    .unwrap();
+    assert_eq!(equal.max_runs_per_graph(), 4);
+}
+
+#[test]
 fn the_shipped_configuration_reads_and_names_a_threshold() {
     let shipped =
         include_str!("../../../../../bundles/graph/.ryeos/config/ryeos/graph/replay-report.yaml");
-    assert_eq!(ReplayReportConfig::from_yaml(shipped).unwrap().runs(), 3);
+    let shipped = ReplayReportConfig::from_yaml(shipped).unwrap();
+    assert_eq!(shipped.runs(), 3);
+    assert_eq!(shipped.max_runs_per_graph(), 50);
+    assert_eq!(shipped.max_threads_scanned(), 2000);
 }
