@@ -13404,4 +13404,85 @@ recording_depth: {depth}\n"
         assert!(!is_depth_refusal(&error), "{error:#}");
         assert!(error.to_string().contains("no longer trusted"), "{error:#}");
     }
+
+    /// A launcher refusal after the target pid reaches `finalize_completion`
+    /// as `engine_error`/`spawn` with the diagnostic as the operator-side
+    /// reason (the completion `translate_result` builds, see the engine's
+    /// dispatch test). The thread's stored terminal and its read carry the
+    /// code and step only; the reason is only in the failure diagnostics.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refusal_after_the_pid_finalizes_as_spawn_failure_with_the_reason_only_in_diagnostics() {
+        use crate::augmentations::compose_context_positions::tests::{
+            augmentation_child_record, lifecycle_test_state,
+        };
+        let (_temp, _store_owner, state) = lifecycle_test_state();
+        let thread_id = "T-00000000-0000-4000-8000-000000000064";
+        state
+            .state_store
+            .create_thread_for_test(&augmentation_child_record(thread_id))
+            .unwrap();
+        let ThreadLaunchClaimOutcome::Claimed(claim) =
+            ThreadLaunchClaim::acquire(&state, thread_id).unwrap()
+        else {
+            panic!("fixture row was already claimed");
+        };
+        let owner = state
+            .state_store
+            .get_launch_claim(thread_id)
+            .unwrap()
+            .unwrap()
+            .claimed_by;
+        let diagnostic = r#"{"code":"launch_refused","message":"sandbox setup failed","details":{"stage":"after_target_pid"}}"#;
+        let completion = ExecutionCompletion {
+            status: ryeos_engine::contracts::ThreadTerminalStatus::Failed,
+            outcome_code: Some("engine_error".into()),
+            result: None,
+            error: Some(serde_json::json!({"code": "engine_error", "step": "spawn"})),
+            artifacts: vec![],
+            final_cost: None,
+            continuation_request: None,
+            metadata: None,
+            launch_failure_diagnostic: Some(format!(
+                "isolation adapter refused launch after the target pid: {diagnostic}"
+            )),
+        };
+        let finalized = finalize_completion(&state, thread_id, completion, None, &owner);
+        assert!(finalized.is_ok(), "the refusal completion finalizes");
+        drop(claim);
+
+        let ended = state.threads.get_thread(thread_id).unwrap().unwrap();
+        assert_eq!(ended.status, "failed");
+        let terminal = state
+            .threads
+            .get_thread_terminal_authority(thread_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            terminal.error,
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+        );
+        for rendered in [
+            serde_json::to_string(&ended).unwrap(),
+            serde_json::to_string(&terminal).unwrap(),
+        ] {
+            assert!(!rendered.contains("sandbox setup failed"), "{rendered}");
+        }
+        let recorded = state
+            .state_store
+            .read_thread_failure_diagnostics(thread_id)
+            .unwrap()
+            .expect("the reason is recorded for the operator");
+        assert_eq!(recorded.step, "spawn");
+        assert!(
+            recorded.reason.contains("after_target_pid"),
+            "{}",
+            recorded.reason
+        );
+        assert!(
+            recorded.reason.contains("sandbox setup failed"),
+            "{}",
+            recorded.reason
+        );
+    }
 }
