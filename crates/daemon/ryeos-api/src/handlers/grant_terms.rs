@@ -56,13 +56,17 @@ pub(crate) fn caller_passed_on(
 /// A grant the caller passes on is judged live against what the caller holds
 /// (the issuer chain the check walks at use), so one it could not hold is
 /// refused here, typed, rather than written and dead on arrival. Each of
-/// `names` is passed on at scope any with no condition and no narrowing.
+/// `names` is passed on at scope any with no narrowing, carrying every
+/// condition of the caller's entry that gives it; the conditions are returned
+/// for the grant to carry, and the receiver meets them with its own facts.
 pub(crate) fn require_caller_holds(
     state: &AppState,
     context: &HandlerContext,
     names: &[String],
-) -> Result<(), HandlerError> {
-    use ryeos_node_runtime::issuer_chain::{Holding, IssuerRefusal, issuer_holds, live_holdings};
+) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
+    use ryeos_node_runtime::issuer_chain::{
+        Holding, IssuerRefusal, conditions_passed_on, issuer_holds, live_holdings,
+    };
     let issuer = identity_of(state, &context.fingerprint)?;
     let node_fingerprint = state.identity.fingerprint().to_owned();
     let mut source = ryeos_node_runtime::issuer_chain_source::DirectoryIssuerGrants::new(
@@ -81,12 +85,20 @@ pub(crate) fn require_caller_holds(
         Err(IssuerRefusal::Store(cause)) => return Err(authority_unavailable(cause)),
         Err(_) => Vec::new(),
     };
+    let mut carried = Vec::new();
+    for name in names {
+        for condition in conditions_passed_on(&held, name) {
+            if !carried.contains(&condition) {
+                carried.push(condition);
+            }
+        }
+    }
     for name in names {
         let passed = Holding {
             capability: name.clone(),
             scope: ryeos_runtime::grant_check::Scope::Any,
             resources: None,
-            conditions: Vec::new(),
+            conditions: carried.clone(),
             pass_on: true,
             max_hops: None,
         };
@@ -96,8 +108,8 @@ pub(crate) fn require_caller_holds(
                 status: 403,
                 body: serde_json::json!({
                     "error": format!(
-                        "{name} cannot be passed on: {issuer} does not hold it now at scope any \
-                         with no condition, or may not pass it on"
+                        "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
+                         or may not pass it on"
                     ),
                     "error_code": "issuer_not_holding",
                     "capability": name,
@@ -105,7 +117,75 @@ pub(crate) fn require_caller_holds(
             });
         }
     }
-    Ok(())
+    Ok(carried)
+}
+
+/// The receiving key's custody, as the caller states it, checked before a
+/// grant carrying `carried` is passed on to the key `receiver` (bare hex).
+/// When a carried condition asks where the key is held, a statement is
+/// required (`grant_custody_missing`). A statement the node's own finding,
+/// the node's genesis or the key's pinned record contradicts is refused
+/// (`grant_custody_conflict`). The statement is recorded on the grant, and a
+/// custody condition judges it as stated: a key file on this node's volume
+/// is never met by one.
+pub(crate) fn receiver_custody(
+    state: &AppState,
+    receiver: &str,
+    carried: &[ryeos_node_runtime::condition::Condition],
+    stated: Option<ryeos_node_runtime::condition::KeyCustody>,
+) -> Result<Option<ryeos_node_runtime::condition::KeyCustody>, HandlerError> {
+    use ryeos_node_runtime::condition::{KeyCustody, key_custody, names_custody};
+    let Some(stated) = stated else {
+        if names_custody(carried) {
+            return Err(HandlerError::Structured {
+                code: "grant_custody_missing".to_owned(),
+                status: 400,
+                body: serde_json::json!({
+                    "error": "the grant passes on a capability whose entry asks where the \
+                              holder's key is held; state the receiving key's custody",
+                    "error_code": "grant_custody_missing",
+                }),
+            });
+        }
+        return Ok(None);
+    };
+    if stated == KeyCustody::Unknown {
+        return Err(HandlerError::BadRequest(
+            "custody names a value this node does not know".to_owned(),
+        ));
+    }
+    let known = key_custody(
+        &state.config.app_root,
+        state.identity.fingerprint(),
+        &state.engine.trust_store,
+        receiver,
+        None,
+    );
+    if let Some((known, proof)) = known
+        && known != stated
+    {
+        return Err(HandlerError::Structured {
+            code: "grant_custody_conflict".to_owned(),
+            status: 409,
+            body: serde_json::json!({
+                "error": format!(
+                    "the receiving key fp:{receiver} is stated as {} but is already {} ({})",
+                    custody_text(stated),
+                    custody_text(known),
+                    proof.label()
+                ),
+                "error_code": "grant_custody_conflict",
+            }),
+        });
+    }
+    Ok(Some(stated))
+}
+
+fn custody_text(custody: ryeos_node_runtime::condition::KeyCustody) -> String {
+    serde_json::to_value(custody)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 /// The node could not read what it needed to judge an issue: its cause, 503.

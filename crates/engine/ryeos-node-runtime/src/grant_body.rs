@@ -114,6 +114,12 @@ pub struct Issuance {
     /// self-enrolment evidence, or `genesis`. Absent on a passed-on grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
+    /// Where the receiving key's private half is held, as stated when the
+    /// grant was issued: by the issuer of a passed-on grant, or at genesis
+    /// for a first holder's key. Stated on no other admission; the node
+    /// cannot check it, and a custody condition judges it as stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody: Option<ryeos_engine::trust::KeyCustody>,
 }
 
 /// Evidence text of the grants written when a node is first set up or its
@@ -129,7 +135,15 @@ impl Issuance {
             issuer,
             key: Some(format!("fp:{}", key.strip_prefix("fp:").unwrap_or(key))),
             evidence: None,
+            custody: None,
         }
+    }
+
+    /// This passed-on or genesis grant with the receiving key's custody as
+    /// it is stated when the grant is issued.
+    pub fn with_receiver_custody(mut self, custody: ryeos_engine::trust::KeyCustody) -> Self {
+        self.custody = Some(custody);
+        self
     }
 
     /// Issued for the node by `issuer` under `evidence`.
@@ -139,6 +153,7 @@ impl Issuance {
             issuer,
             key: None,
             evidence: Some(evidence.into()),
+            custody: None,
         }
     }
 
@@ -190,6 +205,23 @@ impl Issuance {
                 return Err(GrantFieldError::new(
                     "issued.key",
                     "must be `fp:` and a SHA-256 fingerprint",
+                ));
+            }
+            _ => {}
+        }
+        match (self.kind, self.custody) {
+            (IssueKind::Admission, Some(_))
+                if self.evidence.as_deref() != Some(GENESIS_EVIDENCE) =>
+            {
+                return Err(GrantFieldError::new(
+                    "issued.custody",
+                    "is stated only on a passed-on or genesis grant",
+                ));
+            }
+            (_, Some(ryeos_engine::trust::KeyCustody::Unknown)) => {
+                return Err(GrantFieldError::new(
+                    "issued.custody",
+                    "names a custody this build does not know",
                 ));
             }
             _ => {}
@@ -428,6 +460,7 @@ const ISSUED_KEYS: &[(&str, bool)] = &[
     ("issuer", true),
     ("key", false),
     ("evidence", false),
+    ("custody", false),
 ];
 
 /// Name the first missing or unknown key of a grant body before it is read

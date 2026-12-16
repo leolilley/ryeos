@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T22:57:30Z:ac3d7a2c9271a2d871b071f58c5cd61ab7952929b715fdcecfce2540e4da0036:upiXU4p3HmF5BuSYOWPlnVQgdLYrQsrI8mWuO3i3nC069vJPLpBQ5dvkKpmTUXPYdWDjFEySj0ViIV30RxHdAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:d56735305fe48a110dc0db1b03b5ee827904f550fd48bec8d24957f48f468ef8:53y/2NTH4xXLGJhk87/NrwC/1DKDapoQGppvBIfTUZb7PLhLELAYNK2LcS4iROxq9AJuqT96ncGx8Kj8085jCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -56,7 +56,7 @@ python3 -I -c 'import tomllib' 2>/dev/null || { note "FAIL python3 has no tomlli
 op() { RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "$@" </dev/null; }
 
 make_key holder
-op authorize-client --public-key "$(public_key_b64 holder)" --scopes "$capability" \
+op authorize-client --custody file --public-key "$(public_key_b64 holder)" --scopes "$capability" \
     --label grant-fields-holder >"$work/holder.grant.json" 2>"$work/holder.grant.err" \
     || { note "FAIL authorizing the holder: $(tail -c 400 "$work/holder.grant.err")"; exit 1; }
 holder_fp="$(openssl pkey -in "$work/holder.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | sha256sum | cut -c1-64)"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-13T16:52:50Z:5ecc1906bb1107b8d737483dbe3f56f408389ed823c3a736ec14cbc58afd101e:svHRebxsKIL1ZXfgvbB7ZLn5vMqKcXVRbXMcjBVpLAVorh5XpN7f0VM0qX8W1morym2Vz6abzroO5xRXOlqcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:da3655db9c426e1d4cb7d34e61788f2e96028ca4340073d5fbc346068802a714:ld8l8B+CEnoNq+6XImDSYvWAdZhAo7G1QpwPYeb7jRp3Gx2el0Bu1M6V6dy3HuckK8M15Yw786uip6x6CArWDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -133,7 +133,7 @@ fi
 launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
 read_scopes="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result"
 grant() { # NAME SCOPES_CSV
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --public-key "$(public_key_b64 "$1")" \
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
         --scopes "$2" --label "owner-identity-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
         || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
     note "$1 granted: $(tr -d '\n' <"$work/$1.grant.json" | cut -c1-300)"
