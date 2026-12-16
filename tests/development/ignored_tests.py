@@ -104,6 +104,8 @@ def check_job_counts(table, asserted):
             if int(stated) != n:
                 problems.append(f"{f}: disposition says {stated} but the row counts {n}")
             rows[job] = rows.get(job, 0) + n
+    if "ui-ignored-tests" in asserted and "touched-ui-ignored" in asserted and asserted["ui-ignored-tests"] != asserted["touched-ui-ignored"]:
+        problems.append(f"the two UI jobs assert different counts: ui-ignored-tests {asserted['ui-ignored-tests']}, touched-ui-ignored {asserted['touched-ui-ignored']}")
     for job, total in sorted(rows.items()):
         if job not in asserted:
             problems.append(f"job {job!r} is named by table rows but ci.yml has no count assertion for it")
