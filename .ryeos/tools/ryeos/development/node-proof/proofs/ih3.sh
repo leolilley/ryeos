@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T11:27:55Z:cc44ddf2b1ef5249335ee50e9599dd9fc17722b0bb838b47f6d1d41d88348c63:SNGACN70uRIl62o9Badi+p0YTcxqA1t3AaA/Vj/n5TAX6ObpR9HEWnYFD5ZKiljYwZHkZjuhaD/i8B8ZNQGLAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:0edd1c77fcb5136a6df6de7d7dee2b697beed3a6d92250e021df378e5c308b0f:J0/asi2lBMmRJcMTA865ltcwSQv5B/UerJCJ8hlhpifYx9OZABUruyRBYfQVTYskKhGQHc13Kw2F+2+81hVLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -201,7 +201,7 @@ launcher_scopes=(ryeos.execute.tool.ryeos/core/identity/public_key ryeos.execute
     ryeos.execute.service.threads/list ryeos.execute.service.threads/result)
 for who in l1 l2; do
     make_key "$who"
-    args=(authorize-key --public-key "ed25519:$(public_key_b64 "$who")" --label "ih3-$who")
+    args=(authorize-key --custody file --public-key "ed25519:$(public_key_b64 "$who")" --label "ih3-$who")
     for scope in "${launcher_scopes[@]}"; do args+=(--scopes "$scope"); done
     RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "${args[@]}" </dev/null >"$work/$who.grant.json"
     note "launcher $who granted: $(cat "$work/$who.grant.json")"

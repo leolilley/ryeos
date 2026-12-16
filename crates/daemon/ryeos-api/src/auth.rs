@@ -856,6 +856,7 @@ pub(crate) fn verify_request_arriving(
             .map(|forwarding| forwarding.source_node_fingerprint.as_str()),
         false,
         names_custody(&content.conditions) || roles.iter().any(Role::names_custody),
+        auth_key.grant.issued.custody,
     );
     judge_all(&content.conditions, &facts).map_err(RequestAuthError::Condition)?;
     let caller_grant = ryeos_node_runtime::role_gate::caller_grant_from(
@@ -1007,6 +1008,7 @@ fn request_facts(
     forwarded_by: Option<&str>,
     delegation: bool,
     needs_custody: bool,
+    authorized: Option<KeyCustody>,
 ) -> RequestFacts {
     RequestFacts {
         local_socket: arrival == Arrival::LocalSocket,
@@ -1017,7 +1019,7 @@ fn request_facts(
         delegation,
         // Worked out only when a condition will judge it.
         custody: needs_custody
-            .then(|| key_custody(state, fingerprint))
+            .then(|| key_custody(state, fingerprint, authorized))
             .flatten(),
         // Signed requests verify only Ed25519 keys today.
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
@@ -1026,12 +1028,17 @@ fn request_facts(
 
 /// Where the key `fingerprint` (bare hex) is held, worked out by the one
 /// custody rule ([`ryeos_node_runtime::condition::key_custody`]).
-fn key_custody(state: &AppState, fingerprint: &str) -> Option<(KeyCustody, CustodyProof)> {
+fn key_custody(
+    state: &AppState,
+    fingerprint: &str,
+    authorized: Option<KeyCustody>,
+) -> Option<(KeyCustody, CustodyProof)> {
     ryeos_node_runtime::condition::key_custody(
         &state.config.app_root,
         state.identity.fingerprint(),
         &state.engine.trust_store,
         fingerprint,
+        authorized,
     )
 }
 
@@ -1172,6 +1179,7 @@ fn verify_delegated(
         Some(node_fingerprint),
         true,
         names_custody(&principal_grant.grant.content.conditions),
+        principal_grant.grant.issued.custody,
     );
     judge_all(&principal_grant.grant.content.conditions, &facts)
         .map_err(RequestAuthError::Condition)?;

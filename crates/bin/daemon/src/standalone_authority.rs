@@ -94,6 +94,7 @@ pub(crate) fn operator_caller(
                     node.fingerprint(),
                     &engine.trust_store,
                     operator_fingerprint,
+                    stored.issued.custody,
                 )
             })
             .flatten(),

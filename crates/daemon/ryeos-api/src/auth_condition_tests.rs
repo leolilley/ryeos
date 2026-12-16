@@ -166,10 +166,10 @@ fn the_node_key_is_found_on_the_volume_by_the_node() {
     let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let node_fp = state.identity.fingerprint().to_owned();
     assert_eq!(
-        key_custody(&state, &node_fp),
+        key_custody(&state, &node_fp, None),
         Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode))
     );
-    assert_eq!(key_custody(&state, &"c".repeat(64)), None);
+    assert_eq!(key_custody(&state, &"c".repeat(64), None), None);
 }
 
 #[test]

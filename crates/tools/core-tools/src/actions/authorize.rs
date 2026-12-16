@@ -50,6 +50,11 @@ pub struct AuthorizeClientRequest {
     /// node's authorization policy. Above that maximum: refused.
     #[serde(default)]
     pub lifetime_secs: Option<u64>,
+    /// Where the receiving key's private half is held, as the caller states
+    /// it. The daemon requires it when a capability passed on asks where the
+    /// holder's key is held, and records it on the grant.
+    #[serde(default)]
+    pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 fn default_authorize_client_label() -> String {
@@ -131,6 +136,7 @@ impl AuthorizeClientRequest {
             subject,
             allow_semantic_conversion: self.allow_semantic_conversion,
             issued_at: lillux::time::unix_secs_now(),
+            conditions: Vec::new(),
         })
     }
 }
@@ -171,6 +177,9 @@ pub struct AuthorizeClientParams {
     /// The instant the grant is issued, read once: it dates the grant's
     /// signed `created_at` and its expiry from one value.
     pub issued_at: u64,
+    /// The conditions the grant carries: those of the issuer's entries it
+    /// passes on.
+    pub conditions: Vec<ryeos_node_runtime::identity::GrantCondition>,
 }
 
 impl AuthorizeClientParams {
@@ -472,11 +481,14 @@ fn reconcile_client_grant(
     // The grant is held by the identity the authorized key acts for.
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
-    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
-        ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?,
-        params.label.as_str(),
-        &params.scopes,
-    );
+    let content = ryeos_node_runtime::identity::GrantContent {
+        conditions: params.conditions.clone(),
+        ..ryeos_node_runtime::identity::GrantContent::direct_any(
+            ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?,
+            params.label.as_str(),
+            &params.scopes,
+        )
+    };
 
     let wildcard = if params.allow_wildcard {
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap
@@ -868,6 +880,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -895,6 +908,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -915,6 +929,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -937,6 +952,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -963,6 +979,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -992,6 +1009,7 @@ admission_enabled: {admission_enabled}
                 subject: subject.clone(),
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1009,6 +1027,7 @@ admission_enabled: {admission_enabled}
                 subject,
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1037,6 +1056,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1106,6 +1126,7 @@ admission_enabled: {admission_enabled}
             remote_node_origin_site_id: None,
             allow_semantic_conversion: false,
             lifetime_secs: None,
+            custody: None,
         }
     }
 

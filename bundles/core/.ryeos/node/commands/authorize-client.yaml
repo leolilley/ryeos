@@ -1,9 +1,9 @@
-# ryeos:signed:2026-12-16T09:20:40Z:ca46dce694b877a4cd02d7254a6867733fdc2f388c84588577646491e76fbb43:czsE+C0f60yOujxDRTlPG2mdq6Rp+0A+BD4YnjiFz6Ma6Og2JlGnoWEaMAF7tPleJNs2ZjFqFRn0DaeeiBKQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T12:08:31Z:8ae304ba1f10022c4b437a0c82c930d4e132c079da2724f441ad205f54fd9ea4:Mr3hv8ntR3xi/C5hiozJ58PiSVeiktDRhvCfEV94CZ6slh+sVypWVgsAYVpFjUKg70/iBAc3XkmwbFwqIl+ICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - authorize-client
 description: "Reconcile one authorized client grant with local node authority. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
 help:
-  usage: "ryeos authorize-client --public-key <raw-ed25519-base64> --scopes <scope,...> [--label <label>] [--origin-site-id <site:id> | --remote-node-origin-site-id <site:id>] [--allow-semantic-conversion] [--merge-scopes] [--lifetime-secs <seconds>]"
+  usage: "ryeos authorize-client --public-key <raw-ed25519-base64> --scopes <scope,...> [--label <label>] [--origin-site-id <site:id> | --remote-node-origin-site-id <site:id>] [--allow-semantic-conversion] [--merge-scopes] [--lifetime-secs <seconds>] [--custody <file|hardware_store|browser_non_extractable>]"
 parameter_binding:
   mode: tail_object
   flag_key_normalization: hyphen_to_underscore
