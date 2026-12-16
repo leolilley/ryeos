@@ -1,0 +1,71 @@
+"""The ignored-tests guard fails on each way a test can go unaccounted (X-8)."""
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("ignored_tests", HERE / "ignored_tests.py")
+guard = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(guard)
+
+
+def run(files, table):
+    """Check a throwaway tree: `files` is {path: text}, `table` is the tsv body under its header."""
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        (root / "t.tsv").write_text(guard.HEADER + "\n" + table)
+        guard.TABLE = root / "t.tsv"
+        guard.tracked_rust_files = lambda: sorted(files)
+        guard.TOP = root
+        return guard.check()
+
+
+class IgnoredTestsGuard(unittest.TestCase):
+    def test_the_tree_is_accounted(self):
+        # restore the real paths (run() repoints them) and check the committed table
+        spec = importlib.util.spec_from_file_location("ignored_tests_real", HERE / "ignored_tests.py")
+        real = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(real)
+        self.assertEqual(real.check(), [])
+
+    def test_a_row_that_names_a_known_input_passes(self):
+        files = {"crates/a.rs": '#[test]\n#[ignore = "needs the pinned binary"]\nfn t() {}\n'}
+        row = "crates/a.rs\t1\tneeds the pinned binary\tg\tneeds:pinned-binary\n"
+        self.assertEqual(run(files, row), [])
+
+    def test_an_unaccounted_attribute_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
+        self.assertTrue(run(files, "crates/a.rs\t1\tx\tg\tunaccounted\n"))
+
+    def test_an_attribute_no_row_covers_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
+        self.assertTrue(run(files, ""))
+
+    def test_a_count_that_differs_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n#[ignore = "x"]\nfn u() {}\n'}
+        self.assertTrue(run(files, "crates/a.rs\t1\tx\tg\tneeds:native-authority\n"))
+
+    def test_an_ignore_without_a_reason_fails(self):
+        files = {"crates/a.rs": "#[ignore]\nfn t() {}\n"}
+        self.assertTrue(run(files, "crates/a.rs\t1\t\tg\tneeds:native-authority\n"))
+
+    def test_a_cfg_attr_ignore_is_seen(self):
+        files = {"crates/a.rs": '#[cfg_attr(unix, ignore = "x")]\nfn t() {}\n'}
+        self.assertTrue(run(files, ""))
+
+    def test_a_needs_row_naming_no_known_input_fails(self):
+        files = {"crates/a.rs": '#[ignore = "x"]\nfn t() {}\n'}
+        self.assertTrue(run(files, "crates/a.rs\t1\tx\tg\tneeds:something-else\n"))
+
+    def test_a_src_test_module_is_scanned_like_tests(self):
+        files = {"crates/k/src/lib.rs": '#[cfg(test)]\nmod tests {\n    #[test]\n    #[ignore = "x"]\n    fn t() {}\n}\n'}
+        self.assertTrue(run(files, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
