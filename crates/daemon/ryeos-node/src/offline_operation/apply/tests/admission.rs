@@ -35,6 +35,7 @@ fn a_grant_holding_only_the_role_is_refused_naming_the_missing_capability() {
     let mut content = crate::init::genesis::first_holder_content(
         &ryeos_node_runtime::grant_body::test_identity(),
         "full",
+        None,
     );
     content.capabilities.clear();
     regrant_operator(&fx, &content);
@@ -69,6 +70,7 @@ fn a_local_signer_whose_custody_the_grant_does_not_accept_is_refused_condition_u
     let mut content = crate::init::genesis::first_holder_content(
         &ryeos_node_runtime::grant_body::test_identity(),
         "full",
+        None,
     );
     content.conditions = vec![ryeos_node_runtime::condition::Condition::Custody {
         accepted: vec![ryeos_node_runtime::condition::KeyCustody::HardwareStore],

@@ -105,9 +105,16 @@ fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
         grant.content.capabilities,
         super::genesis::first_holder_offline_capabilities()
     );
+    // The rule is the full role's custody condition, as its item says.
     assert_eq!(
         grant.content.conditions,
-        vec![super::genesis::genesis_custody_condition()]
+        vec![Condition::Custody {
+            accepted: vec![
+                KeyCustody::File,
+                KeyCustody::HardwareStore,
+                KeyCustody::NodeVolumeFile,
+            ],
+        }]
     );
     assert_eq!(grant.issued.custody, Some(KeyCustody::NodeVolumeFile));
     let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
@@ -288,6 +295,55 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
         node: "node-own".to_owned(),
     };
     first(Some(&known)).expect("the installed roles are accepted, and the same genesis kept");
+}
+
+#[test]
+fn the_genesis_rule_is_read_from_the_installed_role_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let full = genesis::read_installed_role(&state, "full").unwrap();
+    assert_eq!(
+        genesis::first_holder_custody_rule(&full).unwrap(),
+        Some(Condition::Custody {
+            accepted: vec![
+                KeyCustody::File,
+                KeyCustody::HardwareStore,
+                KeyCustody::NodeVolumeFile,
+            ],
+        })
+    );
+    // A role planted in an installed bundle with another list gives that
+    // list.
+    let bundle = super::installed_bundle_names(&state)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let installed = state
+        .join(ryeos_engine::AI_DIR)
+        .join("bundles")
+        .join(bundle);
+    assert!(
+        fs::symlink_metadata(&installed).unwrap().is_dir(),
+        "an installed bundle is a copy under the app root"
+    );
+    let roles = installed.join(ryeos_engine::AI_DIR).join("node/roles");
+    fs::create_dir_all(&roles).unwrap();
+    fs::write(
+        roles.join("planted.yaml"),
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+    )
+    .unwrap();
+    let planted = genesis::read_installed_role(&state, "planted").unwrap();
+    assert_eq!(
+        genesis::first_holder_custody_rule(&planted).unwrap(),
+        Some(Condition::Custody {
+            accepted: vec![KeyCustody::HardwareStore]
+        })
+    );
+    let error = genesis::read_installed_role(&state, "no-such-role").unwrap_err();
+    assert_eq!(code(&error), "profile_genesis_role_unknown", "{error:#}");
 }
 
 #[test]

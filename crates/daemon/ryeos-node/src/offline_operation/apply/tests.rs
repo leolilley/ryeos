@@ -40,6 +40,7 @@ fn fixture() -> Fixture {
         &operator,
     );
     std::fs::create_dir_all(runtime.state()).unwrap();
+    write_operator_genesis(root.path(), &node, &operator);
     write_operator_first_grant(root.path(), &node, &operator);
     let store = Store::for_app_root(root.path());
     store.create_layout().unwrap();
@@ -53,6 +54,45 @@ fn fixture() -> Fixture {
 
 /// The grant genesis writes for the node's first holder: the full role and
 /// every offline operation as a direct capability, its key on the volume.
+/// The custody rule of the full role the fixture installs.
+fn full_role_rule() -> ryeos_node_runtime::condition::Condition {
+    use ryeos_node_runtime::condition::KeyCustody;
+    ryeos_node_runtime::condition::Condition::Custody {
+        accepted: vec![
+            KeyCustody::File,
+            KeyCustody::HardwareStore,
+            KeyCustody::NodeVolumeFile,
+        ],
+    }
+}
+
+/// The node's genesis naming the operator as its one first holder of the
+/// full role.
+fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
+    use ryeos_node_runtime::node_genesis::{
+        GenesisHolder, GenesisNode, NODE_GENESIS_SCHEMA, NodeGenesis,
+    };
+    crate::init::genesis::write_node_genesis(
+        app_root,
+        node.signing_key(),
+        &NodeGenesis {
+            schema: NODE_GENESIS_SCHEMA.to_owned(),
+            node: GenesisNode {
+                identity: ryeos_state::principal_id::PrincipalId::solo(node.fingerprint()).unwrap(),
+                key: format!("fp:{}", node.fingerprint()),
+                role: "node-own".to_owned(),
+            },
+            holders: vec![GenesisHolder {
+                identity: ryeos_node_runtime::grant_body::test_identity(),
+                key: format!("fp:{}", fingerprint(operator)),
+                role: "full".to_owned(),
+                custody: ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+            }],
+        },
+    )
+    .unwrap();
+}
+
 fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
     let directory = authorized_keys_dir(app_root);
     std::fs::create_dir_all(&directory).unwrap();
@@ -62,6 +102,7 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &S
         &crate::init::genesis::first_holder_content(
             &ryeos_node_runtime::grant_body::test_identity(),
             "full",
+            Some(&full_role_rule()),
         ),
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
@@ -1504,7 +1545,20 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
 
 // ── The authorization reset ──────────────────────────────────────────────
 
+/// The full role installed as a bundle's item, which a reset reads its
+/// first holder's custody rule from.
+fn install_full_role(app_root: &Path) {
+    let roles = app_root.join(".ryeos/bundles/core/.ryeos/node/roles");
+    std::fs::create_dir_all(&roles).unwrap();
+    std::fs::write(
+        roles.join("full.yaml"),
+        "capabilities:\n  - name: \"*\"\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n    pass_on: true\nexpiry_required: false\n",
+    )
+    .unwrap();
+}
+
 fn reset_request(fx: &Fixture) -> SignedRequest {
+    install_full_role(fx.path());
     fx.sign(fx.body("node.reset.authorization", json!({})))
 }
 
@@ -1559,10 +1613,7 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
         kept.content.capabilities,
         crate::init::genesis::first_holder_offline_capabilities()
     );
-    assert_eq!(
-        kept.content.conditions,
-        vec![crate::init::genesis::genesis_custody_condition()]
-    );
+    assert_eq!(kept.content.conditions, vec![full_role_rule()]);
     assert_eq!(
         kept.issued.custody,
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile)

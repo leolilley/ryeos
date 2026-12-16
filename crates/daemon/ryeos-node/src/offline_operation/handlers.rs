@@ -2706,12 +2706,31 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
          node's records",
         operator.fingerprint()
     );
+    // The role is the one genesis gave its first holders, and the custody
+    // rule is the one that role's installed item names now.
+    let genesis = ryeos_node_runtime::node_genesis::read_node_genesis(
+        ctx.app_root,
+        &node.signing_key().verifying_key(),
+    )?
+    .context(
+        "reset_genesis_missing: this node has no genesis record, so the role its first \
+         holder takes is unknown; set the node up again",
+    )?;
+    let role = &genesis
+        .holders
+        .first()
+        .context("reset_genesis_missing: the node's genesis names no holder")?
+        .role;
+    let rule = crate::init::genesis::first_holder_custody_rule(
+        &crate::init::genesis::read_installed_role(ctx.app_root, role)?,
+    )?;
     crate::init::genesis::write_genesis_grant(
         &staging,
         operator.verifying_key(),
         &crate::init::genesis::first_holder_content(
             &ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,
-            "full",
+            role,
+            rule.as_ref(),
         ),
         Some(custody),
         &node_identity,
