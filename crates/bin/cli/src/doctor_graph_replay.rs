@@ -86,12 +86,13 @@ fn from_error(error: &crate::error::CliError) -> CheckResult {
 
 fn from_http_error(status: u16, body: &str) -> CheckResult {
     let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let code = parsed["code"]
+    // The daemon's refusals carry `error_code`; older shapes carry `code`.
+    let code = parsed["error_code"]
         .as_str()
+        .or_else(|| parsed["code"].as_str())
         .or_else(|| parsed["error"]["code"].as_str())
         .unwrap_or("");
-    let absent = status == 404 || code.contains("not_found") || code.contains("unknown_endpoint");
-    if absent {
+    if status == 404 || code == "unknown_endpoint" || code == "item_not_found" {
         return row(
             NA,
             json!({
@@ -102,17 +103,20 @@ fn from_http_error(status: u16, body: &str) -> CheckResult {
             }),
         );
     }
-    row(
-        NA,
-        json!({
-            "state": "not_checked",
-            "http_status": status,
-            "code": code,
-            "error": body,
-            "note": "the running daemon refused the replay report",
-            "fix": format!("grant the operator `{REQUIRED_CAP}`, then run `ryeos node doctor` again"),
-        }),
-    )
+    let mut detail = json!({
+        "state": "not_checked",
+        "http_status": status,
+        "code": code,
+        "error": body,
+        "note": "the running daemon refused the replay report",
+    });
+    // Only a refusal for a missing capability has the grant as its cure.
+    if matches!(status, 401 | 403) && code == "missing_required_capability" {
+        detail["fix"] = json!(format!(
+            "grant the calling key `{REQUIRED_CAP}`, then run `ryeos node doctor` again"
+        ));
+    }
+    row(NA, detail)
 }
 
 fn from_answer(answer: &Value) -> CheckResult {
@@ -193,10 +197,10 @@ mod tests {
     fn a_refusal_is_not_reported_as_a_missing_bundle() {
         let refused = from_http_error(
             403,
-            r#"{"code":"insufficient_capability","message":"caller lacks a capability"}"#,
+            r#"{"error":"missing required capability: ryeos.execute.service.graph/replay-report","error_code":"missing_required_capability","required_capability":"ryeos.execute.service.graph/replay-report"}"#,
         );
         assert_eq!(refused.status, NA);
-        assert_eq!(refused.detail["code"], "insufficient_capability");
+        assert_eq!(refused.detail["code"], "missing_required_capability");
         assert!(
             refused.detail["fix"]
                 .as_str()
@@ -207,8 +211,19 @@ mod tests {
     }
 
     #[test]
+    fn another_refusal_gets_its_body_and_no_grant_fix() {
+        let other = from_http_error(500, r#"{"error_code":"internal","error":"boom"}"#);
+        assert_eq!(other.status, NA);
+        assert_eq!(other.detail["code"], "internal");
+        assert!(other.detail.get("fix").is_none());
+        let forbidden = from_http_error(403, r#"{"error_code":"operator_key_required"}"#);
+        assert!(forbidden.detail.get("fix").is_none());
+        assert_eq!(forbidden.detail["code"], "operator_key_required");
+    }
+
+    #[test]
     fn an_absent_service_says_the_graph_bundle_may_not_be_installed() {
-        let absent = from_http_error(404, r#"{"code":"item_not_found"}"#);
+        let absent = from_http_error(404, r#"{"error_code":"item_not_found"}"#);
         assert_eq!(absent.status, NA);
         assert!(
             absent.detail["note"]

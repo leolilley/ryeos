@@ -218,7 +218,6 @@ async fn the_report_reads_graph_runs_and_refuses_a_key_without_its_capability() 
         "the report must refuse a key without {REPORT_CAP}: {status} {refusal:#}"
     );
     // Pin the refusal: print it so the doctor row's narrowing can name it.
-    eprintln!("UNPERMITTED_REFUSAL status={status} body={refusal}");
 
     // Doctor is OK and says what its window is.
     let row = doctor_row(&h, "graph_replay");
