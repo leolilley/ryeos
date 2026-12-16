@@ -3986,6 +3986,26 @@ fn prepares_mount_targets(
         && !private_copy
 }
 
+/// A candidate integration's prepared view, proved read-only for its wrapper:
+/// the checkout's own proof extended by exactly the mount targets prepared in
+/// it. When there is a proof the launch authority becomes read-only, so a write
+/// fails at the process; with none (any other root) the authority is left as it
+/// was.
+fn prove_candidate_view(
+    checkout: Option<ryeos_state::PinnedProjectMaterialization>,
+    targets: &[ryeos_state::PreparedViewTarget],
+    authority: &mut ryeos_engine::isolation::IsolationProjectAuthority,
+) -> Result<Option<ryeos_state::PinnedProjectMaterialization>> {
+    let proof = checkout
+        .map(|checkout| checkout.with_prepared_targets(targets))
+        .transpose()
+        .context("prove the candidate integration's prepared view")?;
+    if proof.is_some() {
+        *authority = ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly;
+    }
+    Ok(proof)
+}
+
 fn prepared_view_target(
     relative: &str,
     kind: ryeos_engine::external_content::ExternalContentKind,
@@ -4594,6 +4614,75 @@ mod process_input_selection_tests {
         );
         expected.sort();
         assert_eq!(listing(scratch.path()), expected);
+    }
+
+    /// A candidate integration's prepared view is handed to its wrapper
+    /// read-only, through a proof that owns the scratch root; any other root
+    /// keeps its authority.
+    #[test]
+    fn a_candidate_integration_view_is_read_only_with_a_proof_that_owns_its_root() {
+        use ryeos_engine::isolation::IsolationProjectAuthority;
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        std::fs::create_dir_all(root.join(".ryeos/knowledge")).unwrap();
+        let note = b"candidate";
+        std::fs::write(root.join(".ryeos/knowledge/note.md"), note).unwrap();
+        let pinned = lillux::PinnedDirectory::open(&root).unwrap().unwrap();
+        let checkout = ryeos_state::PinnedProjectMaterialization::from_observed_tree_for_test(
+            "a".repeat(64),
+            &root,
+            std::collections::BTreeMap::from([(
+                ".ryeos/knowledge/note.md".to_owned(),
+                ryeos_state::objects::ProjectFile {
+                    blob_hash: lillux::sha256_hex(note),
+                    size: note.len() as u64,
+                    normalized_mode: 0o644,
+                },
+            )]),
+        )
+        .unwrap();
+        let target = ".ryeos/tools/ryeos/core/integrate";
+        prepare_sparse_input_mount_target(
+            &pinned,
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )
+        .unwrap();
+        let targets = [prepared_view_target(
+            target,
+            ryeos_engine::external_content::ExternalContentKind::Tree,
+        )];
+
+        let mut authority = IsolationProjectAuthority::EphemeralScratch;
+        let proof = prove_candidate_view(Some(checkout.clone()), &targets, &mut authority)
+            .unwrap()
+            .expect("a candidate view carries a proof");
+        assert_eq!(authority, IsolationProjectAuthority::ReadOnly);
+        assert!(proof.owns_path(&root).unwrap());
+        proof.ensure_path_binding().unwrap();
+
+        // A write after preparing is refused by the proof.
+        std::fs::write(root.join("written"), b"x").unwrap();
+        assert!(proof.ensure_path_binding().is_err());
+        std::fs::remove_file(root.join("written")).unwrap();
+
+        // Any other root has no checkout proof and keeps its authority.
+        let mut other = IsolationProjectAuthority::EphemeralScratch;
+        assert!(
+            prove_candidate_view(None, &targets, &mut other)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(other, IsolationProjectAuthority::EphemeralScratch);
+
+        // A target the checkout holds as a file is refused, leaving the
+        // authority writable.
+        let mut refused_authority = IsolationProjectAuthority::EphemeralScratch;
+        let clash = [ryeos_state::PreparedViewTarget::EmptyFile(
+            ".ryeos/knowledge/note.md".to_owned(),
+        )];
+        assert!(prove_candidate_view(Some(checkout), &clash, &mut refused_authority).is_err());
+        assert_eq!(refused_authority, IsolationProjectAuthority::EphemeralScratch);
     }
 
     /// A candidate integration's result is the daemon-mediated capture of its
@@ -5633,13 +5722,11 @@ pub(crate) fn prepare_process_inputs(
     // The candidate's prepared view (the snapshot's files plus exactly the
     // mount targets above) is proved read-only for the wrapper: a write fails
     // at the process, and the exit comparison above stays as the second check.
-    let candidate_view_proof = candidate_checkout_proof
-        .map(|checkout| checkout.with_prepared_targets(&prepared_view_targets))
-        .transpose()
-        .context("prove the candidate integration's prepared view")?;
-    if candidate_view_proof.is_some() {
-        isolation_project_authority = ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly;
-    }
+    let candidate_view_proof = prove_candidate_view(
+        candidate_checkout_proof,
+        &prepared_view_targets,
+        &mut isolation_project_authority,
+    )?;
     // A sourced tool's private root is discarded with the process: inventory
     // it now so a write there is named when the process tree settles.
     if live_private_root {
