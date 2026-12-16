@@ -156,6 +156,13 @@ async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Resu
         "a peer that never admitted this node accepted a bundle install: {}",
         printed(&refused)
     );
-    println!("never-admitted refusal: {}", printed(&refused));
+    // Today the peer's 401 reaches the CLI wrapped in the origin's own 500
+    // `internal` answer; the test pins that the peer refused, not its code.
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    ensure!(
+        stderr.contains("/bundle/export returned 401 Unauthorized"),
+        "the refusal was not the peer's: {}",
+        printed(&refused)
+    );
     Ok(())
 }
