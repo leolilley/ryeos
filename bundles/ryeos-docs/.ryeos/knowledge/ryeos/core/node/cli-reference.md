@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-14T06:58:54Z:9955608116467da172ff6eb71c63fc044f626e2bea2666f639c38d3c5b7eae2d:qFASc+eMt8LMiBpQVPHYG8pN2MBMjvagGsRrJA9lhKTKEktDoXMkUCIazXqgpp98WPebT8TY3lz5kOx0I0t9CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-16T02:49:14Z:b109a40035af0c453aefbd53d08f36c27bcd9273112ef6f0681295f141098f65:JVwwarq9L3YYGlfQ2cSMcN3TJcfpDJZaUbta1CHJqc84Bw2ZDTd12f+R4Q4QoOqR6Fyy3uy2Onh5mIzk9sH+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -84,6 +84,35 @@ The node-state statuses are those of daemon-backed commands. The local node's
 state is checked first: when it is not running, nothing is sent and the status
 is the node state's, whatever might answer at its address. With `RYEOSD_URL`
 set there is no local check, and the HTTP status decides.
+
+## Failures with `--json`
+
+A command that fails when `--json` is on writes one object as the whole of
+stdout, and nothing else, and keeps the human text on stderr. The exit status
+is the one in the table above (1 for a local refusal).
+
+```json
+{"error": {"code": "trust_node_identity_unavailable", "message": "...", "fix": "...", "details": {}}}
+```
+
+`code` is a stable snake_case name a program can branch on. It is the
+refusal's own code when the failure is a typed refusal (for example
+`bundle_resign_registry_root_required`, `client_key_unreadable`,
+`trust_node_identity_unavailable`, `policy_source_unreadable`,
+`upgrade_node_not_initialized`); a code is never read out of message text.
+Otherwise it is one of the CLI's own `cli_*` codes: `cli_config_invalid`,
+`cli_node_unavailable`, `cli_daemon_request_failed`, `cli_transport_failed`,
+`cli_signing_key_failed`, `cli_io_failed`, `cli_node_not_initialized`,
+`cli_node_not_running`, `cli_node_starting`, `cli_node_unresponsive`,
+`cli_project_resolution_failed`, `cli_project_required`, `cli_reported`, and
+`cli_internal` for a local failure that names no cause of its own. `details`
+appears only when the source refusal carried typed fields. `message` is the
+same text as stderr's, and `fix` is the same fix: what to do about it, which
+every failure names.
+
+A command that fails with `cli_reported` has already printed its own complete
+result or diagnostic, so it writes no error object. `--json` is read as a flag
+only before any `--`.
 
 ## Command families
 
