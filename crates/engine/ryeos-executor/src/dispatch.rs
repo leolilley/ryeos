@@ -3855,9 +3855,18 @@ fn admit_tool_node_requirements(
                 .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
             {
                 Some(refused) => DispatchError::NodeRequirementRefused(refused.clone()),
-                None => DispatchError::CapabilityRejected {
-                    reason: format!("{error:#}"),
-                },
+                None => {
+                    // The cause stays in the node log; the caller is told the
+                    // admission step that refused.
+                    tracing::warn!(
+                        item_ref = %item_ref,
+                        error = %format!("{error:#}"),
+                        "node requirement admission failed"
+                    );
+                    DispatchError::CapabilityRejected {
+                        reason: "node requirement admission failed".to_owned(),
+                    }
+                }
             }
         })
 }

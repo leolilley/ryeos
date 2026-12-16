@@ -30,9 +30,16 @@ pub(crate) fn admitted_posture(
     resolved: &ryeos_app::thread_lifecycle::ResolvedExecutionRequest,
 ) -> Result<ryeos_engine::contracts::ExecutionPosture, DispatchError> {
     ryeos_app::thread_lifecycle::project_execution_posture(engine, resolved).map_err(|error| {
+        // The cause stays in the node log; the caller is told the kind and
+        // the step.
+        tracing::warn!(
+            kind = %resolved.resolved_item.kind,
+            error = %format!("{error:#}"),
+            "execution posture projection failed"
+        );
         DispatchError::SchemaMisconfigured {
             kind: resolved.resolved_item.kind.clone(),
-            detail: format!("{error:#}"),
+            detail: "the execution posture could not be projected".to_owned(),
         }
     })
 }
@@ -173,9 +180,13 @@ pub(crate) fn host_direct_provenance_before_admission(
         .into_host_direct()
         .map(Some)
         .map_err(|error| {
+            tracing::warn!(
+                error = %format!("{error:#}"),
+                "host-direct project provenance refused"
+            );
             refusal(HostAccessRefusal::new(
                 HostAccessRefusal::PROJECT_REFUSED,
-                format!("{error:#}"),
+                "the project provenance cannot be used for a host-direct launch".to_owned(),
             ))
         })
 }
