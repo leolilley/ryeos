@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-12T06:23:01Z:13172ebf697c2da0f3a72c179ba743ac572bea931c713cbb906439d6cfc5a78e:cQbKBqv7WFbSuHCh0bK4A5irLTQ4YaIUdJUldNCj50D3tbtEpT4X6TqCRWNCChLOKV1z9dYfVmRZ5dguq7/IDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T15:22:09Z:c737de306ea78041fd00f5afdb49c22ccb7c8fa6f27080b71d61f6a780854b27:KGuyQYRUDtcg38tHRjHHdBbszlY2KvK1OmJgN6BFO764XCeKCEzFJeb83xomBWfliB1OdZCzOELz09UjDULcCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -980,6 +980,53 @@ def bundle_bin_closure(root: Path) -> dict[str, str]:
     return feeds
 
 
+ALWAYS_JOB_ROOTS = {
+    "browser_policy": ("ryeos-client-runtime", "ryeos-client-base"),
+    "ui_assets": ("ryeos-ui",),
+    "dockerfile_apt": (),
+}
+ALWAYS_JOB_DEPENDENCY_TABLES = ("dependencies", "build-dependencies", "dev-dependencies")
+
+
+def select_always_jobs(root: str, paths: list[str]) -> dict[str, tuple[bool, str]]:
+    """Return {job: (runs, reason)} for the three jobs a Rust-only change cannot break.
+
+    The browser renderer job, the browser asset registry job and the Dockerfile
+    apt-retry job run on a merge gate only when they can fail. A job is left out
+    only when every changed path is a file of a root-workspace package that is
+    not the job's own package and not one it is built from (normal, build and
+    dev dependencies). Anything else turns all three on: no changed path, a
+    path under .github/, the gate's own wiring (this classifier, the helpers,
+    Dockerfiles), Cargo.lock and the other shared build inputs, a path outside
+    crates/, a package of another workspace (the browser renderer), and any path
+    no package owns. A fault raises, and the caller reads that as on.
+    """
+    names = tuple(ALWAYS_JOB_ROOTS)
+    if not paths:
+        return {n: (True, "no changed paths") for n in names}
+    top = Path(root).resolve()
+    owners: set[str] = set()
+    for path in paths:
+        if path.startswith(".github/") or is_gate_wiring(path) or path in SHARED_BUILD_INPUTS or path.startswith(SHARED_BUILD_PREFIXES):
+            return {n: (True, f"{path} is gate wiring or a shared build input") for n in names}
+        owner = owning_package(top, path) if path.startswith("crates/") else None
+        if owner is None or owner[2] is not None:
+            return {n: (True, f"{path} is not a file of a root-workspace package") for n in names}
+        owners.add(owner[0])
+    edges = workspace_edges(top, ALWAYS_JOB_DEPENDENCY_TABLES)
+    out: dict[str, tuple[bool, str]] = {}
+    for name in names:
+        built_from: set[str] = set()
+        for package in ALWAYS_JOB_ROOTS[name]:
+            if package in edges:
+                built_from |= package_closure(edges, package)
+        if name == "browser_policy":
+            built_from |= {p for p in edges if (workspace_packages(top).get(p) or "").startswith("crates/clients/")}
+        hit = sorted(owners & built_from)
+        out[name] = (True, f"changes {hit[0]}, which it is built from") if hit else (False, "only crates it is not built from change")
+    return out
+
+
 def bundle_bin_change(root: str, paths: list[str]) -> str | None:
     """Why the branch's changes reach a bundle bin, or None when they cannot.
 
@@ -1409,7 +1456,16 @@ def selection(
         suites = None
         suite_values = {n: "ERROR" for n in FULL_CI_SUITES}
         suite_reasons = {n: f"selection failed: {error}" for n in FULL_CI_SUITES}
+    try:
+        always = select_always_jobs(root, paths)
+        always_values = {n: ("true" if on else "false") for n, (on, _) in always.items()}
+        always_reasons = {n: why for n, (_, why) in always.items()}
+    except BaseException as error:  # a fault must not read as "the job cannot fail"
+        always_values = {n: "ERROR" for n in ALWAYS_JOB_ROOTS}
+        always_reasons = {n: f"selection failed: {error}" for n in ALWAYS_JOB_ROOTS}
     return {
+        "always_values": always_values,
+        "always_reasons": always_reasons,
         "reason": reason,
         "packages": packages,
         "guard_only": guard_only,
@@ -1815,6 +1871,8 @@ def main() -> None:
     for name in FULL_CI_SUITES:
         print(f"{name}={suite_values[name]}")
     print(f"process_scope_suites={process_scope_suites}")
+    for name in ALWAYS_JOB_ROOTS:
+        print(f"{name}={sel['always_values'][name]}")
     print(f"mode={mode}")
     print(f"bundles_changed={'true' if bundles_changed else 'false'}")
     print(f"# classification: {mode} ({reason})")
@@ -1823,6 +1881,8 @@ def main() -> None:
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")
+    for name in ALWAYS_JOB_ROOTS:
+        print(f"# always-job {name}: {sel['always_values'][name]} ({sel['always_reasons'][name]})")
     for package in json.loads(e2e_uncovered):
         print(f"# daemon e2e: no coverage-map entry covers changed package {package}")
     print(f"# changed paths ({len(paths)}):")
