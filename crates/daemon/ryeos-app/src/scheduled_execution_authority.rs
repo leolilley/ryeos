@@ -65,6 +65,7 @@ pub struct ScheduleAuthorityParts {
     pub authorized_keys_dir: std::path::PathBuf,
     pub app_root: std::path::PathBuf,
     pub site_id: String,
+    pub engine: std::sync::Arc<ryeos_engine::engine::Engine>,
 }
 
 impl ScheduleAuthorityParts {
@@ -75,6 +76,7 @@ impl ScheduleAuthorityParts {
             authorized_keys_dir: state.config.authorized_keys_dir.clone(),
             app_root: state.config.app_root.clone(),
             site_id: state.threads.site_id().to_owned(),
+            engine: std::sync::Arc::clone(&state.engine),
         }
     }
 }
@@ -111,33 +113,6 @@ pub fn revalidate_scheduled_execution(
             }
             crate::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
                 anyhow::anyhow!("membership judgement unavailable: {reason}")
-            }
-        })?;
-        // Every registrant's key is judged by the one check on its live
-        // grant, roles read live, against the schedule's owner. A refusal
-        // pauses the schedule as above.
-        crate::launch_authority::admit_launch(
-            state,
-            &crate::launch_authority::LaunchInputs {
-                acting_principal: execution.principal_id().to_owned(),
-                capabilities: crate::membership_judgement::delegated_capabilities(
-                    &execution.capabilities,
-                ),
-                owner: ryeos_runtime::grant_check::Owner::Known(execution.owner.clone()),
-                request_facts: None,
-            },
-        )
-        .map_err(|refusal| match refusal {
-            crate::launch_authority::LaunchRefusal::Refused { code, message } => {
-                let kind = if code.starts_with("grant_") || code == "launch_grant_missing" {
-                    ScheduledAuthorityRefusalKind::GrantRevoked
-                } else {
-                    ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
-                };
-                refused(kind, format!("{code}: {message}"))
-            }
-            crate::launch_authority::LaunchRefusal::Unavailable(reason) => {
-                anyhow::anyhow!("launch authority unavailable: {reason}")
             }
         })?;
     }
@@ -192,6 +167,7 @@ pub fn revalidate_scheduled_execution_with(
                 &parts.identity,
                 lillux::time::unix_secs_now(),
             )?;
+            check_live_grant(parts, execution)?;
             Ok(HandlerContext::new_with_grant_authority(
                 principal_id.clone(),
                 execution.capabilities.clone(),
@@ -201,6 +177,48 @@ pub fn revalidate_scheduled_execution_with(
             ))
         }
     }
+}
+
+/// Judge an authenticated schedule's registrant key by the one check on its
+/// live grant (roles read live, issuer chain judged, conditions on the
+/// facts the node establishes itself, since no request reaches a fire),
+/// for every capability the schedule carries, against the schedule's owner.
+pub fn check_live_grant(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+) -> anyhow::Result<()> {
+    let reader = crate::launch_authority::GrantReader {
+        authorized_keys_dir: &parts.authorized_keys_dir,
+        node: &parts.identity,
+        engine: &parts.engine,
+        app_root: &parts.app_root,
+    };
+    crate::launch_authority::judge_launch(
+        &reader,
+        &crate::launch_authority::LaunchInputs {
+            acting_principal: execution.principal_id().to_owned(),
+            capabilities: crate::membership_judgement::delegated_capabilities(
+                &execution.capabilities,
+            ),
+            owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                execution.owner.clone(),
+            )),
+            request_facts: None,
+        },
+    )
+    .map_err(|refusal| match refusal {
+        crate::launch_authority::LaunchRefusal::Refused { code, message } => {
+            let kind = if code.starts_with("grant_") || code == "launch_grant_missing" {
+                ScheduledAuthorityRefusalKind::GrantRevoked
+            } else {
+                ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
+            };
+            refused(kind, format!("{code}: {message}"))
+        }
+        crate::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            anyhow::anyhow!("launch authority unavailable: {reason}")
+        }
+    })
 }
 
 /// The principal grant and, for a forwarded operator, the source-node grant
@@ -389,22 +407,6 @@ pub fn check_authenticated_grants(
                     "scheduled remote principal origin authority changed",
                 ));
             }
-        }
-    }
-    for capability in &execution.capabilities {
-        if authorizer
-            .authorize(
-                &grant.gate_scopes(),
-                &AuthorizationPolicy::require(capability),
-            )
-            .is_err()
-        {
-            return Err(refused(
-                ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
-                format!(
-                    "scheduled capability {capability:?} is no longer covered by the principal grant"
-                ),
-            ));
         }
     }
     if let Some(source) = source

@@ -34,8 +34,9 @@ pub struct LaunchInputs {
     /// The capabilities judged: the launch's delegated ones and the launched
     /// item's own execute capability.
     pub capabilities: Vec<String>,
-    /// The owner of what the launch runs as, judged for scope own or any.
-    pub owner: Owner,
+    /// The owner of what the launch runs as, judged for scope own or any, or
+    /// why the launch has none it may run as.
+    pub owner: Result<Owner, LaunchRefusal>,
     /// The facts of the live request that reaches the launch; `None` on a
     /// path no request reaches.
     pub request_facts: Option<RequestFacts>,
@@ -76,12 +77,17 @@ impl LaunchInputs {
     }
 }
 
-/// The owner a launch runs as: the stamp of a recorded thread's chain, or,
-/// for a thread not yet recorded, the identity the acting key acts for. An
-/// unstamped chain declares no owner (only scope any reaches it); an owner
-/// the node cannot work out is the node's failure, never the caller's.
-fn launch_owner(state: &AppState, acting_principal: &str, threads: &[&str]) -> Owner {
-    let unresolved = |cause: String| Owner::Unresolved { cause };
+/// The owner a launch runs as: the stamp of the first recorded thread of
+/// `threads` (the launched thread, then its parent). Only a brand-new launch,
+/// none of whose threads is recorded yet, runs as the identity the acting key
+/// acts for (the owner a new root is stamped with). A recorded thread whose
+/// chain carries no stamp is refused typed, never judged as owned by
+/// whoever acts; an owner the node cannot work out is the node's failure.
+fn launch_owner(
+    state: &AppState,
+    acting_principal: &str,
+    threads: &[&str],
+) -> Result<Owner, LaunchRefusal> {
     for &thread_id in threads {
         match state.state_store.get_thread(thread_id) {
             Ok(Some(thread)) => {
@@ -89,26 +95,35 @@ fn launch_owner(state: &AppState, acting_principal: &str, threads: &[&str]) -> O
                     .state_store
                     .thread_owner(&thread.chain_root_id, thread_id)
                 {
-                    Ok(Some(owner)) => Owner::Known(owner),
-                    Ok(None) => Owner::NoneDeclared,
-                    Err(error) => {
-                        unresolved(format!("read the owner of thread {thread_id}: {error:#}"))
-                    }
+                    Ok(Some(owner)) => Ok(Owner::Known(owner)),
+                    Ok(None) => Err(LaunchRefusal::refused(
+                        "thread_owner_missing",
+                        format!(
+                            "thread {thread_id} carries no owner stamp, so no launch may act for it"
+                        ),
+                    )),
+                    Err(error) => Err(LaunchRefusal::Unavailable(format!(
+                        "read the owner of thread {thread_id}: {error:#}"
+                    ))),
                 };
             }
             Ok(None) => {}
-            Err(error) => return unresolved(format!("read thread {thread_id}: {error:#}")),
+            Err(error) => {
+                return Err(LaunchRefusal::Unavailable(format!(
+                    "read thread {thread_id}: {error:#}"
+                )));
+            }
         }
     }
     let key = acting_principal
         .strip_prefix("fp:")
         .unwrap_or(acting_principal);
     match state.engine.trust_store.owner_for(key) {
-        Ok(owner) => Owner::Known(owner.principal),
-        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
-            unresolved(format!("{}: {refusal}", refusal.code()))
-        }
-        Err(_) => Owner::NoneDeclared,
+        Ok(owner) => Ok(Owner::Known(owner.principal)),
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => Err(
+            LaunchRefusal::Unavailable(format!("{}: {refusal}", refusal.code())),
+        ),
+        Err(_) => Ok(Owner::NoneDeclared),
     }
 }
 
@@ -157,6 +172,31 @@ fn is_route_invoker_principal(principal: &str) -> bool {
 
 /// Judge one launch. `Ok(())` admits it.
 pub fn admit_launch(state: &AppState, inputs: &LaunchInputs) -> Result<(), LaunchRefusal> {
+    judge_launch(&GrantReader::from_state(state), inputs)
+}
+
+/// What reading and judging a key's live grant needs from the node.
+#[derive(Clone, Copy)]
+pub struct GrantReader<'a> {
+    pub authorized_keys_dir: &'a std::path::Path,
+    pub node: &'a ryeos_node_runtime::identity::NodeIdentity,
+    pub engine: &'a ryeos_engine::engine::Engine,
+    pub app_root: &'a std::path::Path,
+}
+
+impl<'a> GrantReader<'a> {
+    pub fn from_state(state: &'a AppState) -> Self {
+        Self {
+            authorized_keys_dir: &state.config.authorized_keys_dir,
+            node: &state.identity,
+            engine: &state.engine,
+            app_root: &state.config.app_root,
+        }
+    }
+}
+
+/// [`admit_launch`] over a [`GrantReader`].
+pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(), LaunchRefusal> {
     let principal = inputs.acting_principal.as_str();
     let fingerprint = principal.strip_prefix("fp:").unwrap_or(principal);
     if lillux::crypto::Fingerprint::parse(fingerprint).is_err() {
@@ -168,28 +208,28 @@ pub fn admit_launch(state: &AppState, inputs: &LaunchInputs) -> Result<(), Launc
             format!("the launch acts for `{principal}`, which names no key"),
         ));
     }
-    let grant = match load_verified_authorized_key(
-        fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    ) {
-        Ok(Some(grant)) => grant,
-        Ok(None) => {
-            return Err(LaunchRefusal::refused(
-                "launch_grant_missing",
-                format!("key {fingerprint} holds no grant on this node"),
-            ));
-        }
-        Err(error) => {
-            return Err(match error.downcast_ref::<AuthorizedKeyError>() {
-                Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
-                None => LaunchRefusal::Unavailable(format!("{error:#}")),
-            });
-        }
-    };
-    let caller = live_caller_grant(state, fingerprint, &grant, inputs.request_facts.as_ref())?;
+    let grant =
+        match load_verified_authorized_key(fingerprint, reader.authorized_keys_dir, reader.node) {
+            Ok(Some(grant)) => grant,
+            Ok(None) => {
+                return Err(LaunchRefusal::refused(
+                    "launch_grant_missing",
+                    format!("key {fingerprint} holds no grant on this node"),
+                ));
+            }
+            Err(error) => {
+                return Err(match error.downcast_ref::<AuthorizedKeyError>() {
+                    Some(refusal) => LaunchRefusal::refused(refusal.code(), refusal.to_string()),
+                    None => LaunchRefusal::Unavailable(format!("{error:#}")),
+                });
+            }
+        };
+    let owner = inputs.owner.clone()?;
+    let unattended = inputs.request_facts.is_none();
+    let caller = live_caller_grant(reader, fingerprint, &grant, inputs.request_facts.as_ref())
+        .map_err(|refusal| note_unattended(refusal, unattended))?;
     let target = Target {
-        owner: inputs.owner.clone(),
+        owner,
         resource: None,
     };
     let authorizer = Authorizer::new();
@@ -198,23 +238,46 @@ pub fn admit_launch(state: &AppState, inputs: &LaunchInputs) -> Result<(), Launc
             .check(&caller, &AuthorizationPolicy::require(capability), &target)
             .map_err(|refusal| match refusal {
                 Refusal::Machine(machine) => LaunchRefusal::Unavailable(machine.cause),
-                refusal => LaunchRefusal::refused(
-                    refusal.code(),
-                    format!("the launch needs `{capability}`: {refusal}"),
+                refusal => note_unattended(
+                    LaunchRefusal::refused(
+                        refusal.code(),
+                        format!("the launch needs `{capability}`: {refusal}"),
+                    ),
+                    unattended,
                 ),
             })?;
     }
     Ok(())
 }
 
+/// On a launch no live request reaches, a condition that needs a fact only
+/// a request carries (arrival, origin site, forwarding node) is unmet
+/// because the fact is absent there, not because it was false: say so, so
+/// an owner can tell a role that cannot run unattended from a request that
+/// came from the wrong place.
+fn note_unattended(refusal: LaunchRefusal, unattended: bool) -> LaunchRefusal {
+    match refusal {
+        LaunchRefusal::Refused { code, message } if unattended && code.contains("condition") => {
+            LaunchRefusal::Refused {
+                code,
+                message: format!(
+                    "{message}; no live request reaches this launch, so a fact only a request \
+                     carries is absent here and an entry that needs it cannot run unattended"
+                ),
+            }
+        }
+        refusal => refusal,
+    }
+}
+
 /// The acting key's grant as the one check reads it, judged live.
 fn live_caller_grant(
-    state: &AppState,
+    reader: &GrantReader<'_>,
     fingerprint: &str,
     grant: &VerifiedAuthorizedKeyGrant,
     request_facts: Option<&RequestFacts>,
 ) -> Result<CallerGrant, LaunchRefusal> {
-    let identity = match state.engine.trust_store.owner_for(fingerprint) {
+    let identity = match reader.engine.trust_store.owner_for(fingerprint) {
         Ok(owner) => Some(owner.principal),
         Err(OwnerRefusal::Unavailable) => None,
         Err(refusal) => {
@@ -227,17 +290,17 @@ fn live_caller_grant(
     let content = &grant.content;
     refuse_moved_genesis_holder(fingerprint, content, &grant.issued, identity.as_ref())
         .map_err(|refusal| LaunchRefusal::refused(refusal.code(), refusal.to_string()))?;
-    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let node_fingerprint = reader.node.fingerprint().to_owned();
     let roles = content
         .roles
         .iter()
-        .map(|name| Role::read_live(&state.engine, name, &node_fingerprint))
+        .map(|name| Role::read_live(reader.engine, name, &node_fingerprint))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|refusal| LaunchRefusal::refused(refusal.code(), refusal.to_string()))?;
     let facts = match request_facts {
         Some(facts) => facts.clone(),
         None => node_facts(
-            state,
+            reader,
             fingerprint,
             grant,
             names_custody(&content.conditions) || roles.iter().any(Role::names_custody),
@@ -260,14 +323,14 @@ fn live_caller_grant(
                 })
         })
         .map_err(|refusal| LaunchRefusal::refused(refusal.code(), refusal.to_string()))?;
-    judge_issuer_chain(state, grant, caller).map_err(LaunchRefusal::Unavailable)
+    judge_issuer_chain(reader, grant, caller).map_err(LaunchRefusal::Unavailable)
 }
 
 /// The facts the node establishes itself for a launch no request reaches:
 /// where the key is held and its algorithm. Arrival, origin site,
 /// forwarding and delegation are facts of a request and are absent.
 fn node_facts(
-    state: &AppState,
+    reader: &GrantReader<'_>,
     fingerprint: &str,
     grant: &VerifiedAuthorizedKeyGrant,
     needs_custody: bool,
@@ -276,9 +339,9 @@ fn node_facts(
         custody: needs_custody
             .then(|| {
                 key_custody(
-                    &state.config.app_root,
-                    state.identity.fingerprint(),
-                    &state.engine.trust_store,
+                    reader.app_root,
+                    reader.node.fingerprint(),
+                    &reader.engine.trust_store,
                     fingerprint,
                     grant.issued.custody,
                 )
@@ -295,7 +358,7 @@ fn node_facts(
 /// that stands on its own is returned as it is. `Err` is the node's own
 /// failure to read.
 pub fn judge_issuer_chain(
-    state: &AppState,
+    reader: &GrantReader<'_>,
     grant: &VerifiedAuthorizedKeyGrant,
     mut caller_grant: CallerGrant,
 ) -> Result<CallerGrant, String> {
@@ -304,17 +367,17 @@ pub fn judge_issuer_chain(
     if grant.issued.kind != IssueKind::PassedOn {
         return Ok(caller_grant);
     }
-    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let node_fingerprint = reader.node.fingerprint().to_owned();
     let read_role = |name: &str| {
-        Role::read_live(&state.engine, name, &node_fingerprint)
+        Role::read_live(reader.engine, name, &node_fingerprint)
             .map_err(|refusal| refusal.to_string())
     };
     let presented = held_grant(grant, read_role)?;
     let mut source = DirectoryIssuerGrants::new(
-        &state.config.authorized_keys_dir,
-        &state.identity,
+        reader.authorized_keys_dir,
+        reader.node,
         lillux::time::unix_secs_now(),
-        |key| issuer_key_identity(state.engine.trust_store.owner_for(key)),
+        |key| issuer_key_identity(reader.engine.trust_store.owner_for(key)),
         read_role,
     )?;
     match judge_grant(&presented, &mut source) {
