@@ -148,7 +148,7 @@ pub fn judge(
         .filter(|run| matches!(run, RunObservation::Miss | RunObservation::Replay))
         .take(config.runs())
         .collect();
-    if window.len() < config.runs() || window.iter().any(|run| *run == RunObservation::Replay) {
+    if window.len() < config.runs() || window.contains(&RunObservation::Replay) {
         return None;
     }
     Some(NeverReplayed {
