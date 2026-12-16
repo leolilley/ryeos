@@ -10,6 +10,10 @@
 //! 2. Q does not see it in its list, and every call Q makes on it (fires,
 //!    pause, resume, deregister, and a registration under the same id)
 //!    answers exactly as for a schedule id that does not exist.
+//!
+//! A node-owned schedule is owned by the node's identity, and pausing or
+//! resuming it is judged like any other schedule: Q, at scope own, is told it
+//! does not exist; P1, at scope any, pauses and resumes it.
 
 use ryeosd::test_support as common;
 
@@ -17,10 +21,13 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
+use common::fast_fixture::{
+    FastFixture, write_authorized_key_with_capabilities, write_authorized_key_with_scopes,
+};
 use lillux::crypto::SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
 use serde_json::{Value, json};
 
 const SCHEDULE_ID: &str = "owner-identity";
@@ -46,22 +53,37 @@ struct World {
 async fn start() -> World {
     let (p2, q) = (second_key_of_p(), other_identity());
     let (p2_plant, q_plant) = (p2.clone(), q.clone());
-    let plant = move |state_path: &Path,
-                      _user: &Path,
-                      fixture: &FastFixture|
-          -> anyhow::Result<()> {
-        for key in [&p2_plant, &q_plant] {
-            write_authorized_key_with_scopes(state_path, key, &fixture.node, &["ryeos.execute.*"])?;
-        }
-        ryeos_engine::trust::pin_principal_record_for_tests(
-            state_path,
-            &fixture.node,
-            &fixture.user,
-            &[&p2_plant],
-        )
-        .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
-        Ok(())
-    };
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            write_authorized_key_with_scopes(
+                state_path,
+                &p2_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )?;
+            // Q acts at scope own: everything it may do reaches only its own
+            // identity's records, except registering, which names no owner.
+            write_authorized_key_with_capabilities(
+                state_path,
+                &q_plant,
+                &fixture.node,
+                &[
+                    GrantCapability {
+                        scope: GrantScope::Own,
+                        ..GrantCapability::any("ryeos.execute.*")
+                    },
+                    GrantCapability::any("ryeos.execute.service.scheduler/register"),
+                ],
+            )?;
+            ryeos_engine::trust::pin_principal_record_for_tests(
+                state_path,
+                &fixture.node,
+                &fixture.user,
+                &[&p2_plant],
+            )
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            Ok(())
+        };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
         .expect("start a daemon with a second key of the operator's record and another identity");
@@ -243,5 +265,85 @@ async fn a_schedule_is_managed_by_every_key_of_its_owner_and_by_no_other_identit
     assert!(
         !listed(&w, &w.p1).await.contains(&SCHEDULE_ID.to_owned()),
         "the schedule P2 deregistered is gone for P1 too"
+    );
+}
+
+/// The node's maintenance schedule, as the daemon wrote it on start.
+const NODE_SCHEDULE_ID: &str = "maintenance-gc";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node() {
+    let w = start().await;
+    let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
+    let node_identity = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&lillux::signature::compute_fingerprint(
+            &node_key.verifying_key(),
+        ))
+        .expect("the node key's identity")
+        .principal;
+    let spec_path =
+        w.h.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/schedules")
+            .join(format!("{NODE_SCHEDULE_ID}.yaml"));
+    let raw = std::fs::read_to_string(&spec_path).unwrap_or_else(|error| {
+        panic!(
+            "the node's maintenance schedule at {}: {error}",
+            spec_path.display()
+        )
+    });
+    let spec: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+        .expect("the maintenance schedule parses");
+    assert_eq!(
+        spec["execution"]["owner"].as_str(),
+        Some(node_identity.to_string().as_str()),
+        "the maintenance schedule is owned by the node's identity: {spec:#}"
+    );
+
+    for service in ["service:scheduler/pause", "service:scheduler/resume"] {
+        let (status, body) =
+            call(&w, &w.q, service, json!({"schedule_id": NODE_SCHEDULE_ID})).await;
+        let (absent_status, absent_body) =
+            call(&w, &w.q, service, json!({"schedule_id": ABSENT_ID})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{service} as Q: {body:#}");
+        assert_eq!(
+            (
+                status,
+                body.to_string().replace(NODE_SCHEDULE_ID, ABSENT_ID)
+            ),
+            (absent_status, absent_body.to_string()),
+            "{service} as Q answers on the node's schedule as on one that does not exist"
+        );
+    }
+
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/pause",
+        json!({"schedule_id": NODE_SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(
+            status,
+            &body,
+            "scheduler.pause of the node's schedule as P1"
+        )["enabled"],
+        false
+    );
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/resume",
+        json!({"schedule_id": NODE_SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(
+            status,
+            &body,
+            "scheduler.resume of the node's schedule as P1"
+        )["enabled"],
+        true
     );
 }
