@@ -127,12 +127,11 @@ async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> R
     Ok(())
 }
 
-/// A peer that never admitted this node refuses the verb that needs the
-/// relation, with the refusal the peer gave and not a transport error.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Result<()> {
-    let pair = start_pair_admitting(None, &[], false).await?;
-    // The delegation is signed here, so the install goes out to the peer.
+/// Sign a delegation for HOSTED, then fetch a bundle from it, through the real
+/// verbs. `admit_origin` says whether HOSTED has admitted this node.
+async fn delegate_then_install(admit_origin: bool) -> Result<Output> {
+    let pair =
+        start_pair_admitting(None, &["ryeos.execute.service.bundle/export"], admit_origin).await?;
     json_of(
         &ryeos(
             &pair.origin,
@@ -147,10 +146,18 @@ async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Resu
         ),
         "remote delegate",
     )?;
-    let refused = ryeos(
+    Ok(ryeos(
         &pair.origin,
         &["remote", "bundle-install", HOSTED_REMOTE, STAGED_BUNDLE],
-    );
+    ))
+}
+
+/// A peer that never admitted this node refuses the verb that needs the
+/// relation (a bundle fetch). The delegation is signed locally first, so the
+/// install does go out to the peer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Result<()> {
+    let refused = delegate_then_install(false).await?;
     ensure!(
         !refused.status.success(),
         "a peer that never admitted this node accepted a bundle install: {}",
@@ -163,6 +170,19 @@ async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Resu
         stderr.contains("/bundle/export returned 401 Unauthorized"),
         "the refusal was not the peer's: {}",
         printed(&refused)
+    );
+    Ok(())
+}
+
+/// The control: the same two verbs against a peer that has admitted this node
+/// succeed, so the refusal above comes from the missing relation.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_steps_succeed_once_the_peer_admits_this_node() -> Result<()> {
+    let installed = delegate_then_install(true).await?;
+    ensure!(
+        installed.status.success(),
+        "an admitted peer refused the bundle install: {}",
+        printed(&installed)
     );
     Ok(())
 }
