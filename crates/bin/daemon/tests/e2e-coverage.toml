@@ -904,6 +904,7 @@ paths = [
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
+    "crates/engine/ryeos-engine/tests/project_mount_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
