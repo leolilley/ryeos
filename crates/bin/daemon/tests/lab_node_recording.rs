@@ -1,0 +1,391 @@
+//! Records what a real node answers, for the UI lab's made-up node.
+//!
+//! A measurement, not a gate: the test is `#[ignore]` and prints `RECORD`
+//! lines. It starts a real node whose model is the scripted `ryeos-chat-stub`
+//! server, so a run spends nothing and talks to no real provider. Four
+//! directive runs are launched on one project: one left running inside a
+//! tool, one whose provider refuses, one with a tool call and one with text
+//! only. Then every service item marked `ui_read_only: true` is called and
+//! its answer printed, with the files the node wrote under its own root.
+
+use ryeosd::test_support as common;
+
+#[path = "common/stub_rig.rs"]
+mod stub_rig;
+use stub_rig::*;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+/// Longest piece of one printed line, in characters.
+const PIECE: usize = 3000;
+
+/// Largest file whose text is printed, in bytes.
+const MAX_FILE_BYTES: u64 = 24 * 1024;
+
+/// Most files listed under the node's root.
+const MAX_LISTED_FILES: usize = 6000;
+
+struct Recorder {
+    seq: usize,
+}
+
+impl Recorder {
+    /// Print one record as numbered pieces. Each line ends with `|`, so a
+    /// piece that ends in a space survives a log that trims its lines.
+    fn put(&mut self, value: Value) {
+        self.seq += 1;
+        let seq = self.seq;
+        let chars: Vec<char> = value.to_string().chars().collect();
+        let pieces: Vec<String> = chars
+            .chunks(PIECE)
+            .map(|chunk| chunk.iter().collect())
+            .collect();
+        let total = pieces.len();
+        for (index, piece) in pieces.iter().enumerate() {
+            println!("RECORD {seq} {}/{total} {piece}|", index + 1);
+        }
+    }
+}
+
+struct ReadItem {
+    item_ref: String,
+    /// Each input's name and whether the item requires it.
+    inputs: Vec<(String, bool)>,
+}
+
+fn yaml_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            yaml_files(&path, out);
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("yaml") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every shipped service item that declares `ui_read_only: true`, by ref.
+fn read_only_services() -> Vec<ReadItem> {
+    let bundles = common::workspace_root().join("bundles");
+    let mut found: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+    let Ok(entries) = std::fs::read_dir(&bundles) else {
+        return Vec::new();
+    };
+    for entry in entries.flatten() {
+        let services = entry.path().join(".ryeos/services");
+        let mut files = Vec::new();
+        yaml_files(&services, &mut files);
+        for file in files {
+            let Ok(raw) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let body = lillux::signature::strip_signature_lines(&raw);
+            let Ok(item) = serde_yaml::from_str::<serde_yaml::Value>(&body) else {
+                continue;
+            };
+            let read_only = item
+                .get("ui_read_only")
+                .and_then(serde_yaml::Value::as_bool)
+                .unwrap_or(false);
+            if !read_only {
+                continue;
+            }
+            let Ok(relative) = file.strip_prefix(&services) else {
+                continue;
+            };
+            let name = relative.with_extension("");
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let mut inputs: Vec<(String, bool)> = Vec::new();
+            if let Some(schema) = item.get("schema").and_then(serde_yaml::Value::as_mapping) {
+                for (key, kind) in schema.iter() {
+                    let Some(key) = key.as_str() else {
+                        continue;
+                    };
+                    let required = !kind.as_str().unwrap_or("").ends_with('?');
+                    inputs.push((key.to_string(), required));
+                }
+            }
+            found.insert(format!("service:{name}"), inputs);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(item_ref, inputs)| ReadItem { item_ref, inputs })
+        .collect()
+}
+
+/// The parameters for one call: every required input from `known`, and the
+/// optional ones too when `fill_optional` is set. `Err` names a required
+/// input that `known` does not hold.
+fn params_for(
+    item: &ReadItem,
+    known: &BTreeMap<String, Value>,
+    fill_optional: bool,
+) -> Result<Value, String> {
+    let mut params = serde_json::Map::new();
+    for (name, required) in &item.inputs {
+        match known.get(name) {
+            Some(value) if *required || fill_optional => {
+                params.insert(name.clone(), value.clone());
+            }
+            Some(_) => {}
+            None if *required => return Err(name.clone()),
+            None => {}
+        }
+    }
+    Ok(Value::Object(params))
+}
+
+async fn call(rig: &Rig, recorder: &mut Recorder, pass: &str, item_ref: &str, params: Value) {
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(60),
+        rig.h.post_execute(item_ref, ".", params.clone()),
+    )
+    .await;
+    let record = match outcome {
+        Err(_) => json!({
+            "record": "read",
+            "pass": pass,
+            "read": item_ref,
+            "params": params,
+            "error": "no answer in 60 seconds",
+        }),
+        Ok(Ok((status, body))) => json!({
+            "record": "read",
+            "pass": pass,
+            "read": item_ref,
+            "params": params,
+            "status": status.as_u16(),
+            "body": body,
+        }),
+        Ok(Err(error)) => json!({
+            "record": "read",
+            "pass": pass,
+            "read": item_ref,
+            "params": params,
+            "error": format!("{error:#}"),
+        }),
+    };
+    recorder.put(record);
+}
+
+fn list_files(root: &Path, dir: &Path, out: &mut Vec<(String, u64)>) {
+    if out.len() >= MAX_LISTED_FILES {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= MAX_LISTED_FILES {
+            return;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            list_files(root, &path, out);
+        } else if meta.is_file() {
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            out.push((relative.to_string_lossy().into_owned(), meta.len()));
+        }
+    }
+}
+
+/// Whether a file's text may be printed: small, a text form, and nothing
+/// that holds a private key or a secret.
+fn printable(relative: &str, size: u64) -> bool {
+    if size > MAX_FILE_BYTES {
+        return false;
+    }
+    let lower = relative.to_ascii_lowercase();
+    if lower.contains("private")
+        || lower.contains("secret")
+        || lower.contains("/vault/")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+    {
+        return false;
+    }
+    // Installed bundle content is the repository's own; only the node's own
+    // records are worth printing.
+    if lower.contains("/bundles/") || lower.contains("/objects/") {
+        return false;
+    }
+    [".yaml", ".yml", ".json", ".toml", ".md"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
+fn record_files(recorder: &mut Recorder, label: &str, root: &Path) {
+    let mut files = Vec::new();
+    list_files(root, root, &mut files);
+    let listing: Vec<Value> = files
+        .iter()
+        .map(|(path, size)| json!({"path": path, "bytes": size}))
+        .collect();
+    recorder.put(json!({
+        "record": "files",
+        "root": label,
+        "truncated": files.len() >= MAX_LISTED_FILES,
+        "files": listing,
+    }));
+    for (relative, size) in &files {
+        if !printable(relative, *size) {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(root.join(relative)) {
+            recorder.put(json!({
+                "record": "file",
+                "root": label,
+                "path": relative,
+                "text": text,
+            }));
+        }
+    }
+}
+
+async fn wait_for_requests(rig: &Rig, want: usize, max: Duration) -> usize {
+    let start = Instant::now();
+    loop {
+        let seen = rig.stub.requests().await.len();
+        if seen >= want || start.elapsed() >= max {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measurement"]
+async fn record_a_node() {
+    let script = r#"steps:
+  - reasoning: "The check is slow. I will start it and wait for it."
+    text: "Starting the long check now."
+    tool_calls:
+      - { name: nap_nap, arguments: {} }
+    usage: { prompt_tokens: 1840, completion_tokens: 96 }
+  - fail: { status: 400, body: "the request was refused" }
+  - reasoning: "The header has three parts. I should read the layout first."
+    text: "Reading the layout file before changing it."
+    tool_calls:
+      - { name: noop_noop, arguments: {} }
+    usage: { prompt_tokens: 2210, completion_tokens: 71 }
+  - repeat: 40
+    text: "Done. The header folds to one line under 900 px, and two files changed."
+    usage: { prompt_tokens: 2480, completion_tokens: 142 }
+"#;
+    let rig = start_rig(
+        script,
+        RigOptions {
+            header_extra: "provider_contact: repeatable\nlimits:\n  spend_usd: \"3\"\n",
+            paid_provider: true,
+            nap_seconds: 1200.0,
+            ..RigOptions::default()
+        },
+    )
+    .await
+    .expect("start rig");
+    let mut recorder = Recorder { seq: 0 };
+
+    // Four runs, one after another, so each takes the script steps meant for it.
+    let mut runs: Vec<(String, String, String)> = Vec::new();
+    let waiting = launch_on(&rig)
+        .await
+        .expect("launch the run that waits in a tool");
+    let seen = wait_for_requests(&rig, 1, Duration::from_secs(120)).await;
+    let waiting_status = status_of(&rig.h, &waiting).await;
+    runs.push((
+        "waits_in_a_tool".to_string(),
+        waiting.clone(),
+        format!("requests_seen={seen} status={waiting_status}"),
+    ));
+    for label in ["provider_refuses", "one_tool_call", "text_only"] {
+        match launch_on(&rig).await {
+            Ok(id) => {
+                let (status, took) = wait_terminal(&rig.h, &id, Duration::from_secs(240)).await;
+                runs.push((
+                    label.to_string(),
+                    id,
+                    format!("status={status} seconds={:.1}", took.as_secs_f64()),
+                ));
+            }
+            Err(error) => runs.push((label.to_string(), String::new(), format!("{error:#}"))),
+        }
+    }
+    let run_list: Vec<Value> = runs
+        .iter()
+        .map(|(label, id, note)| json!({"label": label, "thread_id": id, "note": note}))
+        .collect();
+    let stub_requests = rig.stub.requests().await.len();
+    recorder.put(json!({
+        "record": "runs",
+        "project": rig.project_str(),
+        "state_path": rig.h.state_path.to_string_lossy(),
+        "stub_requests": stub_requests,
+        "runs": run_list,
+    }));
+
+    let services = read_only_services();
+    let service_list: Vec<Value> = services
+        .iter()
+        .map(|item| json!({"read": item.item_ref, "inputs": item.inputs}))
+        .collect();
+    recorder.put(json!({"record": "services", "services": service_list}));
+
+    // Pass one: each read with only what it requires.
+    let mut known: BTreeMap<String, Value> = BTreeMap::new();
+    known.insert("window".to_string(), json!("today"));
+    known.insert("record_kind".to_string(), json!("capability_report"));
+    if let Some((_, id, _)) = runs.iter().find(|(label, _, _)| label == "one_tool_call") {
+        known.insert("thread_id".to_string(), json!(id));
+        known.insert("chain_root_id".to_string(), json!(id));
+    }
+    for item in &services {
+        match params_for(item, &known, false) {
+            Ok(params) => call(&rig, &mut recorder, "required_only", &item.item_ref, params).await,
+            Err(missing) => recorder.put(json!({
+                "record": "skipped",
+                "read": item.item_ref,
+                "needs": missing,
+            })),
+        }
+    }
+
+    // Pass two: each read that takes a thread or a chain, once for each run.
+    for (label, id, _) in &runs {
+        if id.is_empty() {
+            continue;
+        }
+        known.insert("thread_id".to_string(), json!(id));
+        known.insert("chain_root_id".to_string(), json!(id));
+        for item in &services {
+            let takes_a_run = item
+                .inputs
+                .iter()
+                .any(|(name, _)| name == "thread_id" || name == "chain_root_id");
+            if !takes_a_run {
+                continue;
+            }
+            if let Ok(params) = params_for(item, &known, true) {
+                call(&rig, &mut recorder, label, &item.item_ref, params).await;
+            }
+        }
+    }
+
+    record_files(&mut recorder, "node", &rig.h.state_path);
+    record_files(&mut recorder, "project", rig.project.path());
+    let records = recorder.seq;
+    recorder.put(json!({"record": "end", "records": records}));
+}
