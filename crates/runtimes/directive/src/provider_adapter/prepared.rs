@@ -233,7 +233,7 @@ pub fn prepare_provider_request(input: &StreamingCallInput<'_>) -> Result<Prepar
 
     // Sampling parameters — gated by provider capabilities so we never send
     // a field the upstream API will reject with a 400.
-    inject_sampling(&mut body, provider.family, input.sampling);
+    inject_sampling(&mut body, provider.capabilities, input.sampling);
     apply_declared_reasoning(
         &mut body,
         provider
@@ -403,7 +403,7 @@ mod tests {
 
     fn provider() -> ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {
                 "kind": "remote_http",
                 "base_url": "https://example.invalid"

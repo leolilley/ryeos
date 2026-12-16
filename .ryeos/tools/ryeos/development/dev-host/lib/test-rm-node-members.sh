@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-02T14:11:45Z:9a901346f6d0a5466daef672ea5a61ad82a6dd595c4112844f4a79496af72d23:rhuajLUYu8nJWy5hkEuktnULcYTQ/3qoLuRI8nYu9LytR63hwvDOLhLpBECemw+MoggU3HaHs7LDyd9ux1vxCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-11T22:54:10Z:3531d8d26146b2e292c10fd7b5dd6cdf94412da1d6ecb15ee12e202a682b7d38:Gn8oN671bOrBomA0bO7J/qm1p7giJR7aOVXLItViDfk7aiy/3GigbTH1CFK+h9eQtWYoe92h75x/TKf0vA5pBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -26,14 +26,27 @@ Prose before the table.
 | roadmap-operator | $FP_C | a later table never counts |
 R
 auth="$w/auth"; mkdir "$auth"
-grant() { # <file> <fingerprint> <granted_by>
+grant() { # <file> <fingerprint> <evidence, or a key that passed it on>
+    local issued
+    if [[ $3 == admission:* ]]; then
+        issued="kind = \"admission\"
+evidence = \"$3\""
+    else
+        issued="kind = \"passed_on\"
+key = \"fp:$3\""
+    fi
     cat > "$auth/$1.toml" <<G
-schema_version = 3
+schema_version = 4
 principal_class = "local_client"
 fingerprint = "$2"
 public_key = "ed25519:AAAA"
-scopes = ["ryeos.execute.service.objects/has"]
-granted_by = "$3"
+
+[[capabilities]]
+name = "ryeos.execute.service.objects/has"
+scope = "any"
+
+[issued]
+$issued
 G
 }
 fail=0

@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:13Z:a6c61f27cafbd36c92b6579b9a9ba892546d37f0ed5f9845018089733af2f328:jkKcqGROS1AI3RXQvwONKVnkUd8W2qUgfys3IF4/V4JyjbT/9laa+sQIffOB3MPw7Yce6kH2pYEYz3+vHRg0DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:fdc83106864ba7fc90f35b2a9760555c719e2e1b4ac0fc886ef33fe529947644:8wJxPK7xWwiBYgCzIX4VjVTMN7tSYSEwkV6PSFQV4MJozFI5Ehc0l6leNbV1kYjCKtwUjoSg1X5f5QbyyHsHBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/projects/resolve
 version: "1.0.0"
 description: Resolve one local RyeOS UI project registry entry by opaque local id.
 endpoint: ui.ryeos.projects.resolve
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

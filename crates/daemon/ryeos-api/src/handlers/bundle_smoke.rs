@@ -240,6 +240,7 @@ async fn run_entry(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx,
         requested_call: None,
@@ -364,7 +365,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/smoke",
     endpoint: "bundle.smoke",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle/smoke"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

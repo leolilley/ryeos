@@ -3,8 +3,8 @@
 //! A thread read is judged by key and principal only, never by the kind of
 //! caller. The thread's sealed project identity names its owner; a reader key
 //! that speaks for that owner now reads it, unless the seat is a view of
-//! another project. A thread with no project identity is read by the key that
-//! launched it. Every path also requires the reader key to be active, so a
+//! another project. A thread with no project identity is read by the keys of
+//! the identity its birth was stamped with. Every path also requires the reader key to be active, so a
 //! retired or revoked key reads nothing. A checkout path is never authority:
 //! two principals sharing a folder see only their own threads.
 //!
@@ -239,8 +239,8 @@ pub struct ThreadReader {
 
 impl ThreadReader {
     /// The reader a signed request is: its key and no seat. It reads the
-    /// threads of projects its key speaks for now and the unstated threads it
-    /// launched. A bare fingerprint is written in its `fp:` form.
+    /// threads of projects its key speaks for now and the unstated threads its
+    /// identity owns. A bare fingerprint is written in its `fp:` form.
     pub fn for_signed_key(fingerprint: &str) -> Self {
         let key = if fingerprint.starts_with("fp:") {
             fingerprint.to_owned()
@@ -297,9 +297,12 @@ impl ThreadReader {
     pub fn admits(&self, trust: &TrustStore, subject: &AuthoritativeThreadSubject) -> bool {
         // A retired or revoked key reads nothing, whichever path would admit
         // it. A key the registry has never recorded acts for itself.
-        if trust.owner_for(&self.key).is_err() {
+        let Ok(reader) = trust.owner_for(&self.key) else {
             return false;
-        }
+        };
+        // The identity the thread was stamped with at its birth, never the
+        // key that launched it.
+        let owns = subject.owner.as_ref() == Some(&reader.principal);
         let (sealed, live) = match &subject.project_authority {
             ExecutionProjectAuthority::LiveProject { signer_project, .. } => {
                 (signer_project.identity(), true)
@@ -329,13 +332,11 @@ impl ThreadReader {
                 }
                 SeatProjectState::Projectless => trust.speaks_for(&self.key, project.owner()),
                 // Bound to a checkout that states no identity now (renamed, or
-                // its registration lapsed): the key still reads what it
-                // launched itself, and nothing else of the project.
-                SeatProjectState::Absent(_) => {
-                    subject.requested_by.as_deref() == Some(self.key.as_str())
-                }
+                // its registration lapsed): the reader still reads what its
+                // identity owns, and nothing else of the project.
+                SeatProjectState::Absent(_) => owns,
             },
-            None => subject.requested_by.as_deref() == Some(self.key.as_str()),
+            None => owns,
         }
     }
 }

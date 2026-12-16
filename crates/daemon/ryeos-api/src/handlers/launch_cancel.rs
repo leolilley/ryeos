@@ -72,7 +72,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:launch/cancel",
     endpoint: "launch.cancel",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.launch/cancel"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -100,10 +99,6 @@ mod tests {
     fn descriptor_is_the_single_canonical_launch_cancel_contract() {
         assert_eq!(DESCRIPTOR.service_ref, "service:launch/cancel");
         assert_eq!(DESCRIPTOR.endpoint, "launch.cancel");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.launch/cancel"]
-        );
     }
 
     #[test]

@@ -5057,6 +5057,34 @@ mod tests {
         }
     }
 
+    /// Every shipped profile states `frame_ancestors` in its
+    /// `ui_browser_sessions` section, and the section reads it at the current
+    /// schema: no profile leaves the UI's frame policy to a default.
+    #[test]
+    fn every_shipped_profile_states_the_ui_frame_ancestors() {
+        let dir = workspace_root().join("bundles/.ryeos/node/init/profiles");
+        let mut checked = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "yaml") {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let profile = authored_profile(&name);
+            let section = &profile.policies["ui_browser_sessions"];
+            assert!(
+                section["frame_ancestors"].is_array(),
+                "{name} does not state ui_browser_sessions.frame_ancestors"
+            );
+            assert!(
+                ryeos_node_runtime::node_policy::sections::ui_browser_sessions::parses(section),
+                "{name}: ui_browser_sessions does not read at the current schema"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 16, "only {checked} profiles found");
+    }
+
     #[test]
     fn the_substrate_identity_binds_the_host_class_with_the_profile() {
         let digest = format!("sha256:{}", "1".repeat(64));
@@ -5358,13 +5386,17 @@ mod tests {
             &grants,
             &old_fp,
             &base64::engine::general_purpose::STANDARD.encode(old_key.verifying_key().as_bytes()),
-            &["*".to_string()],
-            "operator",
-            &old_fp,
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
-            &ryeos_node_runtime::identity::GrantTerms::operator(
-                ryeos_node_runtime::identity::AuthorizedBy::principal_request(&old_fp, None),
-            ),
+            &ryeos_node_runtime::identity::GrantTerms {
+                expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+                authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                    &old_fp, None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::genesis(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                ),
+            },
             node.signing_key(),
             ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
         )
@@ -5476,7 +5508,7 @@ mod tests {
                 .expect("new operator grant");
         assert_eq!(
             grant.expires_at,
-            ryeos_node_runtime::identity::GrantExpiry::Never
+            ryeos_node_runtime::identity::GrantExpiry::None
         );
         assert_eq!(grant.authorized_by.principal, format!("fp:{old_fp}"));
         assert_eq!(
@@ -5849,7 +5881,7 @@ mod tests {
             ) && rendered.contains("--confirm")
                 && rendered.contains("`ui_browser_sessions`")
                 && rendered.contains("schema 5")
-                && rendered.contains("schema 6"),
+                && rendered.contains("schema 7"),
             "{rendered}"
         );
 

@@ -624,9 +624,10 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "joined external candidate test operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "joined external candidate test operator",
+            &scopes,
+        ),
         "2026-09-22T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -662,6 +663,16 @@ fn install_active_test_credential_profile(state: &ryeos_app::state::AppState) {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: &operator.principal_id(),
+            owner_identity: &state
+                .engine
+                .trust_store
+                .owner_for(&operator.principal_id())
+                .map(|owner| owner.principal)
+                .unwrap_or_else(|_| {
+                    "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap()
+                }),
             home_id,
         })
         .unwrap();
@@ -1907,6 +1918,7 @@ async fn try_execute_recorded_service(
     let context = ExecutionContext {
         principal_fingerprint: owner.to_owned(),
         caller_scopes: scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx: PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(
@@ -2037,6 +2049,7 @@ fn dispatch_pinned_public_worker(
                 let context = ryeos_executor::executor::ExecutionContext {
                     principal_fingerprint: principal.clone(),
                     caller_scopes: scopes.clone(),
+                    caller_grant: None,
                     engine: request_engine,
                     plan_ctx,
                     disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,
@@ -4957,6 +4970,7 @@ async fn run_production_tls_candidate(
         let context = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: principal,
             caller_scopes: scopes,
+            caller_grant: None,
             engine: state.engine.clone(),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,

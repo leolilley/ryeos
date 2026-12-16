@@ -481,6 +481,16 @@ pub struct RuntimeFailureDiagnosticLocator {
 }
 
 impl RuntimeFailure {
+    /// Whether `code` satisfies the failure contract: non-empty, at most 64
+    /// bytes, lowercase letters, digits and underscores only.
+    pub fn code_fits(code: &str) -> bool {
+        !code.is_empty()
+            && code.len() <= 64
+            && code
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte.is_ascii_digit())
+    }
+
     /// A failure the platform itself decided (a launch refusal, say): the
     /// refusal's own code when it fits the contract, else `fallback_code`;
     /// a summary with control characters replaced and cut to the bound, never
@@ -493,11 +503,7 @@ impl RuntimeFailure {
         retryable: bool,
     ) -> Self {
         const SUMMARY_CHARS: usize = 4_096;
-        let code_fits = !code.is_empty()
-            && code.len() <= 64
-            && code
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'_' || byte.is_ascii_digit());
+        let code_fits = Self::code_fits(code);
         let cleaned: String = summary
             .chars()
             .map(|character| {

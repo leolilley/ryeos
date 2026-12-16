@@ -45,11 +45,15 @@ pub async fn handle(
     // everyone else only their own. Mutation handlers keep their owner check.
     let sees_node_owned = super::scheduler_list::operator_sees_node_owned(state.as_ref(), &ctx);
     if sees_node_owned
-        && super::scheduler_list::visible_to(&spec.execution.authority, &ctx.fingerprint, true)
+        && super::scheduler_list::visible_to(
+            &spec.execution,
+            ctx.acting_identity(&state.engine.trust_store).as_ref(),
+            true,
+        )
     {
         // visible
     } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     let last_fire = db
@@ -174,7 +178,7 @@ fn authority_expires_at(
             })
             .and_then(|grant| match grant.expires_at {
                 GrantExpiry::At(secs) => Some(secs),
-                GrantExpiry::Never => None,
+                GrantExpiry::None => None,
             }),
         ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. } => None,
     };
@@ -217,7 +221,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/explain",
     endpoint: "scheduler.explain",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

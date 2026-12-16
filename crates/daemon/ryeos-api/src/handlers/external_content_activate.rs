@@ -1313,7 +1313,7 @@ fn obtain_archive(
         bail!("managed archive acquisition has insufficient node-private free space");
     }
 
-    let client = reqwest::blocking::Client::builder()
+    let client = ryeos_http_egress::blocking_client_builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
@@ -2702,7 +2702,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/activate",
     endpoint: "external-content.activate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/activate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req = crate::handler_error::parse_request(params)?;

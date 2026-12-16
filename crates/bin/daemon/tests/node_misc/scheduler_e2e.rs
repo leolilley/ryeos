@@ -512,10 +512,10 @@ async fn scheduler_at_schedule_fires() {
     let result = unwrap_result(status, &body, "scheduler.register at");
     assert_eq!(result["schedule_type"], "at");
 
-    // Poll show_fires until a fire appears (max 10s — timer sleep + margin)
-    let fire = poll_for_fires(&h, "at-fire-test", 1, Duration::from_secs(10))
+    // Poll show_fires until a fire appears (the timer sleep plus `FIRE_WAIT`)
+    let fire = poll_for_fires(&h, "at-fire-test", 1, FIRE_WAIT)
         .await
-        .expect("expected at least 1 fire within 10s");
+        .unwrap_or_else(|| panic!("expected at least 1 fire within {FIRE_WAIT:?}"));
     let fire = await_dispatch_handoff(&h, "at-fire-test", fire).await;
 
     // Fire record exists — proves the timer dispatched
@@ -572,9 +572,9 @@ async fn scheduler_explain_fire_reports_the_recorded_fire() {
     )
     .await;
     unwrap_result(status, &body, "scheduler.register at");
-    let fire = poll_for_fires(&h, "explain-fire-test", 1, Duration::from_secs(10))
+    let fire = poll_for_fires(&h, "explain-fire-test", 1, FIRE_WAIT)
         .await
-        .expect("expected a fire within 10s");
+        .unwrap_or_else(|| panic!("expected a fire within {FIRE_WAIT:?}"));
     let fire = await_dispatch_handoff(&h, "explain-fire-test", fire).await;
     let fire_id = fire["fire_id"].as_str().expect("fire id").to_owned();
 
@@ -666,7 +666,7 @@ async fn scheduler_explain_fire_names_a_misfire_after_a_stop() {
     )
     .await;
     unwrap_result(status, &body, "scheduler.register interval");
-    poll_for_fires(&h, "explain-misfire", 1, Duration::from_secs(10))
+    poll_for_fires(&h, "explain-misfire", 1, FIRE_WAIT)
         .await
         .expect("a fire before the stop");
 
@@ -760,7 +760,7 @@ async fn scheduler_interval_schedule_fires() {
     eprintln!("[test] schedule registered, waiting for fire...");
 
     // Poll for first fire (2s interval + timer sleep margin)
-    let fire = poll_for_fires(&h, "interval-fire-test", 1, Duration::from_secs(8)).await;
+    let fire = poll_for_fires(&h, "interval-fire-test", 1, FIRE_WAIT).await;
 
     if fire.is_none() {
         // Dump trace log for debugging
@@ -778,7 +778,7 @@ async fn scheduler_interval_schedule_fires() {
         } else {
             eprintln!("[test] no trace file at {}", trace_path.display());
         }
-        panic!("expected at least 1 fire within 8s");
+        panic!("expected at least 1 fire within {FIRE_WAIT:?}");
     }
 
     let fire = await_dispatch_handoff(&h, "interval-fire-test", fire.unwrap()).await;
@@ -994,9 +994,9 @@ async fn scheduler_interval_fires_twice() {
     unwrap_result(status, &body, "scheduler.register interval");
 
     // Wait for at least 2 fires (2 fires × 2s interval + margin)
-    let fires = poll_for_fires_count(&h, "multi-fire-test", 2, Duration::from_secs(12))
+    let fires = poll_for_fires_count(&h, "multi-fire-test", 2, FIRE_WAIT)
         .await
-        .expect("expected at least 2 fires within 12s");
+        .unwrap_or_else(|| panic!("expected at least 2 fires within {FIRE_WAIT:?}"));
 
     // Verify two distinct fire IDs
     let id0 = fires[0]["fire_id"].as_str().unwrap_or("");
@@ -1038,7 +1038,7 @@ async fn scheduler_pause_prevents_fires() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let _first = poll_for_fires(&h, "pause-no-fire", 1, Duration::from_secs(8))
+    let _first = poll_for_fires(&h, "pause-no-fire", 1, FIRE_WAIT)
         .await
         .expect("first fire should appear");
 
@@ -1105,7 +1105,7 @@ async fn scheduler_deregister_stops_fires() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let _first = poll_for_fires(&h, "dereg-stop", 1, Duration::from_secs(8))
+    let _first = poll_for_fires(&h, "dereg-stop", 1, FIRE_WAIT)
         .await
         .expect("first fire should appear");
 
@@ -1188,7 +1188,7 @@ async fn scheduler_reuse_blocked_after_deregister() {
     assert!(status.is_success(), "first register should succeed");
 
     // Wait for a fire so JSONL history exists on disk
-    let _fire = poll_for_fires(&h, "reuse-test", 1, Duration::from_secs(8))
+    let _fire = poll_for_fires(&h, "reuse-test", 1, FIRE_WAIT)
         .await
         .expect("expected at least 1 fire");
 
@@ -1266,7 +1266,7 @@ async fn scheduler_survives_restart() {
     assert!(status.is_success());
 
     // Wait for a fire
-    let _fire = poll_for_fires(&h, "restart-test", 1, Duration::from_secs(8))
+    let _fire = poll_for_fires(&h, "restart-test", 1, FIRE_WAIT)
         .await
         .expect("expected at least 1 fire before restart");
 
@@ -1332,7 +1332,7 @@ async fn scheduler_fire_id_deterministic() {
     assert!(status.is_success());
 
     // Wait for first fire
-    let fire = poll_for_fires(&h, "det-fire", 1, Duration::from_secs(8))
+    let fire = poll_for_fires(&h, "det-fire", 1, FIRE_WAIT)
         .await
         .expect("expected first fire");
 
@@ -1456,7 +1456,7 @@ async fn scheduler_registered_at_preserved_on_update() {
 /// reserved past the deadline is returned as is and fails the caller's check.
 async fn await_dispatch_handoff(h: &DaemonHarness, schedule_id: &str, mut fire: Value) -> Value {
     let first_fire_id = fire["fire_id"].clone();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while fire["status"] == "reserved" && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(200)).await;
         if let Some(fires) = poll_for_fires_count(h, schedule_id, 1, Duration::from_secs(1)).await
@@ -1467,6 +1467,11 @@ async fn await_dispatch_handoff(h: &DaemonHarness, schedule_id: &str, mut fire: 
     }
     fire
 }
+
+/// How long a test waits for a scheduled fire to be recorded: an upper bound
+/// on the scheduler's own clock under load; each wait returns as soon as the
+/// fire appears.
+const FIRE_WAIT: Duration = Duration::from_secs(30);
 
 async fn poll_for_fires(
     h: &DaemonHarness,

@@ -36,12 +36,15 @@ pub async fn handle(
             super::grant_terms::operator_grant_refusal(),
         ));
     }
+    super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+        .map_err(anyhow::Error::from)?;
     let policy = super::grant_terms::authorization_policy(&state)?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
         &policy,
         super::grant_terms::caller_authorized_by(&context),
+        super::grant_terms::caller_passed_on(&state, &context)?,
     )
     .map_err(|error| anyhow::Error::from(super::grant_terms::lifetime_refusal(error)))?;
     tokio::task::spawn_blocking(move || {
@@ -68,7 +71,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/authorize-client",
     endpoint: "identity.authorize-client",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.identity/authorize-client"],
     handler: |params, context, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;

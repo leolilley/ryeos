@@ -1,10 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:80a8b1e4b6f8b244ecc7fcfe4d2c083bcb862df6b0f2bcbc0b4c6f576486f811:Z1V/zw44cSnKt5TtgFIBGzAb9k21vgxHjSsgKWykJJejtVGR4z2ogH7ASF0nrKFUcBXq5gMHbKjt4FDhB7aaBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T21:40:14Z:2148bcd71b099fb9323782d80db91ea47fac1e3ee156e4ac2f83bd9542956d6a:0ehlFTTL4x/bkIDKBwA+w+pa3ix+dGvNwP2ayJXf3/ImqhELu8w++C8WO5WHCguw34SIE4nuxDFKKRpUOHFbCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/candidate
 version: "1.0.0"
 description: Bounded candidate, changed-file, completion, and evaluation evidence for one exact hosted-work placement.
 endpoint: ui.ryeos.work.candidate
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

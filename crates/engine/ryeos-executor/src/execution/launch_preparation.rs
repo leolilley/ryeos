@@ -4252,7 +4252,8 @@ fn map_binding_resolution_error(
         | ResolutionError::MetadataAnchoringFailed { .. }
         | ResolutionError::KindNotExecutable { .. }
         | ResolutionError::ProjectShadowsBundleItem { .. }
-        | ResolutionError::ComposedValueContractViolation { .. } => preparation_error_with_binding(
+        | ResolutionError::ComposedValueContractViolation { .. }
+        | ResolutionError::SourceValueContractViolation { .. } => preparation_error_with_binding(
             "ref_binding_resolution_failed",
             format!("binding `{binding}` has an invalid definition: {detail}"),
             LaunchPrepareErrorClass::Configuration,

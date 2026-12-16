@@ -179,6 +179,7 @@ pub fn web_adapter() -> crate::effects::AdapterHandler {
                     Ok(None)
                 }
                 RyeosEffectKind::OpenUrl { url } => {
+                    crate::effects::require_external_url(&url)?;
                     // With noopener the call may return no window even when it
                     // opened one: this records that the call returned, never
                     // that a window was seen opening.

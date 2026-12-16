@@ -44,7 +44,11 @@ pub async fn handle(
     let Some(detail) = thread else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(detail.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(&state, &detail.chain_root_id, &detail.thread_id)?
+            .as_ref(),
+    )?;
 
     let artifacts = state
         .threads
@@ -70,7 +74,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/receipts",
     endpoint: "threads.receipts",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

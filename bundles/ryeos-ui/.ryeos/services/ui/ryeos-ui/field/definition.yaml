@@ -1,10 +1,11 @@
-# ryeos:signed:2026-12-01T23:40:13Z:04abce8a2d2f345dea15c9e080badc03332168462c6e5c0588a094cdd9dad7c6:40jMbSkiDLBVRTkxbarRW0rbqfZoqpd/uD3lq+Ir1pw641ak3gJhKaHVSPV/ReuTsVXHpI4JiJ1tq9moqFscDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:12Z:e12492c2a4480dd6fef7dfcdf1743c5a0f4c7eaf93c23e07e0790f89ce498333:xQ3Vj1Wic8u8qMPBiuzVdrJgprD6fCttoStU5dE4zyywIsHf7RaaOPzPuNl9oTQJFtwM76Vb/e87DvSSAbQPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/field/definition
 version: "1.0.0"
 description: Returns exact graph-definition facts proven by a thread's CAS-rooted admitted program.
 endpoint: ui.ryeos.field.definition
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

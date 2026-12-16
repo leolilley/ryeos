@@ -21,6 +21,18 @@ pub struct EmptyRepliesPolicy {
     pub max_consecutive: u32,
     /// The message sent to the model in place of the empty reply.
     pub message: String,
+    /// The message sent instead when the empty reply held reasoning and no
+    /// text or tool call. Absent means `message` serves both. It shares the
+    /// one streak and the one `max_consecutive`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_only_message: Option<String>,
+    /// How many empty replies in a row, each with zero output tokens, end the
+    /// run early (typed `empty_reply_repeated`) instead of sending another
+    /// correction. Absent means no early end. It is at least 1 and at most
+    /// `max_consecutive`; at `max_consecutive` it ends the run in place of the
+    /// last correction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_end_after: Option<u32>,
 }
 
 impl EmptyRepliesPolicy {
@@ -30,12 +42,29 @@ impl EmptyRepliesPolicy {
                 "provider config{context}: empty_replies.max_consecutive must be 1-{EMPTY_REPLIES_MAX_CONSECUTIVE}"
             );
         }
-        if self.message.trim().is_empty()
-            || self.message.len() > EMPTY_REPLIES_MAX_MESSAGE_BYTES
-            || self.message.chars().any(char::is_control)
+        for (name, message) in [
+            ("message", Some(&self.message)),
+            (
+                "reasoning_only_message",
+                self.reasoning_only_message.as_ref(),
+            ),
+        ] {
+            if let Some(message) = message
+                && (message.trim().is_empty()
+                    || message.len() > EMPTY_REPLIES_MAX_MESSAGE_BYTES
+                    || message.chars().any(char::is_control))
+            {
+                bail!(
+                    "provider config{context}: empty_replies.{name} must be 1-{EMPTY_REPLIES_MAX_MESSAGE_BYTES} bytes without control characters"
+                );
+            }
+        }
+        if let Some(after) = self.repeat_end_after
+            && (after == 0 || after > self.max_consecutive)
         {
             bail!(
-                "provider config{context}: empty_replies.message must be 1-{EMPTY_REPLIES_MAX_MESSAGE_BYTES} bytes without control characters"
+                "provider config{context}: empty_replies.repeat_end_after must be 1 to max_consecutive ({})",
+                self.max_consecutive
             );
         }
         Ok(())
@@ -50,6 +79,8 @@ mod tests {
         EmptyRepliesPolicy {
             max_consecutive: 2,
             message: "Call a tool or give your answer.".to_string(),
+            reasoning_only_message: None,
+            repeat_end_after: None,
         }
     }
 
@@ -105,6 +136,29 @@ mod tests {
         p.max_consecutive = 8;
         assert!(p.validate("").is_ok());
         p.max_consecutive = 1;
+        assert!(p.validate("").is_ok());
+    }
+
+    #[test]
+    fn the_optional_fields_are_bounded_and_named() {
+        let mut p = policy();
+        p.reasoning_only_message = Some("answer, not only thoughts".to_string());
+        assert!(p.validate("").is_ok());
+        p.reasoning_only_message = Some("  ".to_string());
+        let blank = p.validate("").unwrap_err().to_string();
+        assert!(
+            blank.contains("empty_replies.reasoning_only_message"),
+            "{blank}"
+        );
+        p.reasoning_only_message = None;
+        for after in [0, 3] {
+            p.repeat_end_after = Some(after);
+            let error = p.validate("").unwrap_err().to_string();
+            assert!(error.contains("empty_replies.repeat_end_after"), "{error}");
+        }
+        p.repeat_end_after = Some(2);
+        assert!(p.validate("").is_ok(), "the bound is inclusive");
+        p.repeat_end_after = Some(1);
         assert!(p.validate("").is_ok());
     }
 }

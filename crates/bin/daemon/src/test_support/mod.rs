@@ -53,6 +53,7 @@ pub mod catalog_policy_fixture;
 #[cfg(all(unix, feature = "crash-qualification-test-support"))]
 pub mod dedicated_command_cut;
 pub mod fast_fixture;
+pub mod launcher;
 pub mod mock_provider;
 pub mod process_scopes;
 pub mod remote_delegation;
@@ -114,7 +115,7 @@ pub fn ryeosd_binary() -> PathBuf {
 }
 
 fn ryeosd_command() -> Command {
-    let mut command = Command::new(ryeosd_binary());
+    let mut command = launcher::command(ryeosd_binary());
     // Debug daemon builds cross the default 2 MiB Tokio worker stack while
     // constructing the fully verified inventory/launch closure used by these
     // real-process integration tests. Release installs are optimized below
@@ -233,6 +234,14 @@ async fn stop_and_collect_daemon_stderr(child: &mut Child, stderr_path: &Path) -
     stderr
 }
 
+/// The `startup.sequence` of a `node_starting` readiness body, when it has one.
+fn startup_sequence(body: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .pointer("/error/startup/sequence")?
+        .as_u64()
+}
+
 async fn wait_for_daemon_ready(
     child: &mut Child,
     bind: SocketAddr,
@@ -244,6 +253,18 @@ async fn wait_for_daemon_ready(
         .build()
         .expect("the HTTP client builds");
     let url = format!("http://{bind}/_ryeos/ready");
+
+    // The daemon's own readiness report says whether startup recovery is still
+    // moving: its `startup.sequence` advances with every phase or progress
+    // update. A daemon that keeps advancing is given a fresh window of the
+    // original length each time it does, up to a hard cap of three windows
+    // from now; one whose sequence stops moving for a whole window fails with
+    // the state it was last seen in.
+    let started = Instant::now();
+    let window = deadline.saturating_duration_since(started);
+    let hard_cap = started + window * 3;
+    let mut deadline = deadline;
+    let mut last_sequence: Option<u64> = None;
 
     loop {
         let detail = match client
@@ -265,6 +286,12 @@ async fn wait_for_daemon_ready(
                         "{context} reported a terminal startup failure at {url}: HTTP {status}: \
                          {body}\ndaemon stderr:\n{stderr}"
                     );
+                }
+                if let Some(sequence) = startup_sequence(&body)
+                    && last_sequence != Some(sequence)
+                {
+                    last_sequence = Some(sequence);
+                    deadline = deadline.max((Instant::now() + window).min(hard_cap));
                 }
                 format!("HTTP {status}: {body}")
             }

@@ -119,7 +119,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/stage-clear",
     endpoint: "bundle.stage-clear",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle/stage-clear"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {

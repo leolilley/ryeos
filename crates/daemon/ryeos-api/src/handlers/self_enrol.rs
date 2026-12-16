@@ -173,7 +173,7 @@ fn operator_scopes(state: &AppState, now: u64) -> Option<Vec<String>> {
     )
     .ok()??;
     grant.ensure_unexpired(now).ok()?;
-    Some(grant.scopes)
+    Some(grant.gate_scopes())
 }
 
 /// The membership classes `principal` holds or ever held: the class of every
@@ -321,9 +321,6 @@ fn eligibility(
     let facts = AdmissionFacts {
         operator_scopes: &operator_scopes,
         host_class: &state.isolation.inspection().host_class,
-        // The admitted policy re-checks with the gap list it was admitted
-        // under.
-        gaps: None,
     };
     admitted
         .recheck(&facts)
@@ -343,14 +340,42 @@ fn eligibility(
     })
 }
 
-fn terms(eligible: &Eligible, ctx: &HandlerContext, now: u64) -> GrantTerms {
-    GrantTerms {
+/// The node admits an enrolled key under its own identity, recording the
+/// enrolment evidence.
+fn terms(
+    state: &AppState,
+    eligible: &Eligible,
+    ctx: &HandlerContext,
+    now: u64,
+) -> Result<GrantTerms, HandlerError> {
+    Ok(GrantTerms {
         expires_at: GrantExpiry::At(now + eligible.admitted.policy().grant_lifetime_secs),
         authorized_by: AuthorizedBy::principal_request(
             &ctx.fingerprint,
             ctx.signed_request_digest.clone(),
         ),
-    }
+        issued: ryeos_node_runtime::identity::Issuance::admission(
+            super::grant_terms::node_identity(state)?,
+            eligible.evidence.to_granted_by(),
+        ),
+    })
+}
+
+/// The enrolled grant: held by the owner the evidence names, giving the
+/// policy's scopes.
+fn enrolled_content(
+    eligible: &Eligible,
+) -> Result<ryeos_node_runtime::identity::GrantContent, HandlerError> {
+    let holder = eligible
+        .evidence
+        .owner
+        .parse()
+        .map_err(|error| HandlerError::Internal(format!("enrolment owner: {error:#}")))?;
+    Ok(ryeos_node_runtime::identity::GrantContent::direct_any(
+        holder,
+        ENROLLED_LABEL,
+        &eligible.admitted.policy().scopes,
+    ))
 }
 
 fn response(eligible: Eligible, terms: &GrantTerms) -> Result<Value, HandlerError> {
@@ -374,14 +399,12 @@ pub async fn handle(
     admit_attempt(&ctx.fingerprint)?;
     let eligible = eligibility(&state, &ctx, &req)?;
     let now = lillux::time::unix_secs_now();
-    let terms = terms(&eligible, &ctx, now);
+    let terms = terms(&state, &eligible, &ctx, now)?;
     let created = ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &eligible.fingerprint,
         &eligible.public_key_b64,
-        &eligible.admitted.policy().scopes,
-        ENROLLED_LABEL,
-        &eligible.evidence.to_granted_by(),
+        &enrolled_content(&eligible)?,
         &lillux::time::iso8601_from_unix_secs(now),
         &terms,
         state.identity.signing_key(),
@@ -425,7 +448,7 @@ pub async fn handle_renew(
     .ok()
     .flatten()
     .ok_or_else(not_eligible)?;
-    let recorded = EnrolmentEvidence::parse(&existing.granted_by).ok_or_else(not_eligible)?;
+    let recorded = EnrolmentEvidence::parse(existing.evidence()).ok_or_else(not_eligible)?;
     if recorded.owner != eligible.evidence.owner {
         return Err(not_eligible());
     }
@@ -436,14 +459,12 @@ pub async fn handle_renew(
         return Err(not_eligible());
     }
 
-    let terms = terms(&eligible, &ctx, now);
+    let terms = terms(&state, &eligible, &ctx, now)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         &eligible.fingerprint,
         &eligible.public_key_b64,
-        &policy.scopes,
-        ENROLLED_LABEL,
-        &eligible.evidence.to_granted_by(),
+        &enrolled_content(&eligible)?,
         &lillux::time::iso8601_from_unix_secs(now),
         &terms,
         &state.identity,
@@ -460,7 +481,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/self-enrol",
     endpoint: "identity.self-enrol",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -473,7 +493,6 @@ pub const RENEW_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/self-enrol-renew",
     endpoint: "identity.self-enrol-renew",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -523,24 +542,14 @@ fn classify_service(state: &AppState, subject: &str) -> ScopeSubject {
         scheduled_fire: None,
         validate_only: true,
     };
-    let Ok(verified) = ryeos_executor::executor::resolve_and_verify(
+    match ryeos_executor::executor::resolve_and_verify(
         &state.engine,
         &plan_ctx,
         &format!("service:{subject}"),
         Some("service"),
-    ) else {
-        return ScopeSubject::Unresolved;
-    };
-    let extra = &verified.resolved.metadata.extra;
-    match (
-        ryeos_app::service_registry::extract_service_class(extra),
-        ryeos_app::service_registry::extract_issues_authority(extra),
     ) {
-        (Ok(class), Ok(issues_authority)) => ScopeSubject::Service {
-            operator_only: class == ryeos_app::service_registry::ServiceClass::OperatorOnly,
-            issues_authority,
-        },
-        _ => ScopeSubject::Unresolved,
+        Ok(_) => ScopeSubject::Service,
+        Err(_) => ScopeSubject::Unresolved,
     }
 }
 
@@ -560,138 +569,19 @@ pub fn admit_policy_at_startup(state: &AppState) -> anyhow::Result<bool> {
     let operator_scopes = operator_scopes(state, now).context(
         "self_enrolment names principals but the configured operator holds no current grant",
     )?;
-    let gaps = match load_gap_list(state) {
-        Ok(gaps) => Some(gaps),
-        Err(error) => {
-            tracing::error!(error = %format!("{error:#}"), "the signed service-class gap list is unavailable");
-            None
-        }
-    };
-    admit_policy(state, &record, &operator_scopes, gaps.as_ref())
+    admit_policy(state, &record, &operator_scopes)
 }
 
-/// Path of the signed service-class gap item, relative to the config root.
-const GAP_ITEM_PATH: &str = "ryeos/core/service-class-gaps.yaml";
-
-/// Read the signed service-class gap item from the installed core bundle,
-/// verifying its signature against the node's trust store. Absent, unreadable
-/// or unverified is an error, never an empty list.
-pub fn load_gap_list(
-    state: &AppState,
-) -> anyhow::Result<ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList> {
-    use ryeos_engine::config_loading::ConfigLoadContext;
-    let engine = &state.engine;
-    let roots = engine.resolution_roots(
-        None,
-        ryeos_engine::contracts::LogicalProject::Absent(
-            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
-        ),
-    );
-    let load_context = ConfigLoadContext {
-        roots: &roots,
-        parsers: &engine.parser_dispatcher,
-        kinds: &engine.kinds,
-        trust_store: &engine.trust_store,
-        project_authority: None,
-    };
-    let candidates = roots
-        .ordered
-        .iter()
-        .map(|root| {
-            let path = root.ai_root.join("config").join(GAP_ITEM_PATH);
-            let bundle = root
-                .content_root
-                .as_ref()
-                .and_then(|content| content.canonicalize().ok())
-                .and_then(|content| {
-                    engine
-                        .registered_bundle_name_at(&content)
-                        .map(str::to_owned)
-                });
-            (path, bundle)
-        })
-        .collect::<Vec<_>>();
-    let path = select_gap_item(&candidates)?;
-    // The item must be signed by the key that signs the core bundle itself.
-    let core_ai_root = roots
-        .ordered
-        .iter()
-        .find(|root| root.ai_root.join("config").join(GAP_ITEM_PATH) == path)
-        .map(|root| root.ai_root.clone())
-        .ok_or_else(|| anyhow::anyhow!("the gap item's root is not a resolution root"))?;
-    let manifest = ryeos_bundle::manifest::load_verified_manifest(
-        &core_ai_root,
-        GAP_ITEM_BUNDLE,
-        &engine.node_trust_store,
-    )
-    .map_err(|error| anyhow::anyhow!("the core bundle's manifest is not verified: {error:#}"))?;
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|error| anyhow::anyhow!("read the gap item: {error}"))?;
-    require_publisher(&raw, &manifest.signer_fingerprint)?;
-    let value =
-        ryeos_engine::config_loading::load_and_verify_trusted_config_file(&path, &load_context)
-            .map_err(|error| anyhow::anyhow!("the gap item is untrusted: {error}"))?;
-    ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList::from_value(&value)
-}
-
-/// Refuse a gap item whose signer is not `publisher`, the key that signs the
-/// core bundle's manifest. Trust in the signer is judged separately when the
-/// item is loaded; this pins whose signature the list must carry.
-fn require_publisher(raw: &str, publisher: &str) -> anyhow::Result<()> {
-    let (_, header) =
-        lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)
-            .map_err(|error| anyhow::anyhow!("the gap item's signature is unreadable: {error}"))?;
-    let header = header.ok_or_else(|| anyhow::anyhow!("the gap item is unsigned"))?;
-    if header.signer_fingerprint != publisher {
-        anyhow::bail!(
-            "the gap item is signed by {}, not by the core bundle's publisher {publisher}",
-            header.signer_fingerprint
-        );
-    }
-    Ok(())
-}
-
-/// The bundle that owns the service-class gap item.
-const GAP_ITEM_BUNDLE: &str = "core";
-
-/// Pick the gap item from the roots that could supply it: each candidate is
-/// the item's path under one root, with the name of the registered bundle that
-/// root is, if it is one. The item is accepted only from the core bundle, and
-/// only when no other root provides the same path, so no other bundle,
-/// project or user root can shadow or stand in for core's list.
-fn select_gap_item(
-    candidates: &[(std::path::PathBuf, Option<String>)],
-) -> anyhow::Result<std::path::PathBuf> {
-    let present: Vec<_> = candidates
-        .iter()
-        .filter(|(path, _)| std::fs::symlink_metadata(path).is_ok())
-        .collect();
-    match present.as_slice() {
-        [] => anyhow::bail!("the gap item is not installed"),
-        [(path, Some(bundle))] if bundle == GAP_ITEM_BUNDLE => Ok(path.clone()),
-        [(path, _)] => anyhow::bail!(
-            "the gap item at {} is not from the {GAP_ITEM_BUNDLE} bundle",
-            path.display()
-        ),
-        several => anyhow::bail!(
-            "{} roots provide the gap item; only the {GAP_ITEM_BUNDLE} bundle may",
-            several.len()
-        ),
-    }
-}
-
-/// Judge the record against the node's facts and the gap list (`None` when it
-/// could not be read), keeping the admitted policy when self-enrolment is on.
+/// Judge the record against the node's facts, keeping the admitted policy
+/// when self-enrolment is on.
 fn admit_policy(
     state: &AppState,
     record: &SelfEnrolmentRecord,
     operator_scopes: &[String],
-    gaps: Option<&ryeos_node_runtime::node_policy::sections::self_enrolment::ServiceGapList>,
 ) -> anyhow::Result<bool> {
     let facts = AdmissionFacts {
         operator_scopes,
         host_class: &state.isolation.inspection().host_class,
-        gaps,
     };
     let admitted = record
         .admit(&facts, &|scope| classify_scope(state, scope))
@@ -708,9 +598,7 @@ fn admit_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ryeos_node_runtime::node_policy::sections::self_enrolment::{
-        SELF_ENROLMENT_GAP_LIST_UNAVAILABLE, SelfEnrolmentPolicy, ServiceGapList,
-    };
+    use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentPolicy;
 
     fn key(byte: u8) -> lillux::crypto::SigningKey {
         lillux::crypto::SigningKey::from_bytes(&[byte; 32])
@@ -731,13 +619,6 @@ mod tests {
     const LIFETIME: u64 = 3_600;
     const RENEW_BEFORE: u64 = 600;
 
-    fn plain_service(_: &str) -> ScopeSubject {
-        ScopeSubject::Service {
-            operator_only: false,
-            issues_authority: false,
-        }
-    }
-
     /// A test node whose configured operator holds a wildcard grant, whose
     /// owner principal the policy lists, and whose policy is admitted.
     // Fields drop in declaration order: the state lets go of the store before
@@ -754,11 +635,7 @@ mod tests {
         _tmp: tempfile::TempDir,
     }
 
-    fn node_with(
-        scopes: &[&str],
-        host_class_hosted: bool,
-    ) -> Result<Node, ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentRefusal>
-    {
+    fn node_with(scopes: &[&str]) -> Node {
         let (tmp, store, mut state) = crate::test_support::build_test_state();
         let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
             &state.config.app_root,
@@ -770,14 +647,15 @@ mod tests {
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
             &operator_b64,
-            &["*".to_owned()],
-            "operator",
-            &format!("fp:{}", operator.fingerprint()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_owned()]),
             "2026-01-01T00:00:00Z",
-            &GrantTerms::operator(AuthorizedBy::principal_request(
-                operator.fingerprint(),
-                None,
-            )),
+            &GrantTerms {
+                expires_at: GrantExpiry::None,
+                authorized_by: AuthorizedBy::principal_request(operator.fingerprint(), None),
+                issued: ryeos_node_runtime::identity::Issuance::genesis(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                ),
+            },
             state.identity.signing_key(),
             WildcardPolicy::AllowBootstrap,
         )
@@ -802,27 +680,15 @@ mod tests {
                 .with_test_record(Arc::new(record.clone()))
                 .with_test_record(crate::test_support::empty_membership_record()),
         );
-        let operator_scopes = vec!["*".to_owned()];
-        let gaps = ServiceGapList::default();
-        let host_class = if host_class_hosted { "hosted" } else { "local" };
-        let admitted = record.admit(
-            &AdmissionFacts {
-                operator_scopes: &operator_scopes,
-                host_class,
-                gaps: Some(&gaps),
-            },
-            &|scope| {
-                if scope.starts_with("ryeos.execute.service.") {
-                    plain_service(scope)
-                } else {
-                    ScopeSubject::Other
-                }
-            },
-        )?;
         state
             .extensions
-            .insert(Arc::new(admitted.expect("a policy that lists a principal")));
-        Ok(Node {
+            .insert(Arc::new(AdmittedSelfEnrolment::unchecked_for_tests(
+                match &record {
+                    SelfEnrolmentRecord::Configured(policy) => policy.clone(),
+                    _ => unreachable!("the record was built configured"),
+                },
+            )));
+        Node {
             _tmp: tmp,
             _store: store,
             state: Arc::new(state),
@@ -830,11 +696,11 @@ mod tests {
             owner,
             added: Vec::new(),
             retired: Vec::new(),
-        })
+        }
     }
 
     fn node() -> Node {
-        node_with(&[SCOPE], false).expect("the policy is admitted")
+        node_with(&[SCOPE])
     }
 
     /// The pinned principal-record entries of the node's app root.
@@ -934,12 +800,12 @@ mod tests {
         assert_eq!(response["owner"], node.owner.as_str());
 
         let grant = grant_of(&node, &laptop).expect("the grant was written");
-        assert_eq!(grant.scopes, vec![SCOPE.to_owned()]);
+        assert_eq!(grant.gate_scopes(), vec![SCOPE.to_owned()]);
         let GrantExpiry::At(expires) = grant.expires_at else {
             panic!("an enrolled grant expires");
         };
         assert!(expires >= before + LIFETIME && expires <= before + LIFETIME + 60);
-        let evidence = EnrolmentEvidence::parse(&grant.granted_by).expect("evidence is recorded");
+        let evidence = EnrolmentEvidence::parse(grant.evidence()).expect("evidence is recorded");
         assert_eq!(evidence.owner, node.owner);
         assert!(evidence.via.contains("\"record\""), "{}", evidence.via);
         assert_eq!(
@@ -1015,7 +881,7 @@ mod tests {
             &node.state,
             &grant,
             &fingerprint(&laptop),
-            grant.scopes.clone(),
+            grant.gate_scopes(),
         )
         .expect("an enrolled grant is judged");
         assert_eq!(effective, vec![SCOPE.to_owned()]);
@@ -1157,14 +1023,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1199,14 +1064,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1242,7 +1106,8 @@ mod tests {
         let grant = grant_of(&node, &laptop).unwrap();
         assert!(
             !grant
-                .scopes
+                .content
+                .capability_names()
                 .iter()
                 .any(|scope| scope.contains("identity/authorize-key"))
         );
@@ -1284,19 +1149,6 @@ mod tests {
             );
         }
         assert_eq!(code_of(last.unwrap()), ATTEMPTS_EXCEEDED);
-    }
-
-    #[test]
-    fn self_enrol_an_unavailable_gap_list_refuses_the_nodes_start() {
-        use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentRefusal;
-        // The test node installs no core bundle, so the signed gap item is
-        // absent: the policy must not load, and the code says why.
-        let node = node();
-        let error = admit_policy_at_startup(&node.state).unwrap_err();
-        let refusal = error
-            .downcast_ref::<SelfEnrolmentRefusal>()
-            .expect("a typed refusal");
-        assert_eq!(refusal.code(), SELF_ENROLMENT_GAP_LIST_UNAVAILABLE);
     }
 
     /// Make the operator's owner a member of class `guest` whose ceiling is
@@ -1416,14 +1268,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&rotated),
             &public_key_text(&rotated)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1454,61 +1305,6 @@ mod tests {
         assert_eq!(code_of(error), NOT_ELIGIBLE);
     }
 
-    #[test]
-    fn self_enrol_gap_item_signed_by_another_signer_than_the_core_publisher_is_refused() {
-        let core = lillux::crypto::SigningKey::from_bytes(&[120u8; 32]);
-        let other = lillux::crypto::SigningKey::from_bytes(&[121u8; 32]);
-        let core_fp = lillux::signature::compute_fingerprint(&core.verifying_key());
-        let sign = |key: &lillux::crypto::SigningKey| {
-            lillux::signature::sign_content_at("gaps: []\n", key, "#", None, "2026-01-01T00:00:00Z")
-        };
-        require_publisher(&sign(&core), &core_fp).expect("core's own signature");
-        assert!(require_publisher(&sign(&other), &core_fp).is_err());
-        assert!(require_publisher("gaps: []\n", &core_fp).is_err());
-    }
-
-    #[test]
-    fn self_enrol_gap_item_is_accepted_only_from_the_core_bundle_alone() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let item = |name: &str| {
-            let path = tmp.path().join(name).join("service-class-gaps.yaml");
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, "gaps: []\n").unwrap();
-            path
-        };
-        let core = item("core");
-        let other = item("other");
-        let absent = tmp.path().join("absent").join("service-class-gaps.yaml");
-
-        // Core alone governs.
-        let picked = select_gap_item(&[
-            (core.clone(), Some("core".to_owned())),
-            (absent.clone(), Some("other".to_owned())),
-        ])
-        .unwrap();
-        assert_eq!(picked, core);
-
-        // A second bundle carrying its own (empty) list is refused, whichever
-        // root resolves first.
-        for order in [
-            vec![
-                (other.clone(), Some("other".to_owned())),
-                (core.clone(), Some("core".to_owned())),
-            ],
-            vec![
-                (core.clone(), Some("core".to_owned())),
-                (other.clone(), Some("other".to_owned())),
-            ],
-        ] {
-            assert!(select_gap_item(&order).is_err());
-        }
-        // A list from a non-core root alone, or from a root that is no
-        // registered bundle, or no list at all, is refused.
-        assert!(select_gap_item(&[(other.clone(), Some("other".to_owned()))]).is_err());
-        assert!(select_gap_item(&[(core.clone(), None)]).is_err());
-        assert!(select_gap_item(&[(absent, Some("core".to_owned()))]).is_err());
-    }
-
     #[tokio::test]
     async fn self_enrol_enrols_a_member_owners_key_when_the_scopes_are_within_the_ceiling() {
         let mut node = node();
@@ -1518,7 +1314,7 @@ mod tests {
         handle(request(&laptop), caller(&laptop), node.state.clone())
             .await
             .expect("every scope is within the class ceiling");
-        assert_eq!(grant_of(&node, &laptop).unwrap().scopes, vec![SCOPE]);
+        assert_eq!(grant_of(&node, &laptop).unwrap().gate_scopes(), vec![SCOPE]);
     }
 
     #[tokio::test]
@@ -1536,14 +1332,13 @@ mod tests {
         let near_end = GrantTerms {
             expires_at: GrantExpiry::At(lillux::time::unix_secs_now() + RENEW_BEFORE / 2),
             authorized_by: existing.authorized_by.clone(),
+            issued: existing.issued.clone(),
         };
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &node.state.config.authorized_keys_dir,
             &fingerprint(&laptop),
             &public_key_text(&laptop)["ed25519:".len()..],
-            &existing.scopes,
-            ENROLLED_LABEL,
-            &existing.granted_by,
+            &existing.content,
             &existing.created_at,
             &near_end,
             &node.state.identity,
@@ -1559,21 +1354,118 @@ mod tests {
         assert_eq!(code_of(refused), NOT_ELIGIBLE);
     }
 
+    /// Until a role says what an enrolled key may do, the node's own admission
+    /// of the policy turns every scope away, each with its typed code.
     #[test]
-    fn self_enrol_a_hosted_class_node_refuses_a_launch_scope_at_load() {
-        let refusal = node_with(&["ryeos.execute.tool.example"], true)
-            .err()
-            .expect("a launch scope is refused on a hosted-class node");
-        assert_eq!(
-            refusal.code(),
-            ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_BEYOND_HOST_FLOOR
+    fn self_enrol_the_node_admits_no_scope_until_roles_say_what_an_enrolled_key_may_do() {
+        use ryeos_node_runtime::node_policy::sections::self_enrolment::{
+            SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE, SELF_ENROLMENT_SCOPE_UNKNOWN,
+        };
+        let node = node();
+        let operator_scopes = vec!["*".to_owned()];
+        for (scope, code) in [
+            // A service the test node does not install, and a scope of a
+            // family that names no item at all.
+            (
+                "ryeos.execute.service.vault/list",
+                SELF_ENROLMENT_SCOPE_UNKNOWN,
+            ),
+            ("ryeos.execute.tool.example", SELF_ENROLMENT_SCOPE_UNKNOWN),
+        ] {
+            let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
+                schema: 1,
+                principals: vec![node.owner.clone()],
+                scopes: vec![scope.to_owned()],
+                grant_lifetime_secs: LIFETIME,
+                renew_before_secs: RENEW_BEFORE,
+            });
+            let error = admit_policy(&node.state, &record, &operator_scopes).unwrap_err();
+            let refusal = error
+                .downcast_ref::<ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentRefusal>()
+                .expect("a typed refusal");
+            assert_eq!(refusal.code(), code, "{scope}");
+        }
+        // A service the node does install is refused as a service scope.
+        let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
+            schema: 1,
+            principals: vec![node.owner.clone()],
+            scopes: vec!["ryeos.execute.service.vault/list".to_owned()],
+            grant_lifetime_secs: LIFETIME,
+            renew_before_secs: RENEW_BEFORE,
+        });
+        let facts = AdmissionFacts {
+            operator_scopes: &operator_scopes,
+            host_class: "local",
+        };
+        let refusal = record
+            .admit(&facts, &|_| ScopeSubject::Service)
+            .unwrap_err();
+        assert_eq!(refusal.code(), SELF_ENROLMENT_SCOPE_NOT_ENROLLABLE);
+    }
+
+    /// The authority gate table's probe of the membership ceiling scope test:
+    /// each case is an owner and the policy scopes judged against it; the
+    /// answers must equal the check's `today` cells in the gate table. The
+    /// caller refuses every failed case with [`NOT_ELIGIBLE`].
+    #[tokio::test]
+    async fn the_member_ceiling_scope_test_answers_as_the_gate_table_records() {
+        const GATE_TABLE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.yaml";
+        const CALLEE: &str = "self_enrol::member_ceilings_hold";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .join(GATE_TABLE);
+        let table: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let recorded: std::collections::BTreeMap<String, String> = table["probes"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .find(|probe| probe["callee"].as_str() == Some(CALLEE))
+            .map(|probe| serde_yaml::from_value(probe["today"].clone()).unwrap())
+            .unwrap_or_default();
+        let cell = |result: Result<(), &'static str>| match result {
+            Ok(()) => "admit".to_owned(),
+            Err(_) => format!("refuse:{NOT_ELIGIBLE}"),
+        };
+        let scopes = [SCOPE.to_owned()];
+        let mut live = std::collections::BTreeMap::new();
+        let fixture = node();
+        live.insert(
+            "owner_in_no_class".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
         );
+        drop(fixture);
+        let mut fixture = node();
+        make_member_owner(&mut fixture, &[SCOPE]);
+        live.insert(
+            "owner_class_ceiling_holds_the_scopes".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
+        );
+        drop(fixture);
+        let mut fixture = node();
+        make_member_owner(&mut fixture, &["ryeos.fetch.item.*"]);
+        live.insert(
+            "owner_class_ceiling_below_the_scopes".to_owned(),
+            cell(member_ceilings_hold(
+                &fixture.state,
+                &fixture.owner,
+                &scopes,
+            )),
+        );
+        drop(fixture);
         assert_eq!(
-            node_with(&["ryeos.execute.tool.example"], false)
-                .err()
-                .expect("a launch-family scope names no service or offline operation")
-                .code(),
-            ryeos_node_runtime::node_policy::sections::self_enrolment::SELF_ENROLMENT_SCOPE_UNKNOWN
+            recorded,
+            live,
+            "the gate table's cells for {CALLEE} differ; live cells:\n{}",
+            serde_yaml::to_string(&live).unwrap()
         );
     }
 }

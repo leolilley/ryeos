@@ -150,6 +150,10 @@ pub async fn handle(
         }
     }
 
+    // 7b. The grant is passed on: the caller must hold each scope now as the
+    //     check will judge it at use.
+    super::grant_terms::require_caller_holds(&state, &ctx, &normalized)?;
+
     // 8. Create the authorized-key TOML. Online delegation is deliberately
     // create-only: an API caller may not replace or reclassify an existing
     // local-client, remote-node, remote-principal, or bootstrap grant.
@@ -159,7 +163,9 @@ pub async fn handle(
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
+        super::grant_terms::caller_passed_on(&state, &ctx)?,
     )?;
+    let holder = super::grant_terms::identity_of(&state, &fingerprint)?;
     // Grants live where the authenticator reads them.
     let auth_dir = state.config.authorized_keys_dir.clone();
 
@@ -167,9 +173,11 @@ pub async fn handle(
         &auth_dir,
         &fingerprint,
         &key_b64,
-        &normalized,
-        &req.label,
-        &ctx.fingerprint,
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            holder,
+            req.label.as_str(),
+            &normalized,
+        ),
         &now,
         &terms,
         state.identity.signing_key(),
@@ -204,7 +212,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/authorize-key",
     endpoint: "identity.authorize-key",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.identity/authorize-key"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -316,12 +323,12 @@ mod tests {
         let mut config = (*state.config).clone();
         config.authorized_keys_dir = configured.clone();
         state.config = Arc::new(config);
+        let ctx = caller(&state, "ryeos.execute.service.vault/list");
         let state = Arc::new(state);
 
         let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
         let public = grantee.verifying_key();
         let scope = "ryeos.execute.service.vault/list".to_string();
-        let ctx = HandlerContext::new(format!("fp:{}", "a".repeat(64)), vec![scope.clone()], true);
         let response = handle(
             Request {
                 public_key: format!(
@@ -370,9 +377,13 @@ mod tests {
         )
     }
 
-    fn caller(scope: &str) -> HandlerContext {
+    /// The operator asking, holding every capability so it may pass `scope`
+    /// on.
+    fn caller(state: &AppState, scope: &str) -> HandlerContext {
+        let ryeos_node_runtime::identity::Issuance { key, .. } =
+            crate::test_support::operator_passes_on(state);
         HandlerContext::new(
-            format!("fp:{}", "a".repeat(64)),
+            key.expect("a passed-on issuance names its key"),
             vec![scope.to_string()],
             true,
         )
@@ -382,11 +393,13 @@ mod tests {
     #[tokio::test]
     async fn authorize_key_writes_policy_default_expiry_and_records_who_asked() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
-        let state = Arc::new(state);
         let scope = "ryeos.execute.service.vault/list";
+        let asking = caller(&state, scope);
+        let asker = asking.fingerprint.clone();
+        let state = Arc::new(state);
         let (request, fingerprint) = grant_request(scope, None);
         let before = lillux::time::unix_secs_now();
-        handle(request, caller(scope), state.clone()).await.unwrap();
+        handle(request, asking, state.clone()).await.unwrap();
         let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
             &fingerprint,
             &state.config.authorized_keys_dir,
@@ -401,10 +414,7 @@ mod tests {
             panic!("a delegated grant must carry an expiry");
         };
         assert!(expires >= before + maximum && expires <= before + maximum + 60);
-        assert_eq!(
-            grant.authorized_by.principal,
-            format!("fp:{}", "a".repeat(64))
-        );
+        assert_eq!(grant.authorized_by.principal, asker);
         assert_eq!(
             grant.authorized_by.request_digest.as_deref(),
             Some("b".repeat(64).as_str())
@@ -414,15 +424,14 @@ mod tests {
     #[tokio::test]
     async fn authorize_key_refuses_lifetime_over_maximum_with_a_typed_error() {
         let (_tmp, _owner, state) = crate::test_support::build_test_state();
-        let state = Arc::new(state);
         let scope = "ryeos.execute.service.vault/list";
+        let asking = caller(&state, scope);
+        let state = Arc::new(state);
         let maximum = ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy::standard()
             .max_lifetime_secs
             .local_client;
         let (request, fingerprint) = grant_request(scope, Some(maximum + 1));
-        let error = handle(request, caller(scope), state.clone())
-            .await
-            .unwrap_err();
+        let error = handle(request, asking, state.clone()).await.unwrap_err();
         match error {
             HandlerError::Structured { code, status, .. } => {
                 assert_eq!(code, "grant_lifetime_exceeds_policy");
@@ -462,7 +471,10 @@ mod tests {
             scopes: vec![scope.to_string()],
             lifetime_secs: None,
         };
-        match handle(request, caller(scope), state).await.unwrap_err() {
+        match handle(request, caller(&state, scope), state.clone())
+            .await
+            .unwrap_err()
+        {
             HandlerError::Structured { code, status, .. } => {
                 assert_eq!(code, "grant_is_operator");
                 assert_eq!(status, 409);

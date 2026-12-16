@@ -1080,12 +1080,14 @@ pub fn write_authorized_key_with_scopes(
         &auth_dir,
         &fp,
         &key_b64,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_string())
-            .collect::<Vec<_>>(),
-        "fast-fixture-authorized-key",
-        &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            solo_identity(&fp)?,
+            "fast-fixture-authorized-key",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_string())
+                .collect::<Vec<_>>(),
+        ),
         FAST_FIXTURE_TIME,
         // Fixture grants outlive any test run; they exercise nothing about
         // expiry.
@@ -1095,11 +1097,28 @@ pub fn write_authorized_key_with_scopes(
                 &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
                 None,
             ),
+            // An admission by the node: a fixture key's grant stands on its
+            // own, so it holds what it names whoever else holds what.
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                solo_identity(&lillux::signature::compute_fingerprint(
+                    &signer_sk.verifying_key(),
+                ))?,
+                "fast-fixture",
+            ),
         },
         signer_sk,
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )?;
     Ok(())
+}
+
+/// The identity a key with no principal record acts for: the one its own
+/// fingerprint names.
+fn solo_identity(fingerprint: &str) -> Result<ryeos_node_runtime::identity::PrincipalId> {
+    Ok(ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(fingerprint)
+        .map_err(|error| anyhow::anyhow!("the identity of key {fingerprint}: {error}"))?
+        .principal)
 }
 
 // ── Internals ───────────────────────────────────────────────────────

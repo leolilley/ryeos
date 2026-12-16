@@ -185,6 +185,23 @@ pub async fn run(cli: Cli, console: &crate::tty::Console) -> Result<(), CliError
         return Ok(());
     }
 
+    // With no node (no `<app_root>/.ryeos/node`), a command runs from the
+    // installed package's verified command items or is refused there; with a
+    // node, the node's own registry below is the only path.
+    if !cli.rest.is_empty()
+        && let Some(result) = crate::package_dispatch::dispatch_before_node(
+            &app_root,
+            &cli.rest,
+            &crate::help_source::load_installed_package_commands,
+            &crate::package_dispatch::FsReads,
+            crate::package_dispatch::BOOTSTRAP_HANDLERS,
+        )?
+    {
+        let mut presenter = Presenter::for_console(console);
+        print_result(result, &mut presenter, &cli.rest, 0)?;
+        return Ok(());
+    }
+
     // Load the verified node-config snapshot once per invocation; help,
     // offline dispatch, and daemon resolution all reuse it instead of
     // re-reading and re-verifying node config from disk. Local commands
@@ -1511,10 +1528,16 @@ async fn post_to_daemon(
     let body_bytes = serde_json::to_vec(body).expect("infallible: Value serialization");
     let url = format!("{}{}", discovered.base_url, route_path);
     let retry_until = std::time::Instant::now() + PROCESS_CREATION_BUSY_RETRY_BUDGET;
+    let over_socket = crate::transport::socket::selected()?;
     loop {
         // Each attempt carries its own nonce and timestamp.
         let headers = signer.sign("POST", route_path, &body_bytes, &discovered.principal_id)?;
-        match crate::transport::http::post_json(&url, &headers, &body_bytes).await {
+        let sent = if over_socket {
+            crate::transport::socket::post_json(app_root, route_path, &headers, &body_bytes).await
+        } else {
+            crate::transport::http::post_json(&url, &headers, &body_bytes).await
+        };
+        match sent {
             Ok(payload) => return Ok(payload),
             Err(error) => {
                 let remaining = retry_until.saturating_duration_since(std::time::Instant::now());
@@ -1661,7 +1684,7 @@ async fn post_to_daemon_streaming(
     let url = format!("{}{result_path}", discovered.base_url);
     let payload = crate::transport::http::get_json(&url, &headers)
         .await
-        .map_err(|e| CliError::Local {
+        .map_err(|e| CliError::ResultFetchLost {
             detail: format!(
                 "execute stream completed but final result fetch failed for {tid}: {e}"
             ),

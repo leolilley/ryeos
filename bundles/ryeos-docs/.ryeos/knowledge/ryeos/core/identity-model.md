@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T15:33:51Z:53a379f9896a7de1f96f3b13eb05625cca3c591a03c555f2fdc08c0186a6f006:zLBg6dd3HPICQoOkuNvwsPl6r1QwQ9u32Qdvwo1fXVhJtY8x3sHnzburvXvlojn3WJSaA5RiCu5MQrzhhlrZCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T05:51:50Z:a9998d046e9eeda94609bdc2ecbd220d0a8a5e03b836ffb8c516022155668246:4O0nNLnKiG1mbE+HKvF2R5c80rT7MiEyk21rrqrVzrDKKRUlEEqEIuMhHmmRpLd+lk6OnnWiIicsjLH2mfwlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]
@@ -102,7 +102,8 @@ An operator rotation also:
 - installs `operator/genesis.json` as the genesis the command signed with the
   new key, which records `predecessor_fingerprint` and `predecessor_created_at`
   (the node checks it against the new public key before installing it);
-- issues the new operator's grant (schema 3, `expires_at = "never"`) with
+- issues the new operator's grant (schema 4), held by the same identity, with
+  the same capabilities, expiry and `[issued]` record as the old key's grant and
   `authorized_by` naming the old operator and the rotation request's digest, and
   removes the retired key's grant;
 - reseals the init completion, signed by the node key and carrying the
@@ -215,17 +216,34 @@ never writes signer records.
 
 ### Grant lifetime, provenance and renewal
 
-Every grant is a schema-3 body and carries two fields that older grants lack:
+Every grant is a schema-4 body. Besides the key, its class and origin site, it
+carries:
 
-- `expires_at`, required: an RFC 3339 UTC time, or the literal `never`. Only
-  the configured operator's own grant (written by `ryeos init` and by
-  `ryeos node reset authorization`) is issued as `never`. A grant of any other
-  class, or any other `local_client`, always ends.
+- `identity`, required: the `pid:v1:<64 hex>` identity that holds the grant,
+  from the node's ownership resolver. `label` is display text only.
+- `roles`, required (may be empty): role names. A grant naming a role holds the
+  name and none of the role's capabilities.
+- `[[capabilities]]`: each direct capability with its `name`, a required
+  `scope` (`"any"`, `"own"` or `{ named_owners = ["pid:v1:..."] }`) and an
+  optional `resources` list narrowing it to named resources.
+- `conditions`, required: must be empty; no kind of condition is defined yet.
+- `expires_at`, required: an RFC 3339 UTC time, or the literal `none`. Only the
+  first holder's grant (written by `ryeos init` and by
+  `ryeos node reset authorization`) is issued as `none`. A grant of any other
+  class, or any other `local_client`, always ends. `never` is refused.
+- `[issued] { kind, issuer, key, evidence }`: `passed_on` (with the `key` that
+  passed it on) or `admission` (with its `evidence`: `admission:<token>`, the
+  self-enrolment evidence, or `genesis`), and the `issuer` identity.
 - `authorized_by { principal, request_digest }`: the `fp:<64 hex>` of the key
-  that asked for the grant and the `ryeos-request-v1` content hash of the
-  signed request that carried the ask. `granted_by` stays the granting
-  authority (the asking principal, or `admission:<token>` for an admitted
-  node); `authorized_by` is the evidence.
+  that asked for this generation of the grant and the `ryeos-request-v1`
+  content hash of the signed request that carried the ask.
+
+A grant that omits a required field, names an unknown one, misspells a role
+name, states a condition, or narrows to an empty list is refused with
+`grant_field_invalid`, naming the field. The service gate reads only direct
+capabilities at scope `any` with no narrowing; a capability of another scope,
+a narrowed one and every capability of a named role are not yet read, so a
+grant admits less than it says and never more.
 
 | Issuance path | `authorized_by.principal` | `authorized_by.request_digest` |
 |---|---|---|
@@ -256,7 +274,7 @@ refused renewal is `grant_renewal_not_permitted`, `grant_renewal_scopes_not_cove
 `authorize-client` aimed at the operator's fingerprint are refused with
 `grant_is_operator` (HTTP 409) rather than rewriting it as a bounded grant.
 
-Grants written before schema 3 are refused, not read: `grant_schema_stale`
+Grants written before schema 4 are refused, not read: `grant_schema_stale`
 names the cure (re-issue the key with `ryeos authorize-client`, or run
 `ryeos node reset authorization` and re-issue every key). A grant of the
 retired `remote_operator` class is refused as `grant_class_stale`: re-admit the
@@ -375,7 +393,7 @@ from the operator's machine). The session is always minted by a principal that
 holds a key; a human without a key on the node machine has no other login.
 
 What a session may do is bounded by the node's signed `ui_browser_sessions`
-policy (schema 6), never by the cookie flags alone:
+policy (schema 7), never by the cookie flags alone:
 
 - **Authority ceiling.** `session_scopes` is the most any browser session on
   this node may hold. The session's grant is the minter's scopes intersected
@@ -394,6 +412,13 @@ policy (schema 6), never by the cookie flags alone:
   grant one session beyond those its bindings name. A full set refuses the
   grant (the row then reads `picture_state: unavailable`); there is no code
   default.
+- **Framing.** `frame_ancestors` lists the origins (`scheme://host[:port]`, no
+  path, no wildcard) allowed to put the UI in a frame. Every page the node
+  serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) carries
+  `Content-Security-Policy: frame-ancestors` with that list, or
+  `frame-ancestors 'none'` plus `X-Frame-Options: DENY` when it is empty. The
+  field is required: a policy without it is refused, naming the field. The
+  picture route keeps its own policy.
 - **End.** A session ends itself with `POST /ui/api/session/end`
   (`ui.session.end`); the response clears the cookie.
 - **List and revoke.** The configured local operator lists live sessions with
@@ -404,6 +429,7 @@ policy (schema 6), never by the cookie flags alone:
   or launch tokens.
 
 Sessions live in daemon memory; a restart ends them all. A node whose policy
-generation still carries `ui_browser_sessions` at schema 5 or older refuses to
-start until the section is re-issued at schema 6, which adds `max_art_grants`:
-the most picture hashes one session's grant set may hold.
+generation still carries `ui_browser_sessions` at schema 6 or older refuses to
+start until the section is re-issued at schema 7, which adds `frame_ancestors`
+(schema 6 added `max_art_grants`: the most picture hashes one session's grant
+set may hold).

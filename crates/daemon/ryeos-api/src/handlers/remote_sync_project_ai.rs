@@ -140,6 +140,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
             "tree_entries": push.tree_entries,
             "blobs_uploaded": push.blobs_uploaded,
             "blobs_skipped": push.blobs_skipped,
+            "left_out": push.left_out_json(),
         },
         "expected_deployed_hash": expected_deployed_hash,
         "apply": apply,
@@ -150,7 +151,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/sync-project-ai",
     endpoint: "remote.sync-project-ai",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/sync-project-ai"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             // The node key acts for this service, so it is the operator's

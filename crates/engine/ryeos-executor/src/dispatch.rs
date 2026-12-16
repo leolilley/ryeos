@@ -116,6 +116,11 @@ pub struct ParentExecutionContext {
     /// params or fields. Absent only on a context rebuilt from a persisted
     /// follow parent, whose child already carries the sealed value.
     pub evaluator_origin_chain: Option<String>,
+    /// The child is a hook's own dispatch: it is linked to its parent and
+    /// no lineage event is authored for it. Set only where a callback names a
+    /// hook dispatch; every other child of a parent holds a retained action
+    /// intent and is refused without one.
+    pub hook_owned: bool,
 }
 
 impl ParentExecutionContext {
@@ -131,7 +136,14 @@ impl ParentExecutionContext {
             accounting_scope: cap.accounting_scope.clone(),
             thread_ceiling: cap.thread_ceiling,
             evaluator_origin_chain: Some(cap.launch_origin_chain()),
+            hook_owned: false,
         }
+    }
+
+    /// This context for a child the callback declares a hook's own dispatch.
+    pub fn with_hook_owned(mut self, hook_owned: bool) -> Self {
+        self.hook_owned = hook_owned;
+        self
     }
 
     /// The origin chain a launch records when no sealed identity already
@@ -2329,29 +2341,43 @@ pub(crate) async fn dispatch_method(
             .clone()
             .for_child()
             .map_err(DispatchError::Internal)?;
+        let child = ryeos_app::thread_lifecycle::ThreadCreateParams {
+            thread_id: thread_id.clone(),
+            chain_root_id: durable_parent.chain_root_id,
+            kind: thread_profile_str.to_string(),
+            item_ref: method_subject.item_ref.clone(),
+            executor_ref: executor_ref.clone(),
+            launch_mode: request.launch_mode.to_string(),
+            current_site_id: ctx.plan_ctx.current_site_id.clone(),
+            origin_site_id: ctx.plan_ctx.origin_site_id.clone(),
+            upstream_thread_id: Some(durable_parent.thread_id.clone()),
+            requested_by: Some(request.acting_principal.to_string()),
+            project_root: project_authority
+                .project_root_projection()
+                .map(std::path::Path::to_path_buf),
+            base_project_snapshot_hash: project_authority
+                .operational_snapshot_projection()
+                .map(str::to_owned),
+            project_authority,
+            usage_subject: request.usage_subject.clone(),
+            usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
+            captured_history_policy: None,
+        };
+        // The child's row, its link and the parent's lineage event are one
+        // step: a parent that cannot admit a child leaves nothing behind.
         state
             .threads
-            .create_thread(&ryeos_app::thread_lifecycle::ThreadCreateParams {
-                thread_id: thread_id.clone(),
-                chain_root_id: durable_parent.chain_root_id,
-                kind: thread_profile_str.to_string(),
-                item_ref: method_subject.item_ref.clone(),
-                executor_ref: executor_ref.clone(),
-                launch_mode: request.launch_mode.to_string(),
-                current_site_id: ctx.plan_ctx.current_site_id.clone(),
-                origin_site_id: ctx.plan_ctx.origin_site_id.clone(),
-                upstream_thread_id: Some(durable_parent.thread_id.clone()),
-                requested_by: Some(request.acting_principal.to_string()),
-                project_root: project_authority
-                    .project_root_projection()
-                    .map(std::path::Path::to_path_buf),
-                base_project_snapshot_hash: project_authority
-                    .operational_snapshot_projection()
-                    .map(str::to_owned),
-                project_authority,
-                usage_subject: request.usage_subject.clone(),
-                usage_subject_asserted_by: request.usage_subject_asserted_by.clone(),
-                captured_history_policy: None,
+            .admit_dispatch_chain_child(&child, false)
+            .inspect_err(|error| settle_child_after_failed_admission(state, &thread_id, error))
+            .and_then(|admitted| {
+                admitted
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "parent {} could not admit a child before method launch",
+                            parent.parent_thread_id
+                        )
+                    })
+                    .map(|admitted| admitted.inherited_stop)
             })
     } else {
         let resolved_method = root_admission
@@ -2363,72 +2389,37 @@ pub(crate) async fn dispatch_method(
                 request.params.clone(),
             )
             .map_err(DispatchError::Internal)?;
-        state.threads.create_root_thread_with_id(
-            &thread_id,
-            &resolved_method,
-            request.provenance.project_authority().clone(),
-        )
+        state
+            .threads
+            .create_root_thread_with_id(
+                &thread_id,
+                &resolved_method,
+                request.provenance.project_authority().clone(),
+            )
+            .map(|_| None)
     };
-    created.map_err(map_root_thread_creation_error)?;
+    let inherited_stop = created.map_err(map_root_thread_creation_error)?;
     let mut lifecycle_owner =
         crate::execution::process_attachment::LifecycleOwnerGuard::new(state, &thread_id);
 
-    if let Some(parent) = request.parent_execution_context.as_ref() {
-        let inherited_stop = match state.state_store.record_child_link(
-            &parent.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        ) {
-            Ok(inherited_stop) => inherited_stop,
-            Err(error) => {
-                let cleanup = finalize_method_thread_if_needed(
-                    state,
-                    &thread_id,
-                    &launch_owner,
-                    "failed",
-                    Some(json!({
-                        "code": "child_link_failed",
-                        "reason": error.to_string(),
-                    })),
-                )
-                .map_err(|cleanup_error| {
-                    DispatchError::Internal(anyhow::anyhow!(
-                        "record method child lineage for {} failed: {error}; conditional cleanup also failed: {cleanup_error:#}",
-                        parent.parent_thread_id
-                    ))
-                })?;
-                if cleanup.is_settled() {
-                    lifecycle_owner.disarm();
-                } else {
-                    tracing::warn!(
-                        thread_id,
-                        parent_thread_id = %parent.parent_thread_id,
-                        "child-link cleanup preserved for daemon shutdown recovery"
-                    );
-                }
-                return Err(DispatchError::Internal(anyhow::anyhow!(
-                    "record method child lineage for {}: {error}",
-                    parent.parent_thread_id
-                )));
-            }
-        };
-        if inherited_stop.is_some() {
-            let settled = crate::execution::process_attachment::finalize_requested_stop_if_present(
-                state, &thread_id,
-            )
-            .map_err(DispatchError::Internal)?;
-            if !settled {
-                return Err(DispatchError::Internal(anyhow::anyhow!(
-                    "parent {} propagated a stop to method child {thread_id}, but the child had no durable stop",
-                    parent.parent_thread_id
-                )));
-            }
-            lifecycle_owner.disarm();
+    if let Some(parent) = request.parent_execution_context.as_ref()
+        && inherited_stop.is_some()
+    {
+        let settled = crate::execution::process_attachment::finalize_requested_stop_if_present(
+            state, &thread_id,
+        )
+        .map_err(DispatchError::Internal)?;
+        if !settled {
             return Err(DispatchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before method launch",
+                "parent {} propagated a stop to method child {thread_id}, but the child had no durable stop",
                 parent.parent_thread_id
             )));
         }
+        lifecycle_owner.disarm();
+        return Err(DispatchError::Internal(anyhow::anyhow!(
+            "parent {} was stop-requested before method launch",
+            parent.parent_thread_id
+        )));
     }
 
     if !request.provenance.is_borrowed_child()
@@ -3083,12 +3074,6 @@ pub(crate) enum MethodFinalizeOutcome {
     PreservedForShutdown,
 }
 
-impl MethodFinalizeOutcome {
-    pub(crate) fn is_settled(self) -> bool {
-        self != Self::PreservedForShutdown
-    }
-}
-
 pub(crate) fn finalize_method_thread_if_needed(
     state: &AppState,
     thread_id: &str,
@@ -3167,6 +3152,38 @@ pub(crate) fn finalize_child_link_failure_if_current(
     state
         .threads
         .finalize_created_unattached_if_current(&params)
+}
+
+/// An admission that failed after its birth committed leaves a created,
+/// never-launched child; settle it failed, and only while it is still exactly
+/// that. A refusal before the birth leaves no row, so there is nothing to do.
+pub(crate) fn settle_child_after_failed_admission(
+    state: &AppState,
+    thread_id: &str,
+    error: &anyhow::Error,
+) {
+    match state.threads.get_thread(thread_id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return,
+        Err(read_error) => {
+            tracing::error!(thread_id, error = %read_error, "could not read a child after its admission failed");
+            return;
+        }
+    }
+    if let Err(cleanup_error) = finalize_child_link_failure_if_current(
+        state,
+        thread_id,
+        json!({
+            "code": "child_link_failed",
+            "reason": format!("{error:#}"),
+        }),
+    ) {
+        tracing::error!(
+            thread_id,
+            error = %cleanup_error,
+            "failed to settle a child after its admission failed"
+        );
+    }
 }
 
 /// Map a `MethodCallError` from the runtime to a `DispatchError`.
@@ -3617,6 +3634,7 @@ async fn dispatch_via_method_executor(
     let exec_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: Some(ryeos_engine::method_call::MethodCall {
@@ -4088,6 +4106,7 @@ fn dispatch_daemon_owned_inner(
     let ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: ctx.engine.clone(),
         plan_ctx: ctx.plan_ctx.clone(),
         requested_call: ctx.requested_call.clone(),
@@ -5906,6 +5925,17 @@ fn map_engine_root_resolution_error(
             warning_count: report.warnings.len(),
             details: crate::dispatch_error::ContractViolationDetails::from_report(report),
         }),
+        EngineError::SourceValueContractViolation {
+            canonical_ref,
+            layer,
+            report,
+        } => Some(DispatchError::SourceValueContractViolation {
+            canonical_ref: canonical_ref.clone(),
+            layer: layer.clone(),
+            error_count: report.errors.len(),
+            warning_count: report.warnings.len(),
+            details: crate::dispatch_error::ContractViolationDetails::from_report(report),
+        }),
         EngineError::UnsupportedKind { kind } => Some(DispatchError::SchemaMisconfigured {
             kind: kind.clone(),
             detail: error.to_string(),
@@ -6633,6 +6663,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                                 .principal_fingerprint
                                                 .clone(),
                                             caller_scopes: ctx.caller_scopes.clone(),
+                                            caller_grant: None,
                                             engine: ctx.engine.clone(),
                                             plan_ctx: ctx.plan_ctx.clone(),
                                             requested_call: Some(
@@ -6924,6 +6955,7 @@ pub fn preflight_root_dispatch_for_provenance_with_remote_consumer(
     let resolution_ctx = ExecutionContext {
         principal_fingerprint: ctx.principal_fingerprint.clone(),
         caller_scopes: ctx.caller_scopes.clone(),
+        caller_grant: None,
         engine: scope.request_engine().clone(),
         plan_ctx: scope
             .resolution_plan_context_for(&ctx.plan_ctx)
@@ -7660,6 +7692,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(build_test_engine_with_trust(
                 vec![bundle_root.clone()],
                 node_trust_store.clone(),
@@ -7693,6 +7726,7 @@ metadata:
         ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx: ryeos_engine::contracts::PlanContext {
                 logical_project: ryeos_engine::contracts::unestablished_project(&authority),
@@ -10137,6 +10171,7 @@ runtime_authority:
         let ctx = ExecutionContext {
             principal_fingerprint: "fp:test".into(),
             caller_scopes: vec!["*".into()],
+            caller_grant: None,
             engine: std::sync::Arc::new(engine),
             plan_ctx,
             disclosure_class: ryeos_node_runtime::disclosure::DisclosureClass::Operator,

@@ -538,7 +538,6 @@ pub const OPEN_SURFACE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/surfaces/open",
     endpoint: "ui.session.surfaces.open",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.ui/session/surfaces/open"],
     handler: |params, ctx, state| Box::pin(handle_open_surface(params, ctx, state)),
 };
 
@@ -561,8 +560,7 @@ impl DetachRequest {
 }
 
 fn session_id(ctx: &HandlerContext) -> Result<String, HandlerError> {
-    ctx.fingerprint
-        .strip_prefix("session:")
+    ctx.browser_session_id()
         .map(str::to_owned)
         .ok_or_else(|| HandlerError::Forbidden("session cookie required".into()))
 }
@@ -642,6 +640,9 @@ pub async fn handle_detach(
             .state_store
             .get_thread(&thread_id)?
             .ok_or_else(|| HandlerError::Internal("leased seat thread disappeared".into()))?;
+        // The lease table names seats this session holds; each must have been
+        // launched by this session's key. A consistency check inside one
+        // session, not an owner check (a seat's owner is its stamped identity).
         if detail.kind != seat_kind(&state)?
             || detail.requested_by.as_deref() != Some(launcher.as_str())
             || detail.executor_ref != exact_client_ref
@@ -807,7 +808,6 @@ pub const REVISE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/attachments/revise",
     endpoint: "ui.session.attachments.revise",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(handle_revise(params, ctx, state)),
 };
 
@@ -815,6 +815,5 @@ pub const DETACH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/attachments/detach",
     endpoint: "ui.session.attachments.detach",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(handle_detach(params, ctx, state)),
 };

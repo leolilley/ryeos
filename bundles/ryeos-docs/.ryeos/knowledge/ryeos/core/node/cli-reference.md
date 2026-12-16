@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T23:42:06Z:e3d4390750e7347f7f7a782c29eb126fdeab714a123e9c36d05a1363c512fb50:+6VaPwh2l9pHO1f83lNKYKlJ3IsgKJ00kZlgFOXXVAiQ2DwbgBsWiLscmg4wePpvB7Nlq9VV7hJk+CaAtqihCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-16T02:49:14Z:b109a40035af0c453aefbd53d08f36c27bcd9273112ef6f0681295f141098f65:JVwwarq9L3YYGlfQ2cSMcN3TJcfpDJZaUbta1CHJqc84Bw2ZDTd12f+R4Q4QoOqR6Fyy3uy2Onh5mIzk9sH+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -76,6 +76,7 @@ A program that runs `ryeos` can tell these apart without reading the message.
 | 69 | The node is initialized and not running (stopped, stale lifecycle metadata, or a failed startup). Run `ryeos start`. |
 | 70 | Internal: local input or output failed, or a response could not be decoded. |
 | 75 | Try again: the node is starting or not answering, it could not be reached, a key it needs is not there yet, or it answered HTTP 429, 502, 503 or 504. |
+| 76 | A streamed run finished and the read of its final result then failed. The run is not to be repeated: read its record (`ryeos thread tail <thread>`, or `GET /threads/<thread>`). |
 | 77 | The node refused the caller (HTTP 401 or 403). |
 | 78 | Configuration: the node is not initialized, or a file or key the CLI reads is malformed. |
 
@@ -122,5 +123,7 @@ only before any `--`.
 | [Node maintenance verbs](cli/maintenance.md) | capacity repair, bundle-release records, execution-history reset, host access |
 | [External execution verbs](cli/external-execution.md) | `node external-execution` and `external-content` verbs |
 | [Operator and endorsement verbs](cli/operator.md) | other operator verbs and endorsement verbs |
+| [Usage and outcome events](cli/events.md) | the events an embedding application reads, their fields, capabilities and resume rule |
+| [The client contract](cli/client-contract.md) | what any client of the node does: typed errors, cancel, reconnect, lost acknowledgement, exact integers, and the CLI's exit for a lost final result |
 | [Trust verbs](cli/trust.md) | pinning, scoping, retiring and revoking signers; project registrations; key rotation |
 | [Daemon-backed verbs](cli/daemon-verbs.md) | core daemon-backed verbs, bundle management, workflow verbs, remote operations, aliases |

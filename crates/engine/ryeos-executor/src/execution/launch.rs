@@ -328,6 +328,15 @@ impl From<ryeos_engine::error::EngineError> for BuildAndLaunchError {
                 details: Box::new(std::collections::BTreeMap::new()),
             }));
         }
+        if let ryeos_engine::error::EngineError::ConfigUntrusted { path, reason } = &error {
+            return Self::LaunchPreparation(Box::new(DispatchError::LaunchPreparationFailed {
+                code: "config_untrusted".to_owned(),
+                message: format!("config `{path}` is not trusted: {reason}"),
+                classification: "configuration".to_owned(),
+                binding: None,
+                details: Box::new(std::collections::BTreeMap::new()),
+            }));
+        }
         Self::Internal(anyhow::anyhow!(error))
     }
 }
@@ -6935,6 +6944,7 @@ async fn condition_workspace_output_authority(
     let context = crate::executor::ExecutionContext {
         principal_fingerprint: params.acting_principal.to_owned(),
         caller_scopes: principal_caller_scopes(&params.resolved.plan_context.requested_by).to_vec(),
+        caller_grant: None,
         engine: engine.clone(),
         plan_ctx: params.resolved.plan_context.clone(),
         requested_call: None,
@@ -7201,32 +7211,107 @@ async fn build_and_launch_inner(
                     "authoritative thread publication",
                 )
             })?,
-        None => params
-            .state
-            .threads
-            .create_root_thread_with_events_and_launch_metadata(
-                &thread_id,
-                params.resolved,
-                authority
-                    .launch_metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.resume_context.as_ref())
-                    .map(|resume| resume.project_authority.clone())
-                    .ok_or_else(|| {
-                        BuildAndLaunchError::Internal(anyhow::anyhow!(
-                            "managed root launch has no sealed project authority"
-                        ))
+        None => {
+            let project_authority = authority
+                .launch_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.resume_context.as_ref())
+                .map(|resume| resume.project_authority.clone())
+                .ok_or_else(|| {
+                    BuildAndLaunchError::Internal(anyhow::anyhow!(
+                        "managed root launch has no sealed project authority"
+                    ))
+                })?;
+            match params.parent_execution_context {
+                // A child of a running parent is born with its link and the
+                // parent's lineage event in one step; a parent that cannot
+                // admit a child leaves nothing written.
+                Some(parent_ctx) => {
+                    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+                        request: params.resolved,
+                        project_authority,
+                        initial_events,
+                        launch_metadata: authority.launch_metadata.as_ref(),
+                    };
+                    // A hook's own dispatch, declared by its callback, is born
+                    // with its link and no lineage event; every other child of
+                    // a parent holds a retained action intent and is refused
+                    // without one.
+                    let admission = if parent_ctx.hook_owned {
+                        params.state.threads.admit_hook_child(
+                            &parent_ctx.parent_thread_id,
+                            &thread_id,
+                            birth,
+                            false,
+                        )
+                    } else {
+                        params
+                            .state
+                            .threads
+                            .admit_dispatch_child(&thread_id, birth, false)
+                    };
+                    let admitted = admission
+                        .inspect_err(|error| {
+                            crate::dispatch::settle_child_after_failed_admission(
+                                params.state,
+                                &thread_id,
+                                error,
+                            )
+                        })
+                        .map_err(|error| {
+                            map_launch_planning_check_error(
+                                error,
+                                &thread_id,
+                                "authoritative thread publication",
+                            )
+                        })?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "parent {} could not admit a child before launch",
+                                parent_ctx.parent_thread_id
+                            ))
+                        })?;
+                    if admitted.inherited_stop.is_some() {
+                        super::process_attachment::finalize_requested_stop_if_present(
+                            params.state,
+                            &thread_id,
+                        )
+                        .map_err(BuildAndLaunchError::Internal)?;
+                        return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
+                            "parent {} was stop-requested before child launch",
+                            parent_ctx.parent_thread_id
+                        )));
+                    }
+                    params
+                        .state
+                        .threads
+                        .get_thread(&thread_id)
+                        .map_err(BuildAndLaunchError::Internal)?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "admitted child {thread_id} is missing after its birth"
+                            ))
+                        })?
+                }
+                None => params
+                    .state
+                    .threads
+                    .create_root_thread_with_events_and_launch_metadata(
+                        &thread_id,
+                        params.resolved,
+                        project_authority,
+                        initial_events,
+                        authority.launch_metadata.as_ref(),
+                    )
+                    .map_err(|error| {
+                        map_launch_planning_check_error(
+                            error,
+                            &thread_id,
+                            "authoritative thread publication",
+                        )
                     })?,
-                initial_events,
-                authority.launch_metadata.as_ref(),
-            )
-            .map_err(|error| {
-                map_launch_planning_check_error(
-                    error,
-                    &thread_id,
-                    "authoritative thread publication",
-                )
-            })?,
+            }
+        }
     };
     drop(row_publication_timer);
     Ok::<_, BuildAndLaunchError>((Some((thread, authority, _launch_claim)), None))
@@ -7541,43 +7626,9 @@ async fn run_claimed_thread_row_inner(
             "managed recovery requires reconciliation to retire the prior process attachment"
         )));
     }
-    // Lineage and borrower admission precede all workspace input contact.
-    // Record operational lineage the instant we commit to launching a child, so a
-    // cancel/kill of the parent can cascade to it. Only a launch carrying a parent
-    // execution context is a child — inline-dispatched and follow children both
-    // flow through here; a fresh root launch and a continuation successor carry no
-    // parent context and are (correctly) not linked. This is fail-closed: the
-    // store atomically inherits an already-durable parent stop onto the child.
-    if let Some(parent_ctx) = parent_execution_context {
-        let inherited_stop = state.state_store.record_child_link(
-            &parent_ctx.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        )?;
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(state, &thread_id)?;
-            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before child launch",
-                parent_ctx.parent_thread_id
-            )));
-        }
-        // This path also relaunches a child after a restart, when its parent
-        // has normally settled; a settled parent only means there is no
-        // event left to author, so it is logged and the launch proceeds.
-        if let ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-        ) = state
-            .threads
-            .record_dispatch_child_lineage(&thread_id)
-            .map_err(BuildAndLaunchError::Internal)?
-        {
-            tracing::warn!(
-                parent_thread_id = %parent_ctx.parent_thread_id,
-                thread_id = %thread_id,
-                "parent settled before the child's lineage event was recorded"
-            );
-        }
-    }
+    // Lineage and borrower admission precede all workspace input contact. A
+    // child of a parent was born with its link and the parent's lineage
+    // event, so a launch or relaunch writes neither.
 
     // A local machine-continuation successor continues its predecessor's work
     // under a fresh thread id and carries no parent execution context, so the
@@ -10100,6 +10151,7 @@ async fn prepare_follow_child_launch_inner(
         lifecycle_authority: operational_resume.lifecycle_authority,
         runtime_ref: operational_resume.runtime_ref.clone(),
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -12628,6 +12680,7 @@ async fn launch_claimed_follow_child(
                 accounting_scope: p.accounting_scope,
                 thread_ceiling: p.thread_ceiling,
                 evaluator_origin_chain: sealed_origin_chain,
+                hook_owned: false,
             });
     let sealed_root_request = metadata.sealed_root_request.ok_or_else(|| {
         anyhow::anyhow!("follow child: {thread_id} has no sealed root execution request")
@@ -16308,6 +16361,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let parent_limits = parent_limits_from_context(Some(&ctx))
@@ -16398,6 +16452,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling,
             evaluator_origin_chain: None,
+            hook_owned: false,
         }
     }
 
@@ -16595,6 +16650,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         assert!(parent_limits_from_context(Some(&ctx)).unwrap().is_none());
@@ -16610,6 +16666,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let err = parent_limits_from_context(Some(&ctx)).unwrap_err();
@@ -16749,5 +16806,26 @@ mod member_gate_tests {
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
             Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
         }
+    }
+}
+
+#[cfg(test)]
+mod config_untrusted_tests {
+    use super::*;
+
+    #[test]
+    fn an_untrusted_config_layer_is_a_coded_configuration_refusal_naming_the_file() {
+        let error = BuildAndLaunchError::from(ryeos_engine::error::EngineError::ConfigUntrusted {
+            path: "/node/.ryeos/config/web/fetch.yaml".to_owned(),
+            reason: "signature missing".to_owned(),
+        })
+        .into_dispatch_error("tool:rye/web/fetch");
+        assert_eq!(error.code(), "config_untrusted");
+        assert!(
+            error
+                .to_string()
+                .contains("/node/.ryeos/config/web/fetch.yaml"),
+            "{error}"
+        );
     }
 }

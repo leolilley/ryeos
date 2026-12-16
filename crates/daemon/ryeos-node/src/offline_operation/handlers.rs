@@ -1734,6 +1734,10 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
         )?;
     // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
+    // The signer passes the grant on from what it holds; the grant is held by
+    // the identity the admitted key acts for.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
             .expiry_for(class, arguments.lifetime_secs, issued_at)
@@ -1742,7 +1746,16 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
+        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::identity::identity_of_key(&trust, &ctx.request.signer_fingerprint)?,
+            &ctx.request.signer_fingerprint,
+        ),
     };
+    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
+        arguments.label.as_str(),
+        &arguments.scopes,
+    );
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1761,9 +1774,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &super::envelope::authorized_keys_dir(ctx.app_root),
             &fingerprint,
             &arguments.public_key,
-            &arguments.scopes,
-            &arguments.label,
-            &ctx.command_label(),
+            &content,
             &lillux::time::iso8601_from_unix_secs(issued_at),
             &terms,
             ctx.node,
@@ -2668,6 +2679,8 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
             .context("remove authorization reset staging left by an interrupted run")?;
     }
     std::fs::create_dir(&staging)?;
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let operator_key = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
         operator.verifying_key().as_bytes(),
@@ -2676,18 +2689,25 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
         &staging,
         operator.fingerprint(),
         &operator_key,
-        &["*".to_string()],
-        "operator",
-        operator.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,
+            "operator",
+            &["*".to_string()],
+        ),
         &lillux::time::iso8601_now(),
         // The operator asked for this reset through the signed offline request
-        // whose digest the receipt records; the grant never lapses.
-        &ryeos_node_runtime::identity::GrantTerms::operator(
-            ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+        // whose digest the receipt records; the node admits the first holder
+        // again, with no expiry.
+        &ryeos_node_runtime::identity::GrantTerms {
+            expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                 &ctx.request.signer_fingerprint,
                 Some(ctx.request_digest.to_owned()),
             ),
-        ),
+            issued: ryeos_node_runtime::identity::Issuance::genesis(
+                ryeos_node_runtime::identity::identity_of_key(&trust, node.fingerprint())?,
+            ),
+        },
         node.signing_key(),
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )?;

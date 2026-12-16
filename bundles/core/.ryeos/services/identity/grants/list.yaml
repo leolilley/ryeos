@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-06T09:24:43Z:62386aa6c16b3999e4e33770d909db377d4732fd5059065d1d52e07680d37618:r7vWRZ73EfWWPTHoN7Zn622cFyplX6VE9/zBAToR89c0tx/LRExgFN/ZabCAhogIEyjoVHYs/+glc85jKeFuBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:c897b415a0023032e76aa337ebdf63a19d1ee575ed0aeaf2a10d5abdd64cbf5e:CPaA6ubE7mvtiZ1fcCUwUJdaQKozqaCcjSN8XEVjsyxdOLir7Hq4QKvHee8oldrVAtn/uKtsJnk3EBhM0F6WDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.grants.list
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 availability: both
 state_access: read_only_existing

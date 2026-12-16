@@ -2764,7 +2764,8 @@ CREATE TABLE IF NOT EXISTS credential_profile (
     updated_at_ms INTEGER NOT NULL,
     authority_revision INTEGER NOT NULL CHECK (authority_revision > 0),
     activation_json TEXT NOT NULL,
-    slot_value_digests_json TEXT
+    slot_value_digests_json TEXT,
+    owner_identity TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_credential_profile_owner_state
@@ -3026,7 +3027,20 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // `currency`), so a stored capsule of schema 43 no longer decodes. Any
 // earlier-epoch store is a predecessor and is reset without decoding:
 // `--schema-cut-from <stored epoch> --schema-cut-to 156`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 156;
+//
+// Epoch 157: a thread's later inputs are recorded as `cognition_in` with
+// origin `input`, where earlier stores recorded origin `operator`. No reader
+// takes the old origin, so a store holding it would show old inputs as
+// unknown and count old follow-ups toward the chain depth; any earlier-epoch
+// store is a predecessor and is reset without decoding:
+// `--schema-cut-from <stored epoch> --schema-cut-to 157`.
+//
+// Epoch 158: `credential_profile` carries `owner_identity`, the principal the
+// creating key acted for, and ownership checks compare it. An earlier-epoch
+// store has no owner identity to recover; it is a predecessor and is reset
+// without decoding, together with a fresh operational store:
+// `--schema-cut-from <stored epoch> --schema-cut-to 158`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 158;
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -6945,6 +6959,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         pk: false,
                         not_null: false,
                     },
+                    sqlite_schema::ColumnSpec {
+                        name: "owner_identity",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
                 ],
             },
             sqlite_schema::TableSpec {
@@ -8490,6 +8510,9 @@ fn decode_slot_value_digests(raw: &str) -> Result<BTreeMap<String, String>> {
 pub struct NewCredentialProfile<'a> {
     pub profile_id: &'a str,
     pub owner_principal: &'a str,
+    /// The principal the creating key acts for: every key of it owns the
+    /// profile.
+    pub owner_identity: &'a ryeos_state::principal_id::PrincipalId,
     pub home_id: &'a str,
     pub activation: CredentialActivation,
 }
@@ -8514,6 +8537,9 @@ pub struct CredentialProfileRecord {
     /// Keyed digests of the slot values the profile was last used with, by
     /// slot name. `None` until the first use of a slot-backed profile.
     pub slot_value_digests: Option<BTreeMap<String, String>>,
+    /// The principal the creating key acted for. Every key of this principal
+    /// owns the profile; it never changes after creation.
+    pub owner_identity: ryeos_state::principal_id::PrincipalId,
 }
 
 pub const CREDENTIAL_PROFILE_LIST_MAX_LIMIT: usize = 200;
@@ -8649,6 +8675,13 @@ pub struct DedicatedSessionApprovalHistory {
     pub resolved_at_ms: Option<i64>,
     pub delivery_settled_at_ms: Option<i64>,
 }
+
+/// The refusal of a second or stale decision: the reservation's compare and
+/// set found the approval no longer pending for this request, epoch and
+/// expiry. Callers type it by downcasting.
+#[derive(Debug, thiserror::Error)]
+#[error("approval resolution lost its digest/epoch/single-use CAS")]
+pub struct ApprovalDecisionLostCas;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10965,7 +10998,7 @@ impl RuntimeDb {
             let prior = tx
                 .query_row(
                     "SELECT owner_principal, home_id, credential_generation, state,
-                        authority_revision, activation_json
+                        authority_revision, activation_json, owner_identity
                    FROM credential_profile WHERE profile_id=?1",
                     [profile.profile_id],
                     |row| {
@@ -10976,17 +11009,30 @@ impl RuntimeDb {
                             row.get::<_, String>(3)?,
                             row.get::<_, i64>(4)?,
                             row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
                         ))
                     },
                 )
                 .optional()?;
-            if let Some((owner, home_id, generation, state, revision, prior_activation)) = prior {
+            if let Some((
+                owner,
+                home_id,
+                generation,
+                state,
+                revision,
+                prior_activation,
+                prior_identity,
+            )) = prior
+            {
                 // Deletion is a durable tombstone, not removal of the logical
                 // profile identity. Recreating that profile therefore advances
                 // the same owner/home authority. The new credential generation
                 // prevents any historical worker or session from aliasing this
                 // fresh, empty incarnation of the home.
-                if owner != profile.owner_principal || home_id != profile.home_id {
+                if owner != profile.owner_principal
+                    || prior_identity != profile.owner_identity.as_text()
+                    || home_id != profile.home_id
+                {
                     bail!("deleted credential profile identity changed during recreation");
                 }
                 if state != "deleted" {
@@ -11036,15 +11082,16 @@ impl RuntimeDb {
                     profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json, slot_value_digests_json
-                 ) VALUES (?1, ?2, ?3, 1, ?5, NULL, 0, NULL, NULL, NULL, ?4, ?4, 1, ?6, NULL)",
+                    activation_json, slot_value_digests_json, owner_identity
+                 ) VALUES (?1, ?2, ?3, 1, ?5, NULL, 0, NULL, NULL, NULL, ?4, ?4, 1, ?6, NULL, ?7)",
                     params![
                         profile.profile_id,
                         profile.owner_principal,
                         profile.home_id,
                         now,
                         initial_state,
-                        activation_json
+                        activation_json,
+                        profile.owner_identity.as_text(),
                     ],
                 )?;
                 if changed != 1 {
@@ -11062,14 +11109,16 @@ impl RuntimeDb {
             .filter(|profile| profile.state != "deleted"))
     }
 
+    /// The profiles owned by `owner_identity`, the same list for every key of
+    /// that principal.
     pub fn list_credential_profiles_for_owner(
         &self,
-        owner_principal: &str,
+        owner_identity: &ryeos_state::principal_id::PrincipalId,
         after: Option<&str>,
         limit: usize,
     ) -> Result<CredentialProfilePage> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("credential profile owner", owner_principal, 256)?;
+            let owner_identity = owner_identity.as_text();
             if let Some(after) = after {
                 validate_bounded_runtime_text("credential profile cursor", after, 256)?;
             }
@@ -11084,12 +11133,12 @@ impl RuntimeDb {
                 "SELECT profile_id, state, credential_generation, lock_owner IS NOT NULL,
                     created_at_ms, updated_at_ms
              FROM credential_profile
-             WHERE owner_principal = ?1 AND state != 'deleted'
+             WHERE owner_identity = ?1 AND state != 'deleted'
                AND (?2 IS NULL OR profile_id > ?2)
              ORDER BY profile_id LIMIT ?3",
             )?;
             let mut profiles = statement
-                .query_map(params![owner_principal, after, (limit + 1) as i64], |row| {
+                .query_map(params![owner_identity, after, (limit + 1) as i64], |row| {
                     Ok(CredentialProfileSummary {
                         profile_id: row.get(0)?,
                         state: row.get(1)?,
@@ -11124,7 +11173,7 @@ impl RuntimeDb {
                     "SELECT profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json, slot_value_digests_json
+                    activation_json, slot_value_digests_json, owner_identity
                FROM credential_profile WHERE profile_id=?1",
                     [profile_id],
                     |row| {
@@ -11144,6 +11193,7 @@ impl RuntimeDb {
                             row.get::<_, i64>(12)?,
                             row.get::<_, String>(13)?,
                             row.get::<_, Option<String>>(14)?,
+                            row.get::<_, String>(15)?,
                         ))
                     },
                 )
@@ -11176,6 +11226,10 @@ impl RuntimeDb {
                         .as_deref()
                         .map(decode_slot_value_digests)
                         .transpose()?,
+                    owner_identity: row
+                        .15
+                        .parse()
+                        .context("decode credential profile owner identity")?,
                 })
             })
             .transpose()
@@ -11210,6 +11264,7 @@ impl RuntimeDb {
             let existing = self.credential_profile_projection(&stable.profile_id)?;
             if let Some(existing) = existing.as_ref() {
                 if existing.owner_principal != stable.owner_principal
+                    || existing.owner_identity != stable.owner_identity
                     || existing.home_id != stable.home_id
                 {
                     bail!("credential profile projection identity changed");
@@ -11272,8 +11327,8 @@ impl RuntimeDb {
                 profile_id, owner_principal, home_id, credential_generation, state,
                 active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                 lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                activation_json, slot_value_digests_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                activation_json, slot_value_digests_json, owner_identity
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(profile_id) DO UPDATE SET
                 credential_generation=excluded.credential_generation,
                 state=excluded.state,
@@ -11301,6 +11356,7 @@ impl RuntimeDb {
                     i64::try_from(stable.authority_revision)?,
                     &stable.activation_json,
                     &stable.slot_value_digests_json,
+                    stable.owner_identity.as_text(),
                 ],
             )?;
             self.credential_profile_projection(&stable.profile_id)?
@@ -14019,12 +14075,10 @@ impl RuntimeDb {
 
     pub fn pending_dedicated_session_approval_attention(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<DedicatedSessionApprovalProjection>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("approval owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14044,42 +14098,38 @@ impl RuntimeDb {
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
-              WHERE s.owner_principal=?1
-                AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND s.state='awaiting_approval'
                 AND a.state='pending'
                 AND s.worker_instance_id=a.worker_instance_id
                 AND s.worker_boot_epoch=a.worker_boot_epoch
               ORDER BY a.created_at_ms, a.approval_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
-            let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<String>>(10)?,
-                        row.get::<_, Option<String>>(11)?,
-                        row.get::<_, Option<String>>(12)?,
-                        row.get::<_, i64>(13)?,
-                        row.get::<_, i64>(14)?,
-                        row.get::<_, Option<i64>>(15)?,
-                        row.get::<_, Option<i64>>(16)?,
-                        row.get::<_, Option<i64>>(17)?,
-                        row.get::<_, String>(18)?,
-                        row.get::<_, String>(19)?,
-                    ))
-                },
-            )?;
+            let rows = statement.query_map(params![placement_thread_ids, limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, i64>(13)?,
+                    row.get::<_, i64>(14)?,
+                    row.get::<_, Option<i64>>(15)?,
+                    row.get::<_, Option<i64>>(16)?,
+                    row.get::<_, Option<i64>>(17)?,
+                    row.get::<_, String>(18)?,
+                    row.get::<_, String>(19)?,
+                ))
+            })?;
             rows.map(|row| {
                 let row = row?;
                 Ok(DedicatedSessionApprovalProjection {
@@ -14116,12 +14166,10 @@ impl RuntimeDb {
 
     pub fn dedicated_session_candidate_attention(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<DedicatedSessionCandidateAttention>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("candidate owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14134,29 +14182,25 @@ impl RuntimeDb {
                     candidate_snapshot_hash, candidate_validation_hash,
                     candidate_evaluation_hash, publication_result, updated_at_ms
                FROM dedicated_session
-              WHERE owner_principal=?1
-                AND (?2 IS NULL OR placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND candidate_snapshot_hash IS NOT NULL
                 AND candidate_disposition_root_id IS NULL
                 AND publication_result IN ('retained','retained_for_review')
               ORDER BY updated_at_ms DESC, placement_thread_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
-            let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
-                |row| {
-                    Ok(DedicatedSessionCandidateAttention {
-                        chain_root_id: row.get(0)?,
-                        placement_thread_id: row.get(1)?,
-                        state: row.get(2)?,
-                        candidate_snapshot_hash: row.get(3)?,
-                        candidate_validation_hash: row.get(4)?,
-                        candidate_evaluation_hash: row.get(5)?,
-                        publication_result: row.get(6)?,
-                        updated_at_ms: row.get(7)?,
-                    })
-                },
-            )?;
+            let rows = statement.query_map(params![placement_thread_ids, limit], |row| {
+                Ok(DedicatedSessionCandidateAttention {
+                    chain_root_id: row.get(0)?,
+                    placement_thread_id: row.get(1)?,
+                    state: row.get(2)?,
+                    candidate_snapshot_hash: row.get(3)?,
+                    candidate_validation_hash: row.get(4)?,
+                    candidate_evaluation_hash: row.get(5)?,
+                    publication_result: row.get(6)?,
+                    updated_at_ms: row.get(7)?,
+                })
+            })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(Into::into)
         })
@@ -14164,12 +14208,11 @@ impl RuntimeDb {
 
     pub fn dedicated_session_approval_history(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
+        after: Option<(i64, &str)>,
     ) -> Result<Vec<DedicatedSessionApprovalHistory>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("approval owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14177,6 +14220,10 @@ impl RuntimeDb {
                 .map(serde_json::to_string)
                 .transpose()?;
             let limit = i64::try_from(limit.clamp(1, 500))?;
+            let (after_ms, after_id) = match after {
+                Some((ms, id)) => (Some(ms), Some(id)),
+                None => (None, None),
+            };
             let mut statement = conn.prepare(
                 "SELECT s.chain_root_id,
                     a.placement_thread_id, a.approval_id, a.worker_boot_epoch,
@@ -14187,15 +14234,18 @@ impl RuntimeDb {
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
-              WHERE s.owner_principal=?1
-                AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND a.state IN ('delivery_settled','expired','stale_epoch')
+                AND (?3 IS NULL
+                     OR COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) < ?3
+                     OR (COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) = ?3
+                         AND a.approval_id > ?4))
               ORDER BY COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) DESC,
                        a.approval_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
+                params![placement_thread_ids, limit, after_ms, after_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -14683,7 +14733,7 @@ impl RuntimeDb {
                 ],
             )?;
             if changed != 1 {
-                bail!("approval resolution lost its digest/epoch/single-use CAS");
+                return Err(ApprovalDecisionLostCas.into());
             }
             Ok(())
         })
@@ -25923,6 +25973,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{profile_id}"),
         })
         .unwrap();
@@ -26203,6 +26257,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-atomic",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-atomic",
         })
         .unwrap();
@@ -26241,6 +26299,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-handoff-reserved",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-handoff-reserved",
         })
         .unwrap();
@@ -26333,6 +26395,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-handoff-retry",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-handoff-retry",
         })
         .unwrap();
@@ -27467,6 +27533,7 @@ mod tests {
             updated_at_ms: enrolling.updated_at_ms,
             activation_json: CredentialActivation::Ceremony.canonical_json().unwrap(),
             slot_value_digests_json: None,
+            owner_identity: enrolling.owner_identity.clone(),
         };
         db.settle_worker_process("worker-one", "T-one", 1, "reaped", "fixture restart")
             .unwrap();
@@ -29173,10 +29240,11 @@ mod tests {
                     profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json
+                    activation_json, owner_identity
                  ) VALUES ('P-observe', 'fp:operator', 'home-observe', 1, 'active',
                            NULL, 0, NULL, NULL, 'worker-observe', 1, 1, 1,
-                           '{\"kind\":\"ceremony\"}')",
+                           '{\"kind\":\"ceremony\"}',
+                           'pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e')",
                     [],
                 )?)
             })
@@ -29429,6 +29497,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-recreated",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-recreated",
         };
         db.create_credential_profile(profile.clone()).unwrap();
@@ -29461,6 +29533,10 @@ mod tests {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: "P-recreated",
                 owner_principal: "fp:other",
+                owner_identity:
+                    &"pid:v1:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                        .parse()
+                        .unwrap(),
                 home_id: "home-P-recreated",
             })
             .is_err(),
@@ -29472,6 +29548,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{profile_id}"),
             activation: CredentialActivation::delivered_secret(names.iter().copied()).unwrap(),
         })
@@ -29503,6 +29583,10 @@ mod tests {
         let same = db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-slot",
             activation: created.activation.clone(),
         });
@@ -29510,6 +29594,10 @@ mod tests {
         let mismatch = db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-slot",
             activation: CredentialActivation::Ceremony,
         });
@@ -29521,6 +29609,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-ceremony",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-ceremony",
             activation: CredentialActivation::Ceremony,
         })
@@ -29574,6 +29666,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-switch",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-switch",
             activation: CredentialActivation::Ceremony,
         })
@@ -29709,6 +29805,7 @@ mod tests {
             updated_at_ms: source.updated_at_ms,
             activation_json: source.activation.canonical_json().unwrap(),
             slot_value_digests_json: Some(encode_slot_value_digests(&digests).unwrap()),
+            owner_identity: source.owner_identity.clone(),
         };
 
         let (_other_tmp, rebuilt_db) = fresh_db();
@@ -29722,7 +29819,32 @@ mod tests {
             }
         );
         assert_eq!(rebuilt.slot_value_digests.as_ref(), Some(&digests));
+        // A projection rebuilt after a crash keeps the profile's owner
+        // identity from the stable record.
+        assert_eq!(rebuilt.owner_identity, source.owner_identity);
         assert_eq!(rebuilt, source);
+
+        // A stable record naming another owner identity is refused and never
+        // overwrites the projection's owner.
+        let mut reowned = stable.clone();
+        reowned.authority_revision += 1;
+        reowned.owner_identity =
+            "pid:v1:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                .parse()
+                .unwrap();
+        assert!(
+            rebuilt_db
+                .reconcile_credential_profile_projection(&reowned)
+                .is_err()
+        );
+        assert_eq!(
+            rebuilt_db
+                .credential_profile("P-rebuild")
+                .unwrap()
+                .unwrap()
+                .owner_identity,
+            source.owner_identity
+        );
     }
 
     #[test]
@@ -29754,6 +29876,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-ceremony",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-ceremony",
             activation: CredentialActivation::Ceremony,
         })
@@ -29771,6 +29897,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-one",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-one",
         })
         .unwrap();
@@ -37309,6 +37439,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-ceremony",
         })
         .unwrap();

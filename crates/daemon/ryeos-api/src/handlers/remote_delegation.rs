@@ -146,7 +146,6 @@ pub const DELEGATE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/delegate",
     endpoint: "remote.delegate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/delegate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: DelegateRequest = crate::handler_error::parse_request(params)?;
@@ -183,7 +182,6 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/delegation-list",
     endpoint: "remote.delegation-list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/delegation-list"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
@@ -270,7 +268,6 @@ pub const REVOKE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/delegation-revoke",
     endpoint: "remote.delegation-revoke",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/delegation-revoke"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: RevokeRequest = crate::handler_error::parse_request(params)?;
@@ -338,7 +335,6 @@ pub const TOMBSTONE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/revoke-delegation",
     endpoint: "identity.revoke-delegation",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.identity/revoke-delegation"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: TombstoneRequest = crate::handler_error::parse_request(params)?;
@@ -371,7 +367,7 @@ mod tests {
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
             ),
             site_id: "site:nat".to_owned(),
-            vault_fingerprint: "vault".to_owned(),
+            vault_fingerprint: "sha256:vault".to_owned(),
             ingest_ignore: None,
             project_bindings: Default::default(),
         }

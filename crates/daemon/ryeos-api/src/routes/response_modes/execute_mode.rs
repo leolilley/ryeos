@@ -1304,6 +1304,25 @@ fn missing_required_capability_error(required_cap: &str) -> RouteDispatchError {
     }
 }
 
+/// The typed 403 for a caller whose execute capability was passed on through
+/// a chain that broke: the code names how (`issuer_not_holding`,
+/// `issuer_missing`, `issuer_cycle`) and the message names the link.
+fn issuer_broken_error(
+    required_cap: &str,
+    refusal: &ryeos_runtime::grant_check::Refusal,
+) -> RouteDispatchError {
+    RouteDispatchError::Structured {
+        code: refusal.code().to_owned(),
+        status: StatusCode::FORBIDDEN.as_u16(),
+        body: json!({
+            "error": refusal.to_string(),
+            "error_code": refusal.code(),
+            "required_capability": required_cap,
+        }),
+        thread_id: None,
+    }
+}
+
 /// The typed 403 for an operator-vault preauthorization refusal, naming the
 /// missing capability. Any other refusal returns `None` and keeps the
 /// caller's existing route error shape.
@@ -1582,6 +1601,9 @@ async fn admit_execution_with_publication(
         .require_verified()
         .map_err(|_| RouteDispatchError::Unauthorized)?;
     let execution_origin_site_id = principal.execution_origin(state.threads.site_id());
+    // Narrowing to the caller's own scopes changes nothing they hold, so the
+    // grant behind those scopes still stands beside them at the gate.
+    let caller_grant = principal.caller_grant.clone();
     let principal = principal
         .narrowed_for_execution(
             principal.scopes.clone(),
@@ -1720,7 +1742,23 @@ async fn admit_execution_with_publication(
         state
             .authorizer
             .authorize(&caller_scopes, &policy)
-            .map_err(|_| missing_required_capability_error(&required_cap))?;
+            .map_err(|_| {
+                // A name refused because the chain it was passed on through
+                // broke is refused naming that link. The narrowed context
+                // holds no grant, so the one admission read is used.
+                caller_grant
+                    .as_ref()
+                    .and_then(|grant| {
+                        grant.issuer_broken(&required_cap, |pattern| {
+                            state
+                                .authorizer
+                                .authorize(&[pattern.to_owned()], &policy)
+                                .is_ok()
+                        })
+                    })
+                    .map(|refusal| issuer_broken_error(&required_cap, &refusal))
+                    .unwrap_or_else(|| missing_required_capability_error(&required_cap))
+            })?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -2164,6 +2202,7 @@ async fn admit_execution_with_publication(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: caller_principal_id.clone(),
         caller_scopes: caller_scopes.clone(),
+        caller_grant: caller_grant.clone(),
         // Per-request engine: for PushedHead this is the
         // per-snapshot overlay engine (built against the caller's
         // materialised project + trust overlay). For LiveFs
@@ -2257,6 +2296,7 @@ async fn admit_execution_with_publication(
         let preflight_exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: exec_ctx.principal_fingerprint.clone(),
             caller_scopes: exec_ctx.caller_scopes.clone(),
+            caller_grant: exec_ctx.caller_grant.clone(),
             engine: exec_ctx.engine.clone(),
             plan_ctx: exec_ctx.plan_ctx.clone(),
             requested_call: exec_ctx.requested_call.clone(),
@@ -4223,6 +4263,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest { body },

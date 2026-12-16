@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// Format version of an admission token record. A record of any other
 /// version is refused, never read.
-pub const ADMISSION_TOKEN_FORMAT_VERSION: u32 = 3;
+pub const ADMISSION_TOKEN_FORMAT_VERSION: u32 = 4;
 
 /// Directory of the node's admission token records under `app_root`.
 pub fn admission_tokens_dir(app_root: &Path) -> PathBuf {
@@ -77,7 +77,7 @@ pub fn retained_membership_class(
     })?;
     if record.version != ADMISSION_TOKEN_FORMAT_VERSION {
         return Err(format!(
-            "the claimed admission token `{prefix}` is format version {}, which predates membership classes",
+            "the claimed admission token `{prefix}` is format version {}, which this node does not read",
             record.version
         ));
     }

@@ -4,6 +4,7 @@
 //! tests are named `<module>::<test>`. A new test file here must be declared
 //! below; `classify-merge-gate.py --check-e2e-coverage` refuses one that is not.
 
+mod handler_route_hmac_e2e;
 mod handler_route_http_e2e;
 mod keyless_static_routes_e2e;
 mod node_descriptor_e2e;
@@ -18,3 +19,4 @@ mod service_data_standalone_e2e;
 mod service_dispatch_gates;
 mod service_not_installed_e2e;
 mod service_window_status_e2e;
+mod source_contract_install_e2e;

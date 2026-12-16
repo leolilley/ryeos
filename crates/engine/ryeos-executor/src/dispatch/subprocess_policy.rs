@@ -35,20 +35,20 @@ pub(super) fn require_terminal_executor_id(
 pub(super) fn enforce_runtime_caps(
     authorizer: &ryeos_runtime::authorizer::Authorizer,
     item_ref: &str,
-    required_caps: &[String],
+    needed: &[String],
     caller_scopes: &[String],
 ) -> Result<(), DispatchError> {
-    if required_caps.is_empty() {
+    if needed.is_empty() {
         return Ok(());
     }
     let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
-        &required_caps.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        &needed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
     );
     authorizer
         .authorize(caller_scopes, &policy)
         .map_err(|_| DispatchError::InsufficientCaps {
             runtime: item_ref.to_string(),
-            required: required_caps.to_vec(),
+            required: needed.to_vec(),
             caller_scopes: caller_scopes.to_vec(),
         })
 }

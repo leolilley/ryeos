@@ -436,6 +436,7 @@ fn secret_findings(descriptor_targets: &[String], environ: &[u8]) -> Vec<String>
 }
 
 /// The descriptor targets and environment of this process right now.
+#[cfg(feature = "test-support")]
 fn own_descriptors_and_environ() -> Result<(Vec<String>, Vec<u8>), String> {
     let mut targets = Vec::new();
     for entry in std::fs::read_dir("/proc/self/fd").map_err(|error| error.to_string())? {

@@ -4,9 +4,9 @@
 //! `AppState::state_tasks`, which shutdown joins. This guard pins every raw
 //! `tokio::spawn(` in the production text of the crates that hold or build the
 //! application state: the one tracker itself is the only allowed raw spawn,
-//! and every other site is listed with its count under X-39 part 2b, which
-//! tracks each of them or shows it holds neither the Store nor the scheduler
-//! gate at close, and removes its line here. A new raw spawn fails here until
+//! and every other site is listed with its count until it is tracked or shown
+//! to hold neither the Store nor the scheduler gate at close, which removes its
+//! line here. A new raw spawn fails here until
 //! it is routed through the tracker or classified.
 //!
 //! Production text is read with the shared helper, so code under
@@ -21,7 +21,7 @@ mod rust_source_text;
 const TRACKER: &str = "crates/daemon/ryeos-app/src/app_state_tasks.rs";
 
 /// (file, raw `tokio::spawn(` lines in production text, why none needs the
-/// tracker). Each is a spawn the X-39 part 2b audit read and found to need no
+/// tracker). Each is a spawn the audit read and found to need no
 /// tracking: it captures no application state, Store or scheduler gate, or
 /// shutdown already stops and awaits it before the join, or it ends at once.
 const SAFE_SITES: &[(&str, usize, &str)] = &[
@@ -57,13 +57,12 @@ const SAFE_SITES: &[(&str, usize, &str)] = &[
     ),
 ];
 
-/// (file, raw `tokio::spawn(` lines in production text). Empty since X-39 part
-/// 2b: every state-holding spawn goes through the tracker. A line here is a
+/// (file, raw `tokio::spawn(` lines in production text). Empty today:
+/// every state-holding spawn goes through the tracker. A line here is a
 /// site still to do: a detached task that may hold the application
-/// state and is not yet tracked. 2b removes a line as
-/// it routes the site through the tracker or moves it to SAFE_SITES with its
-/// reason.
-const PART_2B_SITES: &[(&str, usize)] = &[];
+/// state and is not yet tracked. A line goes when the site is
+/// routed through the tracker or moved to SAFE_SITES with its reason.
+const UNTRACKED_SITES: &[(&str, usize)] = &[];
 
 /// The crates that hold or build the application state.
 const SWEPT: &[&str] = &[
@@ -152,7 +151,7 @@ fn every_raw_spawn_in_the_state_holding_crates_is_the_tracker_or_a_pinned_part_2
     for (path, lines, _reason) in SAFE_SITES {
         *totals.entry((*path).to_owned()).or_default() += lines;
     }
-    for (path, lines) in PART_2B_SITES {
+    for (path, lines) in UNTRACKED_SITES {
         *totals.entry((*path).to_owned()).or_default() += lines;
     }
     let expected: Vec<(String, usize)> = totals.into_iter().collect();

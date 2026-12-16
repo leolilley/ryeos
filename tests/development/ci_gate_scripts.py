@@ -40,6 +40,9 @@ def git(root: Path, *args: str) -> None:
     )
 
 
+WORKSPACE_GUARD = "fn r() { let _ = std::fs::read_dir(workspace_root()); }\nfn workspace_root() {}\n"
+
+
 def write(root: Path, name: str, text: str) -> None:
     path = root / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -893,7 +896,7 @@ class DeltaSince(unittest.TestCase):
         "crates/bin/daemon/tests/e2e-coverage.toml": MAP,
         "crates/state/ryeos-state/Cargo.toml": '[package]\nname = "ryeos-state"\nversion = "0"\n',
         "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml": "payloads:\n  - cargo_package: pkg-k\n",
-        **{f"crates/state/ryeos-state/tests/{binary}.rs": "// guard\n" for _, binary in classify_mod.SOURCE_GUARD_TESTS},
+        "crates/state/ryeos-state/tests/principal_owner_guard.rs": WORKSPACE_GUARD,
     }
     BASE_FILES["Cargo.toml"] = (
         '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon", "crates/state/ryeos-state"]\n'
@@ -1072,8 +1075,8 @@ class DeltaSince(unittest.TestCase):
         self.assertIn("pkg-a (branch) depends on pkg-b (next)", found)
 
     def test_guard_test_change_regates_a_rust_branch(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: "// guard changed\n"})
+        guard = f"crates/state/ryeos-state/tests/principal_owner_guard.rs"
+        old = self.scenario({"crates/a/src/lib.rs": "pub fn f() { }\n"}, {guard: WORKSPACE_GUARD + "// guard changed\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
         self.assertTrue(any("source guard test" in line for line in found), found)
@@ -1084,8 +1087,8 @@ class DeltaSince(unittest.TestCase):
         self.assertTrue(regate, found)
 
     def test_guard_test_change_on_the_branch_regates_when_next_changes_rust(self):
-        guard = f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs"
-        old = self.scenario({guard: "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
+        guard = f"crates/state/ryeos-state/tests/principal_owner_guard.rs"
+        old = self.scenario({guard: WORKSPACE_GUARD + "// guard changed\n"}, {"crates/b/src/lib.rs": "pub fn f() { }\n"})
         regate, found = self.regate(old)
         self.assertTrue(regate, found)
 
@@ -1458,6 +1461,26 @@ class BundleBins(unittest.TestCase):
                 self.assertIn("could not decide", why)
 
 
+class TestLegs(unittest.TestCase):
+    """The changed-crates job is cut into legs so the guard binaries run beside the rest."""
+
+    def test_plain_packages_share_a_leg_and_each_narrowed_package_has_its_own(self):
+        packages = [
+            {"package": "a", "manifest": None, "args": []},
+            {"package": "b", "manifest": None, "args": ["--test", "x_guard"]},
+            {"package": "c", "manifest": "rune/Cargo.toml", "args": []},
+            {"package": "d", "manifest": None, "args": ["--lib"]},
+        ]
+        legs = json.loads(classify_mod.test_legs(packages))
+        self.assertEqual([leg["name"] for leg in legs], ["crates", "b", "d"])
+        self.assertEqual([p["package"] for p in legs[0]["packages"]], ["a", "c"])
+        self.assertEqual(sum((leg["packages"] for leg in legs), []), [packages[0], packages[2], packages[1], packages[3]])
+
+    def test_nothing_selected_is_one_empty_leg_and_a_fault_is_one_error_leg(self):
+        self.assertEqual(json.loads(classify_mod.test_legs([])), [{"name": "none", "packages": []}])
+        self.assertEqual(json.loads(classify_mod.test_legs(None)), [{"name": "ERROR", "packages": "ERROR"}])
+
+
 class Readers(unittest.TestCase):
     """A merge gate selects the readers of a changed shared fixture or shipped data."""
 
@@ -1475,10 +1498,7 @@ class Readers(unittest.TestCase):
         write(self.root, "crates/far/src/lib.rs", "fn f() {}")
         write(self.root, "crates/bin/daemon/Cargo.toml", '[package]\nname = "ryeosd"\n[dependencies]\napi = { path = "../../api" }\n')
         write(self.root, "bundles/.ryeos/node/init/profiles/standard.yaml", "a: 1")
-        self.map(
-            '[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n'
-            '[[readers.data]]\npaths = ["bundles/.ryeos/node/init/profiles/**"]\nmarkers = ["node/init/profiles"]\n'
-        )
+        self.map('[readers]\nfixture_globs = ["crates/**/src/test_support.rs"]\n')
 
     def map(self, readers: str):
         write(self.root, classify_mod.E2E_COVERAGE, "[tests]\n" + readers)
@@ -1493,6 +1513,24 @@ class Readers(unittest.TestCase):
     def test_a_changed_profile_selects_every_package_that_reads_it(self):
         self.assertEqual(self.names(["bundles/.ryeos/node/init/profiles/standard.yaml"]), [("node", [])])
 
+    def test_a_test_naming_a_bundle_path_in_a_join_chain_is_found(self):
+        write(self.root, "crates/far/tests/chain.rs", 'fn t() { r.join("bundles").join("core").join(".ryeos"); }')
+        write(self.root, "bundles/core/.ryeos/manifest.yaml", "a: 1")
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [("far", [])])
+
+    def test_a_unit_test_naming_a_bundle_path_is_found_with_no_map_edit(self):
+        write(self.root, "crates/far/src/lib.rs", '#[cfg(test)]\nmod t { fn r() { "../../../bundles/core/.ryeos"; } }')
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [("far", [])])
+
+    def test_a_bundle_relative_path_matches_that_path_in_any_bundle(self):
+        write(self.root, "crates/far/tests/rel.rs", 'const P: &str = ".ryeos/manifest.yaml";')
+        self.assertEqual(self.names(["bundles/other/.ryeos/manifest.yaml"]), [("far", [])])
+        self.assertEqual(self.names(["bundles/other/.ryeos/tools/x.py"]), [])
+
+    def test_a_non_test_source_file_naming_a_path_is_not_a_reader(self):
+        write(self.root, "crates/far/src/lib.rs", 'const P: &str = "bundles/core/.ryeos/manifest.yaml";')
+        self.assertEqual(self.names(["bundles/core/.ryeos/manifest.yaml"]), [])
+
     def test_an_unrelated_change_selects_nothing(self):
         self.assertEqual(self.names(["crates/far/src/lib.rs"]), [])
 
@@ -1505,13 +1543,13 @@ class Readers(unittest.TestCase):
         self.map('[readers]\nfixture_globs = "not a list"\n')
         with self.assertRaises(ValueError):
             classify_mod.add_reader_packages(str(self.root), ["crates/api/src/test_support.rs"], [])
-        self.map('[[readers.data]]\npaths = ["x"]\n')
+        self.map('[[readers.data]]\npaths = ["x"]\nmarkers = ["y"]\n')
         with self.assertRaises(ValueError):
             classify_mod.load_readers(self.root)
 
 
 class SourceGuards(unittest.TestCase):
-    """Workspace source guards run on any Rust change under crates/."""
+    """Workspace source guards are found from their source and run on any Rust change under crates/."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -1520,34 +1558,91 @@ class SourceGuards(unittest.TestCase):
         write(self.root, "Cargo.toml", '[workspace]\nmembers = ["crates/state/ryeos-state", "crates/other"]\n')
         write(self.root, "crates/state/ryeos-state/Cargo.toml", '[package]\nname = "ryeos-state"\n')
         write(self.root, "crates/other/Cargo.toml", '[package]\nname = "other"\n')
-        for _, binary in classify_mod.SOURCE_GUARD_TESTS:
-            write(self.root, f"crates/state/ryeos-state/tests/{binary}.rs", "a")
+        write(self.root, "crates/state/ryeos-state/tests/principal_owner_guard.rs", WORKSPACE_GUARD)
 
-    def guards(self) -> list[str]:
-        return [a for _, b in classify_mod.SOURCE_GUARD_TESTS for a in ("--test", b)]
+    def guards(self, *names) -> list[str]:
+        return [a for n in names for a in ("--test", n)]
+
+    def add(self, paths, packages=None):
+        return classify_mod.add_source_guards(str(self.root), paths, [] if packages is None else packages)
 
     def test_another_crates_rust_change_adds_the_guards(self):
         packages = [{"package": "other", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], packages)
-        self.assertEqual(out, [packages[0], {"package": "ryeos-state", "manifest": None, "args": self.guards()}])
+        out = self.add(["crates/other/src/lib.rs"], packages)
+        self.assertEqual(out, [packages[0], {"package": "ryeos-state", "manifest": None, "args": self.guards("principal_owner_guard")}])
 
     def test_a_whole_package_run_already_covers_them(self):
         packages = [{"package": "ryeos-state", "manifest": None, "args": []}]
-        out = classify_mod.add_source_guards(str(self.root), ["crates/state/ryeos-state/src/lib.rs"], packages)
-        self.assertEqual(out, [{"package": "ryeos-state", "manifest": None, "args": []}])
+        self.assertEqual(self.add(["crates/state/ryeos-state/src/lib.rs"], packages), [{"package": "ryeos-state", "manifest": None, "args": []}])
 
     def test_non_rust_changes_add_nothing(self):
-        out = classify_mod.add_source_guards(str(self.root), ["crates/other/Cargo.toml", "docs/a.rs"], [])
-        self.assertEqual(out, [])
+        self.assertEqual(self.add(["crates/other/Cargo.toml", "docs/a.rs"]), [])
 
-    def test_a_missing_guard_is_an_error(self):
-        (self.root / f"crates/state/ryeos-state/tests/{classify_mod.SOURCE_GUARD_TESTS[0][1]}.rs").unlink()
-        with self.assertRaises(RuntimeError):
-            classify_mod.add_source_guards(str(self.root), ["crates/other/src/lib.rs"], [])
+    def test_a_planted_guard_that_walks_the_workspace_is_found_with_no_list_edit(self):
+        write(self.root, "crates/other/tests/planted_guard.rs", WORKSPACE_GUARD)
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("planted_guard")}, out)
 
-    def test_the_listed_guards_exist_in_this_repository(self):
+    def test_a_guard_that_steps_out_of_its_package_by_one_dotdot_is_a_workspace_guard(self):
+        for name, text in (
+            ("join", 'fn r() { let d = Path::new(env!("CARGO_MANIFEST_DIR")).join(".."); std::fs::read_dir(d); }\n'),
+            ("literal", 'fn r() { std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../sibling/src/lib.rs")); }\n'),
+            ("parent", 'fn r() { let d = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(); std::fs::read_dir(d); }\n'),
+        ):
+            with self.subTest(name):
+                write(self.root, f"crates/other/tests/{name}_guard.rs", text)
+                out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+                self.assertIn({"package": "other", "manifest": None, "args": self.guards(f"{name}_guard")}, out)
+                (self.root / f"crates/other/tests/{name}_guard.rs").unlink()
+
+    def test_an_include_is_own_only_while_its_path_stays_inside_the_package(self):
+        write(self.root, "crates/other/src/lib.rs", "pub fn f() {}\n")
+        write(self.root, "crates/other/tests/inside_guard.rs", 'fn r() { include_str!("../src/lib.rs"); }\n')
+        write(self.root, "crates/other/tests/outside_guard.rs", 'fn r() { include_str!("../../state/ryeos-state/src/lib.rs"); }\n')
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("outside_guard")}, out)
+        self.assertNotIn("inside_guard", str(out))
+
+    def test_a_guard_in_a_family_runs_as_the_family_binary(self):
+        write(self.root, "crates/other/tests/guards/main.rs", "mod a_guard;\n")
+        write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertIn({"package": "other", "manifest": None, "args": self.guards("guards")}, out)
+
+    def test_a_guard_in_a_directory_without_main_is_an_error(self):
+        write(self.root, "crates/other/tests/guards/a_guard.rs", WORKSPACE_GUARD)
+        with self.assertRaises(classify_mod.GuardReachError) as caught:
+            self.add(["crates/other/src/lib.rs"])
+        self.assertIn("crates/other/tests/guards/a_guard.rs", str(caught.exception))
+
+    def test_a_guard_that_reads_only_its_own_package_or_nothing_adds_nothing(self):
+        write(self.root, "crates/other/tests/own_guard.rs", 'fn r() { include_str!("../src/lib.rs"); }\n')
+        write(self.root, "crates/other/tests/behaviour_guard.rs", "#[test]\nfn t() {}\n")
+        out = self.add(["crates/state/ryeos-state/src/lib.rs"])
+        self.assertEqual([p["package"] for p in out], ["ryeos-state"])
+
+    def test_a_guard_whose_reach_cannot_be_read_fails_naming_the_file(self):
+        write(self.root, "crates/other/tests/odd_guard.rs", "fn r() { std::fs::read_to_string(some_path()); }\n")
+        with self.assertRaises(classify_mod.GuardReachError) as caught:
+            self.add(["crates/other/src/lib.rs"])
+        self.assertIn("crates/other/tests/odd_guard.rs", str(caught.exception))
+
+    def test_the_guards_of_this_repository_are_all_placed(self):
         repo = Path(__file__).resolve().parents[2]
+        found = classify_mod.discover_guards(repo)
+        self.assertTrue(any(reach == "workspace" for *_, reach in found))
         classify_mod.add_source_guards(str(repo), ["crates/x/src/lib.rs"], [])
+
+    def test_a_new_signing_domain_selects_lillux_source_guards_as_next_needed(self):
+        repo = Path(__file__).resolve().parents[2]
+        out = classify_mod.add_source_guards(str(repo), ["crates/engine/ryeos-engine/src/authority/trust/principal_inception.rs"], [])
+        lillux = [p for p in out if p["package"] == "lillux"]
+        self.assertEqual(lillux, [{"package": "lillux", "manifest": None, "args": ["--test", "source_guards"]}])
+
+    def test_a_changed_core_manifest_selects_the_bundle_crate_that_asserts_its_rows(self):
+        repo = Path(__file__).resolve().parents[2]
+        out = classify_mod.add_reader_packages(str(repo), ["bundles/core/.ryeos/manifest.yaml"], [])
+        self.assertIn("ryeos-bundle", [p["package"] for p in out])
 
 
 class Digest(unittest.TestCase):
@@ -2014,6 +2109,9 @@ class UnsignedItems(unittest.TestCase):
         ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/pre-review.yaml":
             "data under the tool kind's excluded lib/; its only reader, pre-review.py beside it, "
             "loads it with yaml.safe_load and verifies no signature",
+        ITEM_ROOT + "/tools/ryeos/development/repository-validation/lib/skip-sites.yaml":
+            "data under the tool kind's excluded lib/; its only reader, skip-sites-check.py beside it, "
+            "loads it with yaml.safe_load and verifies no signature",
         ITEM_ROOT + "/tools/ryeos/development/runner-host/lib/handoff-test-seconds.yaml":
             "data under the tool kind's excluded lib/; its only reader, handoff-matrix-shards.py beside it, "
             "reads its test lines without a YAML library and verifies no signature",
@@ -2021,24 +2119,16 @@ class UnsignedItems(unittest.TestCase):
 
     # path -> owner (and the row that decides it).
     PINNED = {
-        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-products.yaml": "Registry (R-70)",
-        ITEM_ROOT + "/config/development/ryeos/gnu-python-private-qualified-runtime.yaml": "Registry (R-70)",
-        ITEM_ROOT + "/graphs/ryeos/development/gnu-python-private-production.yaml": "Registry (R-70)",
-        ITEM_ROOT + "/knowledge/ryeos/future/automated-offline-solve-campaigns.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/effective-non-executable-items.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/enduring-working-environment.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/execution-spans-within-a-thread.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/experience-to-reusable-knowledge.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/generation-state-capsules.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/governed-adaptation-and-memory-evidence.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/nested-execution-ownership-and-evidence.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/per-row-affordance-gating.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/provider-call-effect-records.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/route-composition-reload-context.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/signed-envelope-v2-authenticated-metadata.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/signing-json-config-jsonc.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/future/source-vs-composed-contracts.md": "Cross-cutting (X-18)",
-        ITEM_ROOT + "/knowledge/ryeos/future/substrate-growth-roadmap.md": "Cross-cutting (X-18)",
         ITEM_ROOT + "/knowledge/ryeos/papers/README.md": "Cross-cutting (X-4)",
         ITEM_ROOT + "/knowledge/ryeos/papers/execution-is-an-object.md": "Cross-cutting (X-4)",
         ITEM_ROOT + "/knowledge/ryeos/papers/measurement-not-benchmarking.md": "Cross-cutting (X-4)",
@@ -2254,10 +2344,10 @@ class UnsignedItems(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_a_stale_pin_is_refused(self):
-        tmp, tracked = self.plant({"@/config/development/ryeos/gnu-python-private-products.yaml": "# ryeos:signed:2026:abc:sig:key\nname: a\n"})
+        tmp, tracked = self.plant({"@/knowledge/ryeos/future/effective-non-executable-items.md": "<!-- ryeos:signed:2026:abc:sig:key -->\n# a\n"})
         self.addCleanup(tmp.cleanup)
         found = self.problems(Path(tmp.name), tracked)
-        self.assertTrue(any("gnu-python-private-products.yaml is pinned as unsigned (Registry (R-70))" in line for line in found), found)
+        self.assertTrue(any("effective-non-executable-items.md is pinned as unsigned (Cross-cutting (X-18))" in line for line in found), found)
 
 
 class FullCiSubjects(unittest.TestCase):
@@ -2565,6 +2655,60 @@ class MockModelProvider(unittest.TestCase):
         self.assertIn("test-mock-model-provider: ok", result.stdout)
 
 
+class DaemonStderrInFailedJobs(unittest.TestCase):
+    """A failed e2e job's log carries the daemon's own error line: every job
+    that runs daemon e2e tests prints each daemon's stderr digest when it
+    fails, with the backtrace frames dropped so the error line is not lost."""
+
+    JOBS = ("e2e-shard", "e2e-routed", "long-e2e", "crash-phase", "process-scope-e2e")
+    SCRIPT = TOP / "scripts/ci/show-daemon-stderr.py"
+
+    def _digest(self, text: str, lines: int = 30) -> str:
+        spec = importlib.util.spec_from_file_location("show_daemon_stderr", self.SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.digest(text, lines)
+
+    def test_every_daemon_e2e_job_shows_the_daemon_stderr_when_it_fails(self):
+        import yaml
+
+        jobs = yaml.safe_load((TOP / ".github/workflows/ci.yml").read_text())["jobs"]
+        for name in self.JOBS:
+            steps = jobs[name]["steps"]
+            shown = [
+                step for step in steps
+                if "show-daemon-stderr.py" in step.get("run", "")
+                and "failure()" in str(step.get("if", ""))
+            ]
+            self.assertEqual(len(shown), 1, f"{name}: no failure-time stderr digest step")
+            self.assertIn("$RYEOSD_TEST_STDERR_DIR", shown[0]["run"])
+            self.assertIn(
+                "RYEOSD_TEST_STDERR_DIR",
+                json.dumps(jobs[name]),
+                f"{name}: the daemons are never told where to write their stderr",
+            )
+
+    def test_the_error_line_survives_and_the_backtrace_frames_do_not(self):
+        log = "\n".join([
+            "\x1b[31mINFO\x1b[0m starting",
+            "cache metric hits=3",
+            "Error: the node refused to start",
+            "Stack backtrace:",
+            "   0: ryeosd::main",
+            "             at /src/main.rs:10",
+            "   1: std::rt::lang_start",
+            "Caused by:",
+            "    0: the lower cause",
+        ])
+        out = self._digest(log)
+        self.assertIn("Error: the node refused to start", out)
+        self.assertIn("    0: the lower cause", out)
+        self.assertNotIn("ryeosd::main", out)
+        self.assertNotIn("at /src/main.rs", out)
+        self.assertNotIn("cache metric", out)
+        self.assertNotIn("\x1b[", out)
+
+
 class ProductionSpawns(unittest.TestCase):
     """Every process this repository's production code starts outside Lillux
     is known. Lillux's spawns go through its fork barrier, so a child holds
@@ -2592,8 +2736,6 @@ class ProductionSpawns(unittest.TestCase):
 
     # (file, exact line text) -> why it is safe outside the fork barrier.
     PINNED = {
-        ("crates/bin/cli/src/lifecycle_commands.rs", "let output = std::process::Command::new(ryeosd)"):
-            "installed_ryeosd_revision (doctor, stale-daemon warning): no state, operator or start lock is held or taken by another task in the fork-to-exec gap",
         ("crates/bin/cli/src/offline_dispatch.rs", "let mut command = std::process::Command::new(captured.handle.path());"):
             "replace_current_process: exec in place, no fork",
         ("crates/bin/cli/src/offline_dispatch.rs", "let output = std::process::Command::new(&ryeosd)"):
@@ -3036,6 +3178,41 @@ class SkipLiveBundlesNeverInCI(unittest.TestCase):
         write(Path(tmp.name), "w.yml", "nothing\n")
         problems = skip_env_problems(Path(tmp.name), ["w.yml"], allowed)
         self.assertTrue(any("found 0" in p for p in problems), problems)
+
+
+class MergeGateJob(unittest.TestCase):
+    """ci.yml's `Merge gate` job aggregates every other job, so a job added later cannot leave the gate."""
+
+    CI = TOP / ".github/workflows/ci.yml"
+
+    @staticmethod
+    def job_ids(text: str) -> list[str]:
+        return re.findall(r"^  ([a-z0-9_-]+):\n", text[text.index("\njobs:"):], re.M)
+
+    @staticmethod
+    def gate_needs(text: str) -> set[str]:
+        block = text[text.index("\n  merge-gate:\n"):]
+        match = re.search(r"^    needs: \[([^\]]*)\]", block, re.M)
+        return {n.strip() for n in match.group(1).split(",")} if match else set()
+
+    def test_every_job_is_in_the_gates_needs(self):
+        text = self.CI.read_text()
+        missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
+        self.assertEqual(missing, [], f"jobs missing from the Merge gate job's needs: {missing}")
+
+    def test_a_job_added_without_the_gate_is_refused(self):
+        text = self.CI.read_text()
+        text = text.replace("\n  merge-gate:\n", "\n  planted-job:\n    runs-on: ubuntu-latest\n\n  merge-gate:\n", 1)
+        missing = [j for j in self.job_ids(text) if j != "merge-gate" and j not in self.gate_needs(text)]
+        self.assertEqual(missing, ["planted-job"])
+
+    def test_the_gate_fails_on_failed_cancelled_or_unrun_required_jobs(self):
+        text = self.CI.read_text()
+        block = text[text.index("\n  merge-gate:\n"):]
+        self.assertIn('.result != "failure" and .result != "cancelled"', block)
+        self.assertIn('.[$j].result == "success"', block)
+        self.assertIn("inputs.merge_gates", block)
+        self.assertIn("name: Merge gate", block)
 
 
 if __name__ == "__main__":

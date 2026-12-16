@@ -221,25 +221,6 @@ fn gate_all_services_have_registered_handler() {
             )),
             None => unregistered.push((service_ref, "<no endpoint field>".into())),
         }
-
-        let mut signed_caps = ryeos_app::service_registry::extract_required_caps(extra);
-        signed_caps.sort();
-        signed_caps.dedup();
-        let mut compiled_caps = descriptor
-            .required_caps
-            .iter()
-            .map(|value| (*value).to_owned())
-            .collect::<Vec<_>>();
-        compiled_caps.sort();
-        compiled_caps.dedup();
-        if signed_caps != compiled_caps {
-            unregistered.push((
-                descriptor.service_ref.to_owned(),
-                format!(
-                    "signed required_caps {signed_caps:?} != descriptor assertion {compiled_caps:?}"
-                ),
-            ));
-        }
     }
 
     assert!(
@@ -315,55 +296,6 @@ fn gate_cap_consistency() {
     }
 }
 
-/// Gate 5: Cap enforcement logic — intersection of caller scopes ∩ required_caps.
-/// All required caps must be present in caller scopes (AND semantics).
-#[test]
-fn gate_cap_enforcement_logic() {
-    // Simulate the cap enforcement from execute.rs
-    fn enforce(caller_scopes: &[&str], required_caps: &[&str]) -> (bool, Vec<String>) {
-        let caller_set: std::collections::HashSet<&str> = caller_scopes.iter().copied().collect();
-        let effective: Vec<String> = required_caps
-            .iter()
-            .filter(|cap| caller_set.contains(**cap))
-            .map(|s| s.to_string())
-            .collect();
-
-        // Allowed only if: no caps required, OR all required caps are satisfied
-        let allowed = required_caps.is_empty() || effective.len() == required_caps.len();
-        (allowed, effective)
-    }
-
-    // Public service (empty required_caps) always passes
-    let (ok, eff) = enforce(&["read"], &[]);
-    assert!(ok);
-    assert!(eff.is_empty());
-
-    // Cap-sensitive with matching scope passes
-    let (ok, eff) = enforce(&["commands.submit", "read"], &["commands.submit"]);
-    assert!(ok);
-    assert_eq!(eff, vec!["commands.submit"]);
-
-    // Cap-sensitive with no matching scope fails
-    let (ok, eff) = enforce(&["read"], &["commands.submit"]);
-    assert!(!ok);
-    assert!(eff.is_empty());
-
-    // Multiple required caps, partial match fails
-    let (ok, _) = enforce(
-        &["commands.submit"],
-        &["commands.submit", "node.maintenance"],
-    );
-    assert!(!ok);
-
-    // Multiple required caps, full match passes
-    let (ok, eff) = enforce(
-        &["commands.submit", "node.maintenance"],
-        &["commands.submit", "node.maintenance"],
-    );
-    assert!(ok);
-    assert_eq!(eff.len(), 2);
-}
-
 /// Gate 6: the live bundle contains a signed kind selecting the Services
 /// in-process registry. The concrete kind name is deliberately irrelevant.
 #[test]
@@ -414,7 +346,6 @@ fn gate_yaml_caps_match_descriptor_caps() {
     let engine = build_test_engine();
     let ctx = local_plan_ctx();
 
-    let mut mismatched = Vec::new();
     let mut malformed = Vec::new();
 
     for canonical in service_refs(&engine) {
@@ -437,13 +368,7 @@ fn gate_yaml_caps_match_descriptor_caps() {
             })
             .unwrap_or_default();
 
-        let rust_caps: Vec<String> = desc.required_caps.iter().map(|s| s.to_string()).collect();
-
-        if yaml_caps != rust_caps {
-            mismatched.push((desc.service_ref, yaml_caps.clone(), rust_caps.clone()));
-        }
-
-        for cap in yaml_caps.iter().chain(rust_caps.iter()) {
+        for cap in yaml_caps.iter() {
             if let Err(error) = ryeos_runtime::authorizer::validate_scope_pattern(cap) {
                 malformed.push((desc.service_ref, cap.clone(), error));
             } else if cap
@@ -459,11 +384,6 @@ fn gate_yaml_caps_match_descriptor_caps() {
         }
     }
 
-    assert!(
-        mismatched.is_empty(),
-        "service YAML required_caps must equal Rust descriptor required_caps; \
-         drifted: {mismatched:#?}"
-    );
     assert!(
         malformed.is_empty(),
         "required capabilities must be canonical and service-envelope subjects must be slash-form; violations: {malformed:#?}"

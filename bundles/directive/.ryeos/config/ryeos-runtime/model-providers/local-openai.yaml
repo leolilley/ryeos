@@ -1,6 +1,7 @@
-# ryeos:signed:2026-11-30T22:15:15Z:f06528d87fd8c1c9577b451f6e145443989006ed3dc2460009e64fa469c42a96:MnK4wOZ84GoiWM2FQWGTQx3KWSYhTsIc9JG04ux65GU8fspfsyyqjCkSrkQVmgs4FrhuV+6fcsYaR9c1GQYJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-05T01:37:56Z:2298071225d7b029977e08f560eac768f7c8c0ecbab4cef582c879ba873b0dff:6PW6npWhL/3JB9c/48Yk3ZaMSQyHgXgPpiJioBCkMOtYiZ2iO4A1hQEAO8mVKNOL1h7BzE5brBwcxtAgzkiDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 # Offline/eval target: a local OpenAI-compatible server (vLLM, llama.cpp,
 # etc.). `auth: {}` means no credential header is sent, so this provider
 # works with internet disabled and no API key set.

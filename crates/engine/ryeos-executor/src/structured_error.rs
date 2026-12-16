@@ -143,6 +143,20 @@ impl StructuredErrorPayload {
         }
     }
 
+    /// Build the `source_contract_violation` envelope: the same details
+    /// shape as `contract_violation`, under its own code.
+    pub fn source_contract_violation(
+        error_msg: impl Into<String>,
+        details: crate::dispatch_error::ContractViolationDetails,
+    ) -> Self {
+        Self {
+            details: Some(
+                serde_json::to_value(details).expect("ContractViolationDetails always serializes"),
+            ),
+            ..Self::generic("source_contract_violation", error_msg)
+        }
+    }
+
     /// Convert to `serde_json::Value` for surfaces that need a `Value`
     /// (the SSE helper, terminal event payload).
     pub fn to_value(&self) -> serde_json::Value {
@@ -234,6 +248,9 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
             ),
             DispatchError::ComposedValueContractViolation { details, .. } => {
                 Self::contract_violation(public_error.to_string(), details.clone())
+            }
+            DispatchError::SourceValueContractViolation { details, .. } => {
+                Self::source_contract_violation(public_error.to_string(), details.clone())
             }
             DispatchError::LaunchPreparationFailed {
                 code,

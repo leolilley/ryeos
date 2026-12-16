@@ -35,6 +35,33 @@ impl std::fmt::Display for InterpreterRule {
     }
 }
 
+/// Why a launch was refused for lacking a digest-pinned executable. The
+/// codes are stable strings a caller can match without parsing a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExecutableNotPinnedReason {
+    /// The admitted identity's digest is not 64 lowercase hex characters.
+    InvalidDigest,
+    /// The admitted identity's source path is not absolute and normalized.
+    InvalidSourcePath,
+    /// The bytes opened for the executable do not hash to the admitted digest.
+    ContentMismatch,
+    /// The executable is node or bundle code and no verified content identity
+    /// was admitted for it.
+    NoVerifiedIdentity,
+}
+
+impl ExecutableNotPinnedReason {
+    /// The stable code for this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::InvalidDigest => "executable_not_pinned_invalid_digest",
+            Self::InvalidSourcePath => "executable_not_pinned_invalid_source_path",
+            Self::ContentMismatch => "executable_not_pinned_content_mismatch",
+            Self::NoVerifiedIdentity => "executable_not_pinned_no_verified_identity",
+        }
+    }
+}
+
 /// Structured engine errors.
 ///
 /// Every resolution failure, trust failure, and planning failure is a
@@ -258,6 +285,11 @@ pub enum EngineError {
     )]
     ConfigRootAmbiguous { path: String, spaces: String },
 
+    /// A config layer the node must verify is unsigned, tampered or signed by a
+    /// key the node does not trust for it.
+    #[error("config_untrusted: {path}: {reason}")]
+    ConfigUntrusted { path: String, reason: String },
+
     #[error("invalid runtime config in {path}: {reason}")]
     InvalidRuntimeConfig { path: String, reason: String },
 
@@ -414,6 +446,15 @@ pub enum EngineError {
         report: crate::contracts::InstanceValidationReport,
     },
 
+    #[error(
+        "source value of `{canonical_ref}` in the {layer} layer violates its kind's source contract: {report}"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        report: crate::contracts::InstanceValidationReport,
+    },
+
     // ── Execution ────────────────────────────────────────────────────
     #[error("execution failed: {reason}")]
     ExecutionFailed { reason: String },
@@ -452,6 +493,14 @@ pub enum EngineError {
 
     #[error("isolation policy refused execution: {reason}")]
     IsolationPolicyRefused { reason: String },
+
+    /// An executable whose digest the node did not verify was refused before
+    /// any process was created. `detail` names the executable and the mismatch.
+    #[error("executable refused ({}): {detail}", reason.code())]
+    ExecutableNotPinned {
+        reason: ExecutableNotPinnedReason,
+        detail: String,
+    },
 
     /// A mount placeholder was refused, with its closed reason and
     /// project-relative path: an overlay placeholder decoded strictly from the

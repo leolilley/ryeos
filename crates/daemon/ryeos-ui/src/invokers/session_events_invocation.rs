@@ -148,14 +148,13 @@ impl CompiledRouteInvocation for CompiledSessionEventsInvocation {
             .ok_or(RouteDispatchError::Unauthorized)?;
 
         // Verify the principal matches the session.
-        if let Some(ref principal) = ctx.principal {
-            let expected = format!("session:{}", session.session_id);
-            if principal.id != expected {
-                return Err(RouteDispatchError::Forbidden(format!(
-                    "session mismatch: principal {} != session {}",
-                    principal.id, expected
-                )));
-            }
+        if let Some(ref principal) = ctx.principal
+            && principal.browser_session_id() != Some(session.session_id.as_str())
+        {
+            return Err(RouteDispatchError::Forbidden(format!(
+                "session mismatch: principal {} is not session {}",
+                principal.id, session.session_id
+            )));
         }
 
         // The policy judges the request. The stream is the seat's own session

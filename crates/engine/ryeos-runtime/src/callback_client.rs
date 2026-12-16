@@ -727,7 +727,7 @@ impl CallbackClient {
         client
             .spawn_follow_child(request)
             .await
-            .map_err(|e| anyhow::anyhow!("{e}"))
+            .map_err(anyhow::Error::from)
     }
 
     // Keep graph position, launch-window policy, frontier, and terminal handoff
@@ -758,7 +758,7 @@ impl CallbackClient {
                 completion,
             })
             .await
-            .map_err(|e| anyhow::anyhow!("{e}"))
+            .map_err(anyhow::Error::from)
     }
 
     /// Advisory: warn-and-continue OK when disconnected.

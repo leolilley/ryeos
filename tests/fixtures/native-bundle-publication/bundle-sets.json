@@ -32,6 +32,7 @@
     "development": [
       "core",
       "central-auth",
+      "clients",
       "scheduling",
       "knowledge",
       "directive",

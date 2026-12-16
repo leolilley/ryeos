@@ -107,6 +107,31 @@ pub const DETACHED_BIRTH_TEST_CUT_ENV: &str = "RYEOS_DETACHED_BIRTH_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const LAUNCH_WINDOW_HALT_TEST_CUT_ENV: &str = "RYEOS_LAUNCH_WINDOW_HALT_TEST_CUT";
 
+/// Test-only crash-cut selector for child admission: the boundary after a
+/// child's row and its link to the parent are committed and before the
+/// parent's lineage event is appended. Read in-process by the daemon itself;
+/// never forwarded into any spawned child environment and absent from
+/// production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const CHILD_LINEAGE_TEST_CUT_ENV: &str = "RYEOS_CHILD_LINEAGE_TEST_CUT";
+
+/// Park the calling thread forever at the linked-but-unrecorded boundary of a
+/// child's admission when the qualification environment selects it, after
+/// announcing it on stderr. The harness SIGKILLs the daemon there, so the
+/// lineage event is never appended by the process that admitted the child.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn reach_child_lineage_crash_cut() {
+    const BOUNDARY: &str = "linked_unrecorded";
+    let selected = std::env::var_os(CHILD_LINEAGE_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!("{TEST_CRASH_CUT_REACHED_PREFIX}child_lineage:{BOUNDARY}");
+    loop {
+        std::thread::park();
+    }
+}
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -667,6 +692,7 @@ mod tests {
                 (SCHEDULER_RESET_TEST_CUT_ENV, "purge_armed:main"),
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
+                (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
             ]))
             .unwrap()
             .build();
@@ -675,6 +701,7 @@ mod tests {
         assert!(!map.contains_key(SCHEDULER_RESET_TEST_CUT_ENV));
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
+        assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
     }
 
     #[test]

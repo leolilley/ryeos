@@ -43,7 +43,12 @@ fn create_running_thread(state: &AppState, thread_id: &str, requested_by: &str) 
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(requested_by)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
     state
@@ -64,7 +69,7 @@ fn append_fixture_event(
             &[NewEventRecord {
                 event_type: "cognition_in".to_string(),
                 storage_class: "indexed".to_string(),
-                payload: serde_json::json!({"origin": "operator", "parts": [{"type": "text", "text": "fixture"}]}),
+                payload: serde_json::json!({"origin": "input", "parts": [{"type": "text", "text": "fixture"}]}),
             }],
         )
         .unwrap()

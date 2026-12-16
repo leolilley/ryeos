@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-18T03:53:17Z:0f73f0cfe66c020edb963b98ec1677d50af9de36f5baae3d32cbe6484de09a36:yE6PckWPyyzhXLulnPL0Vy1zs30lu6O1w4Gtxf+oHZN1/aPLDaLsHEHIGKjc71gX49BPcNc9DJhpJ/39GY7gAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-10T08:53:38Z:2d1c07d4b015d3fece02d4e2b7196495fec47a0822a7bcd2a374c530e8807753:O8B8HDcaE6N+jUnEI7c0gkhd956J7sUW/y5sFzv7SWyM5AeKpSzuUqqGTnA4CO5+JqCrcD8jo5UkAWWphJjXCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "timeline-v1"
@@ -135,7 +135,7 @@ The set is closed: a rule of the definition can create exactly these.
 
 | Type | Id prefix | Meaning |
 |---|---|---|
-| `message` | `msg` | input the model is given by an operator or launch; may open an exchange |
+| `message` | `msg` | input the model is given by an input or launch; may open an exchange |
 | `prose` | `pro` | model text; adjacent flow emissions of one thread merge into one entry |
 | `thought` | `tho` | model reasoning |
 | `activity` | `act` | a unit of work with a lifecycle (a tool call, a graph step) |

@@ -14,14 +14,14 @@ use serde_json::{Value, json};
 
 /// Fields drop in declaration order: the application, then the owner that
 /// closes its Store, then the directory.
-struct Fixture {
-    state: ryeos_app::state::AppState,
+pub(super) struct Fixture {
+    pub(super) state: ryeos_app::state::AppState,
     _store_owner: ryeos_app::test_support::TestStateStore,
     _root: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         let root = tempfile::tempdir()?;
         let (store_owner, mut state) = ryeos_app::state::test_support::build(root.path())?;
         let bundle = root.path().join("evaluator-bundle");
@@ -66,6 +66,23 @@ config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#,
         )?;
+        // A second tool that also states the workspace access a bounded
+        // thread's ceiling judges (`effects: live`, read-only workspace).
+        write(
+            ".ryeos/tools/evaluator-fixture/declared.yaml",
+            r#"version: '1.0.0'
+category: evaluator-fixture
+description: Flat tool declaring effects and workspace access
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+workspace_access: immutable_current_generation
+filesystem_authority: node_policy
+network_authority: node_policy
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#,
+        )?;
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let mut roots = vec![core.clone()];
@@ -88,7 +105,8 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
                 "dev publisher",
             ),
             trusted_signer(key.verifying_key(), "evaluator fixture"),
-        ]);
+        ])
+        .with_succession_chain(&[]);
         let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
         kind_roots.extend(
             workflow
@@ -171,7 +189,7 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
         })
     }
 
-    fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
+    pub(super) fn capsule(&self, kind: &str) -> Result<(AdmittedLaunchCapsule, ThreadSnapshot)> {
         let engine = &self.state.engine;
         let context = PlanContext {
             logical_project: ryeos_engine::contracts::LogicalProject::Absent(

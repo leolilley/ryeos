@@ -29,9 +29,10 @@ fn grant_for(state: &AppState, key: &lillux::crypto::SigningKey) -> String {
         &state.config.authorized_keys_dir,
         &fingerprint,
         &base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes()),
-        &["ryeos.execute.service.external-content/import".to_owned()],
-        "retained owner test key",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "retained owner test key",
+            &["ryeos.execute.service.external-content/import".to_owned()],
+        ),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -71,6 +72,7 @@ fn plant_session(state: &AppState, thread: &str, owner: &str) {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile,
             owner_principal: owner,
+            owner_identity: &state.engine.trust_store.owner_for(owner).unwrap().principal,
             home_id: &format!("home-{thread}"),
         })
         .unwrap();

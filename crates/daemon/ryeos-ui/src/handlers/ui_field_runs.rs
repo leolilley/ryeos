@@ -105,6 +105,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         // Discover a bounded global candidate slice and authorize each exact
         // signed subject below. Exhaustion is explicitly reported.
         principal: None,
+        owner: None,
         status: None,
         kind: None,
         requested_by: None,
@@ -975,7 +976,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: SERVICE_REF,
     endpoint: ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 

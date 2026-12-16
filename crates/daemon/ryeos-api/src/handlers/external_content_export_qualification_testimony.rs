@@ -150,7 +150,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/export-qualification-testimony",
     endpoint: "external-content.export-qualification-testimony",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.external-content/export-qualification-testimony"],
     handler: |params, ctx, state| {
         Box::pin(
             async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
@@ -170,10 +169,6 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(descriptor["endpoint"], DESCRIPTOR.endpoint);
-        assert_eq!(
-            descriptor["required_caps"],
-            serde_json::json!(DESCRIPTOR.required_caps)
-        );
         assert_eq!(
             descriptor["schema"],
             serde_json::json!({
@@ -283,10 +278,6 @@ mod tests {
         assert_eq!(
             DESCRIPTOR.endpoint,
             "external-content.export-qualification-testimony"
-        );
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            ["ryeos.execute.service.external-content/export-qualification-testimony"]
         );
     }
 }

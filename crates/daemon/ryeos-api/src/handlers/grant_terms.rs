@@ -7,7 +7,7 @@ use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeyRenewError, AuthorizedKeyRevokeError, GrantExpiry,
-    GrantLifetimeError, GrantTerms,
+    GrantLifetimeError, GrantTerms, Issuance, PrincipalId,
 };
 use ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy;
 
@@ -28,6 +28,96 @@ pub(crate) fn authorization_policy(
 /// that carried the ask.
 pub(crate) fn caller_authorized_by(context: &HandlerContext) -> AuthorizedBy {
     AuthorizedBy::principal_request(&context.fingerprint, context.signed_request_digest.clone())
+}
+
+/// The identity the key `key` acts for on this node, from the node's
+/// ownership resolver.
+pub(crate) fn identity_of(state: &AppState, key: &str) -> Result<PrincipalId, HandlerError> {
+    ryeos_node_runtime::identity::identity_of_key(&state.engine.trust_store, key)
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))
+}
+
+/// The node's own identity.
+pub(crate) fn node_identity(state: &AppState) -> Result<PrincipalId, HandlerError> {
+    identity_of(state, state.identity.fingerprint())
+}
+
+/// A grant the authenticated caller passes on from what it holds.
+pub(crate) fn caller_passed_on(
+    state: &AppState,
+    context: &HandlerContext,
+) -> Result<Issuance, HandlerError> {
+    Ok(Issuance::passed_on(
+        identity_of(state, &context.fingerprint)?,
+        &context.fingerprint,
+    ))
+}
+
+/// A grant the caller passes on is judged live against what the caller holds
+/// (the issuer chain the check walks at use), so one it could not hold is
+/// refused here, typed, rather than written and dead on arrival. Each of
+/// `names` is passed on at scope any with no condition and no narrowing.
+pub(crate) fn require_caller_holds(
+    state: &AppState,
+    context: &HandlerContext,
+    names: &[String],
+) -> Result<(), HandlerError> {
+    use ryeos_node_runtime::issuer_chain::{Holding, IssuerRefusal, issuer_holds, live_holdings};
+    let issuer = identity_of(state, &context.fingerprint)?;
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let mut source = ryeos_node_runtime::issuer_chain_source::DirectoryIssuerGrants::new(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        |key| crate::auth::issuer_key_identity(state.engine.trust_store.owner_for(key)),
+        |name| {
+            ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
+                .map_err(|refusal| refusal.to_string())
+        },
+    )
+    .map_err(authority_unavailable)?;
+    let held = match live_holdings(&issuer, &mut source) {
+        Ok((live, _)) => live,
+        Err(IssuerRefusal::Store(cause)) => return Err(authority_unavailable(cause)),
+        Err(_) => Vec::new(),
+    };
+    for name in names {
+        let passed = Holding {
+            capability: name.clone(),
+            scope: ryeos_runtime::grant_check::Scope::Any,
+            resources: None,
+            conditions: Vec::new(),
+            pass_on: true,
+            max_hops: None,
+        };
+        if !issuer_holds(&issuer, &held, &passed) {
+            return Err(HandlerError::Structured {
+                code: "issuer_not_holding".to_owned(),
+                status: 403,
+                body: serde_json::json!({
+                    "error": format!(
+                        "{name} cannot be passed on: {issuer} does not hold it now at scope any \
+                         with no condition, or may not pass it on"
+                    ),
+                    "error_code": "issuer_not_holding",
+                    "capability": name,
+                }),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The node could not read what it needed to judge an issue: its cause, 503.
+fn authority_unavailable(cause: String) -> HandlerError {
+    HandlerError::Structured {
+        code: "authority_unavailable".to_owned(),
+        status: 503,
+        body: serde_json::json!({
+            "error": format!("authority unavailable: {cause}"),
+            "error_code": "authority_unavailable",
+        }),
+    }
 }
 
 /// A lifetime request the policy refuses, as a typed 400.
@@ -98,13 +188,14 @@ pub(crate) fn revocation_refusal(error: &AuthorizedKeyRevokeError) -> HandlerErr
     }
 }
 
-/// Terms for a new grant of `class` asked for by `authorized_by`, for
-/// `lifetime_secs` or the class maximum.
+/// Terms for a grant of `class` asked for by `authorized_by` and issued as
+/// `issued`, for `lifetime_secs` or the class maximum.
 pub(crate) fn issuance_terms(
     state: &AppState,
     class: ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass,
     lifetime_secs: Option<u64>,
     authorized_by: AuthorizedBy,
+    issued: Issuance,
 ) -> Result<GrantTerms, HandlerError> {
     let policy = authorization_policy(state)?;
     let expires_at = policy
@@ -113,6 +204,7 @@ pub(crate) fn issuance_terms(
     Ok(GrantTerms {
         expires_at,
         authorized_by,
+        issued,
     })
 }
 

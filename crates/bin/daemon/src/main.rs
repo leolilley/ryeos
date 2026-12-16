@@ -31,6 +31,7 @@ mod kernel_floor;
 #[cfg(feature = "scheduling")]
 mod maintenance_schedule;
 mod offline_host;
+mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
@@ -2752,7 +2753,22 @@ impl DaemonSelectedComposition {
             "native custody remains held; exiting with status 70 while original owners remain resident");
         let killed = self.kill_retained_process_groups_before_exit();
         tracing::error!(%killed, "best-effort process group kill before exit 70");
-        let detail = format!("{custody}; {killed}");
+        // Name what still holds the Store: the retained close failure carries the
+        // refusal that lists the owners, and a Store not yet handed to a close
+        // lists them itself.
+        let holders = if let Some(failure) = &self.native_store_close_failure {
+            format!("; {failure}")
+        } else if let Some(store) = &self.live_state_store_custody {
+            let owners = store.service_owner_summary();
+            if owners.is_empty() {
+                String::new()
+            } else {
+                format!("; live Store service owners: {owners}")
+            }
+        } else {
+            String::new()
+        };
+        let detail = format!("{custody}; {killed}{holders}");
         if let Some(lifecycle) = self.lifecycle_exit.as_mut() {
             if !self.operator_target_retirement_entered && !lifecycle.recorded {
                 lifecycle.record(reason, Some(&detail));
@@ -3595,6 +3611,7 @@ fn check_service_catalog_entry(
     engine: &ryeos_engine::engine::Engine,
     plan_ctx: &ryeos_engine::contracts::PlanContext,
     services: &ryeos_app::service_registry::ServiceRegistry,
+    namespaces: &ryeosd::service_owner_check::InstalledServiceNamespaces,
 ) -> ServiceCatalogCheck {
     let resolved = match resolved {
         Ok(resolved) => resolved,
@@ -3641,28 +3658,34 @@ fn check_service_catalog_entry(
         );
         return ServiceCatalogCheck::Failed(message);
     }
-    let mut signed_caps =
-        ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    signed_caps.sort();
-    signed_caps.dedup();
-    let mut compiled_caps = desc
-        .required_caps
-        .iter()
-        .map(|value| (*value).to_owned())
-        .collect::<Vec<_>>();
-    compiled_caps.sort();
-    compiled_caps.dedup();
-    if signed_caps != compiled_caps {
-        let message = format!(
-            "signed capability requirements {signed_caps:?} differ from compiled descriptor assertion {compiled_caps:?}"
-        );
+    if let Err(message) = ryeosd::service_owner_check::check_service_owner(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+    ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
-    if let Err(refusal) =
-        ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
-    {
-        let message = format!("{}: {refusal}", refusal.code());
+    let Some(schema) = engine.kinds.get(&verified.resolved.kind) else {
+        let message = format!(
+            "service_field_unreadable: {}: no kind schema `{}` to read its fields from",
+            desc.service_ref, verified.resolved.kind
+        );
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    };
+    if let Err(message) = ryeosd::service_owner_check::check_service_fields(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &schema.composed_value_contract,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    if let Err(message) = namespaces.check_item(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &verified.resolved.metadata.extra,
+    ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
@@ -4604,6 +4627,19 @@ async fn run(
                     };
 
                     let mut failed = Vec::new();
+                    let installed_namespaces =
+                        ryeosd::service_owner_check::InstalledServiceNamespaces::read(
+                            &engine.resolution_roots(
+                                None,
+                                ryeos_engine::contracts::LogicalProject::Absent(
+                                    ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+                                ),
+                            ),
+                        )
+                        .map_err(|message| {
+                            tracing::error!(%message, "refusing to start: installed bundles overlap");
+                            anyhow::anyhow!("{message}")
+                        })?;
                     let installed_refs = installed_service_refs(&engine)?;
                     let effective_requests = installed_refs
                         .iter()
@@ -4665,7 +4701,12 @@ async fn run(
                     for ((desc, _), resolved) in operational_services.into_iter().zip(resolved) {
                         let service_ref = desc.service_ref;
                         let check = check_service_catalog_entry(
-                            desc, resolved, &engine, &plan_ctx, &services,
+                            desc,
+                            resolved,
+                            &engine,
+                            &plan_ctx,
+                            &services,
+                            &installed_namespaces,
                         );
                         match check {
                             ServiceCatalogCheck::Healthy => {}
@@ -5218,6 +5259,7 @@ async fn run(
                     ext.insert(Arc::new(
                         ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
                     ));
+                    ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
                     ext.insert(ui_state);
                     ext.insert(route_diagnostics);
                     ext.insert(prospective_node_config_validator);
@@ -5859,6 +5901,14 @@ async fn run(
             }
             let projection = serde_json::to_value(projection_snapshot)
                 .context("serialize final projection readiness snapshot")?;
+
+            // The depths installed items declare join the recorded capability
+            // report now that the node is built, before readiness is published.
+            bootstrap::record_installed_recording_depths(
+                &app_state.engine,
+                &config.app_root,
+                app_state.identity.signing_key(),
+            );
 
             let recovery_release_for_ready = recovery_execution_release.clone();
             startup.ready(projection, move || {
@@ -9153,10 +9203,13 @@ fn ensure_runtime_paths(config: &Config) -> Result<()> {
 /// keep this proof here, never infer it in the generic service executor.
 fn standalone_operator_handler_context(
     operator_principal: String,
+    scopes: Vec<String>,
 ) -> ryeos_app::handler_context::HandlerContext {
+    // The handler acts with the names the operator's stored grant hands on,
+    // the same names its sealed execution carries.
     ryeos_app::handler_context::HandlerContext::new_with_authority(
         operator_principal,
-        vec![], // Existing standalone filesystem authority does not mint live scopes.
+        scopes,
         true,
         Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -9304,8 +9357,18 @@ async fn run_service_standalone(
         ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(&config.app_root)
             .context("load configured local operator identity for standalone service")?;
     let standalone_principal = standalone_operator.principal_id();
-    let standalone_handler_context =
-        standalone_operator_handler_context(standalone_principal.clone());
+    // The gate judges the operator's stored grant here as it does live.
+    let operator_caller = standalone_authority::operator_caller(
+        &config.app_root,
+        &config.authorized_keys_dir,
+        &engine,
+        &identity,
+        standalone_operator.fingerprint(),
+    )?;
+    let standalone_handler_context = standalone_operator_handler_context(
+        standalone_principal.clone(),
+        operator_caller.scopes.clone(),
+    );
     let standalone_plan_ctx = ryeos_engine::contracts::PlanContext {
         logical_project: ryeos_engine::contracts::LogicalProject::Absent(
             ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
@@ -9313,7 +9376,9 @@ async fn run_service_standalone(
         requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
             ryeos_engine::contracts::Principal {
                 fingerprint: standalone_principal.clone(),
-                scopes: vec![],
+                // The names the operator's grant hands on, as the execution
+                // context below carries them.
+                scopes: operator_caller.scopes.clone(),
             },
         ),
         project_context: ryeos_engine::contracts::ProjectContext::None,
@@ -9619,6 +9684,7 @@ async fn run_service_standalone(
             extensions.insert(Arc::new(
                 ryeos_api::project_deploy::ProjectScheduleRecoveryOwners::default(),
             ));
+            extensions.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
             // This is the stopped-node invocation's actual exclusion guard,
             // retained through service completion. Never install the running
             // daemon's lifecycle lock as standalone authority in extensions.
@@ -9777,8 +9843,9 @@ async fn run_service_standalone(
 
     let ctx = ExecutionContext {
         principal_fingerprint: standalone_principal,
-        caller_scopes: vec![], // standalone: operator authority, no caps
+        caller_scopes: operator_caller.scopes,
         engine,
+        caller_grant: operator_caller.grant,
         plan_ctx: standalone_plan_ctx,
         requested_call: None,
         // Standalone service execution runs with the stopped node's own
@@ -9898,6 +9965,9 @@ mod structured_service_body_tests {
 mod recovery_tests;
 
 #[cfg(test)]
+mod exit_custody_tests;
+
+#[cfg(test)]
 mod selected_composition_tests {
     use super::*;
     use ryeos_executor::{SelectedInstallationRefusal, SelectedInvocationAttachment};
@@ -9948,7 +10018,7 @@ mod selected_composition_tests {
         composition.close_after_run();
     }
 
-    fn fixture(
+    pub(super) fn fixture(
         root: &std::path::Path,
     ) -> (DaemonSelectedComposition, SelectedInvocationAttachment) {
         let (barrier, attachment) =
@@ -10404,18 +10474,35 @@ mod shutdown_mapping_tests {
         let operator =
             ryeos_node_runtime::identity::NodeIdentity::create(&root.path().join("operator.pem"))
                 .unwrap();
-        let context = super::standalone_operator_handler_context(operator.principal_id());
+        let scopes = vec!["ryeos.execute.service.node/status".to_owned()];
+        let context =
+            super::standalone_operator_handler_context(operator.principal_id(), scopes.clone());
         assert!(context.verified);
         assert_eq!(context.fingerprint, operator.principal_id());
-        assert!(context.scopes.is_empty());
+        assert_eq!(context.scopes, scopes);
         assert_eq!(
             context.authorized_key_class,
             Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient)
         );
         assert!(context.authenticated_origin_site_id.is_none());
         context
-            .validate_execution_authority(&operator.principal_id(), &[], "site:local", "site:local")
+            .validate_execution_authority(
+                &operator.principal_id(),
+                &scopes,
+                "site:local",
+                "site:local",
+            )
             .unwrap();
+        assert!(
+            context
+                .validate_execution_authority(
+                    &operator.principal_id(),
+                    &[],
+                    "site:local",
+                    "site:local"
+                )
+                .is_err()
+        );
     }
 
     #[test]

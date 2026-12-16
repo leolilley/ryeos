@@ -38,6 +38,8 @@ use ryeos_runtime::events::RuntimeEventType;
 use ryeos_runtime::{TerminalCompletion, ThreadTerminalStatus};
 
 mod request_context;
+#[cfg(test)]
+mod return_output_tests;
 
 /// The tools a launch offers the model on its first turn: the tools its
 /// capabilities admit, plus the lifecycle return tool when outputs are
@@ -380,6 +382,8 @@ const MALFORMED_REPLY_ERROR_CODE: &str = "malformed_reply_retries_exhausted";
 /// Code that starts the failure text of a run whose empty replies the
 /// provider's signed policy could not correct.
 const EMPTY_REPLY_ERROR_CODE: &str = "empty_reply_retries_exhausted";
+/// Outcome code of a run ended early by the policy's `repeat_end_after`.
+const EMPTY_REPLY_REPEATED_CODE: &str = "empty_reply_repeated";
 /// The run ended because a signed finish check rejected the finish and its
 /// bound was spent.
 const FINISH_CHECK_EXHAUSTED_CODE: &str = "finish_check_retries_exhausted";
@@ -733,23 +737,37 @@ fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> St
     .expect("fixed callback error envelope serializes")
 }
 
+/// Code of the result a `directive_return` gets when the schema built from the
+/// directive's own declared outputs does not compile. The directive's
+/// declaration is at fault, not the call, and nothing is accepted.
+const DIRECTIVE_OUTPUTS_UNCHECKABLE: &str = "directive_outputs_uncheckable";
+
+/// The `tool_arguments_invalid` result for a `directive_return` whose
+/// arguments do not fit the declared outputs (a missing or null one, or one
+/// whose JSON type is not the declared `type`), or `None` when they fit. The
+/// arguments are checked exactly as given, never coerced. A return is never
+/// accepted unchecked: if the schema does not compile, the result says so and
+/// is not retryable.
 fn directive_output_validation_error(
     outputs: Option<&[OutputSpec]>,
     arguments: &Value,
 ) -> Option<String> {
-    outputs.and_then(|outputs| {
-        outputs.iter().find_map(|output| {
-            arguments
-                .get(&output.name)
-                .is_none_or(Value::is_null)
-                .then(|| {
-                    format!(
-                        "directive_return: missing required output '{}'",
-                        output.name
-                    )
-                })
-        })
-    })
+    let schema = request_context::directive_return_schema(outputs?);
+    match ryeos_engine::runtime::config_schema::check_exact_params(&schema, arguments) {
+        Ok(faults) if faults.is_empty() => None,
+        Ok(faults) => Some(tool_arguments_invalid_error(&faults)),
+        Err(_) => Some(
+            serde_json::to_string(&json!({
+                "error": {
+                    "code": DIRECTIVE_OUTPUTS_UNCHECKABLE,
+                    "message": "The directive's declared outputs do not form a valid schema, \
+                                so no return can be accepted.",
+                    "retryable": false,
+                }
+            }))
+            .expect("fixed uncheckable-outputs envelope serializes"),
+        ),
+    }
 }
 
 fn recovered_return_nudge_seen(
@@ -1035,6 +1053,15 @@ pub struct Runner {
     /// Empty replies in a row that were corrected. Derived from the record on
     /// resume.
     consecutive_empty_replies: u32,
+    /// Empty replies in a row that produced no output tokens. Derived from the
+    /// record on resume.
+    zero_token_empty_streak: u32,
+    /// The output tokens the newest reply reported, when it reported them.
+    last_turn_output_tokens: Option<u64>,
+    /// Whether an empty-reply correction is still in the conversation. Once a
+    /// later reply answers it, the conversation is rebuilt from the record,
+    /// which leaves the answered correction out.
+    empty_correction_carried: bool,
     /// Finishes a signed finish check has rejected in this run (a total).
     finish_check_rejections: u32,
     /// Signed reminders given in this run.
@@ -2236,6 +2263,9 @@ impl Runner {
             consecutive_length_turns: 0,
             consecutive_malformed_replies: 0,
             consecutive_empty_replies: 0,
+            zero_token_empty_streak: 0,
+            last_turn_output_tokens: None,
+            empty_correction_carried: false,
             finish_check_rejections: 0,
             notices_given: 0,
             last_reply_stopped: false,
@@ -2314,6 +2344,8 @@ impl Runner {
         let trailing_length_turns = resume.trailing_length_turns;
         let trailing_malformed_replies = resume.trailing_malformed_replies;
         let trailing_empty_replies = resume.trailing_empty_replies;
+        let trailing_zero_token_empties = resume.trailing_zero_token_empties;
+        let carries_empty_correction = resume.carries_empty_correction;
         let finish_check_rejections = resume.finish_check_rejections;
         let tool_required_after_rejection = resume.tool_required_after_rejection;
         let notices_given = resume.notices_given;
@@ -2446,6 +2478,8 @@ impl Runner {
         runner.resume_summary_trigger = resume_summary_trigger;
         runner.consecutive_malformed_replies = trailing_malformed_replies;
         runner.consecutive_empty_replies = trailing_empty_replies;
+        runner.zero_token_empty_streak = trailing_zero_token_empties;
+        runner.empty_correction_carried = carries_empty_correction;
         runner.finish_check_rejections = finish_check_rejections;
         runner.tool_required_after_rejection = tool_required_after_rejection;
         runner.notices_given = notices_given;
@@ -3000,6 +3034,33 @@ impl Runner {
             "compacted the conversation"
         );
         Ok(CompactionOutcome::Compacted)
+    }
+
+    /// Rebuild the conversation from the record, which leaves an answered
+    /// empty-reply correction out. The system message stays in front.
+    async fn rebuild_without_answered_corrections(&mut self) -> Result<bool, String> {
+        let rebuilt = crate::resume::load_resume_state(
+            &self.callback,
+            &self.thread_id,
+            crate::resume::CarryPolicy {
+                carry_turns: u32::MAX,
+                start_tokens: u64::MAX,
+                ceiling_tokens: u64::MAX,
+            },
+            crate::resume::ResumeMode::NativeSameThread,
+            None,
+        )
+        .await
+        .map_err(|error| {
+            format!("resume-critical conversation rebuild after an answered correction failed: {error:#}")
+        })?;
+        let system = self
+            .messages
+            .first()
+            .filter(|message| message.role() == "system")
+            .cloned();
+        self.messages = system.into_iter().chain(rebuilt.messages).collect();
+        Ok(rebuilt.carries_empty_correction)
     }
 
     /// Where a run goes after a compaction attempt.
@@ -3672,6 +3733,19 @@ impl Runner {
                         {
                             state = State::RecoveryRequired { error };
                             continue;
+                        }
+                    }
+                    // An empty-reply correction a later reply answered leaves
+                    // the conversation: it is rebuilt from the record, which
+                    // folds it out, so the live request and a resumed one are
+                    // the same.
+                    if self.empty_correction_carried && self.consecutive_empty_replies == 0 {
+                        match self.rebuild_without_answered_corrections().await {
+                            Ok(still_carried) => self.empty_correction_carried = still_carried,
+                            Err(error) => {
+                                state = State::RecoveryRequired { error };
+                                continue;
+                            }
                         }
                     }
                     State::CallingProvider
@@ -4514,6 +4588,7 @@ impl Runner {
                             let token_counts =
                                 valid_usage.and_then(|usage| usage.complete_token_counts());
                             let (input_tok, output_tok) = token_counts.unwrap_or((0, 0));
+                            self.last_turn_output_tokens = token_counts.map(|(_, output)| output);
                             let cost = if settled_spend_only {
                                 // The spend-only settlement above already
                                 // quantized this exact figure successfully.
@@ -5420,6 +5495,7 @@ impl Runner {
                             if msg.has_tool_calls() {
                                 self.consecutive_malformed_replies = 0;
                                 self.consecutive_empty_replies = 0;
+                                self.zero_token_empty_streak = 0;
                                 let occurrences = msg
                                     .calls()
                                     .iter()
@@ -5466,6 +5542,7 @@ impl Runner {
                             } else if self.consecutive_length_turns > 0 {
                                 self.consecutive_malformed_replies = 0;
                                 self.consecutive_empty_replies = 0;
+                                self.zero_token_empty_streak = 0;
                                 // The turn ended at the output limit and made no
                                 // tool call: its text is incomplete, so it must
                                 // not finalize. Record the policy's message as a
@@ -5533,6 +5610,7 @@ impl Runner {
                                 // bound and the turn limit. Otherwise the run
                                 // fails, and the reply is never the result.
                                 self.consecutive_empty_replies = 0;
+                                self.zero_token_empty_streak = 0;
                                 let streak = self.consecutive_malformed_replies.saturating_add(1);
                                 tracing::warn!(
                                     turn,
@@ -5606,6 +5684,17 @@ impl Runner {
                                 // filter, unknown) never reach here.
                                 self.consecutive_malformed_replies = 0;
                                 let streak = self.consecutive_empty_replies.saturating_add(1);
+                                // Empties in a row that produced no output
+                                // tokens. The declared bound ends the run in
+                                // place of the correction it would have sent.
+                                let zero_streak = if self.last_turn_output_tokens == Some(0) {
+                                    self.zero_token_empty_streak.saturating_add(1)
+                                } else {
+                                    0
+                                };
+                                let repeated = policy
+                                    .repeat_end_after
+                                    .is_some_and(|after| zero_streak >= after);
                                 tracing::warn!(
                                     turn,
                                     streak,
@@ -5614,6 +5703,7 @@ impl Runner {
                                 );
                                 let outcome = if streak <= policy.max_consecutive
                                     && self.can_start_another_turn()
+                                    && !repeated
                                 {
                                     "corrected"
                                 } else {
@@ -5621,15 +5711,25 @@ impl Runner {
                                 };
                                 self.observe_turn_incomplete(turn, "empty_reply", outcome, streak)
                                     .await;
-                                if streak <= policy.max_consecutive && self.can_start_another_turn()
+                                // A reply holding reasoning and nothing else
+                                // gets the policy's own message when it has one.
+                                let reasoning_only = msg
+                                    .parts
+                                    .iter()
+                                    .any(|part| matches!(part, Part::Reasoning(_)));
+                                let correction = match &policy.reasoning_only_message {
+                                    Some(message) if reasoning_only => message.clone(),
+                                    _ => policy.message.clone(),
+                                };
+                                if streak <= policy.max_consecutive
+                                    && self.can_start_another_turn()
+                                    && !repeated
                                 {
-                                    let input = ryeos_runtime::CognitionInput::text(
-                                        "harness",
-                                        &policy.message,
-                                    )
-                                    .with_kind(
-                                        ryeos_runtime::cognition::empty_reply_kind(turn, streak),
-                                    );
+                                    let input =
+                                        ryeos_runtime::CognitionInput::text("harness", &correction)
+                                            .with_kind(ryeos_runtime::cognition::empty_reply_kind(
+                                                turn, streak,
+                                            ));
                                     if let Err(e) = self.callback.emit_cognition_input(&input).await
                                     {
                                         State::RecoveryRequired {
@@ -5639,12 +5739,21 @@ impl Runner {
                                         }
                                     } else {
                                         self.messages.pop();
-                                        self.messages.push(ProviderMessage::user(policy.message));
+                                        self.messages.push(ProviderMessage::user(correction));
                                         self.consecutive_empty_replies = streak;
+                                        self.zero_token_empty_streak = zero_streak;
+                                        self.empty_correction_carried = true;
                                         warnings.push(format!(
                                             "empty reply corrected: turn {turn}, {streak} in a row"
                                         ));
                                         State::CheckingLimits
+                                    }
+                                } else if repeated {
+                                    State::Errored {
+                                        error: format!(
+                                            "{EMPTY_REPLY_REPEATED_CODE}: turn {turn} was the {zero_streak}th empty reply in a row with no output tokens (declared end after: {})",
+                                            policy.repeat_end_after.unwrap_or_default()
+                                        ),
                                     }
                                 } else {
                                     State::Errored {
@@ -5657,6 +5766,7 @@ impl Runner {
                             } else if let Some(content) = msg.content_value() {
                                 self.consecutive_malformed_replies = 0;
                                 self.consecutive_empty_replies = 0;
+                                self.zero_token_empty_streak = 0;
                                 // Steer pre-finalize drain (finding C): a no-tool
                                 // content response is about to finalize. If an
                                 // operator input is pending, fold it and take
@@ -5715,6 +5825,7 @@ impl Runner {
                                 }
                             } else {
                                 self.consecutive_empty_replies = 0;
+                                self.zero_token_empty_streak = 0;
                                 if self.last_reply_stopped && crate::directive::is_empty_reply(&msg)
                                 {
                                     // No `empty_replies` policy: the empty reply
@@ -6368,10 +6479,8 @@ impl Runner {
                                 &args,
                             );
 
-                            if let Some(err) = validation_error {
-                                serde_json::to_string(&json!({"error": err})).unwrap_or_else(|_| {
-                                    "{\"error\":\"output validation failed\"}".to_string()
-                                })
+                            if let Some(refusal) = validation_error {
+                                refusal
                             } else {
                                 // Publish outputs as artifact (non-fatal)
                                 record_callback_warning(
@@ -9471,6 +9580,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9567,6 +9680,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9632,6 +9749,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9696,6 +9817,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9775,6 +9900,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -9959,6 +10088,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10036,6 +10169,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10117,6 +10254,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10189,6 +10330,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -10264,7 +10409,7 @@ mod tests {
 
     fn provider_with_rejections(rows: &str) -> ProviderConfig {
         serde_yaml::from_str(&format!(
-            "family: chat_completions\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
+            "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport:\n  kind: remote_http\n  base_url: \"http://localhost\"\n{rows}"
         ))
         .expect("provider config")
     }
@@ -11446,6 +11591,10 @@ mod tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: ryeos_directive_definition::RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "http://localhost".to_string(),
             },
@@ -12867,7 +13016,7 @@ mod frame_refusal_tests {
             schemas["frame_stability"] = json!({"refuse_change_of": refuse});
         }
         serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": schemas,
             "pricing": {"explicitly_free": true},

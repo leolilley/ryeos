@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T07:38:03Z:4991d6adbc6c252c9789991517c6c54649c00b46d4e1667a0b51c85596d47461:3p8gBd5FaZHpkRPYDEFF/E8fI0BSA8B0u3rebOvxhxTR5tBFhU1FW2V/Q6wgdYPt5pG3IR6R/OIkunwuMjRXCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:099836af380783857b07d5202389bae6c0f88c89262d30d6e1b6180665b26155:yAABrZQdaOj2TNW0TcD87pE1HdA6PP1ok9LKrU7wqkzjpeJtMf6bRdzqQ4GE8qByx9Bn9kzbkcKyQyh7TeUYDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "persistence-schema-evolution"
@@ -33,21 +33,21 @@ the time of writing; the code is authoritative) include:
 - sealed root execution request schema 23;
 - thread snapshot schema 13;
 - project snapshot schema 5;
-- admitted launch capsule schema 41;
+- admitted launch capsule schema 44;
 - persistent-session capsule schema 27 (enforced session source is runtime-owned,
-  never a project mountpoint; predecessor capsules are not reinterpreted);
+  never a project mountpoint; predecessor admitted launch capsules are not reinterpreted);
 - runtime launch metadata schema 40;
 - the standalone runtime project-authority envelope epoch 6; and
 - the owned runtime SQLite operator schema epoch 146 (encoded in the RyeOS
   `PRAGMA application_id` family).
 
-Hosted command-outbox startup replay preserves an exact predecessor session
+Hosted command-outbox startup replay preserves an exact predecessor persistent-session
 capsule as opaque history only after authoritative terminal-thread testimony,
 a terminal detached session, and the existing placement-worker index prove no
-unsettled boot remains. Classification uses the verified capsule's positive
+unsettled boot remains. Classification uses the verified admitted launch capsule's positive
 integer outer epoch, never a predecessor decoder. It does not repair those
 command rows, assert settlement, or make them replayable. Current malformed,
-missing/invalid epoch and future capsules remain errors, as do active or
+missing/invalid epoch and future admitted launch capsules remain errors, as do active or
 cleanup-unproved placements. No reset or rewrite of retained history is part
 of this terminal-history classification.
 
@@ -77,7 +77,7 @@ The isolation policy v4 cut required explicit `network.runtime_files` (including
 explicit empty list). Launch metadata 31 binds the sealed input digests in the
 node isolation admission class. Missing predecessor fields are not defaulted;
 older launch metadata is classified before nested decoding. This cut does not
-change the transient adapter protocol, portable capsule or SQLite table schema.
+change the transient adapter protocol, portable admitted launch capsule or SQLite table schema.
 Installed policy replacement remains explicit and separate from source edits.
 
 The numbers identify independently evolving contracts. A change to a nested
@@ -103,7 +103,7 @@ their epochs or runtime SQLite epoch 26. Installed policy generations require
 explicit replacement; no missing-field defaults or predecessor adapters exist.
 
 The combined shared-authoring/content admission cut advances sealed request
-18, capsule 25 and runtime epoch 27. Prepared launches now retain intersected
+18, admitted launch capsule 25 and runtime epoch 27. Prepared launches now retain intersected
 source/runtime limits and independently enforced receiving-kind content
 ceilings; recovery cannot substitute an ambient kind definition. Launch
 metadata 29 carries both this authority and the proc protocol cut; neither
@@ -118,7 +118,7 @@ recovery must settle every old incarnation's borrowers before constructing a
 new view; a same-daemon retry transfers its original retained view explicitly.
 Predecessor metadata remains opaque history and predecessor runtime state
 requires the explicit scoped reset. No missing binding is decoded as proof that
-an old worker never contacted a workspace. Sealed request 18, capsule 25 and
+an old worker never contacted a workspace. Sealed request 18, admitted launch capsule 25 and
 policy v3 are unchanged by this transient protocol/operational membership cut.
 
 Dedicated-worker admission reserves its worker ID and boot epoch before process
@@ -284,7 +284,7 @@ child identity. Predecessor rows cannot authorize this relationship.
 Epoch 25 combines that workspace-operation authority with bounded worker
 outcomes and their original completion boot epochs, independently completed
 candidate evaluation, and journaled qualification/disposition. It admits
-sealed request 16, launch metadata 27, admitted capsule 23 and persistent-session
+sealed request 16, launch metadata 27, admitted launch capsule 23 and persistent-session
 capsule 8. Neither the source-local epoch 22 nor the independently developed
 campaign epochs 22–24
 can authorize this combined contract. No predecessor execution-history reader
@@ -344,7 +344,7 @@ job retains its immutable typed operation in the same current schema.
 
 Replay indexes inside that stable database have their own clean-cut epoch,
 currently epoch 20. Epoch 20 binds dispatch-effect replay to admitted launch
-capsule schema 41, which carries the thread workload ceiling, the detached
+capsule schema 41 (the epoch-20 cut; the current schema is 44), which carries the thread workload ceiling, the detached
 workspace input and the evaluator origin chain. An epoch-19 record cannot prove
 that authority and is therefore retired rather than reinterpreted.
 They are not authority-compatible merely because the surrounding SQLite schema

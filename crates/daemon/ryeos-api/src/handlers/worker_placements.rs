@@ -82,10 +82,9 @@ fn reach_target_handoff_crash_boundary(
 }
 
 fn authenticated_remote_node_site(ctx: &HandlerContext) -> Result<&str, HandlerError> {
-    if !ctx.verified
-        || ctx.authorized_key_class
-            != Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
-    {
+    // The source node itself: a verified request from an origin site that
+    // no node forwarded.
+    if !ctx.verified || ctx.facts.origin_site.is_none() || ctx.facts.forwarded_by.is_some() {
         return Err(HandlerError::Forbidden(
             "authenticated source-node authority required".into(),
         ));
@@ -5081,7 +5080,6 @@ pub const PREPARE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREPARE_SERVICE,
     endpoint: "worker-placements.prepare",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/prepare"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementPrepareRequest = crate::handler_error::parse_request(params)?;
@@ -5094,7 +5092,6 @@ pub const PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREFLIGHT_SERVICE,
     endpoint: "worker-placements.preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/preflight"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementPreflightRequest = crate::handler_error::parse_request(params)?;
@@ -5107,7 +5104,6 @@ pub const ADOPT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ADOPT_SERVICE,
     endpoint: "worker-placements.adopt",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/adopt"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementAdoptRequest = crate::handler_error::parse_request(params)?;
@@ -5120,7 +5116,6 @@ pub const ABORT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ABORT_SERVICE,
     endpoint: "worker-placements.abort",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-placements/abort"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: WorkerPlacementAbortRequest = crate::handler_error::parse_request(params)?;
@@ -5138,13 +5133,20 @@ mod authority_tests {
         fingerprint: &str,
         site_id: Option<&str>,
     ) -> HandlerContext {
-        HandlerContext::new_with_authority(
+        // The facts the signed verifier records for each class: a remote
+        // principal's request is forwarded by a node, a peer node's is not.
+        let mut context = HandlerContext::new_with_authority(
             fingerprint.to_owned(),
             Vec::new(),
             true,
             Some(class),
             site_id.map(str::to_owned),
-        )
+        );
+        context.facts.origin_site = site_id.map(str::to_owned);
+        if class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemotePrincipal {
+            context.facts.forwarded_by = Some("ab".repeat(32));
+        }
+        context
     }
 
     #[test]
@@ -5322,6 +5324,10 @@ mod authority_tests {
             updated_at_ms: 2,
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             slot_value_digests: None,
+            owner_identity:
+                "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
         };
         let expected_session_capsules =
             BTreeMap::from([("worker".to_owned(), capsule_hash.clone())]);

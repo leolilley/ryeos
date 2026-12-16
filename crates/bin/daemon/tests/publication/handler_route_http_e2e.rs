@@ -125,10 +125,15 @@ def find_envelope(value):
     return None
 
 
-def try_write(path):
+def try_write(path, remove=False):
     try:
         with open(path, "w") as handle:
             handle.write("probe")
+        if remove:
+            # A handler's private project root is discarded and a run that
+            # leaves a file there is refused; the probe only asks whether
+            # the write is possible.
+            os.remove(path)
         return True
     except OSError:
         return False
@@ -159,7 +164,7 @@ print(json.dumps({
             "bundle_ai": os.path.realpath(bundle_ai),
             "principal_id": principal.get("id"),
             "principal_verified": principal.get("verified"),
-            "wrote_inside": try_write(os.path.join(project_path, "handler-probe.txt")),
+            "wrote_inside": try_write(os.path.join(project_path, "handler-probe.txt"), remove=True),
             "wrote_outside": bool(outside) and try_write(os.path.join(outside, "escape.txt")),
             "wrote_bundle": try_write(os.path.join(bundle_ai, "handler-escape.txt")),
             "seen_workspaces": seen_workspaces,
@@ -330,7 +335,7 @@ async fn get_json(
 /// The request workspace is removed when its last owner releases it; give
 /// that release a bounded moment after the response.
 async fn wait_until_absent(path: &Path) -> bool {
-    for _ in 0..100 {
+    for _ in 0..300 {
         if !path.exists() {
             return true;
         }

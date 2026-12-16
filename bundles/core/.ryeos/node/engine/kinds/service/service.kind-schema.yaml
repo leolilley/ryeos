@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T08:07:40Z:2837d2af7935bd8d29272c87842a8390948c82bf9825b62b62de2432156dcc1f:saeSR9dET/XIBcjZty/gHfz0g4PGDxIBTl1vdafHsdFPQZIKjJxplGG7WPXJb2A02BikqSYnI5mm/lT7xNX3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T20:24:28Z:a2eacab5c1b1b43e60f68bcd06a2f12c1fa9b552567e7ba6ea008365e2a9f30d:+4PC76sdfznMR1XRzLKmP3i/RxygveAdqpluZo4lAJAvcGSXHNKYAdw9gGjhwjfc7o6NxWPT6qQCeQ35IBSJDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/service"
 inventory_policy:
   admission:
@@ -48,6 +48,9 @@ composed_value_contract:
   required:
     endpoint: { type: single, prim: string }
   optional:
+    # The item's own header keys.
+    kind: { type: single, prim: string }
+    category: { type: single, prim: string }
     name: { type: single, prim: string }
     version: { type: single, prim: string }
     availability:
@@ -63,14 +66,20 @@ composed_value_contract:
     record_thread: { type: single, prim: boolean }
     # Both are required of every service item. They are declared optional here
     # only so a missing or unrecognised value reaches the typed refusal
-    # (`service_class_missing`, `service_class_unknown`,
-    # `service_issues_authority_missing`, `service_issues_authority_invalid`)
-    # that service admission and the startup catalog check raise; no default
-    # exists anywhere. `class` is operator_only | owner_filtered | node_public;
+    # (`service_owner_missing`, `service_owner_invalid`,
+    # `service_refusal_missing`, `service_issues_authority_missing`,
+    # `service_issues_authority_invalid`) that service admission and the
+    # startup catalog check raise; no default exists anywhere. `owner` says
+    # whose objects the service acts on: `{none: true}` (node-wide),
+    # `{record_kind, request_field[, when_absent]}` (one record, with
+    # `non_owner_refusal: not_found | forbidden` beside it) or
+    # `{record_kind, of: caller}` (the caller's own records);
     # `issues_authority` says whether the handler can write authority.
-    # The loader requires `class`: "optional" here is not a default. A missing
-    # value is refused and nothing is assumed in its place.
-    class: { type: single, prim: string }
+    owner: { type: single, prim: mapping }
+    non_owner_refusal:
+      type: single
+      prim: string
+      enum: [not_found, forbidden]
     # The loader requires `issues_authority` too and has no default for it.
     issues_authority: { type: single, prim: boolean }
     result_retention:
@@ -164,9 +173,12 @@ metadata:
     record_thread:
       from: path_value
       key: record_thread
-    class:
+    owner:
+      from: path_value
+      key: owner
+    non_owner_refusal:
       from: path
-      key: class
+      key: non_owner_refusal
     issues_authority:
       from: path_value
       key: issues_authority

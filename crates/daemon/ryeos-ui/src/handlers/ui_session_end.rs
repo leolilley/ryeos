@@ -20,14 +20,12 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/end",
     endpoint: "ui.session.end",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let session_id = ctx
-        .fingerprint
-        .strip_prefix("session:")
+        .browser_session_id()
         .map(str::to_owned)
         .ok_or_else(|| HandlerError::Forbidden("no browser session".into()))?;
     let ui = get_ui_state(&state).expect("UiState not set");

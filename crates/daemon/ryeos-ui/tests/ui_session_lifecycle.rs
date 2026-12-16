@@ -55,6 +55,7 @@ async fn authenticate(
         publication: None,
         state: state.clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
         ui: get_ui_state(state).unwrap().clone(),
@@ -107,7 +108,7 @@ async fn unknown_session_stays_a_plain_unauthorized() {
 async fn ending_a_session_clears_the_cookie_and_refuses_later_requests() {
     let (_tmp, _owner, state) = build_test_state();
     let session_id = activated_session(&state);
-    let ctx = HandlerContext::new(format!("session:{session_id}"), Vec::new(), false);
+    let ctx = ryeos_ui::test_support::session_handler_context(&session_id, Vec::new());
 
     let response = (ryeos_ui::handlers::ui_session_end::DESCRIPTOR.handler)(
         serde_json::json!({}),

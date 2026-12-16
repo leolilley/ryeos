@@ -387,6 +387,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "meta",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "seal"],
+        summary: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["project", "register"],
         summary: "Register a live checkout under its project name on a stopped node",
         category: "maintenance",
@@ -690,6 +695,10 @@ pub async fn try_dispatch(
         }
         ("bundle", Some("resign")) => {
             crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
+        ("bundle", Some("seal")) => {
+            crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
         ("project", Some(verb @ ("register" | "unregister"))) => {
@@ -4284,6 +4293,14 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // The shipped idle-outbound allowed set, read from the installed core
+    // bundle. It is printed, never measured here.
+    checks.push(if initialized {
+        crate::doctor_idle_outbound::check(&config.app_root)
+    } else {
+        crate::doctor_idle_outbound::not_checked("the node is not initialized")
+    });
+
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
     checks.push(if initialized {
@@ -4939,8 +4956,10 @@ fn grant_report(
                     ),
                     "class": grant.principal_class.as_str(),
                     "origin_site_id": grant.configured_origin_site_id,
-                    "label": grant.owner,
-                    "scope_count": grant.scopes.len(),
+                    "label": grant.label(),
+                    "identity": grant.content.identity.to_string(),
+                    "scope_count": grant.content.capabilities.len(),
+                    "roles": grant.content.roles,
                     "authorized_by": {
                         "principal": grant.authorized_by.principal,
                         "request_digest": grant.authorized_by.request_digest,
@@ -4948,12 +4967,18 @@ fn grant_report(
                 }));
                 let is_operator = grant.principal_class
                     == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient
-                    && grant.expires_at == GrantExpiry::Never;
-                if !is_operator && grant.scopes.iter().any(|scope| scope.contains('*')) {
+                    && grant.expires_at == GrantExpiry::None;
+                if !is_operator
+                    && grant
+                        .content
+                        .capability_names()
+                        .iter()
+                        .any(|scope| scope.contains('*'))
+                {
                     report.wildcard_holders.push(serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
+                        "label": grant.label(),
                         "fix": format!(
                             "re-authorize the key with an enumerated scope list: `ryeos authorize-key` for {} without a wildcard",
                             grant.fingerprint
@@ -4967,8 +4992,8 @@ fn grant_report(
                     serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
-                        "granted_by": grant.granted_by,
+                        "label": grant.label(),
+                        "issued": grant.issued,
                         "expires_at": grant.expires_at.to_grant_text(),
                         "fix": fix,
                     })
@@ -6266,7 +6291,7 @@ fn ui_browser_sessions_check(
                 FAIL,
                 serde_json::json!({
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 6 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants); then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 7 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants, frame_ancestors); then run `ryeos node doctor` again",
                 }),
             )
         }
@@ -8110,16 +8135,35 @@ fn is_revision_skew(recorded: Option<&str>, installed: Option<&str>) -> bool {
 /// remain best-effort and still retain the independent binary-mtime signal.
 fn installed_ryeosd_revision() -> Option<String> {
     let ryeosd = sibling_ryeosd_path()?;
-    let output = std::process::Command::new(ryeosd)
-        .args(["build-info", "--revision"])
-        .env_clear()
-        .output()
-        .ok()?;
-    if !output.status.success() {
+    // Through Lillux's process creation, so a lock this process holds or
+    // re-takes on another thread is never copied into an unbarriered fork.
+    let result = lillux::run(lillux::SubprocessRequest {
+        cmd: ryeosd.to_str()?.to_owned(),
+        argv0: None,
+        args: vec!["build-info".to_owned(), "--revision".to_owned()],
+        cwd: None,
+        envs: Vec::new(),
+        stdin_data: None,
+        timeout: INSTALLED_REVISION_TIMEOUT_SECONDS,
+        limits: Some(lillux::SubprocessLimits {
+            max_stdout_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            max_stderr_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            ..lillux::SubprocessLimits::default()
+        }),
+        inherited_fds: Vec::new(),
+        inherited_fd_mappings: Vec::new(),
+        supervised_status: None,
+    });
+    if !result.success {
         return None;
     }
-    parse_installed_revision(&output.stdout)
+    parse_installed_revision(result.stdout.as_bytes())
 }
+
+/// How long the installed daemon binary may take to print its revision.
+const INSTALLED_REVISION_TIMEOUT_SECONDS: f64 = 10.0;
+/// The most output read from that call; a revision is far shorter.
+const INSTALLED_REVISION_OUTPUT_BYTES: u64 = 4096;
 
 fn parse_installed_revision(stdout: &[u8]) -> Option<String> {
     const MAX_REVISION_BYTES: usize = 128;
@@ -9774,7 +9818,7 @@ mod tests {
             assert_eq!(row.detail["code"], "node_policy_section_schema_stale");
             assert_eq!(row.detail["section"], "ui_browser_sessions");
             assert_eq!(row.detail["stored_schema"], 5);
-            assert_eq!(row.detail["required_schema"], 6);
+            assert_eq!(row.detail["required_schema"], 7);
             let command = row.detail["command"].as_str().unwrap();
             assert!(
                 command.starts_with(
@@ -10524,17 +10568,25 @@ mod tests {
         };
         let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&key);
+        let identity: ryeos_node_runtime::identity::PrincipalId =
+            format!("pid:v1:{}", "7".repeat(64)).parse().unwrap();
         GrantFileInspection {
             name: fingerprint.clone(),
             state: GrantFileState::Current(Box::new(VerifiedAuthorizedKeyGrant {
                 public_key: key,
-                scopes: vec!["ryeos.execute.service.vault/list".to_owned()],
-                owner: format!("grant-{seed}"),
+                content: ryeos_node_runtime::identity::GrantContent::direct_any(
+                    identity.clone(),
+                    format!("grant-{seed}"),
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 principal_class: AuthorizedKeyPrincipalClass::RemoteNode,
                 configured_origin_site_id: Some("site:source".to_owned()),
                 source_file_hash: "0".repeat(64),
                 fingerprint,
-                granted_by: format!("fp:{}", "a".repeat(64)),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    identity,
+                    &"a".repeat(64),
+                ),
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
@@ -10548,7 +10600,7 @@ mod tests {
             GrantTombstone, TombstoneInspection, TombstoneState,
         };
         use ryeos_node_runtime::identity::GrantExpiry;
-        let operator_grant = doctor_grant(7, GrantExpiry::Never);
+        let operator_grant = doctor_grant(7, GrantExpiry::None);
         let operator = operator_grant.name.clone();
         let tombstone = |fingerprint: &str| TombstoneInspection {
             name: "t".to_owned(),
@@ -10593,7 +10645,7 @@ mod tests {
             doctor_grant(1, GrantExpiry::At(now - 1)),
             doctor_grant(2, GrantExpiry::At(now + 100)),
             doctor_grant(3, GrantExpiry::At(now + 10_000)),
-            doctor_grant(4, GrantExpiry::Never),
+            doctor_grant(4, GrantExpiry::None),
             GrantFileInspection {
                 name: "old".to_owned(),
                 state: GrantFileState::Stale(AuthorizedKeyError::StaleSchema {

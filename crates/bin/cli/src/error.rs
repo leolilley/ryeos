@@ -88,6 +88,13 @@ pub enum CliError {
     #[error("{detail}")]
     Reported { detail: String },
 
+    /// A streamed run reached its terminal event, and the read of its final
+    /// result then failed. The run itself finished: its record is on the
+    /// node, so a calling program must read it, not run the command again.
+    /// `detail` is the cause and `fix` how to read the record.
+    #[error("{detail}")]
+    ResultFetchLost { detail: String, fix: String },
+
     /// Client-side project-path resolution failed: discovery returned
     /// nothing and no `--no-project` / `--project` was provided, or the
     /// provided path could not be canonicalized.
@@ -98,6 +105,28 @@ pub enum CliError {
     /// valid recovery choice.
     #[error("project resolution: {0}")]
     ProjectRequired(String),
+
+    /// With no node, the command named an item of the installed package that
+    /// did not verify against the install's publisher trust.
+    #[error("command item {item} in the installed package did not verify: {reason}")]
+    CommandItemUnverified { item: String, reason: String },
+
+    /// With no node, the command named an installed item that does not
+    /// declare it runs before a node exists.
+    #[error("command item {item} needs a node, and none exists here")]
+    CommandNeedsNode { item: String },
+}
+
+impl CliError {
+    /// The typed code of a refusal that has one.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Self::CommandItemUnverified { .. } => Some("command_item_unverified"),
+            Self::CommandNeedsNode { .. } => Some("command_needs_node"),
+            Self::ResultFetchLost { .. } => Some("result_fetch_lost"),
+            _ => None,
+        }
+    }
 }
 
 /// A refusal that names its cause by a stable machine code, so a program
@@ -304,6 +333,7 @@ impl CliError {
             Self::Refused(refusal) => ("COMMAND FAILED", refusal.fix().to_owned()),
             Self::NodeState { state, fix, .. } => (node_state_heading(*state), fix.clone()),
             Self::Reported { .. } => ("COMMAND FAILED", "see the report above".to_string()),
+            Self::ResultFetchLost { fix, .. } => ("RESULT NOT READ", fix.clone()),
             Self::ProjectResolution(_) => (
                 "PROJECT RESOLUTION FAILED",
                 "pass `--project <DIR>` or `--no-project` explicitly; either selector may \
@@ -313,6 +343,16 @@ impl CliError {
             Self::ProjectRequired(_) => (
                 "PROJECT RESOLUTION FAILED",
                 "run from the intended project or pass `--project <DIR>` explicitly".to_string(),
+            ),
+            Self::CommandItemUnverified { .. } => (
+                "COMMAND REFUSED",
+                "reinstall ryeos so its command items verify against the install's publisher \
+                 trust, then retry"
+                    .to_string(),
+            ),
+            Self::CommandNeedsNode { .. } => (
+                "COMMAND REFUSED",
+                "create a node with `ryeos init`, then retry".to_string(),
             ),
         };
         let mut diagnostic =

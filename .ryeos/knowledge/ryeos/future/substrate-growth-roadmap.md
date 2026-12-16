@@ -1,3 +1,4 @@
+<!-- ryeos:signed:2026-12-11T23:08:57Z:c54175aa485064eda6f9aed42ce856cd8c85d10b9c502e872d726bdafaf6f368:SJFlvTq6Y0hmiEV6tqGtD91Qi51ExDJa6fzpPDtOypIJ5HRKDN31WFR48uPdQ3Ys1yLgckamJzcbaCy8dilICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: substrate-growth-roadmap
@@ -89,7 +90,7 @@ in current implementation records. Within that branch, the path is:
    two-process byte proof; and
 7. export the selected execution closure for network-independent acceptance.
 
-Recorded generation capsules may support honest prefix/resume/fork before
+Recorded generation-state capsules may support honest prefix/resume/fork before
 sealed qualification. Exact equivalence remains a separately earned claim.
 Owner: `knowledge:ryeos/future/local-execution-roadmap`.
 
@@ -113,7 +114,7 @@ Owner: `knowledge:ryeos/future/self-hosted-implementation-campaigns`.
 
 Cross-site worker placement has landed for one admitted lineage. Portable
 evidence remains a distinct problem: an external verifier should receive the
-exact capsule and content/effect/evidence closure plus a deterministic
+exact admitted launch capsule and content/effect/evidence closure plus a deterministic
 verification profile and signed chain-head statement. Verification does not
 grant continuation authority.
 
@@ -141,7 +142,7 @@ still includes:
 
 Federation transports and re-admits existing objects and consequences. It must
 not replace `chain_root_id`, project authority, effect identity, placement
-threads, or launch capsules with a looser distributed identity.
+threads, or admitted launch capsules with a looser distributed identity.
 
 Owners: `knowledge:ryeos/future/distributed-substrate-deferred-advanced`,
 `knowledge:ryeos/future/hosted-node-trust-boundaries`, and
@@ -199,7 +200,7 @@ worker or candidate-node probe cannot activate its own candidate.
 | Capable remote device is known and selected | explicit serious local-inference profile |
 | Repeated work exposes useful trajectory/outcome data | admitted corpus and recorded tinygrad training |
 | Same-scope clean processes reproduce canonical bytes | sealed local qualification |
-| Prefill/recovery/search cost is material | recorded generation capsules; exact semantics after proof |
+| Prefill/recovery/search cost is material | recorded generation-state capsules; exact semantics after proof |
 | One hosted turn cannot meet mechanical acceptance | bounded evidence-gated campaign controller |
 | A completed run must be audited elsewhere | verification/certification export |
 | Explicit target choice becomes operationally limiting | inventory-driven placement and scheduler policy |

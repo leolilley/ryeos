@@ -294,6 +294,9 @@ impl DirectiveHeader {
             delegates.validate()?;
         }
         self.tool_choice.validate()?;
+        for output in self.outputs.iter().flatten() {
+            output.validate()?;
+        }
         if let Some(hooks) = &self.hooks {
             for (index, hook) in hooks.iter().enumerate() {
                 if hook.event == "continuation" && !self.continuation.enabled() {
@@ -594,6 +597,28 @@ pub struct OutputSpec {
     pub r#type: Option<String>,
 }
 
+/// The JSON Schema type names an output's `type` may be.
+pub const OUTPUT_TYPES: [&str; 7] = [
+    "string", "number", "integer", "boolean", "object", "array", "null",
+];
+
+impl OutputSpec {
+    /// An output's `type`, when it names one, is a JSON Schema type: the
+    /// type the `directive_return` call's schema is built from.
+    fn validate(&self) -> Result<()> {
+        if let Some(kind) = &self.r#type
+            && !OUTPUT_TYPES.contains(&kind.as_str())
+        {
+            anyhow::bail!(
+                "output `{}` declares type `{kind}`; a type is one of {}",
+                self.name,
+                OUTPUT_TYPES.join(", ")
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +691,21 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("unknown field"));
 
+        for kind in OUTPUT_TYPES {
+            parse_effective_header(&json!({"outputs": [{"name": "x", "type": kind}]}))
+                .unwrap_or_else(|error| panic!("{kind} is an output type: {error:#}"));
+        }
+        let error = parse_effective_header(&json!({
+            "outputs": [{"name": "answer"}, {"name": "x", "type": "list"}],
+        }))
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("output `x` declares type `list`"),
+            "{error:#}"
+        );
+
         let error = parse_effective_header(&json!({"effects": "durable"})).unwrap_err();
         assert!(error.to_string().contains("unknown variant"));
     }
@@ -680,7 +720,7 @@ mod tests {
         );
 
         let provider: crate::ProviderConfig = serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {
                 "kind": "admitted_local_worker",
                 "execute": "worker:fixtures/local-recorded",
@@ -776,7 +816,7 @@ mod tests {
 
     fn provider_with(transport: serde_json::Value) -> crate::ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": transport,
         }))
         .unwrap()
@@ -862,7 +902,7 @@ mod tests {
 
     fn provider_with_tool_choice(tool_choice: serde_json::Value) -> crate::ProviderConfig {
         let mut value = json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid/v1"}
         });
         if !tool_choice.is_null() {

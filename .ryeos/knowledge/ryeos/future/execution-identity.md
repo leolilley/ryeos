@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T04:21:33Z:efab33de38ae35f4124527ee7e6d4bf5980e992f567078d406993b0cc014f09b:y4Z+pU1Qq3FNXxigVmNcegosEdph/cTWFL8fwmJ9p4OGDZxl0c9myuP3PPzivwZ+tMQxIbrhi7FKMvB5kerqAQ==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:2587d99d8459f68a87aecae450a2113c461728dd0c7b070fd40f80d921c366bf:wC2fkenMEHOKbDA2tkaO+ie2dszZLK9ELo2wDUN9hpbG/lMyP4oiIkI3AMJ3F9b5d+Fk7ERusc+pCZjHiL1cAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, identity, hardware, inference, tinygrad, evidence]
 version: "0.3.0"
@@ -22,7 +22,7 @@ The missing coordinate is now split at the correct lifecycle boundaries:
   selected before one launch;
 - an observed execution realization is a distinct optional evidence object and
   is not fabricated by echoing the admitted hash; and
-- capsules and local provider coordinates retain the admitted realization.
+- admitted launch capsules and local provider coordinates retain the admitted realization.
 
 The local-inference fixture currently publishes recorded evidence with its
 admitted realization and no observed realization. That absence is meaningful:
@@ -82,7 +82,7 @@ The landed content-addressed identity family carries named mechanical tranches:
   identity input.
 
 Canonical digests name each object. Nodes probe and attest their stable
-identity at boot; launch admission creates the exact realization; capsules
+identity at boot; launch admission creates the exact realization; admitted launch capsules
 seal it; effect records carry admitted and observed realization fields only
 where their observation boundary can honestly claim them. Remote providers do
 not acquire a local execution realization merely because RyeOS called them.
@@ -103,7 +103,7 @@ Boot identity cannot absorb per-program kernels, model bytes, or mutable policy;
 launch realization cannot pretend it observed what actually executed; an
 observation cannot rewrite the already admitted launch. The three objects keep
 those claims separate while making portable execution a matching problem:
-nodes advertise identities, capsules carry requirements, sealed work re-derives
+nodes advertise identities, admitted launch capsules carry requirements, sealed work re-derives
 where qualification matches, and recorded evidence replays where it does not.
 
 ## Remaining increments
@@ -128,6 +128,6 @@ where qualification matches, and recorded evidence replays where it does not.
 
 - the serious remote model/device profile is admitted;
 - sealed local qualification begins (observed tranche values arrive);
-- the first cross-node capsule migration is attempted;
+- the first cross-node admitted launch capsule migration is attempted;
 - anyone proposes trusting a device claim further than self-attestation
   reaches — that conversation is TEE territory and deserves its own note.

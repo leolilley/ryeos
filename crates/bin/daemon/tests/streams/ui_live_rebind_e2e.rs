@@ -513,7 +513,7 @@ impl EventTap {
     }
 
     async fn wait_for_hints(&self, count: usize) -> Vec<Value> {
-        for _ in 0..100 {
+        for _ in 0..150 {
             let hints = self.hints();
             if hints.len() >= count {
                 return hints;

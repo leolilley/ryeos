@@ -511,6 +511,7 @@ fn present_admitted_executions(
     let context = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: owner.to_owned(),
         caller_scopes: scopes.to_vec(),
+        caller_grant: None,
         engine: provenance.request_engine().clone(),
         requested_call: None,
         // A validate-only presentation of what a worker may launch; no
@@ -1528,6 +1529,10 @@ mod tests {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-test",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-test",
         })
         .unwrap();

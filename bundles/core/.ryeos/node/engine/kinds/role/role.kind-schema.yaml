@@ -1,0 +1,28 @@
+# ryeos:signed:2026-12-12T03:51:32Z:14c48872d8974695d519368c5e80b98b88b2b582a86336c3e80b530fbf23b7ff:8SGrE0ZTZFL8pjpsIkkEMF3Tk7lF/FmFdVdiC6bLfH8Z6YK+VY3+gw54VuI4hv1v7T+yPXIycA1Q76WVDJCdAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "engine/kinds/role"
+version: "1.0.0"
+# `role` items name a set of capabilities a grant may give by naming the role.
+# They live under `<space>/.ryeos/node/roles/<name>.yaml` and are read at each
+# authority check, never at start, so a changed role applies on the next
+# request. A role is not executable; root-execute lookups against `role:*`
+# refs yield 501 the same way `node:*` and `config:*` do. The body's fields
+# are read and validated by the role reader, not by this schema.
+location:
+  directory: node/roles
+effective_trust:
+  include_references: false
+resolution: []
+formats:
+  - extensions: [".yaml", ".yml"]
+    parser: parser:ryeos/core/yaml/yaml
+    signature:
+      prefix: "#"
+composer: handler:ryeos/core/identity
+composed_value_contract:
+  root_type: mapping
+  required: {}
+metadata:
+  rules:
+    name:
+      from: filename
+      required: true

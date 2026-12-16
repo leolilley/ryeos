@@ -139,13 +139,21 @@ pub enum DispatchError {
     /// Service capability denied — the caller lacks the scope required
     /// by the service handler's declared capabilities.
     #[error(
-        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}'"
+        "service '{service_ref}' denied: caller scopes {caller_scopes:?} do not include required '{required}' ({reason_code}: {reason})"
     )]
     ServiceCapDenied {
         service_ref: String,
         required: String,
         caller_scopes: Vec<String>,
+        /// The authority check's typed reason (`capability_missing`,
+        /// `scope_outside`, `resource_outside`, `condition_unmet`).
+        reason_code: &'static str,
+        reason: String,
     },
+    /// The node could not tell whether the caller's grant allows the service:
+    /// a cause of the node's own, never a missing or unmet piece of the grant.
+    #[error("service '{service_ref}': authority unavailable: {cause}")]
+    AuthorityUnavailable { service_ref: String, cause: String },
     /// The service handler itself refused the call as forbidden, for the
     /// reason it gives. The caller held the service's declared capabilities
     /// (that check is `ServiceCapDenied`); this is the handler's own rule.
@@ -396,6 +404,19 @@ pub enum DispatchError {
         warning_count: usize,
         details: ContractViolationDetails,
     },
+    /// The item's parsed source value breaks its kind's source contract,
+    /// before composition. Names the item and the layer it was read from;
+    /// `details` carries the per-field violations.
+    #[error(
+        "source contract violation: `{canonical_ref}` in the {layer} layer ({error_count} errors, {warning_count} warnings)"
+    )]
+    SourceValueContractViolation {
+        canonical_ref: String,
+        layer: String,
+        error_count: usize,
+        warning_count: usize,
+        details: ContractViolationDetails,
+    },
     /// The daemon cannot prove that a previously reserved hook action is safe
     /// to issue again, or the durable identity/response record drifted. This is
     /// always fatal and non-retryable: retrying could duplicate an external
@@ -638,6 +659,7 @@ impl DispatchError {
             | Self::ProjectionInvariant { .. }
             | Self::InvalidLaunchMode { .. }
             | Self::ComposedValueContractViolation { .. }
+            | Self::SourceValueContractViolation { .. }
             | Self::UnknownTargetSite { .. }
             | Self::TargetSiteUnsupported { .. }
             | Self::TargetSiteResolutionFailed { .. } => StatusCode::BAD_REQUEST,
@@ -667,9 +689,9 @@ impl DispatchError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             Self::StreamingNotDetachable => StatusCode::BAD_REQUEST,
-            Self::ProcessCreationBusy { .. } | Self::ShuttingDown => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::ProcessCreationBusy { .. }
+            | Self::ShuttingDown
+            | Self::AuthorityUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
             Self::HookDispatchIntegrity { .. }
             | Self::RecordingIntegrity { .. }
             | Self::RuntimeActionOutcomeUnknown { .. }
@@ -729,6 +751,7 @@ impl DispatchError {
             Self::ProjectSource(_) => "project_source",
             Self::ServiceHandlerMissing { .. } => "service_handler_missing",
             Self::ServiceCapDenied { .. } => "service_cap_denied",
+            Self::AuthorityUnavailable { .. } => "authority_unavailable",
             Self::ServiceRefused { .. } => "service_refused",
             Self::ServiceUnavailable { .. } => "service_unavailable",
             Self::ServiceNotInstalled { .. } => "service_not_installed",
@@ -762,6 +785,7 @@ impl DispatchError {
             Self::StreamingNotDetachable => "streaming_not_detachable",
             Self::InvalidLaunchMode { .. } => "invalid_launch_mode",
             Self::ComposedValueContractViolation { .. } => "contract_violation",
+            Self::SourceValueContractViolation { .. } => "source_contract_violation",
             Self::UnknownTargetSite { .. } => "unknown_target_site",
             Self::TargetSiteUnsupported { .. } => "target_site_unsupported",
             Self::TargetSiteResolutionFailed { .. } => "target_site_resolution_failed",
@@ -1289,6 +1313,24 @@ mod tests {
             details: sample_details(),
         };
         assert_eq!(e.code(), "contract_violation");
+    }
+
+    #[test]
+    fn source_contract_violation_has_its_own_code_and_a_bad_request_status() {
+        let e = DispatchError::SourceValueContractViolation {
+            canonical_ref: "work:foo/bar".to_string(),
+            layer: "project".to_string(),
+            error_count: 1,
+            warning_count: 0,
+            details: sample_details(),
+        };
+        assert_eq!(e.code(), "source_contract_violation");
+        assert_eq!(e.http_status(), StatusCode::BAD_REQUEST);
+        let text = e.to_string();
+        assert!(
+            text.contains("work:foo/bar") && text.contains("project layer"),
+            "{text}"
+        );
     }
 
     #[test]

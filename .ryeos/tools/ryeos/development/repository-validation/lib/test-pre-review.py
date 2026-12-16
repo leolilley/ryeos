@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T21:26:50Z:7228417da366de4fc5a4b4558cf1a32536df70eb808bbaffcf886a411c2eb4bb:9q1iof8in7imI5g38SuP2cR6wNvM3mpIXPIgqiDfv+cMCX5WcVhGddUmDagytLr5oSENyDefAZqTR/KfuY/2Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T10:41:56Z:2163f6e5c22c0bfe6d13298e3bca2267f57d93cd480d42c6e5d98d518dde7cbe:+Wa6G0J2Qd2YCSLsCKrIxuP/ozvdF68LRunU4nJKSKWqhLr8SsOapsHv39tjWf1pfMqK8EzKg++qRJLyWRlHAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -113,9 +113,9 @@ class Selection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make(root, "a", "pkg-a", ["x_guard", "loop_guards_e2e", "other", "new_guard_e2e"])
-            self.make(root, "b", "pkg-b", ["member_class_guards", "disclosure_inventory"])
+            self.make(root, "b", "pkg-b", ["z_guards", "disclosure_inventory"])
             guards, excluded = pr.guard_binaries(root, self.data_with(root, ["crates/b/tests/disclosure_inventory.rs"]))
-            self.assertEqual(sorted(guards), [("pkg-a", "x_guard"), ("pkg-b", "disclosure_inventory"), ("pkg-b", "member_class_guards")])
+            self.assertEqual(sorted(guards), [("pkg-a", "x_guard"), ("pkg-b", "disclosure_inventory"), ("pkg-b", "z_guards")])
             self.assertTrue(any(e.startswith("excluded guard loop_guards_e2e: runs in the merge gate") for e in excluded))
             self.assertTrue(any(e.startswith("excluded guard new_guard_e2e: runs in") for e in excluded), "a new *guard*_e2e is reported, not silently skipped")
             self.assertEqual(pr.guard_args([("pkg-a", "x_guard"), ("pkg-b", "y")]), "-p pkg-a -p pkg-b --test x_guard --test y")

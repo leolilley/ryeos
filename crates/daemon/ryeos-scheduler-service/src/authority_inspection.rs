@@ -121,7 +121,7 @@ pub fn schedule_authority_report(
                         .flatten()
                         .filter_map(|expiry| match expiry {
                             GrantExpiry::At(secs) => Some(secs),
-                            GrantExpiry::Never => None,
+                            GrantExpiry::None => None,
                         })
                         .min();
                     if let Some(secs) = soonest
@@ -231,11 +231,18 @@ mod tests {
                 &self.auth_dir(),
                 &self.principal_fp(),
                 &key,
-                &["ryeos.execute.tool.test/job".to_owned()],
-                "schedule owner",
-                &format!("fp:{}", "99".repeat(32)),
+                &ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "schedule owner",
+                    &["ryeos.execute.tool.test/job".to_owned()],
+                ),
                 created_at,
-                &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+                &ryeos_node_runtime::identity::GrantTerms {
+                    issued: ryeos_node_runtime::identity::Issuance::for_tests(&format!(
+                        "fp:{}",
+                        "99".repeat(32)
+                    )),
+                    ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+                },
                 self.identity.signing_key(),
             )
             .unwrap();
@@ -259,7 +266,7 @@ mod tests {
             .unwrap()
             .expect("grant to pin");
             let record = ScheduleSourceRecord {
-                spec_version: 2,
+                spec_version: ryeos_scheduler_contract::SCHEDULE_SPEC_VERSION,
                 schedule_id: schedule_id.to_owned(),
                 item_ref: "tool:test/job".to_owned(),
                 ref_bindings: std::collections::BTreeMap::new(),
@@ -274,6 +281,10 @@ mod tests {
                 project_root: None,
                 registered_at: 1_000,
                 execution: ScheduleExecution {
+                    owner:
+                        "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                            .parse()
+                            .unwrap(),
                     authority: ScheduleExecutionAuthority::Authenticated {
                         principal_id: format!("fp:{}", self.principal_fp()),
                         principal_class: AuthorizedKeyPrincipalClass::LocalClient,

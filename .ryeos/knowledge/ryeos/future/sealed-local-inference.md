@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T04:21:32Z:4d9c8fe38c5fdbab424b3fba7f2445ba42f4c1ed76889a597ad452fe58a0a12b:uoY1JnjbslyCPKrGqYvEoRSLn2y6lTGmIAXqzdP1cjM2cOI0cMuXP6Tw13Fs59KLY9yujioIvSXo1QPoP9N5BQ==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-11T22:09:02Z:e19fb6a12baaa8e529f2383195e2c6e9a3d256cd80ac002e38ec1ae86c51d801:L0M2YhDBvWz70h2X/OBbdz1JcJRECVKDcXjx8PZQWWVTx2toTnHIV5GXMxdCX85QQHh517SPYWzTstPXHfo6CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, inference, tinygrad, sealed, replay]
 version: "0.3.0"
@@ -118,12 +118,12 @@ Only same-scope byte divergence is a sealed substrate-integrity finding.
 
 ## Generation state and search
 
-Recorded prefix, park/resume, and fork capsules may exist before sealed
+Recorded prefix, park/resume, and fork generation-state capsules may exist before sealed
 qualification as integrity-checked continuation state. Their results remain
 recorded and make no uninterrupted-equivalence claim.
 
 After qualification, an interrupted-versus-uninterrupted proof may upgrade a
-matching capsule contract to exact resume/fork. The generic state substrate
+matching generation-state capsule contract to exact resume/fork. The generic state substrate
 remains opaque; the tinygrad provider owns tokens, KV layout, RNG/sampler state,
 compatibility, and semantic validation.
 
@@ -155,7 +155,7 @@ solve -> retain -> admit corpus -> distill/train -> new weight realization
 3. Closed artifact promotion and qualification object.
 4. Two-process byte proof and divergence projection.
 5. Portable target matching and verification-only export.
-6. Exact generation-state qualification where recorded capsule measurements
+6. Exact generation-state qualification where recorded generation-state capsule measurements
    justify it.
 7. Sealed training only after recorded training exposes concrete value and a
    defensible deterministic policy.

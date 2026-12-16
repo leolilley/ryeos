@@ -64,7 +64,7 @@ pub async fn handle(
         .get_spec(&req.schedule_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(Some(spec.execution.principal_id()))?;
+    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
 
     let ScheduleExecutionAuthority::Authenticated {
         principal_class,
@@ -197,7 +197,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/reauthorize",
     endpoint: "scheduler.reauthorize",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/reauthorize"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

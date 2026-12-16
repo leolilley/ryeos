@@ -259,7 +259,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/pull",
     endpoint: "remote.pull",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/pull"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             // The output directory is a host path this service creates and

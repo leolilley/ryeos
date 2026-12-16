@@ -2254,24 +2254,44 @@ impl LiveStateStoreCloseFailure {
             return Err(self);
         }
         let (error, factory, custody) = self.into_parts()?;
+        // A retry is a later look at the same close: the wait for holders
+        // was spent on the first attempt.
         advance_close(
             factory,
             custody.into_inner().unwrap_or_else(|p| p.into_inner()),
             Some(error),
+            std::time::Duration::ZERO,
         )
     }
 }
 /// Wait for in-flight workspace release threads, which hold the store, then
-/// ask for sole ownership.
-fn drain_then_unwrap(shared: Arc<StateStore>) -> std::result::Result<StateStore, Arc<StateStore>> {
+/// wait up to `wait` for every other holder to let go, then ask for sole
+/// ownership. A refusal names the owners still holding a clone.
+fn drain_then_unwrap(
+    shared: Arc<StateStore>,
+    wait: std::time::Duration,
+) -> std::result::Result<StateStore, (Arc<StateStore>, String)> {
     shared.drain_workspace_releases();
-    Arc::try_unwrap(shared)
+    let deadline = std::time::Instant::now() + wait;
+    while Arc::strong_count(&shared) > 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(
+            crate::process::KILL_POLL_INTERVAL_MS,
+        ));
+    }
+    match Arc::try_unwrap(shared) {
+        Ok(store) => Ok(store),
+        Err(shared) => {
+            let refusal = shared.service_owners.refusal(Arc::strong_count(&shared));
+            Err((shared, refusal))
+        }
+    }
 }
 
 fn advance_close(
     factory: Arc<OriginalNativeFactory>,
     custody: StoreCloseCustody,
     prior: Option<anyhow::Error>,
+    wait: std::time::Duration,
 ) -> std::result::Result<ClosedLiveStateStore, LiveStateStoreCloseFailure> {
     let retain =
         |error, custody| LiveStateStoreCloseFailure::new(error, Arc::clone(&factory), custody);
@@ -2279,11 +2299,11 @@ fn advance_close(
         return Err(retain(error, custody));
     }
     let custody = match custody {
-        StoreCloseCustody::Shared(shared) => match drain_then_unwrap(shared) {
+        StoreCloseCustody::Shared(shared) => match drain_then_unwrap(shared, wait) {
             Ok(store) => StoreCloseCustody::Store(store),
-            Err(shared) => {
+            Err((shared, refusal)) => {
                 return Err(retain(
-                    prior.unwrap_or_else(|| anyhow!("live Store still has service owners")),
+                    prior.unwrap_or_else(|| anyhow!(refusal)),
                     StoreCloseCustody::Shared(shared),
                 ));
             }
@@ -2371,6 +2391,7 @@ fn advance_close(
                 launch_task_abort_handles,
                 active_in_process_handlers,
                 workspace_release_tokens: _,
+                service_owners: _,
                 #[cfg(test)]
                     settle_clock_override: _,
             } = store;
@@ -2547,11 +2568,44 @@ mod finalization_source_tests {
 impl StateStore {
     /// Consume the actual Store only after execution/services have drained and
     /// attachment admission has closed. Arc uniqueness alone is insufficient.
+    ///
+    /// Waits up to the graceful-shutdown grace, the budget the attached-thread
+    /// kill already uses, for holders of a Store clone to let go.
     pub fn close_live(
         self: Arc<Self>,
         factory: Arc<OriginalNativeFactory>,
     ) -> std::result::Result<ClosedLiveStateStore, LiveStateStoreCloseFailure> {
-        advance_close(factory, StoreCloseCustody::Shared(self), None)
+        self.close_live_within(
+            factory,
+            std::time::Duration::from_secs(crate::process::MAX_GRACEFUL_SHUTDOWN_GRACE_SECS),
+        )
+    }
+
+    /// [`Self::close_live`] with the wait for holders given.
+    pub fn close_live_within(
+        self: Arc<Self>,
+        factory: Arc<OriginalNativeFactory>,
+        wait: std::time::Duration,
+    ) -> std::result::Result<ClosedLiveStateStore, LiveStateStoreCloseFailure> {
+        advance_close(factory, StoreCloseCustody::Shared(self), None, wait)
+    }
+
+    /// Name an owner that holds a clone of this Store in work that cannot be
+    /// aborted, for as long as the returned guard lives.
+    pub fn register_service_owner(&self, name: &'static str) -> ServiceOwnerGuard {
+        self.service_owners.register(name)
+    }
+
+    /// The live service owners that hold a clone of this Store, as
+    /// "name xN, name xN" (empty when none is named), so an exit that stays
+    /// held can say what holds it.
+    pub fn service_owner_summary(&self) -> String {
+        self.service_owners
+            .names()
+            .iter()
+            .map(|(name, count)| format!("{name} x{count}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 

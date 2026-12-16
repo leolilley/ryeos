@@ -80,6 +80,11 @@ pub enum RuntimeError {
     #[error("retained seat append has an invalid schema")]
     RetentionInvalidSchema,
 
+    /// An `OpenUrl` effect named an address whose scheme is not http, https
+    /// or mailto. The address itself is not repeated.
+    #[error("external URL refused: only http, https and mailto addresses open")]
+    ExternalUrlRefused,
+
     /// The platform key-value store refused a write.
     #[error("storage write refused")]
     StoreWrite,
@@ -104,12 +109,20 @@ impl RuntimeError {
         matches!(self, Self::Network { .. } | Self::UnreadableResponse { .. })
     }
 
+    /// The error code an effect that failed this way reports.
+    pub fn effect_error_code(&self) -> &'static str {
+        match self {
+            Self::ExternalUrlRefused => "external_url_refused",
+            _ => "platform_effect_failed",
+        }
+    }
+
     /// The presentation-layer error for an effect that failed with this error.
     pub fn to_ui_error(&self) -> RyeosUiError {
         if self.is_unknown_delivery() {
-            RyeosUiError::outcome_unknown("platform_effect_failed", self.to_string())
+            RyeosUiError::outcome_unknown(self.effect_error_code(), self.to_string())
         } else {
-            RyeosUiError::definite("platform_effect_failed", self.to_string())
+            RyeosUiError::definite(self.effect_error_code(), self.to_string())
         }
     }
 }

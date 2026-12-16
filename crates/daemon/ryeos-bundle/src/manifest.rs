@@ -2319,7 +2319,7 @@ isolation_backends:
             ryeos_state::project_sync::SyncInclude::for_tests(),
             "the composed table must equal SyncInclude::for_tests"
         );
-        assert_eq!(composed.entries().len(), 18);
+        assert_eq!(composed.entries().len(), 17);
     }
 
     /// Every shipped manifest reads with no requirements, and a manifest that

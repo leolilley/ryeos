@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-13T01:40:35Z:881f590cba049a424868eff38e8d28eb881ec362c96c96b510f1e4db08cbce1e:xvtuaCRwWcCpRZmQX03DKLbnZ72414GfXPS7l5jsd7NqteXE2NnDU5Ssv9o44zKotp1YIsqvXPxbqNl74exOCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T08:28:31Z:787df80210ce9f9f3f0fd7e73f3d871309ea9c7241cdef8858c9fbfef70af1e2:KZiUfaGlHmdZ5IS3lKCEbV599b3AQefUTW2OSdiYBbuu9FSGjob/OCC6nve/xM4I/UbwwfkiPI7b5W2C6DgMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, determinism, replay, cache, evidence, graph]
 version: "0.1.1"
@@ -70,22 +70,24 @@ else that determines behavior.
 
 ## Author covenants
 
-Two properties the contract requires of a `recorded` node, surfaced by the
-first adoption review:
+The covenants a `recorded` node keeps (its result is its entire effect; its
+action payload is stable across runs) and the checks RyeOS applies to them
+now live in `knowledge:ryeos/standard/graphs/authoring`. Still future:
 
-1. **Result completeness.** Replay serves the stored result and executes
-   nothing: any write the action performs — workspace output, a knowledge
-   append, external mutation — silently does not happen on a replayed
-   dispatch. A node is eligible for `recorded` only when its result
-   envelope IS its entire observable effect. Anything else is `live`.
-2. **Run-stable action payloads.** The action payload is the record's
-   identity. A run-scoped value in the params — a thread id, a timestamp, a
-   fresh token — makes every key unique: a permanent miss on every run and
-   a one-shot record published per dispatch. Retention prunes never-replayed
-   rows before replayed ones, so that churn cannot evict a banked record,
-   but the misses and the index pressure remain the author's bill. Keep
-   run-scoped values out of recorded nodes' params, or leave the node
-   `live`.
+- **A compile-time finding** when a durable node's callee resolves to a known
+  item whose declaration shows writes beyond its result. The dispatch-time
+  refusal from the admitted launch is the authority; the finding would only
+  warn early, since a later version of the callee may differ. Graph compile
+  runs in the graph effective validator over the composed view alone, with no
+  item resolution and no findings channel in its response, so this needs both.
+- **A doctor row** naming each (graph, node) whose durable records were
+  published and never replayed across at least N runs: the symptom of a
+  run-scoped value arriving through `state` or `inputs`, which the compile
+  rule cannot see. N is signed node configuration with a stated default. The
+  replay index rows carry no graph or node, so the row reads each record's
+  authorization (source definition and node) from its object, and the CLI
+  reads node state only through the offline native host while the daemon is
+  stopped.
 
 ## Mechanism
 
@@ -99,7 +101,7 @@ first adoption review:
 2. **Object**: `graph_node_effect_record` — `{schema, kind, cache_key,
    effective_definition_digest, graph_id, node, action_digest, class,
    result, produced_by_thread, receipt_identity}`. Content-addressed;
-   a state-store index maps `cache_key → record hash` (the admitted-capsule
+   a state-store index maps `cache_key → record hash` (the admitted-launch-capsule
    indexing pattern).
 3. **Publication fence**: unchanged in spirit from today's in-run rule —
    a record becomes durable only after the producing run's checkpoint is

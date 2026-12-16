@@ -48,7 +48,7 @@ pub async fn handle(
     if spec.execution.principal_id() == scheduler.identity().principal_id() {
         ctx.require_verified()?;
     } else {
-        ctx.require_owner(Some(spec.execution.principal_id()))?;
+        ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
     }
 
     if !spec.enabled {
@@ -86,7 +86,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/pause",
     endpoint: "scheduler.pause",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/pause"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

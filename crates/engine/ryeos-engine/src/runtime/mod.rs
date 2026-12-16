@@ -15,6 +15,8 @@
 
 pub mod config_schema;
 pub mod handlers;
+#[cfg(test)]
+mod shipped_tool_schema_tests;
 
 pub use handlers::runtime_config::{LiteralRuntimeArgument, RuntimeArgument};
 
@@ -754,23 +756,24 @@ pub(crate) fn compile_with_handlers_and_execution_root(
                 }
             }
         }
+        if let Some(spec) = kind_runtime
+            && let Some(key) = spec.unclaimed_key(obj)
+        {
+            return Err(EngineError::UnknownRuntimeBlock {
+                key: key.to_owned(),
+                kind: intermediate.kind.clone(),
+                source_path: intermediate.source_path.clone(),
+            });
+        }
         for key in obj.keys() {
-            let (ignored, claimed) = match kind_runtime {
-                Some(spec) => (
-                    spec.ignored_keys.iter().any(|candidate| candidate == key),
-                    spec.handlers
-                        .iter()
-                        .any(|declaration| declaration.type_ == *key),
-                ),
-                None => (
-                    ignored_keys.iter().any(|candidate| candidate == key),
-                    registry.get(key).is_some(),
-                ),
+            let ignored = match kind_runtime {
+                Some(spec) => spec.ignored_keys.iter().any(|candidate| candidate == key),
+                None => ignored_keys.iter().any(|candidate| candidate == key),
             };
             if ignored {
                 continue;
             }
-            if !claimed || registry.get(key).is_none() {
+            if registry.get(key).is_none() {
                 return Err(EngineError::UnknownRuntimeBlock {
                     key: key.clone(),
                     kind: intermediate.kind.clone(),

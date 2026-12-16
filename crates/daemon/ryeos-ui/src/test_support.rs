@@ -574,6 +574,7 @@ pub fn launch_context(
                 attenuated: Vec::new(),
                 art: BTreeMap::new(),
                 project_source_ceiling_digest: String::new(),
+                forms: Default::default(),
             },
         }),
         presentation:
@@ -680,7 +681,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 6,
+                        schema: 7,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -703,6 +704,7 @@ fn test_node_policy(
                             max_replay_frame_bytes: 4194304,
                         },
                         public_origin,
+                        frame_ancestors: Vec::new(),
                     },
                 ),
                 seat_reads,
@@ -1054,6 +1056,7 @@ fn build_app_state(
         extensions: {
             let ext = ryeos_app::extension_state::ExtensionState::new();
             ext.insert(std::sync::Arc::new(crate::UiState::new()));
+            ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
@@ -1184,6 +1187,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {
@@ -1230,4 +1234,17 @@ where
 {
     crate::seat_auth::with_compiled_ui_source_session(session, attachment, None, false, future)
         .await
+}
+
+/// The context the session verifier hands a handler for the live cookie of
+/// `session_id`, holding `scopes`. A `session:` principal string alone is not
+/// a browser session: the session id travels in the minted grant.
+pub fn session_handler_context(
+    session_id: &str,
+    scopes: Vec<String>,
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::invokers::browser_session_invocation::session_route_principal(session_id, None, &[]);
+    principal.scopes = scopes;
+    principal.handler_context()
 }

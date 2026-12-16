@@ -307,6 +307,7 @@ async fn history(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let RouteInvocationResult::Principal(principal) =
         ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {

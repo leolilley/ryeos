@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T23:26:25Z:104a688f425d16ba0cb0020c5ca4173488f8983ee4ddf3d280246c6aca32246b:ClFW/bT+HdGJWIGYjhLzUp9MgXcpL2utzRRy2rMDDEemNExDYgyPj+UoFYcQM5pGdxGqfOXcUpHYO45r+fmFAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T00:04:14Z:b50498863605e470ef517f048f165b0c923a9bfec4dac2143baa2f72451d792f:xOena3Ii//Cj9kXNgMNnwL0mXMamhu+/fLgPUUCrqbTZhRfMXIXVRPlYHvqKAUvp0gXADvDpUKPNlJRZu8G8Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, doctor]
@@ -173,6 +173,10 @@ Every node runs `ryeos node reset execution-history --confirm --schema-cut-from 
 Operator note for the turn metrics cut, epoch 155.
 
 Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 155` on its next upgrade (a node at epoch 154 uses `--schema-cut-from 154`). The thread snapshot is now schema 16: a terminal snapshot records the run's turn metrics, the daemon's own elapsed time, paused time, step count and compaction count. Snapshots written before this are refused rather than read, so the reset clears them. No other step is needed.
+
+Operator note for the thread input origin cut, epoch 157.
+
+Every node runs `ryeos node reset execution-history --confirm --schema-cut-from <the node's current epoch> --schema-cut-to 157` on its next upgrade; the reset accepts any earlier epoch in one step. A thread's later inputs are now recorded with origin `input`, where earlier stores recorded `operator`. Thread history holding the old origin is not read, so the reset clears it.
 
 Operator note for the spend unit cut, epoch 156.
 

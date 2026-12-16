@@ -20,6 +20,7 @@ pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-forwarded-request-v1",
     "ryeos-principal-event-v1",
     "ryeos-principal-pin-v1",
+    "ryeos-principal-record-inception-v1",
     "ryeos-publication-index-v1",
     "ryeos-publication-node-v1",
     "ryeos-publication-v1",

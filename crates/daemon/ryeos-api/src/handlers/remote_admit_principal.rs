@@ -238,7 +238,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/admit-principal",
     endpoint: "remote.admit-principal",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admit-principal"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
@@ -260,9 +259,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fingerprint,
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &["ryeos.execute.service.remote/admit-principal".to_string()],
-            "test-principal",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-principal",
+                &["ryeos.execute.service.remote/admit-principal".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.identity.signing_key(),
@@ -280,9 +280,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &lillux::signature::compute_fingerprint(vk),
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "origin-node",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "origin-node",
+                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.threads.site_id(),

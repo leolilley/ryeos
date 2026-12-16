@@ -51,7 +51,10 @@ CREATE TABLE IF NOT EXISTS threads (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     started_at TEXT,
-    finished_at TEXT
+    finished_at TEXT,
+    -- The identity that owns the thread, derived from the birth events
+    -- (projection/owner.rs); NULL for a thread owned by no identity.
+    owner TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_threads_chain_root ON threads(chain_root_id);
@@ -59,6 +62,7 @@ CREATE INDEX IF NOT EXISTS idx_threads_status ON threads(status);
 CREATE INDEX IF NOT EXISTS idx_threads_created_at ON threads(created_at);
 CREATE INDEX IF NOT EXISTS idx_threads_updated_at ON threads(updated_at);
 CREATE INDEX IF NOT EXISTS idx_threads_project_root ON threads(project_root);
+CREATE INDEX IF NOT EXISTS idx_threads_owner ON threads(owner, created_at, thread_id);
 
 CREATE TABLE IF NOT EXISTS chain_retention (
     chain_root_id TEXT PRIMARY KEY,
@@ -384,7 +388,7 @@ pub(super) const PROJECTION_APP_ID: i32 = 0x5259_504a;
 /// are detected automatically by the spec fingerprint in
 /// [`projection_schema_epoch`]. Adding derivation for a brand-new event type
 /// also needs no bump (there are no past events of that type to re-derive).
-pub(super) const PROJECTION_DERIVATION_VERSION: u64 = 3;
+pub(super) const PROJECTION_DERIVATION_VERSION: u64 = 4;
 
 /// The projection schema epoch, stored in SQLite's `PRAGMA user_version`.
 ///
@@ -633,6 +637,12 @@ pub(super) fn projection_schema_spec() -> sqlite_schema::SchemaSpec {
                     },
                     sqlite_schema::ColumnSpec {
                         name: "finished_at",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: false,
+                    },
+                    sqlite_schema::ColumnSpec {
+                        name: "owner",
                         col_type: "TEXT",
                         pk: false,
                         not_null: false,
@@ -1641,6 +1651,12 @@ pub(super) fn projection_schema_spec() -> sqlite_schema::SchemaSpec {
                 name: "idx_threads_project_root",
                 table: "threads",
                 columns: &["project_root"],
+                unique: false,
+            },
+            sqlite_schema::IndexSpec {
+                name: "idx_threads_owner",
+                table: "threads",
+                columns: &["owner", "created_at", "thread_id"],
                 unique: false,
             },
             sqlite_schema::IndexSpec {

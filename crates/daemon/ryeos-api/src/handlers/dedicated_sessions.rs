@@ -186,7 +186,10 @@ fn owned_session(
             "hosted execution projection contradicts its authoritative chain",
         ));
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -214,7 +217,10 @@ fn owned_session_placement(
     {
         return Err(HandlerError::NotFound);
     }
-    ctx.require_owner(Some(&session.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::session_owner(state, &session)?.as_ref(),
+    )?;
     Ok(session)
 }
 
@@ -249,14 +255,20 @@ async fn status(
                 "hosted execution projection contradicts its authoritative chain",
             ));
         }
-        ctx.require_owner(Some(&session.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::session_owner(&state, session)?.as_ref(),
+        )?;
     }
     let handoff = state
         .state_store
         .with_state_db(|db| latest_handoff_job_for_chain(db, &req.chain_root_id))
         .map_err(internal)?;
     if let Some((_job, operation)) = &handoff {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(&state, operation)?.as_ref(),
+        )?;
     }
     if session.is_none() && handoff.is_none() {
         return Err(HandlerError::NotFound);
@@ -4541,7 +4553,10 @@ async fn resume_committed_handoff_locked(
         .with_state_db(|db| source_handoff_job_for_request(db, req))
         .map_err(internal)?
     {
-        ctx.require_owner(Some(&operation.owner_principal))?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+        )?;
         if let Some(terminal) =
             fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
         {
@@ -4657,7 +4672,10 @@ async fn resume_committed_handoff_locked(
             "handoff retry differs from the committed source operation".into(),
         ));
     }
-    ctx.require_owner(Some(&operation.owner_principal))?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::handoff_owner(state, &operation)?.as_ref(),
+    )?;
     if let Some(terminal) =
         fold_rooted_source_handoff_terminal(state, &job, &operation).map_err(internal)?
     {
@@ -7018,6 +7036,15 @@ pub fn accept_refusal_error(
     }
 }
 
+/// A typed 409 refusal of an approval decision, named by `code`.
+fn approval_refusal(code: &str, error: &str) -> HandlerError {
+    HandlerError::Structured {
+        code: code.to_owned(),
+        status: 409,
+        body: json!({"code": code, "error": error}),
+    }
+}
+
 /// The typed refusal for a decision naming an option set other than the one
 /// the approval recorded when it arrived, or `None` when they agree.
 pub fn approval_option_set_refusal(
@@ -7151,15 +7178,21 @@ async fn resolve_approval(
         .map_err(internal)?
         .into_iter()
         .find(|approval| approval.approval_id == req.approval_id && approval.state == "pending")
-        .ok_or(HandlerError::NotFound)?;
+        .ok_or_else(|| {
+            approval_refusal(
+                "approval_not_pending",
+                "this approval is not pending: it was already decided, expired or never existed on this session; read the approvals again",
+            )
+        })?;
     if session.worker_boot_epoch != Some(approval.worker_boot_epoch) {
         return Err(HandlerError::BadRequest(
             "approval belongs to a stale worker epoch".into(),
         ));
     }
     if approval.request_digest != req.request_digest {
-        return Err(HandlerError::BadRequest(
-            "approval request digest does not match pending authority".into(),
+        return Err(approval_refusal(
+            "approval_request_stale",
+            "the decision is bound to a request other than the one this approval now records; read the approval again and decide on what it records",
         ));
     }
     if let Some(refusal) = approval_option_set_refusal(&approval, &req.option_set_digest) {
@@ -7200,7 +7233,19 @@ async fn resolve_approval(
             &decision_digest,
             &reservation_token,
         )
-        .map_err(internal)?;
+        .map_err(|error| {
+            if error
+                .downcast_ref::<ryeos_app::runtime_db::ApprovalDecisionLostCas>()
+                .is_some()
+            {
+                approval_refusal(
+                    "approval_decision_lost",
+                    "another decision, an expiry or a changed request reached this approval first; read the approvals again",
+                )
+            } else {
+                internal(error)
+            }
+        })?;
     let decision_operation_id = ryeos_state::objects::canonical_value_digest(&json!({
         "schema":"ryeos.hosted_approval_decision_fact.v1",
         "chain_root_id":session.chain_root_id,
@@ -12236,7 +12281,6 @@ pub const STATUS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/status",
     endpoint: "worker-executions.status",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/status"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StatusRequest = crate::handler_error::parse_request(params)?;
@@ -12249,7 +12293,6 @@ pub const CANDIDATE_RESULT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/candidate-result",
     endpoint: "worker-executions.candidate-result",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/candidate-result"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ryeos_app::hosted_candidate_result::HostedCandidateResultRequest =
@@ -12263,7 +12306,6 @@ pub const CHECKPOINT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/checkpoint",
     endpoint: "worker-executions.checkpoint",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/checkpoint"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CheckpointRequest = crate::handler_error::parse_request(params)?;
@@ -12276,7 +12318,6 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resume",
     endpoint: "worker-executions.resume",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resume"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ResumeRequest = crate::handler_error::parse_request(params)?;
@@ -12289,7 +12330,6 @@ pub const HANDOFF_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff",
     endpoint: "worker-executions.handoff",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: HandoffRequest = crate::handler_error::parse_request(params)?;
@@ -12302,7 +12342,6 @@ pub const HANDOFF_PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/handoff-preflight",
     endpoint: "worker-executions.handoff-preflight",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/handoff-preflight"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: HandoffPreflightRequest = crate::handler_error::parse_request(params)?;
@@ -12315,7 +12354,6 @@ pub const COMMAND_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/command",
     endpoint: "worker-executions.command",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/command"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CommandRequest = crate::handler_error::parse_request(params)?;
@@ -12328,7 +12366,6 @@ pub const COMMAND_OBSERVATION_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor 
     service_ref: "service:worker-executions/command-observation",
     endpoint: "worker-executions.command-observation",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/command-observation"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: CommandObservationRequest = crate::handler_error::parse_request(params)?;
@@ -12343,7 +12380,6 @@ pub const APPROVALS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/approvals",
     endpoint: "worker-executions.approvals",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.worker-executions/approvals"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ApprovalListRequest = crate::handler_error::parse_request(params)?;
@@ -12356,7 +12392,6 @@ pub const RESOLVE_APPROVAL_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/resolve-approval",
     endpoint: "worker-executions.resolve-approval",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/resolve-approval"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ApprovalResolveRequest = crate::handler_error::parse_request(params)?;
@@ -12369,7 +12404,6 @@ pub const TERMINATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/terminate",
     endpoint: "worker-executions.terminate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/terminate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: TerminateRequest = crate::handler_error::parse_request(params)?;
@@ -12382,10 +12416,6 @@ pub const PUBLISH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/publish",
     endpoint: "worker-executions.publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.service.worker-executions/publish",
-        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-    ],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: PublishRequest = crate::handler_error::parse_request(params)?;
@@ -12398,7 +12428,6 @@ pub const VALIDATE_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/validate-candidate-closure-and-base",
     endpoint: "worker-executions.validate-candidate-closure-and-base",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/validate-candidate-closure-and-base"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: ValidateCandidateRequest = crate::handler_error::parse_request(params)?;
@@ -12413,7 +12442,6 @@ pub const START_CANDIDATE_EVALUATION_DESCRIPTOR: ServiceDescriptor = ServiceDesc
     service_ref: "service:worker-executions/start-candidate-evaluation",
     endpoint: "worker-executions.start-candidate-evaluation",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-evaluation"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StartCandidateEvaluationRequest = crate::handler_error::parse_request(params)?;
@@ -12428,7 +12456,6 @@ pub const START_CANDIDATE_INTEGRATION_DESCRIPTOR: ServiceDescriptor = ServiceDes
     service_ref: "service:worker-executions/start-candidate-integration",
     endpoint: "worker-executions.start-candidate-integration",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/start-candidate-integration"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: StartCandidateIntegrationRequest =
@@ -12444,7 +12471,6 @@ pub const QUALIFY_CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/qualify-candidate",
     endpoint: "worker-executions.qualify-candidate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/qualify-candidate"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: QualifyCandidateRequest = crate::handler_error::parse_request(params)?;
@@ -12457,7 +12483,6 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:worker-executions/discard",
     endpoint: "worker-executions.discard",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.worker-executions/discard"],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: DiscardRequest = crate::handler_error::parse_request(params)?;
@@ -12466,6 +12491,9 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(test)]
+#[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
+mod ceiling_preflight_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
@@ -12964,6 +12992,7 @@ mod tests {
                 }],
                 &metadata,
                 &owner,
+                serde_json::json!({"child_thread_id": child_id, "spawn_reason": "dispatch"}),
             )
             .expect("publish in-process child");
         owner

@@ -1473,6 +1473,7 @@ mod tests {
             state,
             publication: None,
             webhook_dedupe,
+            arrival: Default::default(),
         }
     }
 

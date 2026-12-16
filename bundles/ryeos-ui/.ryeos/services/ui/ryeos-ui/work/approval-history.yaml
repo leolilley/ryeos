@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-03T00:43:27Z:ef611ffc067e4f2404bcdd8bc88b3788e7e03582eab2d32b81ae02bdc875c9ab:XIKh9cp+0FGVgFjRhTFYbt8smyfYNLe52QhSnMIx+fdACvtaWLUWzwQ45E81IBKPUEoB9ZM+IJuxIM4eW6pnAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T04:19:10Z:ecccaa6fc5d644eb717927c4129348a0f710ee5d025f1888781792a12ef82dac:i/S/O4j/hKz0qTu49NozgiRkbXRYMlMKH9ZS++93q7XHdV/vDo5/W/0/R082l6svx1rcqH0XnEeqVdXnzZk8Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/work/approval-history
 version: "1.0.0"
-description: Bounded principal/project history of terminal hosted-worker approval projections.
+description: Bounded history of terminal hosted-worker approval projections of the caller's own sessions, newest session first and the newest approval within each session. One call reads one page of the caller's threads; a page may hold no rows and still carry a next_cursor.
 endpoint: ui.ryeos.work.approval-history
-class: owner_filtered
+owner:
+  record_kind: thread
+  of: caller
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
@@ -13,6 +15,7 @@ availability: daemon_only
 disclosure:
   principal:
     - /schema_version
+    - /next_cursor
     - /history/*/schema_version
     - /history/*/kind
     - /history/*/chain_root_id

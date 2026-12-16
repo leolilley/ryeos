@@ -397,7 +397,7 @@ fn resolve_compiled_ui_session(
     let caller_matches = if ctx.verified {
         ctx.fingerprint == session.principal_id
     } else {
-        ctx.fingerprint.strip_prefix("session:") == Some(session_id)
+        ctx.browser_session_id() == Some(session_id)
     };
     if !caller_matches
         || dispatch.attachment.compiled_binding.binding.principal_id != session.principal_id
@@ -431,6 +431,19 @@ impl SeatCaller {
             Self::Attachment(attachment) => &attachment.compiled_binding.binding.principal_id,
             Self::Operator { principal_id } => principal_id,
         }
+    }
+
+    /// The identity the key this seat acts as acts for on this node now,
+    /// refused typed by cause as for any caller: a node that cannot resolve
+    /// owners answers 503, a key that acts for no identity 403.
+    pub fn require_identity(
+        &self,
+        state: &AppState,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+        ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            self.principal_id(),
+        )
     }
 
     /// Exact descriptor-rooted project access with its owner retained.  This
@@ -472,7 +485,7 @@ pub fn require_seat_caller(
     if let Some(attachment) = compiled_ui_attachment() {
         return Ok(SeatCaller::Attachment(attachment));
     }
-    if let Some(session_id) = ctx.fingerprint.strip_prefix("session:") {
+    if let Some(session_id) = ctx.browser_session_id() {
         let valid = get_ui_state(state)
             .ok_or_else(|| HandlerError::Internal("UiState not set".into()))?
             .browser_sessions
@@ -579,6 +592,7 @@ mod tests {
                     attenuated: Vec::new(),
                     art: Default::default(),
                     project_source_ceiling_digest: String::new(),
+                    forms: Default::default(),
                 },
             }),
             presentation:
@@ -782,6 +796,12 @@ mod tests {
         assert!(resolve_compiled_ui_session(&ctx, &store).is_err());
     }
 
+    /// The context the session verifier hands a handler for a live cookie.
+    fn session_context(session_id: &str) -> HandlerContext {
+        crate::invokers::browser_session_invocation::session_route_principal(session_id, None, &[])
+            .handler_context()
+    }
+
     #[tokio::test]
     async fn browser_session_association_refuses_foreign_callers_and_attachments() {
         let store = crate::browser_session::BrowserSessionStore::new();
@@ -795,17 +815,18 @@ mod tests {
         with_compiled_ui_session(&session, retained.clone(), None, async {
             let foreign = HandlerContext::new("another-principal".into(), vec!["*".into()], true);
             assert!(resolve_compiled_ui_session(&foreign, &store).is_err());
-            let other_cookie = HandlerContext::new(
-                format!("session:{}", other.session_id),
-                vec!["*".into()],
-                false,
-            );
+            let other_cookie = session_context(&other.session_id);
             assert!(resolve_compiled_ui_session(&other_cookie, &store).is_err());
             let unsigned_principal =
                 HandlerContext::new(session.principal_id.clone(), vec!["*".into()], false);
             assert!(resolve_compiled_ui_session(&unsigned_principal, &store).is_err());
-            let exact_cookie =
+            let lookalike =
                 HandlerContext::new(format!("session:{}", session.session_id), vec![], false);
+            assert!(
+                resolve_compiled_ui_session(&lookalike, &store).is_err(),
+                "a principal string alone is not the session"
+            );
+            let exact_cookie = session_context(&session.session_id);
             assert!(resolve_compiled_ui_session(&exact_cookie, &store).is_ok());
         })
         .await;

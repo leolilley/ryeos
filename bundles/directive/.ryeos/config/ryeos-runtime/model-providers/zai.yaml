@@ -1,6 +1,7 @@
-# ryeos:signed:2026-12-05T07:30:14Z:064bee0305a7cfedd3e60d4b10a33875d6c812a4b55ae34ff3d877fcf103273b:F7dV4+DqNszqUShx2VI+Ywt2McQ6oPhNK/HVNXcV18AA5Sd/UpmjTgG3AGksUkXJtaLpi801LHJpOXr4TXRnAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T20:52:26Z:249fa3aa424c7974b13e5e412cb6db28b2ef343d95dda44873c76bedc64ff892:XBqA/b1q7ozfM0NcH0LfGcA6tuPsx6bSRDP2uKVcT+Tq5fDJjfEmueHgCQWljhDkd9TD+2ypRNG3oBFo3VSnAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: remote_http
   base_url: "https://api.z.ai/api/paas/v4"

@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:13Z:2bb8d8d7d5e777974d6182b3c9fc6fe96f3e197e6cab67eaf68cfc9fe7167aad:d2TRxB9HO0bDXzLj7g/Fp4xxvMv7GSA/TUGLUjXT8Xg3XkF+Whx4HjyHOUFST3zYTMF1Z0of79wZ4czEB1D9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-15T08:08:38Z:8534f7f047d182d842400a8fe81a7dd6d77319d2f767603ae1565e632a94952f:ItwTAy2LEvDRFwEIF4g7P/y68rSjjpPRn33UwPez5tdL2I2a8MbG84yOx1sZOtNzXv1mHkeUZ4ABO2zo3FcdBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-transfer
 version: "1.0.0"
 description: Publish exact paired presentation transfer phases under the authenticated seat owner
 endpoint: ui.seat.transfer
-class: owner_filtered
+owner:
+  record_kind: thread
+  of: caller
 issues_authority: false
 ui_dispatch: verified
 record_thread: false

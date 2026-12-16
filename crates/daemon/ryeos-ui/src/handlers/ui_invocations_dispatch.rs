@@ -145,9 +145,9 @@ fn validate_surface_open_request(
     Ok(())
 }
 
-/// Extract session_id from the handler context's fingerprint.
+/// The browser session whose cookie admitted the call.
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 /// The context a compiled dispatch runs a service under: the session's
@@ -1827,6 +1827,7 @@ pub(crate) fn prepare_item_ref(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: project_ctx.request_engine.clone(),
         plan_ctx,
         requested_call: None,
@@ -2286,7 +2287,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/invocations/dispatch",
     endpoint: "ui.invocations.dispatch",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
     handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 

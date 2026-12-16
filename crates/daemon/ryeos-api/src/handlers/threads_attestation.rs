@@ -39,7 +39,15 @@ pub async fn handle(
     // The admitted operator, judged by key, audits any thread on its node;
     // every other key reads only a thread it owns.
     if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_err() {
-        ctx.require_owner(view.thread.requested_by.as_deref())?;
+        ctx.require_owner(
+            &state.engine.trust_store,
+            ryeos_app::record_owner::thread_owner(
+                &state,
+                &view.thread.chain_root_id,
+                &view.thread.thread_id,
+            )?
+            .as_ref(),
+        )?;
     }
     let record = state
         .state_store
@@ -69,7 +77,6 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/attestation",
     endpoint: "threads.attestation",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
     handler: |params, ctx, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;

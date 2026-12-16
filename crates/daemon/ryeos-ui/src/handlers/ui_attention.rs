@@ -27,6 +27,7 @@ use ryeos_app::runtime_db::{
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{FailedRunAttention, NewEventRecord};
 use ryeos_engine::config_loading::{ConfigLoadContext, ConfigSpec, ResolveMode};
+use ryeos_state::principal_id::PrincipalId;
 
 pub const CONFIG_REF: &str = "config:ryeos/ui/attention";
 const CONFIG_PATH: &str = "ryeos/ui/attention.yaml";
@@ -37,8 +38,9 @@ const ACK_PAGE_EVENTS: usize = 500;
 const ACK_PAGE_BYTES: usize = 512 * 1024;
 /// Pages read per chain; acknowledgements beyond this are not seen.
 const ACK_MAX_PAGES: usize = 8;
-/// Threads scanned to scope approvals and candidates to one project.
-const MAX_PROJECT_THREADS: usize = 2_000;
+/// Pages of the caller's threads read for retained candidates; past them the
+/// queue says that more remain (`truncated`) instead of reading on.
+const CANDIDATE_MAX_PAGES: usize = 8;
 /// Items scanned per source to find the one being acknowledged.
 const ACK_SCAN_LIMIT: usize = 500;
 
@@ -203,13 +205,20 @@ pub fn load_signed_config(state: &AppState, config_path: &str, config_ref: &str)
 pub fn collect(
     state: &AppState,
     config: &AttentionConfig,
-    owner: &str,
+    owner: &PrincipalId,
     project_root: Option<&Path>,
     limit: usize,
 ) -> Result<Vec<Value>> {
-    let mut items = collect_unacknowledged(state, config, owner, project_root, limit)?;
+    let mut items = collect_unacknowledged(state, config, owner, project_root, limit)?.items;
     items.truncate(limit);
     Ok(items)
+}
+
+/// A queue read: the items and whether the retained-candidate source stopped
+/// at its page bound with more of the caller's threads left unread.
+pub struct Raised {
+    pub items: Vec<Value>,
+    pub truncated: bool,
 }
 
 /// The same queue as [`collect`] without the final truncation, so a caller
@@ -218,14 +227,16 @@ pub fn collect(
 pub fn collect_unacknowledged(
     state: &AppState,
     config: &AttentionConfig,
-    owner: &str,
+    owner: &PrincipalId,
     project_root: Option<&Path>,
     source_limit: usize,
-) -> Result<Vec<Value>> {
-    let mut items = collect_raised(state, config, owner, project_root, source_limit)?;
-    let acknowledgements = acknowledgements(state, owner, &items)?;
-    items.retain(|item| !is_acknowledged(item, &acknowledgements));
-    Ok(items)
+) -> Result<Raised> {
+    let mut raised = collect_raised(state, config, owner, project_root, source_limit)?;
+    let acknowledgements = acknowledgements(state, owner, &raised.items)?;
+    raised
+        .items
+        .retain(|item| !is_acknowledged(item, &acknowledgements));
+    Ok(raised)
 }
 
 /// Counts of a queue by kind, in the config's source order, for the bars.
@@ -297,7 +308,7 @@ fn breakdown<'a>(
 pub fn running(
     state: &AppState,
     config: &AttentionConfig,
-    owner: &str,
+    owner: &PrincipalId,
     project_root: Option<&Path>,
     limit: usize,
 ) -> Result<Value> {
@@ -354,31 +365,19 @@ fn millis_of(iso8601: &str) -> i64 {
 fn collect_raised(
     state: &AppState,
     config: &AttentionConfig,
-    owner: &str,
+    owner: &PrincipalId,
     project_root: Option<&Path>,
     limit: usize,
-) -> Result<Vec<Value>> {
-    let placements = match project_root {
-        None => None,
-        Some(root) => Some(
-            state
-                .threads
-                .list_thread_views_query(
-                    MAX_PROJECT_THREADS,
-                    &ryeos_app::thread_lifecycle::ThreadListFilter {
-                        principal: Some(owner.to_owned()),
-                        project_roots: Some(vec![root.to_path_buf()]),
-                        // A seat is the UI's own session thread, not attention.
-                        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
-                        ..Default::default()
-                    },
-                    ryeos_app::thread_lifecycle::ThreadSort::Newest,
-                )?
-                .into_iter()
-                .map(|thread| thread.item.thread_id)
-                .collect::<BTreeSet<_>>(),
-        ),
+) -> Result<Raised> {
+    // The caller's own threads, seats excluded (a seat is the UI's own session
+    // thread, not attention); sessions are found on them, never by a key.
+    let scope = ryeos_app::thread_lifecycle::ThreadListFilter {
+        owner: Some(owner.clone()),
+        project_roots: project_root.map(|root| vec![root.to_path_buf()]),
+        exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(state)?],
+        ..Default::default()
     };
+    let mut truncated = false;
     let mut items = Vec::new();
     for source in &config.sources {
         match source.query {
@@ -386,11 +385,8 @@ fn collect_raised(
                 let from = items.len();
                 for entry in state
                     .state_store
-                    .pending_dedicated_session_approval_attention(
-                        owner,
-                        placements.as_ref(),
-                        limit,
-                    )?
+                    .pending_dedicated_session_approval_attention(&scope, limit)
+                    .map_err(scan_refusal)?
                 {
                     let profile_accept =
                         ryeos_app::dedicated_session_service::approval_accept_ceiling(
@@ -405,12 +401,22 @@ fn collect_raised(
             }
             Query::CandidatesReady => {
                 let from = items.len();
-                for entry in state.state_store.dedicated_session_candidate_attention(
-                    owner,
-                    placements.as_ref(),
-                    limit,
-                )? {
-                    items.push(candidate_item(source, &entry));
+                let mut after = None;
+                let mut pages = 0;
+                loop {
+                    let page = state
+                        .state_store
+                        .dedicated_session_candidate_attention(&scope, after.as_ref())?;
+                    for entry in &page.rows {
+                        items.push(candidate_item(source, entry));
+                    }
+                    let Some(next) = page.next else { break };
+                    pages += 1;
+                    if pages >= CANDIDATE_MAX_PAGES {
+                        truncated = true;
+                        break;
+                    }
+                    after = Some(next);
                 }
                 fill_placement_projects(state, &mut items[from..])?;
             }
@@ -432,7 +438,19 @@ fn collect_raised(
             .cmp(&right["since_ms"].as_i64())
             .then_with(|| left["id"].as_str().cmp(&right["id"].as_str()))
     });
-    Ok(items)
+    Ok(Raised { items, truncated })
+}
+
+/// A read refused because the caller's live threads outnumber the scan bound
+/// is a typed refusal that names the bound; any other fault is unchanged.
+pub fn scan_refusal(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast_ref::<ryeos_app::state_store::OwnedThreadScanBound>() {
+        Some(bound) => {
+            ryeos_app::handler_error::typed_refusal("attention_scan_bound", 413, bound.to_string())
+                .into()
+        }
+        None => error,
+    }
 }
 
 /// Give each approval or candidate item the project its placement thread ran
@@ -464,7 +482,7 @@ fn fill_placement_projects(state: &AppState, items: &mut [Value]) -> Result<()> 
 /// acknowledged at by `owner`. Read from the item's chain.
 fn acknowledgements(
     state: &AppState,
-    owner: &str,
+    owner: &PrincipalId,
     items: &[Value],
 ) -> Result<BTreeMap<String, i64>> {
     let chains = items
@@ -473,6 +491,7 @@ fn acknowledgements(
         .filter_map(|item| item["subject"]["chain_root_id"].as_str())
         .collect::<BTreeSet<_>>();
     let wanted = [ryeos_state::event_types::ATTENTION_ACKNOWLEDGED.to_owned()];
+    let owner_text = owner.to_string();
     let mut acknowledged = BTreeMap::<String, i64>::new();
     for chain_root_id in chains {
         let mut after = None;
@@ -487,7 +506,7 @@ fn acknowledgements(
             )?;
             for event in &page.events {
                 after = Some(event.chain_seq);
-                if event.payload["principal"] != owner {
+                if event.payload["identity"].as_str() != Some(owner_text.as_str()) {
                     continue;
                 }
                 let (Some(item_id), Some(since_ms)) = (
@@ -527,11 +546,13 @@ fn is_acknowledged(item: &Value, acknowledgements: &BTreeMap<String, i64>) -> bo
 pub fn acknowledge(
     state: &AppState,
     config: &AttentionConfig,
-    owner: &str,
+    owner: &PrincipalId,
     item_id: &str,
 ) -> Result<Value, HandlerError> {
     let internal = |error: anyhow::Error| HandlerError::Internal(format!("{error:#}"));
-    let items = collect_raised(state, config, owner, None, ACK_SCAN_LIMIT).map_err(internal)?;
+    let items = collect_raised(state, config, owner, None, ACK_SCAN_LIMIT)
+        .map_err(internal)?
+        .items;
     let item = items
         .iter()
         .find(|item| item["id"] == item_id)
@@ -563,7 +584,7 @@ pub fn acknowledge(
                     "schema_version": ACK_SCHEMA,
                     "item_id": item_id,
                     "kind": item["kind"],
-                    "principal": owner,
+                    "identity": owner.to_string(),
                     "item_since_ms": item["since_ms"],
                 }),
             }],
@@ -709,6 +730,14 @@ mod tests {
 
     const OWNER: &str = "fp:owner";
     const OTHER: &str = "fp:other";
+
+    fn owner_id() -> PrincipalId {
+        format!("pid:v1:{}", "1".repeat(64)).parse().unwrap()
+    }
+
+    fn other_id() -> PrincipalId {
+        format!("pid:v1:{}", "2".repeat(64)).parse().unwrap()
+    }
 
     fn shipped_config() -> AttentionConfig {
         let path = ryeos_engine::test_support::workspace_root()
@@ -929,7 +958,11 @@ mod tests {
                         ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: Some(if owner == OWNER {
+                owner_id()
+            } else {
+                other_id()
+            }),
         }
     }
 
@@ -953,7 +986,7 @@ mod tests {
             .unwrap();
     }
 
-    fn failed_ids(state: &AppState, owner: &str) -> Vec<String> {
+    fn failed_ids(state: &AppState, owner: &PrincipalId) -> Vec<String> {
         state
             .state_store
             .failed_run_attention(owner, None, &["failed".into(), "timed_out".into()], 50)
@@ -979,15 +1012,15 @@ mod tests {
                 .unwrap();
             finish(&state, id, status);
         }
-        let mut ids = failed_ids(&state, OWNER);
+        let mut ids = failed_ids(&state, &owner_id());
         ids.sort();
         assert_eq!(ids, ["T-mine-failed", "T-mine-timeout"]);
-        assert_eq!(failed_ids(&state, OTHER), ["T-theirs-failed"]);
+        assert_eq!(failed_ids(&state, &other_id()), ["T-theirs-failed"]);
         // No configured statuses means nothing is failed.
         assert!(
             state
                 .state_store
-                .failed_run_attention(OWNER, None, &[], 50)
+                .failed_run_attention(&owner_id(), None, &[], 50)
                 .unwrap()
                 .is_empty()
         );
@@ -995,7 +1028,7 @@ mod tests {
         assert_eq!(
             state
                 .state_store
-                .failed_run_attention(OWNER, None, &["failed".into(), "timed_out".into()], 1)
+                .failed_run_attention(&owner_id(), None, &["failed".into(), "timed_out".into()], 1)
                 .unwrap()
                 .len(),
             1
@@ -1018,7 +1051,7 @@ mod tests {
             .record_child_link("T-parent", "T-child", "graph_step")
             .unwrap();
         finish(&state, "T-child", "failed");
-        assert!(failed_ids(&state, OWNER).is_empty());
+        assert!(failed_ids(&state, &owner_id()).is_empty());
     }
 
     #[test]
@@ -1035,7 +1068,7 @@ mod tests {
         finish(&state, "T-head", "failed");
         let rows = state
             .state_store
-            .failed_run_attention(OWNER, None, &["failed".into()], 10)
+            .failed_run_attention(&owner_id(), None, &["failed".into()], 10)
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].thread_id, "T-head");
@@ -1084,7 +1117,7 @@ mod tests {
         finish(state, id, "failed");
     }
 
-    fn raised_ids(state: &AppState, config: &AttentionConfig, owner: &str) -> Vec<String> {
+    fn raised_ids(state: &AppState, config: &AttentionConfig, owner: &PrincipalId) -> Vec<String> {
         collect(state, config, owner, None, 50)
             .unwrap()
             .into_iter()
@@ -1099,17 +1132,17 @@ mod tests {
         fail_run(&state, "T-a", OWNER);
         fail_run(&state, "T-b", OWNER);
         assert_eq!(
-            raised_ids(&state, &config, OWNER),
+            raised_ids(&state, &config, &owner_id()),
             ["failed_run:T-a", "failed_run:T-b"]
         );
 
-        let first = acknowledge(&state, &config, OWNER, "failed_run:T-a").unwrap();
+        let first = acknowledge(&state, &config, &owner_id(), "failed_run:T-a").unwrap();
         assert_eq!(first["already"], false);
         // Only the acknowledged item is hidden; the other stays raised.
-        assert_eq!(raised_ids(&state, &config, OWNER), ["failed_run:T-b"]);
+        assert_eq!(raised_ids(&state, &config, &owner_id()), ["failed_run:T-b"]);
 
         // A second acknowledgement of a hidden item records nothing.
-        let second = acknowledge(&state, &config, OWNER, "failed_run:T-a").unwrap();
+        let second = acknowledge(&state, &config, &owner_id(), "failed_run:T-a").unwrap();
         assert_eq!(second["already"], true);
         let recorded = state
             .state_store
@@ -1125,7 +1158,7 @@ mod tests {
         assert_eq!(recorded.events.len(), 1);
         let payload = &recorded.events[0].payload;
         assert_eq!(payload["item_id"], "failed_run:T-a");
-        assert_eq!(payload["principal"], OWNER);
+        assert_eq!(payload["identity"], owner_id().to_string());
         assert_eq!(payload["kind"], "failed_run");
     }
 
@@ -1134,14 +1167,16 @@ mod tests {
         let (_dir, _owner, state) = crate::test_support::build_test_state();
         let config = failed_run_config(true);
         fail_run(&state, "T-a", OWNER);
-        acknowledge(&state, &config, OWNER, "failed_run:T-a").unwrap();
-        assert!(raised_ids(&state, &config, OWNER).is_empty());
+        acknowledge(&state, &config, &owner_id(), "failed_run:T-a").unwrap();
+        assert!(raised_ids(&state, &config, &owner_id()).is_empty());
 
         // The same item, read again after its activity moved even one
         // millisecond past the acknowledged time, is raised again; the recorded acknowledgement is
         // untouched.
-        let mut raised = collect_raised(&state, &config, OWNER, None, 50).unwrap();
-        let acknowledgements = acknowledgements(&state, OWNER, &raised).unwrap();
+        let mut raised = collect_raised(&state, &config, &owner_id(), None, 50)
+            .unwrap()
+            .items;
+        let acknowledgements = acknowledgements(&state, &owner_id(), &raised).unwrap();
         assert!(is_acknowledged(&raised[0], &acknowledgements));
         let since_ms = raised[0]["since_ms"].as_i64().unwrap();
         raised[0]["since_ms"] = json!(since_ms + 1);
@@ -1174,13 +1209,58 @@ mod tests {
         // Another principal's item and an unknown item are both absent.
         for id in ["failed_run:T-theirs", "failed_run:T-nobody"] {
             assert!(matches!(
-                acknowledge(&state, &config, OWNER, id),
+                acknowledge(&state, &config, &owner_id(), id),
                 Err(HandlerError::NotFound)
             ));
         }
-        acknowledge(&state, &config, OWNER, "failed_run:T-mine").unwrap();
+        acknowledge(&state, &config, &owner_id(), "failed_run:T-mine").unwrap();
         // Acknowledging as the owner hides nothing in the other principal's queue.
-        assert_eq!(raised_ids(&state, &config, OTHER), ["failed_run:T-theirs"]);
+        assert_eq!(
+            raised_ids(&state, &config, &other_id()),
+            ["failed_run:T-theirs"]
+        );
+    }
+
+    fn record_ack(state: &AppState, id: &str, who: Value) {
+        let mut payload = json!({
+            "schema_version": ACK_SCHEMA,
+            "item_id": format!("failed_run:{id}"),
+            "kind": "failed_run",
+            "item_since_ms": i64::MAX,
+        });
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(who.as_object().unwrap().clone());
+        state
+            .state_store
+            .append_events(
+                id,
+                id,
+                &[NewEventRecord {
+                    event_type: ryeos_state::event_types::ATTENTION_ACKNOWLEDGED.to_owned(),
+                    storage_class: "indexed".to_owned(),
+                    payload,
+                }],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn only_an_acknowledgement_made_for_the_identity_hides_its_items() {
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        let config = failed_run_config(true);
+        fail_run(&state, "T-a", OWNER);
+        // An acknowledgement of another identity hides nothing of the owner's.
+        record_ack(&state, "T-a", json!({"identity": other_id().to_string()}));
+        assert_eq!(raised_ids(&state, &config, &owner_id()), ["failed_run:T-a"]);
+        // An acknowledgement recorded before identities, naming only a key,
+        // counts for no one.
+        record_ack(&state, "T-a", json!({"principal": OWNER}));
+        assert_eq!(raised_ids(&state, &config, &owner_id()), ["failed_run:T-a"]);
+        // One recorded for the identity hides it, whichever key recorded it.
+        record_ack(&state, "T-a", json!({"identity": owner_id().to_string()}));
+        assert!(raised_ids(&state, &config, &owner_id()).is_empty());
     }
 
     #[test]
@@ -1189,10 +1269,10 @@ mod tests {
         let config = failed_run_config(false);
         fail_run(&state, "T-a", OWNER);
         assert!(matches!(
-            acknowledge(&state, &config, OWNER, "failed_run:T-a"),
+            acknowledge(&state, &config, &owner_id(), "failed_run:T-a"),
             Err(HandlerError::BadRequest(_))
         ));
-        assert_eq!(raised_ids(&state, &config, OWNER), ["failed_run:T-a"]);
+        assert_eq!(raised_ids(&state, &config, &owner_id()), ["failed_run:T-a"]);
     }
 
     #[test]
@@ -1435,7 +1515,7 @@ mod tests {
             .create_thread_for_test(&thread("T-done", "T-done", OWNER))
             .unwrap();
         finish(&state, "T-done", "completed");
-        let block = running(&state, &config, OWNER, None, 1).unwrap();
+        let block = running(&state, &config, &owner_id(), None, 1).unwrap();
         assert_eq!(block["count"], 2);
         assert_eq!(block["label"], "running");
         assert_eq!(block["tone"], "accent");
@@ -1469,7 +1549,7 @@ mod tests {
             .state_store
             .record_child_link("T-parent", "T-child", "graph_step")
             .unwrap();
-        let block = running(&state, &config, OWNER, None, 10).unwrap();
+        let block = running(&state, &config, &owner_id(), None, 10).unwrap();
         assert_eq!(block["chains"], json!(["T-parent"]));
     }
 }

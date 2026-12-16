@@ -102,9 +102,10 @@ fn authorize_local_client(
         &authorized_keys_dir(state_path),
         &fingerprint(key),
         &public_b64(key),
-        &strings(scopes),
-        "delegation-e2e-local",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-local",
+            &strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         &fixture.node,
@@ -123,9 +124,10 @@ fn authorize_remote_node(
         &authorized_keys_dir(state_path),
         &fingerprint(node),
         &public_b64(node),
-        &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
-        "delegation-e2e-origin-node",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-origin-node",
+            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_owned()],
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         site_id,
@@ -136,7 +138,6 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    fixture: &FastFixture,
     principal: &SigningKey,
     site_id: &str,
     scopes: &[&str],
@@ -149,11 +150,18 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(principal),
         &public_b64(principal),
-        &strings(scopes),
-        "delegation-e2e-principal",
-        &fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "delegation-e2e-principal",
+            &strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -244,13 +252,7 @@ pub(super) async fn start_pair_with(
         |state_path, _, fixture| {
             authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
             if !u1_hosted_scopes.is_empty() {
-                authorize_remote_principal(
-                    state_path,
-                    fixture,
-                    &u1,
-                    &origin_site,
-                    u1_hosted_scopes,
-                )?;
+                authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
             }
             common::fast_fixture::register_config_fixture_bundle(
                 state_path,
@@ -258,7 +260,7 @@ pub(super) async fn start_pair_with(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, fixture, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
             Ok(())
         },
         |_| {},

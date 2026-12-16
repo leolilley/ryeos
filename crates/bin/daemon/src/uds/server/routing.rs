@@ -41,6 +41,17 @@ pub(super) async fn dispatch_dynamic_with_credentials(
     credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
+    if request.method == ryeos_api::operator_socket::SERVICE_REQUEST_METHOD {
+        // The callback-only socket answers it as it answers any method it
+        // does not serve.
+        if surface != super::SocketSurface::Operator {
+            return unknown_method(request.request_id, &request.method);
+        }
+        return match state.signed_requests() {
+            Some(service) => service_request(request, service).await,
+            None => application_unavailable(request.request_id, &state.lifecycle()),
+        };
+    }
     let lifecycle = state.lifecycle();
     let application = state.application();
     let app = application
@@ -290,6 +301,70 @@ fn service_window_at(
         rolls_at: lillux::time::iso8601_from_unix_secs(
             now_unix_secs.saturating_add(headroom.service_seconds),
         ),
+    }
+}
+
+/// One signed service request carried as data: `method`, `path` (with its
+/// query), `headers` (signed-request headers and content type only) and
+/// `body` (base64). It goes to the HTTP listener's own admission and router;
+/// the answer carries the status, the same header allow-list and the body.
+async fn service_request(request: RpcRequest, service: super::SignedRequestService) -> RpcResponse {
+    use base64::Engine as _;
+    let id = request.request_id;
+    let refuse = |message: String| RpcResponse::err(id, "service_request_invalid", message);
+    let params = &request.params;
+    let text = |name: &str| params.get(name).and_then(serde_json::Value::as_str);
+    let (Some(method), Some(path)) = (text("method"), text("path")) else {
+        return refuse("service.request names a method and a path".to_owned());
+    };
+    let body = match text("body").map(|body| base64::engine::general_purpose::STANDARD.decode(body))
+    {
+        None => Vec::new(),
+        Some(Ok(body)) => body,
+        Some(Err(_)) => return refuse("body is not base64".to_owned()),
+    };
+    let mut builder = axum::http::Request::builder().method(method).uri(path);
+    if let Some(headers) = params.get("headers").and_then(serde_json::Value::as_object) {
+        for (name, value) in headers {
+            let Ok(header) = axum::http::HeaderName::from_bytes(name.as_bytes()) else {
+                return refuse(format!("header {name:?} is not a header name"));
+            };
+            if !ryeos_api::operator_socket::header_allowed(&header) {
+                return refuse(format!("header {name:?} may not travel on the socket"));
+            }
+            let Some(value) = value.as_str() else {
+                return refuse(format!("header {name:?} is not text"));
+            };
+            builder = builder.header(header, value);
+        }
+    }
+    let http_request = match builder.body(axum::body::Body::from(body)) {
+        Ok(http_request) => http_request,
+        Err(error) => return refuse(format!("not a request: {error}")),
+    };
+    let response = service(http_request).await;
+    let status = response.status().as_u16();
+    let headers: serde_json::Map<String, serde_json::Value> = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| ryeos_api::operator_socket::header_allowed(name))
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), json!(value)))
+        })
+        .collect();
+    match axum::body::to_bytes(response.into_body(), super::MAX_UDS_IN_FLIGHT_FRAME_BYTES).await {
+        Ok(body) => RpcResponse::ok(
+            id,
+            json!({
+                "status": status,
+                "headers": headers,
+                "body": base64::engine::general_purpose::STANDARD.encode(body),
+            }),
+        ),
+        Err(error) => RpcResponse::err(id, "service_response_too_large", error.to_string()),
     }
 }
 

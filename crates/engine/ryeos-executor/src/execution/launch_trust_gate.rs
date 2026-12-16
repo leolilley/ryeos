@@ -258,40 +258,35 @@ pub(crate) fn admit_verified_service(
         .map_err(|error| DispatchError::InvalidRef(service_ref.clone(), format!("{error:#}")))?;
     let mut item_caps =
         ryeos_app::service_registry::extract_required_caps(&verified.resolved.metadata.extra);
-    let mut compiled_caps: Vec<String> = descriptor
-        .required_caps
-        .iter()
-        .map(|cap| (*cap).to_owned())
-        .collect();
     item_caps.sort();
-    compiled_caps.sort();
-    if endpoint != descriptor.endpoint || item_caps != compiled_caps {
+    if endpoint != descriptor.endpoint {
         return Err(DispatchError::LaunchPolicyForbidden {
             code: "service_descriptor_mismatch".to_owned(),
             message: format!(
-                "refusing to run `{service_ref}`: the item names endpoint `{endpoint}` and caps {item_caps:?}, \
-                 but its compiled handler serves `{}` with caps {compiled_caps:?}",
+                "refusing to run `{service_ref}`: the item names endpoint `{endpoint}`, \
+                 but its compiled handler serves `{}`",
                 descriptor.endpoint
             ),
             binding: None,
         });
     }
-    ryeos_app::service_registry::extract_service_class(&verified.resolved.metadata.extra)
-        .map_err(|refusal| service_class_refusal(&service_ref, &refusal))?;
+    ryeos_app::service_owner::extract_service_owner(&verified.resolved.metadata.extra)
+        .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     ryeos_app::service_registry::extract_issues_authority(&verified.resolved.metadata.extra)
-        .map_err(|refusal| service_class_refusal(&service_ref, &refusal))?;
+        .map_err(|refusal| service_declaration_refusal(&service_ref, refusal.code(), &refusal))?;
     Ok(AdmittedService {
         endpoint: descriptor.endpoint.to_owned(),
-        required_caps: compiled_caps,
+        required_caps: item_caps,
     })
 }
 
-fn service_class_refusal(
+fn service_declaration_refusal(
     service_ref: &str,
-    refusal: &ryeos_app::service_registry::ServiceClassRefusal,
+    code: &str,
+    refusal: &dyn std::fmt::Display,
 ) -> DispatchError {
     DispatchError::LaunchPolicyForbidden {
-        code: refusal.code().to_owned(),
+        code: code.to_owned(),
         message: format!("refusing to run `{service_ref}`: {refusal}"),
         binding: None,
     }
@@ -467,7 +462,6 @@ composed_value_contract:
             service_ref: "service:health/status",
             endpoint: "health.status",
             availability: ryeos_app::service_registry::ServiceAvailability::Both,
-            required_caps: &["ryeos.execute.service.health/status"],
             handler: noop_handler,
         };
 
@@ -490,7 +484,7 @@ composed_value_contract:
             .insert("required_caps".to_owned(), serde_json::json!(caps));
         metadata
             .extra
-            .insert("class".to_owned(), serde_json::json!("operator_only"));
+            .insert("owner".to_owned(), serde_json::json!({"none": true}));
         metadata
             .extra
             .insert("issues_authority".to_owned(), serde_json::json!(false));
@@ -573,7 +567,7 @@ composed_value_contract:
     }
 
     #[test]
-    fn a_service_naming_another_handler_or_weaker_caps_is_refused() {
+    fn a_service_naming_another_handler_is_refused() {
         use ryeos_engine::contracts::TrustClass as Verdict;
         let (_root, kinds) = service_kinds();
         let other_handler = service_item(
@@ -586,24 +580,19 @@ composed_value_contract:
             refusal_code(admit(&kinds, &other_handler)),
             "service_descriptor_mismatch"
         );
-        let no_caps = service_item(ItemSpace::Bundle, Verdict::Trusted, "health.status", &[]);
-        assert_eq!(
-            refusal_code(admit(&kinds, &no_caps)),
-            "service_descriptor_mismatch"
-        );
     }
 
     #[test]
-    fn a_service_without_a_valid_class_or_authority_flag_is_refused() {
+    fn a_service_without_a_valid_owner_or_authority_flag_is_refused() {
         use ryeos_engine::contracts::TrustClass as Verdict;
         let (_root, kinds) = service_kinds();
         let caps = ["ryeos.execute.service.health/status"];
         let mutations: [(&str, Option<serde_json::Value>, &str); 5] = [
-            ("class", None, "service_class_missing"),
+            ("owner", None, "service_owner_missing"),
             (
-                "class",
+                "owner",
                 Some(serde_json::json!("public")),
-                "service_class_unknown",
+                "service_owner_invalid",
             ),
             ("issues_authority", None, "service_issues_authority_missing"),
             (

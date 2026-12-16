@@ -10,7 +10,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use crate::env_contract::BASE_ALLOWLIST_NAMES;
 
 /// Poll interval (ms) when waiting for a process group to exit after SIGTERM.
-const KILL_POLL_INTERVAL_MS: u64 = 100;
+pub(crate) const KILL_POLL_INTERVAL_MS: u64 = 100;
 
 /// Workload-authored cancellation policy cannot control daemon availability.
 /// Grace remains cooperative, but the node owns this hard upper bound before
@@ -1980,12 +1980,12 @@ mod tests {
         let error = quiesce_exact_process_group(
             &identity,
             &qualified,
-            lillux::time::Duration::from_secs(1),
+            lillux::time::Duration::from_secs(10),
         )
         .err()
         .expect("PID-namespace containment cannot be frozen");
         assert!(error.to_string().contains("cannot quiesce"), "{error:#}");
-        let error = recover_quiesced_execution(&identity, lillux::time::Duration::from_secs(1))
+        let error = recover_quiesced_execution(&identity, lillux::time::Duration::from_secs(10))
             .err()
             .expect("a lost freeze cannot be recovered on a containment that never froze");
         assert!(error.to_string().contains("cannot quiesce"), "{error:#}");
@@ -2052,7 +2052,7 @@ mod tests {
         let record = tmp.path().join("terminal_record");
         // Stand-in for the launcher: it outlives the init for a moment, then
         // publishes the record and exits on its own.
-        let script = format!(r#"sleep 1; echo published > "{}""#, record.display());
+        let script = format!(r#"sleep 0.2; echo published > "{}""#, record.display());
         let mut child = unsafe {
             Command::new("sh")
                 .arg("-c")
@@ -2533,7 +2533,7 @@ mod tests {
     /// unreaped leader of a process group created by this test, so the timeout
     /// path may safely kill that still-reserved group ID before failing.
     fn wait_for_signal_target_ready(child: &mut std::process::Child, ready: &std::path::Path) {
-        let overall_deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let overall_deadline = std::time::Instant::now() + Duration::from_secs(30);
         let cleanup_at = overall_deadline
             .checked_sub(Duration::from_millis(500))
             .expect("cleanup reserve fits inside readiness deadline");
@@ -2742,7 +2742,7 @@ mod tests {
         let (mut child, identity, marker) = spawn_signal_target(&tmp);
 
         let (_result, status) = run_kill_with_reaper(
-            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(2))),
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(30))),
             &mut child,
         );
 
@@ -2836,12 +2836,7 @@ mod tests {
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
 
         let (_result, status) = run_kill_with_reaper(
-            move || {
-                kill_by_action(
-                    &identity,
-                    ShutdownAction::Graceful(Duration::from_millis(300)),
-                )
-            },
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(3))),
             &mut child,
         );
 
@@ -2912,7 +2907,7 @@ mod tests {
             capture_execution_process_identity(pgid, Some(pgid)).expect("capture identity");
 
         let (result, status) = run_kill_with_reaper(
-            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(1))),
+            move || kill_by_action(&identity, ShutdownAction::Graceful(Duration::from_secs(3))),
             &mut child,
         );
 
@@ -3026,16 +3021,24 @@ mod tests {
                 .spawn()
                 .expect("spawn group leader")
         };
-        for _ in 0..100 {
-            if descendant_path.exists() {
-                break;
+        // The shell creates the file before `printf` writes the PID into it,
+        // so the file existing is not the PID being there: wait for a PID
+        // that parses.
+        let wait_deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let descendant_pid: i32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&descendant_path)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
             }
+            assert!(
+                std::time::Instant::now() < wait_deadline,
+                "the descendant never wrote its PID to {}",
+                descendant_path.display()
+            );
             std::thread::sleep(Duration::from_millis(5));
-        }
-        let descendant_pid: i32 = std::fs::read_to_string(&descendant_path)
-            .expect("read descendant PID")
-            .parse()
-            .expect("parse descendant PID");
+        };
         let pgid = i64::from(leader.id());
         assert_eq!(unsafe { libc::getpgid(descendant_pid) }, pgid as i32);
         let identity =

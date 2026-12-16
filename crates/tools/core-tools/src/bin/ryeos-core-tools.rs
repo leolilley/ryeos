@@ -1524,11 +1524,17 @@ fn run_authorize_client(
              `ryeos node reset authorization`; it cannot be rewritten through authorize-client"
         );
     }
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
         &policy,
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(operator.fingerprint(), None),
+        ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,
+            operator.fingerprint(),
+        ),
     )?;
     let result = run(params, &terms)?;
 

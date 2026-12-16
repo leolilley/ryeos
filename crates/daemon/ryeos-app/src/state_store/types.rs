@@ -391,6 +391,9 @@ pub struct AuthoritativeThreadSubject {
     pub finished_at: Option<String>,
     pub status: ryeos_state::objects::ThreadStatus,
     pub requested_by: Option<String>,
+    /// The identity stamped on the thread's birth; `None` for a thread owned
+    /// by no identity.
+    pub owner: Option<ryeos_state::principal_id::PrincipalId>,
     pub project_authority: ryeos_state::objects::ExecutionProjectAuthority,
     pub admitted_launch_capsule_hash: Option<String>,
     pub result_project_snapshot_hash: Option<String>,
@@ -628,11 +631,48 @@ pub enum ChildLineageAppendOutcome {
     Appended,
     AlreadyPresent,
     ParentSettled,
+    /// The child is linked and no lineage event is authored for it (a hook's
+    /// own dispatch).
+    NotAuthored,
 }
 
 pub struct ChildLineageAppend {
     pub outcome: ChildLineageAppendOutcome,
     pub persisted: Vec<PersistedEventRecord>,
+}
+
+/// The birth a child admission performs. Absent when the child's row already
+/// exists (a re-drive of an earlier admission).
+pub struct ChildBirth<'a> {
+    pub thread: &'a NewThreadRecord,
+    pub initial_events: Vec<NewEventRecord>,
+    pub launch_metadata: Option<&'a crate::launch_metadata::RuntimeLaunchMetadata>,
+}
+
+/// Result of [`StateStore::admit_child_with_lineage`].
+#[derive(Debug)]
+pub(crate) enum ChildAdmission {
+    /// The parent could not admit a child (gone, not running, stop-requested,
+    /// or admission closed). Nothing was written: no child row, no link, no
+    /// event.
+    ParentSettled,
+    /// The child (born here when a birth was given), its link and the
+    /// parent's lineage event were written in one critical section.
+    Admitted {
+        /// The child's birth, when this admission performed it as a chain
+        /// root.
+        birth: Option<CreatedThreadPublication>,
+        /// The events of the child's birth when it was born as a member of
+        /// the parent's chain, to publish.
+        member_persisted: Vec<PersistedEventRecord>,
+        /// A stop the child inherited when it was linked.
+        inherited_stop: Option<StopIntent>,
+        /// The parent's lineage event: `Appended`, or `AlreadyPresent` on a
+        /// re-drive.
+        lineage: ChildLineageAppendOutcome,
+        /// The lineage event this call appended, to publish.
+        persisted: Vec<PersistedEventRecord>,
+    },
 }
 
 /// Result of the atomic pre-launch cleanup transition used after child-lineage

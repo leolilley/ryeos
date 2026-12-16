@@ -82,7 +82,12 @@ fn create_principal_owned_chain(
                     node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
                 },
             }),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(owner)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create principal-owned chain");
     state
@@ -159,11 +164,7 @@ async fn arbitrary_event_targets_are_rejected() {
         Some(session_id.clone())
     );
 
-    let ctx = HandlerContext::new(
-        format!("session:{session_id}"),
-        vec!["ui.read".into()],
-        false,
-    );
+    let ctx = ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]);
 
     let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         serde_json::json!({
@@ -195,13 +196,12 @@ async fn legacy_client_authority_flags_are_rejected() {
         Some(session_id.clone())
     );
 
-    let ctx = HandlerContext::new(
-        format!("session:{session_id}"),
+    let ctx = ryeos_ui::test_support::session_handler_context(
+        &session_id,
         vec![
             "ui.read".into(),
             "ryeos.execute.service.commands/submit".into(),
         ],
-        false,
     );
 
     let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
