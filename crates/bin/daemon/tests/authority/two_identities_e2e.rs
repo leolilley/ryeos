@@ -116,8 +116,7 @@ async fn start() -> World {
     World { h, p1, p2, q, c }
 }
 
-async fn send(w: &World, key: &SigningKey, path: &str, body: Value) -> (StatusCode, Value) {
-    let bytes = serde_json::to_vec(&body).expect("encode the request");
+async fn send(w: &World, key: &SigningKey, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
     let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
         .post(format!("http://{}{path}", w.h.bind))
@@ -142,13 +141,14 @@ async fn launch_as_operator(w: &World) -> String {
         w,
         &w.p1,
         "/execute",
-        json!({
+        serde_json::to_vec(&json!({
             "item_ref": TOOL_REF,
             "ref_bindings": {},
             "project_path": null,
             "parameters": {},
             "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
-        }),
+        }))
+        .expect("encode the launch"),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "launch: {body:#}");
@@ -159,7 +159,7 @@ async fn launch_as_operator(w: &World) -> String {
 }
 
 async fn cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
-    send(w, key, &format!("/threads/{thread_id}/cancel"), json!({})).await
+    send(w, key, &format!("/threads/{thread_id}/cancel"), Vec::new()).await
 }
 
 /// The status the cancel item records for a caller its owner scope does not
