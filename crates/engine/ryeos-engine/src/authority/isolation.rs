@@ -10810,6 +10810,8 @@ mod tests {
                         },
                     )
                     .err()
+                    // The bare ceiling: no proof for a project under node
+                    // storage refuses, whatever kind of run asked.
                     .expect("unproved node-storage project must refuse");
                 assert!(
                     error.to_string().contains("protected app root")

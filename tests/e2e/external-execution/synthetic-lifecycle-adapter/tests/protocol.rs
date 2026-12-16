@@ -6359,16 +6359,14 @@ async fn integrate_with_writing_wrapper_and_refuse(
         integration_terminal.outcome_code,
         integration_terminal.error,
     );
+    // The view is mounted read-only, so the wrapper's own write fails inside
+    // the process (EROFS) and the thread ends with the wrapper's exit code.
     assert_eq!(
         integration_terminal.outcome_code.as_deref(),
-        Some("candidate_integration_wrapper_wrote")
+        Some("exit:1"),
+        "the wrapper's write into its read-only view fails in the process: {:#?}",
+        integration_terminal.error,
     );
-    let error = integration_terminal
-        .error
-        .as_ref()
-        .expect("the refusal carries its typed error");
-    assert_eq!(error["code"], "candidate_integration_wrapper_wrote");
-    assert_eq!(error["path"], WRITING_INTEGRATION_PATH);
     assert!(
         integration_terminal.result_project_snapshot_hash.is_none(),
         "a refused integration freezes no generation"
