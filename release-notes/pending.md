@@ -284,6 +284,15 @@ finding, its genesis or the key's pinned record contradicts is refused at the
 write (`grant_custody_conflict`) or, when a record pinned later disagrees, at
 use with `custody_conflict`.
 
+A first holder's genesis grant carries the custody condition its role item
+names, read from the installed item at init (the full role's: `file`,
+`hardware_store` or `node_volume_file`), not the holder's own custody, so what
+it passes on can be met by a receiver held off the node; the holder's custody
+is stated on the grant's issuance (`issued.custody`), and rotating the
+operator key states the new key's there. A node set up before this keeps a
+genesis grant that names the holder's custody, and nothing passed on from it
+can be used: set the node up again (clean cut).
+
 ## Cuts
 
 ### clean-cut
@@ -531,7 +540,7 @@ Operator steps:
 - With the node stopped, move `<app>/.ryeos/node/schedules/*.yaml` aside and start the node. Its maintenance schedules are written again from its policy. Register each other schedule again with `ryeos scheduler register`; a project's schedules come back on its next sync.
 
 ### version crates/bin/daemon/src/maintenance_schedule.rs::MANAGED_SPEC_VERSION
-The node's own maintenance schedules are written at the schedule source's spec version (3, above) instead of a version of their own, and name the node's identity as their owner.
+The node's own maintenance schedules are written at the schedule source's spec version (3, above) instead of a version of their own, and name the node's identity as their owner. Pausing or resuming one is judged like any other schedule: the caller needs `ryeos.execute.service.scheduler/pause` or `/resume` at a scope that reaches the node's identity (scope any for a person's grant), and any other caller is answered as for a schedule that does not exist. Before, any verified caller could pause or resume it.
 
 Detector: none: the node writes these schedules again from its policy at start
 Operator steps:
