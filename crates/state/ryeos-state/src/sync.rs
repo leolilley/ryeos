@@ -972,22 +972,22 @@ mod tests {
             source_site_id: "site:a".into(),
             target_site_id: "site:b".into(),
             source_chain_head_hash: "2".repeat(64),
-            source_node_signer_fingerprint: lillux::crypto::fingerprint(&source.verifying_key()),
+            source_node_signer_fingerprint: lillux::crypto::fingerprint(&source.public_key()),
             source_placement_thread_id: "T-source".into(),
             source_last_event_hash: "3".repeat(64),
             successor_placement_thread_id: "T-target".into(),
             placement_attestation_hash: "4".repeat(64),
             source_accounting_transfer_hash: None,
             transition_subject_hash: "5".repeat(64),
-            target_node_signer_fingerprint: lillux::crypto::fingerprint(&target.verifying_key()),
+            target_node_signer_fingerprint: lillux::crypto::fingerprint(&target.public_key()),
         };
         (
             AdmittedChainWriterTransition {
                 evidence,
                 writer_grant_hash: "6".repeat(64),
                 target_chain_head_hash: "7".repeat(64),
-                source_node_verifying_key: source.verifying_key(),
-                target_node_verifying_key: target.verifying_key(),
+                source_node_verifying_key: source.public_key(),
+                target_node_verifying_key: target.public_key(),
             },
             source,
             target,
@@ -1001,7 +1001,7 @@ mod tests {
 
         let unrelated = lillux::crypto::Ed25519SigningKey::from_seed(&[3_u8; 32]);
         let mut wrong_source = transition.clone();
-        wrong_source.source_node_verifying_key = unrelated.verifying_key();
+        wrong_source.source_node_verifying_key = unrelated.public_key();
         assert!(
             wrong_source
                 .validate()
@@ -1011,7 +1011,7 @@ mod tests {
         );
 
         let mut wrong_target = transition;
-        wrong_target.target_node_verifying_key = unrelated.verifying_key();
+        wrong_target.target_node_verifying_key = unrelated.public_key();
         assert!(
             wrong_target
                 .validate()
@@ -1020,8 +1020,8 @@ mod tests {
                 .contains("verification keys differ")
         );
         assert_ne!(
-            lillux::crypto::fingerprint(&source.verifying_key()),
-            lillux::crypto::fingerprint(&target.verifying_key())
+            lillux::crypto::fingerprint(&source.public_key()),
+            lillux::crypto::fingerprint(&target.public_key())
         );
     }
 

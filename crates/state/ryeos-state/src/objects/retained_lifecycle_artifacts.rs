@@ -240,7 +240,7 @@ mod tests {
     }
 
     fn fixture() -> RetainedLifecycleArtifacts {
-        let verifier = lillux::crypto::Ed25519SigningKey::from_seed(&[23u8; 32]).verifying_key();
+        let verifier = lillux::crypto::Ed25519SigningKey::from_seed(&[23u8; 32]).public_key();
         let target = "x86_64-unknown-linux-gnu";
         let executable = |role, name: &str, item_hash: char| RetainedLifecycleExecutable {
             role,

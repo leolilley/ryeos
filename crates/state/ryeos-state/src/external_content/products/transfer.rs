@@ -352,7 +352,7 @@ mod tests {
     impl ReceiverSigner {
         fn new() -> Self {
             let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let fingerprint = lillux::crypto::fingerprint(&key.public_key());
             Self(key, fingerprint)
         }
     }
@@ -376,7 +376,7 @@ mod tests {
         ReceivedProductEvidence {
             schema: RECEIVED_PRODUCT_SCHEMA.into(),
             owner_principal: format!("fp:{}", "a".repeat(64)),
-            origin_verifying_key: *TestSigner::new().verifying_key().as_bytes(),
+            origin_verifying_key: *TestSigner::new().verifying_key().raw_bytes(),
         }
     }
 

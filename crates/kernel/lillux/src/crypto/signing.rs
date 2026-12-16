@@ -24,6 +24,13 @@ impl Ed25519SigningKey {
         Ed25519SigningKey(ed25519_dalek::SigningKey::from_bytes(seed))
     }
 
+    /// The 32-byte seed, for the one reader that hands this key to a child
+    /// process it started. The seed is the whole secret: zeroed on drop, and
+    /// every caller is a named secret reader of the X-120b key-reader list.
+    pub fn expose_seed(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.0.to_bytes())
+    }
+
     /// The matching public key.
     pub fn public_key(&self) -> PublicKey {
         PublicKey::from_ed25519(self.0.verifying_key())

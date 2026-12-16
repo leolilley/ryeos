@@ -40,7 +40,7 @@ pub fn ensure_signer_trusted(
     let trusted = trust_store
         .get(signer.fingerprint())
         .ok_or_else(|| anyhow::anyhow!("signer {} is not trusted", signer.fingerprint()))?;
-    if trusted.as_bytes().as_slice() != verifying_key.raw_bytes() {
+    if trusted.raw_bytes() != verifying_key.raw_bytes() {
         anyhow::bail!(
             "signer key does not match trusted key for {}",
             signer.fingerprint()
@@ -124,10 +124,9 @@ mod tests {
 
         // Verify the signature using the public key
         let verifying_key = signer.verifying_key();
-        let signature =
-            lillux::crypto::Signature::from_bytes(&sig.as_slice()[..64].try_into().unwrap());
+        let signature = lillux::crypto::KeySignature::from_bytes(&sig[..64]).unwrap();
         assert!(
-            lillux::crypto::verify_ed25519(&verifying_key, data, &signature).is_ok(),
+            verifying_key.verify(data, &signature).is_ok(),
             "Signature must be valid"
         );
     }

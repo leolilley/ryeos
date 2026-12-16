@@ -313,7 +313,7 @@ mod tests {
     }
 
     fn source() -> GuestRuntimeMaterializationSourceEvidence {
-        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).public_key();
         let fingerprint = lillux::crypto::fingerprint(&key);
         GuestRuntimeMaterializationSourceEvidence {
             schema: GUEST_RUNTIME_MATERIALIZATION_SCHEMA,
@@ -437,13 +437,13 @@ mod tests {
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(
                 lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32])
-                    .verifying_key()
+                    .public_key()
                     .to_bytes()
             )
         );
         assert!(substituted.validate().is_err());
         let mut unrelated = source();
-        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[19u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[19u8; 32]).public_key();
         unrelated.signer_keys.push(RetainedBundleSignerKey {
             signer_fingerprint: lillux::crypto::fingerprint(&key),
             verifying_key: format!(

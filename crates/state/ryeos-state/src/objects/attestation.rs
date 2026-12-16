@@ -374,7 +374,7 @@ mod tests {
     impl TestSignerAlt {
         fn new(seed: [u8; 32]) -> Self {
             let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
             Self {
                 signing_key,
                 fingerprint,

@@ -809,7 +809,7 @@ impl ExternalSupervisorBootstrap {
             occurrence_id: self.occurrence_id.clone(),
             bootstrap_capability: self.bootstrap_capability.clone(),
             supervisor_public_key: super::encode_channel_public_key(
-                &supervisor_signing_key.verifying_key(),
+                &supervisor_signing_key.public_key(),
             )?,
         };
         request.validate_for_bootstrap(self)?;
@@ -1232,7 +1232,7 @@ impl ExternalRelayResponseEnvelope {
 
         bootstrap.controller.relay()?;
         ensure!(
-            super::encode_channel_public_key(&owner_signing_key.verifying_key())?
+            super::encode_channel_public_key(&owner_signing_key.public_key())?
                 == bootstrap.owner_public_key,
             "external relay response signer differs from sealed owner"
         );
@@ -1257,7 +1257,7 @@ impl ExternalRelayResponseEnvelope {
         let signature = STANDARD.encode(
             owner_signing_key
                 .sign(&Self::signing_bytes(&payload)?)
-                .to_bytes(),
+                .as_bytes(),
         );
         let envelope = Self { payload, signature };
         ensure!(
@@ -1483,7 +1483,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: super::super::encode_channel_public_key(
-                &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([42_u8; 32]),
@@ -1689,7 +1689,7 @@ mod tests {
         let mut wrong_owner: ExternalSupervisorBootstrap =
             serde_json::from_slice(&bootstrap.canonical_bytes().unwrap()).unwrap();
         wrong_owner.owner_public_key = super::super::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key(),
         )
         .unwrap();
         assert!(
@@ -2110,7 +2110,7 @@ mod tests {
         })).unwrap();
         direct.validate().unwrap();
         let supervisor_key = super::super::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key(),
         )
         .unwrap();
         let binding = ExecutionChannelBinding {
@@ -2300,7 +2300,7 @@ mod tests {
             "https://controller.example:7443/external-execution/channel/exchange"
         );
         let supervisor_public_key = super::super::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key(),
         )
         .unwrap();
         let binding = ExecutionChannelBinding {
@@ -2356,7 +2356,7 @@ mod tests {
         assert!(changed.validate().is_err());
         let mut changed_binding = response.binding.clone();
         changed_binding.owner_public_key = super::super::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[44; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[44; 32]).public_key(),
         )
         .unwrap();
         assert!(

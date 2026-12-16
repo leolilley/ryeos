@@ -370,8 +370,8 @@ impl PreparedExternalSupervisorJournal {
         let attachment_request_digest = attachment_request.digest()?;
         let attachment_request_json = String::from_utf8(attachment_request.canonical_bytes()?)?;
         let supervisor_public_key =
-            encode_channel_public_key(&supervisor_signing_key.verifying_key())?;
-        let signing_seed = Zeroizing::new(STANDARD.encode(supervisor_signing_key.to_bytes()));
+            encode_channel_public_key(&supervisor_signing_key.public_key())?;
+        let signing_seed = Zeroizing::new(STANDARD.encode(*supervisor_signing_key.expose_seed()));
         // SAFETY: this journal holds the directory's exclusive lifetime lock
         // for the whole capture; the caller's factory and destination come
         // from the process's one funded native host.
@@ -1081,7 +1081,7 @@ impl SupervisorStore {
                 && loaded_capture == self.transport_capture
                 && loaded_request.canonical_bytes()?
                     == self.attachment_request.canonical_bytes()?
-                && loaded_key.to_bytes() == self.supervisor_signing_key.to_bytes()
+                && *loaded_key.expose_seed() == *self.supervisor_signing_key.expose_seed()
                 && loaded_binding == self.binding
                 && loaded_launch == self.launch_intent,
             "external supervisor database changed its retained content"
@@ -1274,7 +1274,7 @@ fn load_content(
         })?);
     let supervisor_signing_key = lillux::crypto::signing_key_from_seed(&signing_seed);
     ensure!(
-        encode_channel_public_key(&supervisor_signing_key.verifying_key())?
+        encode_channel_public_key(&supervisor_signing_key.public_key())?
             == supervisor_public_key,
         "external supervisor signing key changed its public identity"
     );
@@ -1599,7 +1599,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([12_u8; 32]),
@@ -1640,7 +1640,7 @@ mod tests {
             candidate_program_digest: bootstrap.candidate_program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
             owner_public_key: bootstrap.owner_public_key.clone(),
-            supervisor_public_key: encode_channel_public_key(&supervisor.verifying_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms + 60_000,
             expires_at_ms: issued_at_ms + 180_000,
@@ -2014,7 +2014,7 @@ mod tests {
         let store_identity = journal.store_identity().clone();
         let exact_request = journal.attachment_request().canonical_bytes().unwrap();
         let exact_public_key =
-            encode_channel_public_key(&journal.supervisor_signing_key().verifying_key()).unwrap();
+            encode_channel_public_key(&journal.supervisor_signing_key().public_key()).unwrap();
         refusal(&host, recover(&host, &outer, &store_identity));
         retire(&host, journal.close());
 
@@ -2028,7 +2028,7 @@ mod tests {
             exact_request
         );
         assert_eq!(
-            encode_channel_public_key(&recovered.supervisor_signing_key().verifying_key()).unwrap(),
+            encode_channel_public_key(&recovered.supervisor_signing_key().public_key()).unwrap(),
             exact_public_key
         );
         let attached = recovered.record_binding(expected_binding.clone()).unwrap();
