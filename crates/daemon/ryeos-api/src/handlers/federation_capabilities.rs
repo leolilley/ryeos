@@ -88,7 +88,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:federation/capabilities",
     endpoint: "federation.capabilities",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

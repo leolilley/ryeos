@@ -79,7 +79,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:sync/jobs/inspect",
     endpoint: "sync.jobs.inspect",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle_for_operator(req, &ctx, state).await

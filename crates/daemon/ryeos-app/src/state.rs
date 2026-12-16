@@ -403,6 +403,64 @@ pub mod test_support {
         ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[])
     }
 
+    /// The capabilities a shipped service item requires, read from its own
+    /// signed file in the workspace's bundles.
+    fn shipped_required_caps(service_ref: &str) -> Vec<String> {
+        let relative = format!(
+            ".ryeos/services/{}.yaml",
+            service_ref.trim_start_matches("service:")
+        );
+        let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+        let path = std::fs::read_dir(&bundles)
+            .expect("the workspace's bundles")
+            .map(|entry| entry.expect("a bundle").path().join(&relative))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("no shipped service item for {service_ref}"));
+        let item: serde_yaml::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read the item"))
+                .expect("parse the item");
+        // An item that declares none requires none: the gate asks nothing of
+        // the caller's grant for it, so the check has nothing to judge.
+        item["required_caps"]
+            .as_sequence()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|cap| cap.as_str().expect("a capability name").to_owned())
+            .collect()
+    }
+
+    /// Call a service handler as the gate would have: the real check judges
+    /// the context's grant against the capabilities the service's own item
+    /// requires, and the handler receives the proof it made. A call the check
+    /// refuses answers the refusal and never enters the handler, as in
+    /// production. No test makes a proof any other way.
+    pub fn call_service(
+        descriptor: &crate::service_registry::ServiceDescriptor,
+        params: serde_json::Value,
+        ctx: crate::handler_context::HandlerContext,
+        state: std::sync::Arc<AppState>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value>> + Send>>
+    {
+        let required = shipped_required_caps(descriptor.service_ref);
+        let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
+            &required.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        match ryeos_runtime::authorizer::Authorizer::new().check(
+            &ctx.grant_at_gate(),
+            &policy,
+            &ryeos_runtime::grant_check::Target::undeclared(),
+        ) {
+            Ok(proof) => (descriptor.handler)(params, ctx, proof, state),
+            Err(refusal) => {
+                let service_ref = descriptor.service_ref;
+                Box::pin(async move {
+                    Err(anyhow::anyhow!("the gate refused {service_ref}: {refusal}"))
+                })
+            }
+        }
+    }
+
     pub fn build(root: &std::path::Path) -> Result<(TestStateStore, AppState)> {
         build_with_bundle_admission(root, |_| BundleAdmissionTrust::unbound())
     }

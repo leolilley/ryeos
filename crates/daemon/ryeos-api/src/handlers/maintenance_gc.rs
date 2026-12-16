@@ -20,7 +20,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:maintenance/gc",
     endpoint: "maintenance.gc",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             ryeos_app::operator_authority::require_admitted_operator_or_this_node(&state, &ctx)?;
             let req: Request = if params.is_null() {

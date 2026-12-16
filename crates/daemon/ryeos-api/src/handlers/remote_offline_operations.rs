@@ -303,7 +303,7 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-submit",
     endpoint: "remote.offline-operations-submit",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: SubmitRequest = crate::handler_error::parse_request(params)?;
             submit(req, ctx, state).await.map_err(Into::into)
@@ -315,7 +315,7 @@ pub const FACTS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-facts",
     endpoint: "remote.offline-operations-facts",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;
             facts(req, ctx, state).await.map_err(Into::into)
@@ -327,7 +327,7 @@ pub const STATUS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/offline-operations-status",
     endpoint: "remote.offline-operations-status",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;
             status(req, ctx, state).await.map_err(Into::into)

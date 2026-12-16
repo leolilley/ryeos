@@ -790,7 +790,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-product-qualification",
     endpoint: "external-content.launch-product-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -802,7 +802,7 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-content-qualification",
     endpoint: "external-content.launch-content-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
             handle_source(

@@ -6,7 +6,6 @@ use ryeos_api::test_support as test_state;
 
 use std::sync::Arc;
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::{HandlerError, extract_handler_error};
 use ryeos_app::state::AppState;
@@ -47,8 +46,7 @@ async fn call(
     ctx: HandlerContext,
     params: Value,
 ) -> anyhow::Result<Value> {
-    let registry = build_service_registry();
-    registry.get(endpoint).expect("service registered")(params, ctx, state.clone()).await
+    ryeos_api::test_support::call_endpoint(endpoint, params, ctx, state.clone()).await
 }
 
 fn listed(page: &Value) -> Vec<String> {

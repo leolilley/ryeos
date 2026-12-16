@@ -2,7 +2,6 @@ use ryeos_api::test_support as test_state;
 
 use std::sync::Arc;
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
@@ -35,10 +34,7 @@ fn operator(state: &AppState) -> HandlerContext {
 }
 
 async fn read(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
-    build_service_registry()
-        .get("threads.usage.window")
-        .expect("window service registered")(params, ctx, state)
-    .await
+    ryeos_api::test_support::call_endpoint("threads.usage.window", params, ctx, state).await
 }
 
 #[tokio::test]
