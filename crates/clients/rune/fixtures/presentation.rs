@@ -103,6 +103,7 @@ pub const LAB_SCENES: &[&str] = &[
     "lab-profile",
     "lab-home",
     "lab-home-lines",
+    "lab-home-ja",
 ];
 
 /// The text of the scene file for `name`.
@@ -138,6 +139,7 @@ fn scene_text(name: &str) -> Option<&'static str> {
         "lab-profile" => include_str!("lab-scenes/lab-profile.json"),
         "lab-home" => include_str!("lab-scenes/lab-home.json"),
         "lab-home-lines" => include_str!("lab-scenes/lab-home-lines.json"),
+        "lab-home-ja" => include_str!("lab-scenes/lab-home-ja.json"),
         _ => return None,
     })
 }

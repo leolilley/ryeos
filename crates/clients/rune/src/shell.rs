@@ -840,7 +840,7 @@ fn rename_form(local: &Local, trigger: String, label: &str, (save, cancel): (&st
                 .w(150.0)
                 .padding(6.0)
                 .fill(p.plane)
-                .border(1.0, p.accent)
+                .border(1.0, Tokens::get().focus())
                 .on_edit(|app: &mut App| app.rename_edit())
                 .on_submit(|app: &mut App, _tx| app.finish_rename())
                 .on_input_key(|app: &mut App, event: &KeyEvent, _tx| {
@@ -1025,7 +1025,6 @@ fn divider(
     path: &[SplitBranch],
     splits: &Splits<'_>,
 ) -> El {
-    let p = Palette::get();
     let horizontal = axis == RyeosSplitAxisVm::Horizontal;
     let (min, max) = (splits.min, splits.max);
     let commit = {
@@ -1067,7 +1066,7 @@ fn divider(
         } else {
             rune::Cursor::ResizeRow
         })
-        .hover(p.accent_bright.alpha(0.35))
+        .hover(Tokens::get().focus().alpha(0.35))
         .child(line)
         .on_drag(
             move |app: &mut App, drag: &mut rune::Drag, _tx| match drag.phase {

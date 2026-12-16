@@ -227,7 +227,11 @@ impl Tokens {
         self.ink_at(SHEET_BORDER)
     }
     pub fn sheet_focus(&self) -> Color {
-        self.accent.alpha(SHEET_FOCUS)
+        if lab_accent_asks() {
+            self.focus()
+        } else {
+            self.accent.alpha(SHEET_FOCUS)
+        }
     }
     pub fn select_fill(&self) -> Color {
         self.ink_at(SELECT_FILL)
@@ -245,11 +249,51 @@ impl Tokens {
     /// The colour of a tone; no tone has none, and there is no fifth colour.
     pub fn tone(&self, tone: RyeosTone) -> Option<Color> {
         match tone {
-            RyeosTone::Accent => Some(self.accent),
+            RyeosTone::Accent => Some(self.live()),
             RyeosTone::Good => Some(self.good),
             RyeosTone::Warn => Some(self.warn),
             RyeosTone::Danger => Some(self.danger),
             RyeosTone::Neutral => None,
+        }
+    }
+}
+
+// ---- Lab: one meaning for the accent ----
+
+/// Lab: `RYEOS_LAB_ACCENT=asks` gives the accent one meaning, "needs you".
+/// A running thing then takes plain ink and focus takes an ink ring. Without
+/// it the colours are as shipped: accent for running, focus and an open
+/// menu; warn for needs you.
+pub fn lab_accent_asks() -> bool {
+    static ASKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ASKS.get_or_init(|| std::env::var("RYEOS_LAB_ACCENT").is_ok_and(|v| v == "asks"))
+}
+/// Lab: `ink` at this opacity is the focus ring under `RYEOS_LAB_ACCENT=asks`.
+pub const LAB_FOCUS_RING: f32 = 0.55;
+
+impl Tokens {
+    /// A thing that needs the person: an approval, a question, a count of them.
+    pub fn ask(&self) -> Color {
+        if lab_accent_asks() {
+            self.accent
+        } else {
+            self.warn
+        }
+    }
+    /// A thing that is running or live.
+    pub fn live(&self) -> Color {
+        if lab_accent_asks() {
+            self.ink_soft()
+        } else {
+            self.accent
+        }
+    }
+    /// The edge or mark of what holds focus or is open.
+    pub fn focus(&self) -> Color {
+        if lab_accent_asks() {
+            self.ink_at(LAB_FOCUS_RING)
+        } else {
+            self.accent
         }
     }
 }
@@ -366,6 +410,7 @@ impl Palette {
             RyeosTone::Good => self.green,
             RyeosTone::Warn => self.yellow,
             RyeosTone::Danger => self.red,
+            RyeosTone::Accent if lab_accent_asks() => self.text,
             RyeosTone::Accent => self.accent_bright,
             RyeosTone::Neutral => fallback,
         }

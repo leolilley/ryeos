@@ -94,8 +94,8 @@ impl WorkDot {
     fn color(self) -> Color {
         let t = Tokens::get();
         match self {
-            Self::NeedsYou => t.warn,
-            Self::Running => t.accent,
+            Self::NeedsYou => t.ask(),
+            Self::Running => t.live(),
         }
     }
 

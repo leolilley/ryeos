@@ -280,7 +280,7 @@ fn frame_header(spec: &FrameSpec<'_>, local: &crate::Local) -> El {
                 .child(crate::icons::glyph(
                     &crate::icons::MORE,
                     L.px.icons.tile_more,
-                    if open { t.accent } else { tool_ink },
+                    if open { t.focus() } else { tool_ink },
                 ))
                 .padding(L.px.tile.more_pad)
                 .radius(theme::RADIUS_ROW)
@@ -2038,7 +2038,13 @@ fn timeline_foot(
         .center_y();
     if let Some(lane) = lane {
         lane_row = lane_row.role("status").label(lane.label.clone());
-        if let Some(dot) = tone_dot(t.tone(lane.tone), L.px.timeline.lane_dot) {
+        // Lab: a lane in the warn tone is a lane that waits on the person.
+        let lane_colour = if theme::lab_accent_asks() && lane.tone == RyeosTone::Warn {
+            Some(t.ask())
+        } else {
+            t.tone(lane.tone)
+        };
+        if let Some(dot) = tone_dot(lane_colour, L.px.timeline.lane_dot) {
             lane_row = lane_row.child(dot);
         }
         lane_row = lane_row.child(
@@ -2068,8 +2074,8 @@ fn timeline_foot(
             .padding(L.px.timeline.dock_pad)
             .gap(L.px.timeline.dock_gap)
             .radius(theme::RADIUS_CARD)
-            .border(1.0, t.warn.alpha(L.px.timeline.dock_border))
-            .fill(t.warn.alpha(L.px.timeline.dock_fill))
+            .border(1.0, t.ask().alpha(L.px.timeline.dock_border))
+            .fill(t.ask().alpha(L.px.timeline.dock_fill))
             .child(
                 row()
                     .gap(L.px.timeline.dock_title_gap)
@@ -2077,7 +2083,7 @@ fn timeline_foot(
                     .child(
                         el().size(L.px.list.tone_dot, L.px.list.tone_dot)
                             .radius(L.px.list.tone_dot / 2.0)
-                            .fill(t.warn),
+                            .fill(t.ask()),
                     )
                     .child(
                         text(theme::drawable(&primary, theme::Face::Ui).into_owned())
