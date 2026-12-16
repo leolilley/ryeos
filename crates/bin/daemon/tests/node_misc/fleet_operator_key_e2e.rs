@@ -63,32 +63,38 @@ fn text(path: &Path) -> &str {
 }
 
 fn init(app_root: &Path, home: &Path, key: &Path) -> Output {
+    init_stating(app_root, home, key, Some("file"))
+}
+
+/// `ryeos init` with the supplied key and, when given, the custody stated for it.
+fn init_stating(app_root: &Path, home: &Path, key: &Path, custody: Option<&str>) -> Output {
     let bundles = common::workspace_root().join("bundles");
     let trust = common::workspace_root().join(".dev-keys/PUBLISHER_DEV_TRUST.toml");
-    ryeos(
-        app_root,
-        home,
-        &[
-            "init",
-            "--app-root",
-            text(app_root),
-            "--source",
-            text(&bundles),
-            "--node-profile",
-            "core",
-            "--host-class",
-            "local",
-            "--trust-file",
-            text(&trust),
-            "--substrate-image-digest",
-            &format!("sha256:{}", "a".repeat(64)),
-            "--substrate-protocol",
-            "1",
-            "--operator-key",
-            text(key),
-            "--json",
-        ],
-    )
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut args = vec![
+        "init",
+        "--app-root",
+        text(app_root),
+        "--source",
+        text(&bundles),
+        "--node-profile",
+        "core",
+        "--host-class",
+        "local",
+        "--trust-file",
+        text(&trust),
+        "--substrate-image-digest",
+        &digest,
+        "--substrate-protocol",
+        "1",
+        "--operator-key",
+        text(key),
+        "--json",
+    ];
+    if let Some(custody) = custody {
+        args.extend(["--operator-custody", custody]);
+    }
+    ryeos(app_root, home, &args)
 }
 
 fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
@@ -280,6 +286,41 @@ fn a_supplied_key_inside_the_app_root_or_beside_another_volume_key_is_refused() 
         "{}",
         printed(&refused)
     );
+}
+
+/// A supplied key with no stated custody is refused before anything is
+/// written, and the stated custody is what the node's genesis records.
+#[test]
+fn a_supplied_key_needs_its_custody_stated_and_genesis_records_it() {
+    let held = tempfile::tempdir().expect("the operator's own key directory");
+    let key_path = held.path().join("roadmap-operator.pem");
+    lillux::crypto::create_signing_key(&key_path).expect("operator key");
+    let home = tempfile::tempdir().expect("home");
+
+    let refused_root = tempfile::tempdir().expect("app root");
+    let refused = init_stating(refused_root.path(), home.path(), &key_path, None);
+    assert!(
+        !refused.status.success() && printed(&refused).contains("genesis_holder_custody_missing"),
+        "{}",
+        printed(&refused)
+    );
+    assert!(
+        !refused_root
+            .path()
+            .join(".ryeos/node/genesis.json")
+            .exists(),
+        "no genesis is written"
+    );
+
+    let app_root = tempfile::tempdir().expect("app root");
+    init_report(app_root.path(), home.path(), &key_path);
+    let genesis: Value = serde_json::from_slice(
+        &std::fs::read(app_root.path().join(".ryeos/node/genesis.json")).expect("genesis"),
+    )
+    .expect("genesis parses");
+    let holder = &genesis["body"]["holders"][0];
+    assert_eq!(holder["custody"], "file", "{genesis:#}");
+    assert_eq!(holder["role"], "full", "{genesis:#}");
 }
 
 /// A stopped-node command signed with the supplied key applies, and a selected
