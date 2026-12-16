@@ -153,7 +153,12 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
 async fn surface_open_requires_existing_presentation_producer_and_rejects_browser_project_authority()
  {
     let (_tmp, _state_owner, state) = build_test_state();
-    let (id, ctx) = activate(&state, context("surface:ryeos/ui/base"));
+    let (id, _) = activate(&state, context("surface:ryeos/ui/base"));
+    // The gate admits the call only for a holder of the item's capability.
+    let ctx = ryeos_ui::test_support::session_handler_context(
+        &id,
+        vec!["ryeos.execute.service.ui/session/surfaces/open".to_owned()],
+    );
     let session = get_ui_state(&state)
         .unwrap()
         .browser_sessions

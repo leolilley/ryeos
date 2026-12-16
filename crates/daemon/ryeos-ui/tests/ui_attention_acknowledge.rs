@@ -117,7 +117,7 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
     .await
     .expect_err("acknowledging requires an admitted operator");
     assert!(
-        format!("{error:#}").contains("admitted operator required"),
+        format!("{error:#}").contains("missing a required capability"),
         "{error:#}"
     );
 }
@@ -126,7 +126,10 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
 async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = build_test_state_with_live_bundles();
-    let operator = local_operator_context(&state, Vec::new());
+    let operator = local_operator_context(
+        &state,
+        vec!["ryeos.execute.service.ui/ryeos-ui/work/acknowledge".to_owned()],
+    );
     failed_run(&state, "T-mine", &operator.fingerprint);
     failed_run(&state, "T-theirs", "fp:someone-else");
     let state = Arc::new(state);
