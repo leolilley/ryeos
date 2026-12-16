@@ -15,6 +15,7 @@ pub mod admission_token;
 pub mod bundle_bootstrap;
 pub mod node_config_source;
 pub mod node_document;
+pub mod node_genesis;
 
 pub mod condition;
 pub mod config;

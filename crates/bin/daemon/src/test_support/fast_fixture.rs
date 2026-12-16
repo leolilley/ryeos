@@ -652,7 +652,28 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     )
     .context("load the fixture operator key")?;
     ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
-        .context("seal fast-fixture initialization transaction")
+        .context("seal fast-fixture initialization transaction")?;
+    // Daemon start writes no grant. The fixture plays a first
+    // initialization's grant for its operator key, unless the test already
+    // wrote one for it.
+    let operator_grant = state_path
+        .join(AI_DIR)
+        .join("node/auth/authorized_keys")
+        .join(format!(
+            "{}.toml",
+            lillux::signature::compute_fingerprint(&operator.verifying_key())
+        ));
+    if !operator_grant.exists() {
+        let node = lillux::crypto::load_signing_key(
+            &state_path
+                .join(AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .context("load the fixture node key")?;
+        write_authorized_key_signed_by(state_path, &operator, &node)
+            .context("write the fixture operator's grant")?;
+    }
+    Ok(())
 }
 
 /// Write a `kind: node` bundle record registering the core
