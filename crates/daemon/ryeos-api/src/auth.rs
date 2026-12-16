@@ -716,12 +716,20 @@ pub(crate) fn verify_request_arriving(
     .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
-    // grant without an end is honoured only for the configured operator.
+    // grant without an end is honoured only for the configured operator or a
+    // first holder the node admitted at genesis.
     auth_key
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
-    if auth_key.grant.expires_at == GrantExpiry::None {
+    let admitted_at_genesis = || {
+        ryeos_node_runtime::identity::identity_of_key(
+            &state.engine.trust_store,
+            state.identity.fingerprint(),
+        )
+        .is_ok_and(|node| auth_key.grant.issued.is_genesis_by(&node))
+    };
+    if auth_key.grant.expires_at == GrantExpiry::None && !admitted_at_genesis() {
         let configured_operator = OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| format!("load configured operator identity: {error:#}"))?;
         if configured_operator.fingerprint() != fingerprint {
