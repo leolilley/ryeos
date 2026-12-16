@@ -17,6 +17,7 @@ mod offline_operation_delivery_e2e;
 mod operator_service_graph_caller_e2e;
 mod product_transport_large_content_e2e;
 mod qualification_testimony_transport_e2e;
+mod remote_cli_e2e;
 mod remote_delegation_e2e;
 mod remote_offline_operation_delivery_e2e;
 mod remote_principal_operator_key_e2e;
