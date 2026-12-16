@@ -86,7 +86,9 @@ fn from_error(error: &crate::error::CliError) -> CheckResult {
 
 fn from_http_error(status: u16, body: &str) -> CheckResult {
     let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    // The daemon's refusals carry `error_code`; older shapes carry `code`.
+    // The capability gate's refusals carry `error_code`; the daemon's internal
+    // dispatch errors carry `code` (for instance `{"code":"internal"}`), so
+    // both keys are read.
     let code = parsed["error_code"]
         .as_str()
         .or_else(|| parsed["code"].as_str())

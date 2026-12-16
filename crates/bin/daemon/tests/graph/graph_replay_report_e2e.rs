@@ -166,7 +166,7 @@ fn doctor_row(h: &DaemonHarness, name: &str) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_report_reads_graph_runs_and_refuses_a_key_without_its_capability() {
-    let (mut h, _fixture, project) = start_node().await;
+    let (h, _fixture, project) = start_node().await;
 
     for run in 0..3 {
         let (status, body) = h
@@ -217,7 +217,10 @@ async fn the_report_reads_graph_runs_and_refuses_a_key_without_its_capability() 
         !status.is_success(),
         "the report must refuse a key without {REPORT_CAP}: {status} {refusal:#}"
     );
-    // Pin the refusal: print it so the doctor row's narrowing can name it.
+    // The refusal the doctor row's grant fix is narrowed to.
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{refusal:#}");
+    assert_eq!(refusal["error_code"], REFUSAL_CODE, "{refusal:#}");
+    assert_eq!(refusal["required_capability"], REPORT_CAP, "{refusal:#}");
 
     // Doctor is OK and says what its window is.
     let row = doctor_row(&h, "graph_replay");
