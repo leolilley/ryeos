@@ -38,7 +38,7 @@
 use ryeosd::test_support as common;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -210,14 +210,9 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 /// Install the fixture bundle (double, derived worker with the shipped profile
 /// directory, derived environment) and an active credential profile owned by
 /// the operator.
-fn plant_opencode_double(state_path: &Path, fixture: &FastFixture, control: &Path) -> Result<()> {
+fn plant_opencode_double(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_NAME);
-    let double = DOUBLE_SOURCE
-        .replace(
-            "@@CONTROL@@",
-            control.to_str().context("control path is not UTF-8")?,
-        )
-        .replace("@@SESSION_ID@@", SESSION_ID);
+    let double = DOUBLE_SOURCE.replace("@@SESSION_ID@@", SESSION_ID);
     common::fast_fixture::install_signed_bundle_binary(
         &bundle_root,
         DOUBLE_BINARY,
@@ -302,7 +297,7 @@ fn plant_vault_secret(state_path: &Path, fixture: &FastFixture, operator: &str) 
 }
 
 /// What the node shows when a step of the session does not happen.
-async fn evidence(daemon: &DaemonHarness, chain_root_id: &str, control: &Path) -> String {
+async fn evidence(daemon: &DaemonHarness, chain_root_id: &str) -> String {
     let mut text = String::new();
     if let Ok(Some(thread)) = daemon.get_thread(chain_root_id).await {
         text.push_str(&format!("thread: {thread}\n"));
@@ -317,10 +312,6 @@ async fn evidence(daemon: &DaemonHarness, chain_root_id: &str, control: &Path) -
     {
         text.push_str(&format!("status: {status}\n"));
     }
-    text.push_str(&format!(
-        "double transcript:\n{}\n",
-        std::fs::read_to_string(control.join("transcript.jsonl")).unwrap_or_default()
-    ));
     if let Ok(Some(events)) = daemon.chain_events(chain_root_id).await {
         text.push_str("chain events:\n");
         for (_, kind, payload) in events {
@@ -433,12 +424,10 @@ async fn await_completed_turn(
     anyhow::bail!("command {sequence} never reported a completed turn: {last:?}")
 }
 
-/// Run one turn: the command is accepted, the double is released, and the turn
-/// completes. Returns the command sequence and the daemon's turn id.
+/// Run one turn: the command is accepted and the turn completes. Returns the command sequence and the daemon's turn id.
 async fn run_turn(
     daemon: &DaemonHarness,
     chain_root_id: &str,
-    control: &Path,
     number: usize,
     prompt: &str,
 ) -> Result<(u64, String)> {
@@ -454,16 +443,12 @@ async fn run_turn(
         status == reqwest::StatusCode::OK
             && response.pointer("/result/state") == Some(&json!("completed")),
         "turn {number} was not accepted: {status} {response}\n{}",
-        evidence(daemon, chain_root_id, control).await
+        evidence(daemon, chain_root_id).await
     );
     let sequence = command_sequence(&response)?;
-    std::fs::write(control.join(format!("release-turn-{number}")), b"")?;
     let observed = match await_completed_turn(daemon, chain_root_id, sequence).await {
         Ok(observed) => observed,
-        Err(error) => anyhow::bail!(
-            "{error:#}\n{}",
-            evidence(daemon, chain_root_id, control).await
-        ),
+        Err(error) => anyhow::bail!("{error:#}\n{}", evidence(daemon, chain_root_id).await),
     };
     let turn_id = observed
         .pointer("/result/operation/id")
@@ -494,12 +479,9 @@ async fn await_frozen(daemon: &DaemonHarness, chain_root_id: &str) -> Result<()>
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
-    let control = common::process_scopes::tempdir()?;
-    let control_path: PathBuf = control.path().to_path_buf();
-    let planted_control = control_path.clone();
     let (mut daemon, _fixture) = DaemonHarness::start_fast_development_with(
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| {
-            plant_opencode_double(state_path, fixture, &planted_control)
+            plant_opencode_double(state_path, fixture)
         },
         |_| {},
     )
@@ -554,10 +536,7 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
 
     let started = match start_upstream_session(&daemon, &chain_root_id).await {
         Ok(started) => started,
-        Err(error) => anyhow::bail!(
-            "{error:#}\n{}",
-            evidence(&daemon, &chain_root_id, &control_path).await
-        ),
+        Err(error) => anyhow::bail!("{error:#}\n{}", evidence(&daemon, &chain_root_id).await),
     };
     assert_eq!(
         started.pointer("/result/result/response/result/id"),
@@ -571,10 +550,9 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
     );
     let start_sequence = command_sequence(&started)?;
 
-    let (first_sequence, first_turn) =
-        run_turn(&daemon, &chain_root_id, &control_path, 1, FIRST_PROMPT).await?;
+    let (first_sequence, first_turn) = run_turn(&daemon, &chain_root_id, 1, FIRST_PROMPT).await?;
     let (second_sequence, second_turn) =
-        run_turn(&daemon, &chain_root_id, &control_path, 2, SECOND_PROMPT).await?;
+        run_turn(&daemon, &chain_root_id, 2, SECOND_PROMPT).await?;
     assert_ne!(first_turn, second_turn);
     assert!(
         start_sequence < first_sequence && first_sequence < second_sequence,
@@ -607,11 +585,9 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
     anyhow::ensure!(
         status == reqwest::StatusCode::OK,
         "session termination returned {status}: {terminated}\n{}",
-        evidence(&daemon, &chain_root_id, &control_path).await
+        evidence(&daemon, &chain_root_id).await
     );
     await_frozen(&daemon, &chain_root_id).await?;
-
-    assert_double_saw_one_session(&control_path)?;
 
     let events = daemon
         .chain_events(&chain_root_id)
@@ -661,39 +637,6 @@ async fn two_turns_in_one_session_continue_one_upstream_thread() -> Result<()> {
             ),
         ]
     );
-    Ok(())
-}
-
-/// One process served one session: one session creation, then two prompts
-/// naming that session, in order.
-fn assert_double_saw_one_session(control: &Path) -> Result<()> {
-    let transcript = std::fs::read_to_string(control.join("transcript.jsonl"))?
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let prompt_path = format!("/session/{SESSION_ID}/prompt_async");
-    let requests = transcript
-        .iter()
-        .filter(|message| message["method"] == "POST")
-        .map(|message| message["path"].as_str().unwrap_or_default())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        requests,
-        ["/session", prompt_path.as_str(), prompt_path.as_str()],
-        "{transcript:#?}"
-    );
-    assert!(
-        transcript
-            .iter()
-            .all(|message| message["pid"] == transcript[0]["pid"]),
-        "{transcript:#?}"
-    );
-    let prompts = transcript
-        .iter()
-        .filter(|message| message["path"] == json!(prompt_path))
-        .map(|message| message["body"]["parts"][0]["text"].clone())
-        .collect::<Vec<_>>();
-    assert_eq!(prompts, [json!(FIRST_PROMPT), json!(SECOND_PROMPT)]);
     Ok(())
 }
 
@@ -801,6 +744,31 @@ fn assert_events_read_back_in_order(
         })
         .collect::<Vec<_>>();
     assert_eq!(read_back, expected, "{events:#?}");
+
+    // The second turn's message repeats the first prompt: the one session the
+    // double holds carried it forward. The bridge keeps only a digest of each
+    // text delta, so the digests are compared.
+    let digests = payloads("hosted_worker_observation")
+        .into_iter()
+        .filter(|payload| payload["upstream_event_type"] == "session.next.text.delta")
+        .map(|payload| {
+            let observation = &payload["observation"];
+            assert_eq!(observation["session_id"], json!(SESSION_ID), "{events:#?}");
+            observation["delta_digest"].clone()
+        })
+        .collect::<Vec<_>>();
+    let digest =
+        |text: String| json!(ryeos_state::objects::canonical_value_digest(&json!(text)).unwrap());
+    assert_eq!(
+        digests,
+        vec![
+            digest(format!("turn 1; session prompts: {FIRST_PROMPT}")),
+            digest(format!(
+                "turn 2; session prompts: {FIRST_PROMPT} | {SECOND_PROMPT}"
+            )),
+        ],
+        "{events:#?}"
+    );
 }
 
 #[test]
