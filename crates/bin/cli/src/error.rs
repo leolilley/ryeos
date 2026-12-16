@@ -117,18 +117,6 @@ pub enum CliError {
     CommandNeedsNode { item: String },
 }
 
-impl CliError {
-    /// The typed code of a refusal that has one.
-    pub fn code(&self) -> Option<&'static str> {
-        match self {
-            Self::CommandItemUnverified { .. } => Some("command_item_unverified"),
-            Self::CommandNeedsNode { .. } => Some("command_needs_node"),
-            Self::ResultFetchLost { .. } => Some("result_fetch_lost"),
-            _ => None,
-        }
-    }
-}
-
 /// A refusal that names its cause by a stable machine code, so a program
 /// reading `--json` need not parse the text. The code is snake_case, checked
 /// when the refusal is built; `fix` is what to do about it, required like
@@ -274,8 +262,9 @@ impl CliError {
         }
     }
 
-    /// The stable machine code of this failure. A coded refusal keeps its own;
-    /// every other failure has one of the closed `cli_*` codes, with
+    /// The stable machine code of this failure. A coded refusal keeps its own,
+    /// as do a lost result read and the two package-command refusals; every
+    /// other failure has one of the closed `cli_*` codes, with
     /// `cli_internal` for a local failure that carries none.
     pub fn code(&self) -> &str {
         match self {
@@ -295,6 +284,9 @@ impl CliError {
             Self::Reported { .. } => "cli_reported",
             Self::ProjectResolution(_) => "cli_project_resolution_failed",
             Self::ProjectRequired(_) => "cli_project_required",
+            Self::ResultFetchLost { .. } => "result_fetch_lost",
+            Self::CommandItemUnverified { .. } => "command_item_unverified",
+            Self::CommandNeedsNode { .. } => "command_needs_node",
         }
     }
 
@@ -576,11 +568,23 @@ mod tests {
             CliError::Reported { detail: "d".into() },
             CliError::ProjectResolution("p".into()),
             CliError::ProjectRequired("p".into()),
+            CliError::ResultFetchLost {
+                detail: "d".into(),
+                fix: "f".into(),
+            },
+            CliError::CommandItemUnverified {
+                item: "i".into(),
+                reason: "r".into(),
+            },
+            CliError::CommandNeedsNode { item: "i".into() },
             CliError::Refused(refused),
         ];
         for sample in &samples {
             let expected_own = match sample {
-                CliError::Refused(_) => true,
+                CliError::Refused(_)
+                | CliError::ResultFetchLost { .. }
+                | CliError::CommandItemUnverified { .. }
+                | CliError::CommandNeedsNode { .. } => true,
                 CliError::Config(_)
                 | CliError::Dispatch(_)
                 | CliError::Transport(_)

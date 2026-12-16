@@ -100,7 +100,7 @@ mod tests {
         };
         assert_eq!(error.exit_code(), 76);
         assert_ne!(error.exit_code(), EX_TEMPFAIL);
-        assert_eq!(error.code(), Some("result_fetch_lost"));
+        assert_eq!(error.code(), "result_fetch_lost");
     }
 
     #[test]
