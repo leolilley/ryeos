@@ -1837,6 +1837,25 @@ mod runner_error_tests {
     }
 
     #[test]
+    fn a_failure_after_the_thread_exists_answers_with_its_step_and_no_cause() {
+        for step in ["settle", "observe"] {
+            let error = anyhow::anyhow!("/var/node/planted/path: Permission denied (os error 13)")
+                .context(crate::execution::runner::RunStep(match step {
+                    "settle" => "settle",
+                    _ => "observe",
+                }));
+            let mapped = map_runner_error("tool:test/run".to_owned(), &error);
+            let payload = crate::structured_error::dispatch_error_value(&mapped);
+            assert_eq!(payload["code"], "subprocess_run_failed", "{payload}");
+            assert_eq!(payload["details"]["step"], step, "{payload}");
+            let rendered = payload.to_string();
+            for planted in ["planted", "Permission denied", "os error"] {
+                assert!(!rendered.contains(planted), "{planted}: {rendered}");
+            }
+        }
+    }
+
+    #[test]
     fn preview_reports_present_credentials_ready() {
         let names = vec!["API_TOKEN".to_owned(), "OTHER_KEY".to_owned()];
         let presence = vec![
