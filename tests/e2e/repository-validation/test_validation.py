@@ -3,6 +3,7 @@
 import copy
 import importlib.util
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -231,6 +232,8 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(pinned, sorted(pinned))
         for value in pinned:
             self.assertTrue((ROOT / value).is_file(), f"pinned file is gone, drop it: {value}")
+            self.assertTrue(re.search(rule["patterns"][0], (ROOT / value).read_text()),
+                            f"pinned file no longer calls the OS directly, drop it: {value}")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ("crates/kernel/lillux/src", "crates/kernel/lillux-sqlite/src",
