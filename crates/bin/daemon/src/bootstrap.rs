@@ -13,65 +13,6 @@ use ryeos_app::node_config::{NodeConfigSnapshot, NodeConfigTable};
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::node_policy::{NodePolicySnapshot, NodePolicyTable};
 
-/// Write a node-signed authorized-key TOML for the user key so the CLI
-/// can authenticate to the local daemon.
-///
-/// The daemon's `auth::load_authorized_key()` requires authorized-key
-/// Write a node-signed authorized-key TOML entry for the bootstrap
-/// operator user. Delegates to the shared `write_authorized_key_toml`
-/// so there is exactly one TOML emitter.
-fn write_operator_authorized(
-    entry_path: &Path,
-    operator_key: &lillux::crypto::VerifyingKey,
-    node_signing_key: &lillux::crypto::SigningKey,
-    trust_store: &TrustStore,
-) -> Result<()> {
-    let fp = ryeos_engine::trust::compute_fingerprint(operator_key);
-    let key_b64 = base64::engine::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        operator_key.as_bytes(),
-    );
-
-    let auth_dir = entry_path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("authorized-key path has no parent directory"))?;
-    let now = lillux::time::iso8601_now();
-    let holder = ryeos_node_runtime::identity::identity_of_key(trust_store, &fp)?;
-    let node = ryeos_node_runtime::identity::identity_of_key(
-        trust_store,
-        &ryeos_engine::trust::compute_fingerprint(&node_signing_key.verifying_key()),
-    )?;
-
-    let _path = ryeos_node_runtime::identity::write_authorized_key_toml(
-        auth_dir,
-        &fp,
-        &key_b64,
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            holder,
-            "operator",
-            &["*".to_string()],
-        ),
-        &now,
-        // Initialization has no signed request: the holder of the first grant
-        // asks for it, the node admits it, and it states no expiry.
-        &ryeos_node_runtime::identity::GrantTerms {
-            expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
-            authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(&fp, None),
-            issued: ryeos_node_runtime::identity::Issuance::genesis(node),
-        },
-        node_signing_key,
-        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
-    )?;
-
-    tracing::info!(
-        path = %entry_path.display(),
-        fingerprint = %fp,
-        "wrote node-signed authorized-key entry for user"
-    );
-
-    Ok(())
-}
-
 // V5.2-CLOSEOUT: sign_unsigned_items + walk helpers deleted.
 // Daemon bootstrap is bootstrap-only — must NEVER mutate
 // app_root or any operator/publisher-managed bundle.
@@ -190,9 +131,9 @@ pub fn verify_initialized(config: &Config) -> Result<()> {
 ///      registry).
 ///   3. Repairs daemon-local artifacts only: daemon-local directory
 ///      layout, default config, vault X25519 keypair, public identity
-///      document, node-signed authorized-key entry for the user key.
+///      document.
 ///
-/// Signer registry records are NEVER written here.
+/// Signer registry records and grants are NEVER written here.
 pub fn repair_daemon_local(config: &Config) -> Result<()> {
     let completion = ryeos_node::verify_init_completion(&config.app_root)?
         .context("node has no complete signed initialization transaction")?;
@@ -275,36 +216,14 @@ pub fn repair_daemon_local(config: &Config) -> Result<()> {
     lillux::vault::write_public_key(&vault_public_path, &vault_sk.public_key())
         .with_context(|| format!("write vault pubkey {}", vault_public_path.display()))?;
 
-    // ── 6. Node-signed authorized-key entry for the user key
-    //    (daemon-local — the file lives under
-    //    `<app_root>/.ryeos/node/auth/authorized_keys/`). ──
+    // ── 6. Authorized-key directory. The node's genesis grants are written
+    //    by its first initialization; daemon start writes none. ──
     fs::create_dir_all(&config.authorized_keys_dir).with_context(|| {
         format!(
             "create authorized_keys dir {}",
             config.authorized_keys_dir.display()
         )
     })?;
-    let user_auth_entry = config
-        .authorized_keys_dir
-        .join(format!("{}.toml", completion.operator_fingerprint));
-    if !user_auth_entry.exists() {
-        // Repair authenticates the operator from pinned public trust, never
-        // by loading operator private custody or substituting the node key.
-        let operator = trust_store
-            .get(&completion.operator_fingerprint)
-            .context("init completion operator is absent from pinned trust")?;
-        anyhow::ensure!(
-            ryeos_engine::trust::compute_fingerprint(&operator.verifying_key)
-                == completion.operator_fingerprint,
-            "pinned operator public key disagrees with initialization"
-        );
-        write_operator_authorized(
-            &user_auth_entry,
-            &operator.verifying_key,
-            node_identity.signing_key(),
-            &trust_store,
-        )?;
-    }
 
     Ok(())
 }

@@ -68,6 +68,7 @@ use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
+pub mod genesis;
 mod policy_profile_identity;
 mod rollback;
 
@@ -187,12 +188,16 @@ pub struct InitOperatorCeremony {
     /// and is dropped with the ceremony; it is never written into the app
     /// root.
     pub supplied_key: Option<SuppliedOperatorKey>,
+    /// More identities the genesis names as holders, each by a public key
+    /// and the custody stated for it (`ryeos init --holder`).
+    pub holders: Vec<genesis::GenesisHolderKey>,
 }
 
 /// An operator key read from a path outside the app root. The key material
 /// lives only in this value, which zeroizes it when dropped.
 pub struct SuppliedOperatorKey {
     key: SigningKey,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 impl SuppliedOperatorKey {
@@ -228,7 +233,15 @@ impl SuppliedOperatorKey {
         )?);
         let key = SigningKey::from_pkcs8_pem(pem.as_str())
             .with_context(|| format!("parse the supplied operator key {}", path.display()))?;
-        Ok(Self { key })
+        Ok(Self { key, custody: None })
+    }
+
+    /// Where the operator says this key is held (`ryeos init
+    /// --operator-custody`). The node's genesis records it as stated; an
+    /// initialization with a supplied key and no stated custody is refused.
+    pub fn with_custody(mut self, custody: ryeos_node_runtime::condition::KeyCustody) -> Self {
+        self.custody = Some(custody);
+        self
     }
 
     pub fn fingerprint(&self) -> String {
@@ -241,6 +254,7 @@ impl std::fmt::Debug for SuppliedOperatorKey {
         formatter
             .debug_struct("SuppliedOperatorKey")
             .field("fingerprint", &self.fingerprint())
+            .field("custody", &self.custody)
             .finish()
     }
 }
@@ -252,6 +266,7 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .field("profile", &self.profile)
             .field("entropy_contribution", &"[REDACTED]")
             .field("supplied_key", &self.supplied_key)
+            .field("holders", &self.holders)
             .finish()
     }
 }
@@ -1182,6 +1197,20 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let extra_holders = ceremony
+        .as_mut()
+        .map(|ceremony| std::mem::take(&mut ceremony.holders))
+        .unwrap_or_default();
+    // The custody genesis states for the operator's key: the init-made key
+    // is a file on the node's volume; a supplied key's custody is what the
+    // operator states for it, and stating none is refused.
+    let holder_custody = match supplied.as_ref() {
+        Some(supplied) => supplied.custody.context(
+            "genesis_holder_custody_missing: a supplied operator key needs its custody stated \
+             with --operator-custody (file or hardware_store)",
+        )?,
+        None => ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+    };
     let (user_key, user_vk, user_fp) = match authority {
         InitAuthority::OperatorProcess => {
             let (user_key, user_key_created, contribution_digest) = match supplied {
@@ -1945,6 +1974,25 @@ fn run_init_under_lock_on_storage(
             node_fp,
             registry_dir.display()
         );
+    }
+
+    // ── 9a. Genesis ──
+    // Only a first initialization of a profile writes the node's genesis and
+    // the grants it names; the bundles holding the named role items are
+    // installed by now. A run over an initialized node writes no grant: a
+    // grant lost there is recovered by another holder's act or a new node.
+    if start != StartKind::Existing
+        && let Some(profile) = selected_node_profile.as_ref()
+    {
+        genesis::write_first_genesis(genesis::FirstGenesis {
+            app_root: &opts.app_root,
+            roles: profile.genesis_roles.as_ref(),
+            trust: &post_trust,
+            node_key: &node_key,
+            holder_key: &user_vk,
+            holder_custody,
+            extra_holders: &extra_holders,
+        })?;
     }
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
@@ -8155,3 +8203,7 @@ typo_field: oops
             .to_path_buf()
     }
 }
+
+#[cfg(test)]
+#[path = "init/genesis_init_tests.rs"]
+mod genesis_init_tests;

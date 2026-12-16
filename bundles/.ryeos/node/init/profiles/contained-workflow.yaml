@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T03:52:56Z:63369ecb692313e0056398c5b235032c6c6d733848fe175dfc778ebdf51c4baa:jIkhLjWxhJ3UYsYO9qDZTPEtpI/20sf8uL2T950FHwRl67TNcK86iHoZ+iZSBVpJy4dfi/tVXnKJi5r9sUfpAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T00:11:54Z:4fb4cb738fce0b6d91d1520aea6f4742f5f0fc832a598894cfafb78cb0ac582f:Uh9Z42eRXyTJ54mCshp2ToVuQB8pvpOLMI27DS6EJF/kMyXTikRt3QeetgUMZUhbPMJy/SX4vWGGlGMMJB6xBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -9,6 +9,11 @@ exact_bundles:
   - opencode
   - ryeos-docs
   - scheduling
+# The role items the first grants name: the identity that runs first run
+# takes the full role, and the node's own key the node-own role.
+genesis_roles:
+  first_holder: full
+  node: node-own
 policies:
   bundle_publication:
     schema: 2
