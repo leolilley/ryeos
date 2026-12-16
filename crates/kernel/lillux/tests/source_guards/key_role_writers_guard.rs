@@ -45,18 +45,8 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/bin/daemon/src/bootstrap.rs",
-        "<no function>",
-        "write_authorized_key_toml",
-    ),
-    (
-        "crates/bin/daemon/src/bootstrap.rs",
         "repair_daemon_local",
         "write_public_identity",
-    ),
-    (
-        "crates/bin/daemon/src/bootstrap.rs",
-        "write_operator_authorized",
-        "write_authorized_key_toml",
     ),
     (
         "crates/bin/daemon/src/offline_host.rs",
@@ -107,6 +97,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "crates/daemon/ryeos-node/src/init.rs",
         "run_init_under_lock_on_storage",
         "write_public_identity",
+    ),
+    (
+        "crates/daemon/ryeos-node/src/init/genesis.rs",
+        "write_genesis_grant",
+        "write_authorized_key_toml",
     ),
     (
         "crates/daemon/ryeos-node/src/key_rotation.rs",

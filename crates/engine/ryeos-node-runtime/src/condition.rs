@@ -89,6 +89,15 @@ pub enum CustodyProof {
     /// The key's holder stated it in its principal record; the node cannot
     /// check it.
     StatedByDevice,
+    /// The key's holder stated it when it ran the node's first run, and the
+    /// node's genesis record holds it; the node cannot check it.
+    StatedAtGenesis,
+    /// Genesis and the key's pinned principal record state different
+    /// custodies. Nothing is accepted until one key replaces the other.
+    Conflicting {
+        genesis: KeyCustody,
+        record: KeyCustody,
+    },
 }
 
 impl CustodyProof {
@@ -98,6 +107,8 @@ impl CustodyProof {
                 "found by the node: a key file the node's own config names is present"
             }
             Self::StatedByDevice => "stated by the device",
+            Self::StatedAtGenesis => "stated at genesis",
+            Self::Conflicting { .. } => "stated differently at genesis and by the device",
         }
     }
 }
@@ -185,12 +196,29 @@ impl Condition {
                     .collect::<Vec<_>>()
                     .join(" or ");
                 match custody {
+                    // Two statements that disagree are refused whatever is
+                    // wanted, naming both.
+                    Some((_, CustodyProof::Conflicting { genesis, record })) => Err(unmet(
+                        wanted,
+                        format!(
+                            "custody_conflict (genesis states {}, the pinned record states {})",
+                            custody_word(*genesis),
+                            custody_word(*record)
+                        ),
+                    )),
                     // A key file on this node's volume counts only when the
                     // node found it; stated, it is never accepted.
-                    Some((KeyCustody::NodeVolumeFile, CustodyProof::StatedByDevice)) => Err(unmet(
-                        wanted,
-                        "node_volume_file (stated by the device, not found by the node)".to_owned(),
-                    )),
+                    Some((KeyCustody::NodeVolumeFile, proof))
+                        if *proof != CustodyProof::FoundByNode =>
+                    {
+                        Err(unmet(
+                            wanted,
+                            format!(
+                                "node_volume_file ({}, not found by the node)",
+                                proof.label()
+                            ),
+                        ))
+                    }
                     Some((value, _)) if accepted.contains(value) => Ok(()),
                     Some((value, proof)) => Err(unmet(
                         wanted,
@@ -212,9 +240,11 @@ impl Condition {
 /// config names: its node key (`node_fingerprint`), and the configured
 /// operator's key file under `app_root`, matched by the operator's public
 /// identity and the file's presence (no private key is read). Any other
-/// custody is what the key's principal record in `trust` states, labelled as
-/// stated by the device. The live admission and a stopped-node call both
-/// work custody out here.
+/// custody is stated: by the node's genesis record, for a key it names as a
+/// holder's, and by the key's principal record in `trust`. Where both state
+/// one and they differ, the answer is a conflict that no condition accepts;
+/// a genesis record that does not read is treated the same way. The live
+/// admission and a stopped-node call both work custody out here.
 pub fn key_custody(
     app_root: &std::path::Path,
     node_fingerprint: &str,
@@ -224,9 +254,32 @@ pub fn key_custody(
     if fingerprint == node_fingerprint || operator_key_on_volume(app_root, fingerprint) {
         return Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode));
     }
-    trust
-        .stated_custody(fingerprint)
-        .map(|stated| (stated, CustodyProof::StatedByDevice))
+    let record = trust.stated_custody(fingerprint);
+    let genesis = match crate::node_genesis::stated_at_genesis(app_root, fingerprint) {
+        Ok(genesis) => genesis,
+        Err(error) => {
+            tracing::warn!(error = %format!("{error:#}"), "the node's genesis does not read");
+            return Some((KeyCustody::Unknown, CustodyProof::StatedAtGenesis));
+        }
+    };
+    stated_custody(genesis, record)
+}
+
+/// The one answer two custody statements give: either alone, both when they
+/// agree, a conflict when they differ.
+pub fn stated_custody(
+    genesis: Option<KeyCustody>,
+    record: Option<KeyCustody>,
+) -> Option<(KeyCustody, CustodyProof)> {
+    match (genesis, record) {
+        (Some(genesis), Some(record)) if genesis != record => Some((
+            KeyCustody::Unknown,
+            CustodyProof::Conflicting { genesis, record },
+        )),
+        (Some(genesis), _) => Some((genesis, CustodyProof::StatedAtGenesis)),
+        (None, Some(record)) => Some((record, CustodyProof::StatedByDevice)),
+        (None, None) => None,
+    }
 }
 
 /// Whether `fingerprint` is the configured operator's, by the operator's
