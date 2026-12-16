@@ -115,7 +115,8 @@ async fn inspect(
     test_state::with_session_dispatch(
         session,
         attachment,
-        ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR, 
+        ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": thread_id, "event_limit": 1}),
             ctx,
             state.clone(),

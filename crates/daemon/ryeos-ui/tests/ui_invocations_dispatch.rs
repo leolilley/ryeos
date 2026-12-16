@@ -527,7 +527,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
         1
     );
 
-    let replayed = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
+    let replayed = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {

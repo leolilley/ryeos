@@ -162,7 +162,8 @@ async fn inspect(
     );
     ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR, 
+        ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": thread_id, "event_limit": 1}),
             ctx,
             state.clone(),

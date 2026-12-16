@@ -22,7 +22,8 @@ fn test_context() -> ryeos_ui::browser_session::LaunchContext {
 async fn invalid_token_rejected() {
     let (_tmp, _state_owner, state) = build_test_state();
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": "nonexistent-token" }),
         HandlerContext::anonymous(),
         Arc::new(state),
@@ -43,7 +44,8 @@ async fn valid_token_consumed_and_session_returned() {
 
     let (session_id, token) = mint_launch(&state, test_context());
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
         HandlerContext::anonymous(),
         Arc::new(state),
@@ -62,7 +64,8 @@ async fn a_second_use_of_a_valid_token_is_refused() {
     let (_session_id, token) = mint_launch(&state, test_context());
     let state = Arc::new(state);
 
-    let first = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    let first = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token.clone() }),
         HandlerContext::anonymous(),
         state.clone(),
@@ -70,7 +73,8 @@ async fn a_second_use_of_a_valid_token_is_refused() {
     .await;
     assert!(first.is_ok(), "first use should succeed");
 
-    let second = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    let second = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
         HandlerContext::anonymous(),
         state,
@@ -87,7 +91,8 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
     let refusal = |token: String| {
         let state = state.clone();
         async move {
-            let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+            let error = ryeos_app::state::test_support::call_service(
+                &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
                 serde_json::json!({ "token": token }),
                 HandlerContext::anonymous(),
                 state,
@@ -101,7 +106,8 @@ async fn unknown_spent_and_expired_tokens_get_the_same_refusal() {
     let unknown = refusal("not-a-token".to_string()).await;
 
     let (_, spent_token) = mint_launch(&state, test_context());
-    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": spent_token.clone() }),
         HandlerContext::anonymous(),
         state.clone(),
@@ -160,7 +166,8 @@ async fn browser_session_auth_rejects_missing_cookie() {
 
 async fn activated_cookie(state: ryeos_app::state::AppState) -> serde_json::Value {
     let (session_id, token) = mint_launch(&state, test_context());
-    let val = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_launch::DESCRIPTOR, 
+    let val = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_launch::DESCRIPTOR,
         serde_json::json!({ "token": token }),
         HandlerContext::anonymous(),
         Arc::new(state),

@@ -84,7 +84,8 @@ async fn list_for_seat(
     params: Value,
 ) -> anyhow::Result<Value> {
     let reader = ryeos_ui::seat_auth::seat_thread_reader(attachment).expect("the seat's reader");
-    ryeos_app::state::test_support::call_service(&ryeos_api::handlers::items_list::DESCRIPTOR, 
+    ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::items_list::DESCRIPTOR,
         params,
         ctx.with_seat_reader(reader),
         state.clone(),

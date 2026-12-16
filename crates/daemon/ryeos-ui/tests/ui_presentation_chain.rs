@@ -97,7 +97,8 @@ async fn try_append(
     }
     .derive_identity()
     .unwrap();
-    let receipt = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR, 
+    let receipt = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR,
         json!({
             "presentation_id": seat.producer.presentation_id,
             "thread_id": seat.producer.thread_id,
@@ -195,7 +196,8 @@ async fn dispatch_prepared(
     seat: &Seat,
     prepared: &UiPreparedPresentationOperation,
 ) -> anyhow::Result<Value> {
-    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         json!({
             "presentation_operation_id": prepared.operation_id,
             "producer": seat.producer,
@@ -239,7 +241,8 @@ async fn admit(chain: &Chain, seat: &mut Seat, admission: Admission<'_>) -> Valu
 }
 
 async fn current_session(chain: &Chain) -> (Value, BrowserSession) {
-    let value = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    let value = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         json!(null),
         chain.ctx.clone(),
         chain.state.clone(),
@@ -498,7 +501,8 @@ fn surface_view_sets_export(
 }
 
 async fn transfer(chain: &Chain, request: Value) -> Value {
-    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR, 
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR,
         request,
         chain.ctx.clone(),
         chain.state.clone(),

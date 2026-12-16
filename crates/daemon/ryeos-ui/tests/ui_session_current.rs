@@ -32,7 +32,8 @@ async fn session_current_returns_session_fields() {
     // Create a handler context that looks like a browser_session principal.
     let ctx = ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]);
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         serde_json::json!(null),
         ctx,
         Arc::new(state),
@@ -62,7 +63,8 @@ async fn session_current_without_session_rejected() {
     // Anonymous context — no session.
     let ctx = HandlerContext::anonymous();
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         serde_json::json!(null),
         ctx,
         Arc::new(state),
@@ -119,7 +121,8 @@ async fn session_current_reports_observation_only_posture() {
 
     let hctx = ryeos_ui::test_support::session_handler_context(&session_id, vec![]);
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         serde_json::json!(null),
         hctx,
         Arc::new(state),
@@ -157,7 +160,8 @@ async fn session_current_returns_durable_user_principal_when_present() {
     );
     let hctx = ryeos_ui::test_support::session_handler_context(&session_id, vec![]);
 
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         serde_json::json!(null),
         hctx,
         Arc::new(state),
@@ -226,7 +230,8 @@ fn current_call(
     state: &Arc<ryeos_app::state::AppState>,
 ) -> impl std::future::Future<Output = anyhow::Result<serde_json::Value>> {
     let ctx = ryeos_ui::test_support::session_handler_context(session_id, vec![]);
-    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_current::DESCRIPTOR, 
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         serde_json::json!(null),
         ctx,
         state.clone(),

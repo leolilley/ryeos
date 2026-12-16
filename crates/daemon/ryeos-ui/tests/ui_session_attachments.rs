@@ -85,7 +85,8 @@ async fn detach_refuses_surface_attachment() {
         .get(&session.root_attachment_id)
         .unwrap()
         .coordinate();
-    let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR, 
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR,
         request(&coordinate),
         ctx,
         Arc::new(state),
@@ -101,7 +102,8 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
     let coordinate = secondary_attachment(&state, &owner_id);
     let (_other_id, other_ctx) = activate(&state, context("surface:ryeos/ui/base"));
 
-    let other = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR, 
+    let other = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR,
         request(&coordinate),
         other_ctx,
         Arc::new(state.clone()),
@@ -118,7 +120,8 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
         "another session's no-op must leave owner authority untouched"
     );
 
-    let detached = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR, 
+    let detached = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR,
         request(&coordinate),
         owner_ctx.clone(),
         Arc::new(state.clone()),
@@ -135,7 +138,8 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
         "revocation must fence future dispatch admission"
     );
 
-    let replay = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR, 
+    let replay = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR,
         request(&coordinate),
         owner_ctx,
         Arc::new(state),
@@ -160,9 +164,14 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
         "selection": {"kind":"authored", "surface_ref": "surface:ryeos/ui/base"},
     });
     let descriptor = &ryeos_ui::handlers::ui_session_attachments::OPEN_SURFACE_DESCRIPTOR;
-    ryeos_app::state::test_support::call_service(&descriptor, params.clone(), ctx.clone(), Arc::new(state.clone()))
-        .await
-        .expect_err("a cookie and root attachment do not create presentation producer authority");
+    ryeos_app::state::test_support::call_service(
+        &descriptor,
+        params.clone(),
+        ctx.clone(),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("a cookie and root attachment do not create presentation producer authority");
     let mut predecessor = params.clone();
     predecessor["root_binding"] =
         serde_json::to_value(session.attachments[&session.root_attachment_id].coordinate())
@@ -171,17 +180,28 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
         "presentation_id":"00000000-0000-4000-8000-000000000001",
         "thread_id":"T-not-a-seat", "producer_incarnation":"11".repeat(32)
     });
-    let error = ryeos_app::state::test_support::call_service(&descriptor, predecessor, ctx.clone(), Arc::new(state.clone()))
-        .await
-        .expect_err("predecessor browser-selected root/producer grammar is rejected");
+    let error = ryeos_app::state::test_support::call_service(
+        &descriptor,
+        predecessor,
+        ctx.clone(),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("predecessor browser-selected root/producer grammar is rejected");
     assert!(format!("{error:#}").contains("unknown field"));
     let mut project_params = params.clone();
     project_params["project_path"] = serde_json::json!("/another-project");
-    let error = ryeos_app::state::test_support::call_service(&descriptor, project_params, ctx, Arc::new(state.clone()))
-        .await
-        .expect_err("Surface open never accepts a browser-selected project path");
+    let error = ryeos_app::state::test_support::call_service(
+        &descriptor,
+        project_params,
+        ctx,
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("Surface open never accepts a browser-selected project path");
     assert!(format!("{error:#}").contains("unknown field"));
-    ryeos_app::state::test_support::call_service(&descriptor, 
+    ryeos_app::state::test_support::call_service(
+        &descriptor,
         params,
         HandlerContext::new("fp:operator".into(), vec!["*".into()], true),
         Arc::new(state.clone()),
@@ -219,7 +239,8 @@ async fn revise_refuses_the_root_and_a_foreign_or_unowned_attachment() {
                 .coordinate()
         })
         .unwrap();
-    let refused = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR, 
+    let refused = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR,
         revise_request(&root),
         owner_ctx.clone(),
         Arc::new(state.clone()),
@@ -230,7 +251,8 @@ async fn revise_refuses_the_root_and_a_foreign_or_unowned_attachment() {
     let coordinate = secondary_attachment(&state, &owner_id);
     let (_other_id, other_ctx) = activate(&state, context("surface:ryeos/ui/base"));
     for ctx in [other_ctx, owner_ctx] {
-        let result = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR, 
+        let result = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR,
             revise_request(&coordinate),
             ctx,
             Arc::new(state.clone()),

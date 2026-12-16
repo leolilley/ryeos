@@ -166,7 +166,7 @@ async fn admitted_operator_cannot_read_a_foreign_signed_thread() {
     assert_ne!(foreign, operator.fingerprint);
     create_running_thread(&state, "T-foreign-owner", &foreign);
     let event = append_fixture_event(&state, "T-foreign-owner");
-    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_field_execution::DESCRIPTOR, 
+    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         serde_json::json!({
             "thread_id":"T-foreign-owner",
             "cursor":{"mode":"braid_cut","anchor":{
