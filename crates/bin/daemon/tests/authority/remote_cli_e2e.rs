@@ -15,7 +15,8 @@ use common::DaemonHarness;
 use serde_json::Value;
 
 use super::remote_delegation_e2e::{
-    HOSTED_REMOTE, fingerprint, hosted_node_key, start_pair_admitting, start_pair_with,
+    HOSTED_REMOTE, STAGED_BUNDLE, fingerprint, hosted_node_key, start_pair_admitting,
+    start_pair_with,
 };
 
 /// A remote name the pair's fixture does not write.
@@ -129,22 +130,15 @@ async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> R
 /// A peer that never admitted this node refuses the verb that needs the
 /// relation, with the refusal the peer gave and not a transport error.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_peer_that_never_admitted_this_node_refuses_remote_delegate() -> Result<()> {
+async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Result<()> {
     let pair = start_pair_admitting(None, &[], false).await?;
     let refused = ryeos(
         &pair.origin,
-        &[
-            "remote",
-            "delegate",
-            "--remote",
-            HOSTED_REMOTE,
-            "--scopes",
-            "ryeos.execute.service.vault/list",
-        ],
+        &["remote", "bundle-install", HOSTED_REMOTE, STAGED_BUNDLE],
     );
     ensure!(
         !refused.status.success(),
-        "a peer that never admitted this node accepted a delegation: {}",
+        "a peer that never admitted this node accepted a bundle install: {}",
         printed(&refused)
     );
     println!("never-admitted refusal: {}", printed(&refused));
