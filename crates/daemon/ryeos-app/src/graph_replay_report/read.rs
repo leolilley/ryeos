@@ -77,10 +77,10 @@ pub fn run_from_artifacts(thread_id: &str, artifacts: &[ThreadArtifactRecord]) -
         let Some(node) = metadata.get("node").and_then(Value::as_str) else {
             continue;
         };
-        if graph_ref.is_empty() {
-            if let Some(definition) = metadata.get("definition_ref").and_then(Value::as_str) {
-                graph_ref = definition.to_string();
-            }
+        if graph_ref.is_empty()
+            && let Some(definition) = metadata.get("definition_ref").and_then(Value::as_str)
+        {
+            graph_ref = definition.to_string();
         }
         let dispatch = metadata.get("dispatch").and_then(|value| {
             serde_json::from_value::<RuntimeDispatchEvidence>(value.clone()).ok()
