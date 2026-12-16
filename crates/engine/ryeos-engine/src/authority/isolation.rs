@@ -7735,10 +7735,18 @@ pub fn project_mount_for_probe(
     proof: &ryeos_state::PinnedProjectMaterialization,
     destination: &Path,
     writable: bool,
-) -> Result<(lillux::LinuxSandboxMount, lillux::InheritedDescriptorAuthority), EngineError> {
+) -> Result<
+    (
+        lillux::LinuxSandboxMount,
+        lillux::InheritedDescriptorAuthority,
+    ),
+    EngineError,
+> {
     let canonical_project = canonicalize_context_mount("project", proof.path())?;
     if !proof.owns_path(&canonical_project).map_err(|error| {
-        refused(format!("immutable project binding cannot be checked: {error}"))
+        refused(format!(
+            "immutable project binding cannot be checked: {error}"
+        ))
     })? {
         return Err(refused(
             "immutable project proof does not own the execution input".to_string(),
