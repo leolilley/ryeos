@@ -68,9 +68,9 @@ fn direct(content: &GrantContent, capability: &GrantCapability) -> Holding {
         scope: capability.scope.for_check(),
         resources: capability.resources.clone(),
         conditions: content.conditions.clone(),
-        // A direct capability carries no pass-on field; the grant that gives
-        // it is the node's or an admitter's decision.
-        pass_on: true,
+        // A direct capability may be passed on unless its grant says it is
+        // kept.
+        pass_on: capability.pass_on,
         max_hops: None,
     }
 }

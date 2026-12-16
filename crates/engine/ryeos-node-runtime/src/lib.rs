@@ -38,5 +38,6 @@ pub mod role;
 pub mod role_gate;
 
 pub mod node_policy;
+pub mod offline_admission;
 
 pub mod state_lock;

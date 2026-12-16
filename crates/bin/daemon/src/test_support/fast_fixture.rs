@@ -654,8 +654,9 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
         .context("seal fast-fixture initialization transaction")?;
     // Daemon start writes no grant. The fixture plays a first
-    // initialization's grant for its operator key, unless the test already
-    // wrote one for it.
+    // initialization's grant for its operator key (every capability, and the
+    // offline operations as the direct entries a stopped node reads), unless
+    // the test already wrote one for it.
     let operator_grant = state_path
         .join(AI_DIR)
         .join("node/auth/authorized_keys")
@@ -670,8 +671,13 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
                 .join("node/identity/private_key.pem"),
         )
         .context("load the fixture node key")?;
-        write_authorized_key_signed_by(state_path, &operator, &node)
-            .context("write the fixture operator's grant")?;
+        write_authorized_key_with_capabilities(
+            state_path,
+            &operator,
+            &node,
+            &operator_first_holder_capabilities(),
+        )
+        .context("write the fixture operator's grant")?;
     }
     Ok(())
 }
@@ -1078,6 +1084,15 @@ pub fn write_authorized_key_signed_by(
     signer_sk: &SigningKey,
 ) -> Result<()> {
     write_authorized_key_with_scopes(state_path, subject_sk, signer_sk, &["*"])
+}
+
+/// The capabilities the fixture's operator grant gives: `*`, and each offline
+/// operation as the exact direct entry a first holder's grant names.
+pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_body::GrantCapability>
+{
+    std::iter::once(ryeos_node_runtime::grant_body::GrantCapability::any("*"))
+        .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
+        .collect()
 }
 
 /// Like [`write_authorized_key_signed_by`] but with explicit `scopes`, for
