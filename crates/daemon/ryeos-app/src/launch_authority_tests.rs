@@ -6,10 +6,16 @@ use ryeos_node_runtime::identity::{GrantContent, GrantExpiry, GrantTerms};
 
 const CAPABILITY: &str = "ryeos.execute.tool.test/job";
 
-fn state() -> (tempfile::TempDir, AppState) {
+/// A node's state, with the store and the folder it lives in kept alive
+/// for the test (bind them in this order, so the state drops first).
+fn state() -> (
+    tempfile::TempDir,
+    crate::state_store::test_native::TestStateStore,
+    AppState,
+) {
     let root = tempfile::tempdir().unwrap();
-    let (_store, state) = crate::state::test_support::build(root.path()).unwrap();
-    (root, state)
+    let (store, state) = crate::state::test_support::build(root.path()).unwrap();
+    (root, store, state)
 }
 
 /// Write a node-signed grant for the key made from `seed`; returns its
@@ -65,7 +71,7 @@ fn code(result: Result<(), LaunchRefusal>) -> &'static str {
 
 #[test]
 fn a_key_holding_the_capability_is_admitted_and_one_without_it_is_refused() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let holder = grant(&state, 11, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
     admit_launch(&state, &inputs(&holder, &[CAPABILITY], None)).unwrap();
     let other = grant(
@@ -82,7 +88,7 @@ fn a_key_holding_the_capability_is_admitted_and_one_without_it_is_refused() {
 
 #[test]
 fn a_key_with_no_grant_is_refused() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let fingerprint = lillux::signature::compute_fingerprint(
         &lillux::crypto::SigningKey::from_bytes(&[13; 32]).verifying_key(),
     );
@@ -97,7 +103,7 @@ fn a_key_with_no_grant_is_refused() {
 
 #[test]
 fn a_tombstoned_grant_is_refused() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let holder = grant(&state, 14, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
     let stored = ryeos_node_runtime::identity::load_verified_authorized_key(
         &holder,
@@ -123,7 +129,7 @@ fn a_tombstoned_grant_is_refused() {
 
 #[test]
 fn an_expired_grant_is_refused() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let holder = grant(
         &state,
         15,
@@ -141,7 +147,7 @@ fn an_expired_grant_is_refused() {
 
 #[test]
 fn a_removed_grant_is_refused_as_missing() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let holder = grant(&state, 16, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
     std::fs::remove_file(
         state
@@ -158,7 +164,7 @@ fn a_removed_grant_is_refused_as_missing() {
 
 #[test]
 fn a_route_invoker_is_judged_at_its_route_and_an_unknown_principal_is_refused() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let mut route = inputs("x", &[CAPABILITY], None);
     route.acting_principal = "route:test-route".to_owned();
     admit_launch(&state, &route).unwrap();
@@ -172,7 +178,7 @@ fn a_route_invoker_is_judged_at_its_route_and_an_unknown_principal_is_refused() 
 
 #[test]
 fn an_unattended_launch_lacks_a_request_fact_and_says_so() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let mut content = direct(&[CAPABILITY]);
     content.conditions = vec![Condition::LocalSocket {}];
     let holder = grant(&state, 17, &content, &GrantTerms::for_tests());
@@ -196,7 +202,7 @@ fn an_unattended_launch_lacks_a_request_fact_and_says_so() {
 
 #[test]
 fn a_launch_with_no_owner_it_may_run_as_is_refused_with_that_reason() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let holder = grant(&state, 18, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
     let mut ownerless = inputs(&holder, &[CAPABILITY], None);
     ownerless.owner = Err(LaunchRefusal::Refused {
@@ -211,7 +217,7 @@ fn a_launch_with_no_owner_it_may_run_as_is_refused_with_that_reason() {
 
 #[test]
 fn a_grant_of_scope_own_does_not_reach_another_identitys_work() {
-    let (_root, state) = state();
+    let (_root, _store, state) = state();
     let mut content = direct(&[]);
     content
         .capabilities
@@ -225,4 +231,49 @@ fn a_grant_of_scope_own_does_not_reach_another_identitys_work() {
         code(admit_launch(&state, &inputs(&holder, &[CAPABILITY], None))),
         "launch_authority_unavailable"
     );
+}
+
+/// A schedule fire judges the registrant's live grant by the one check: a
+/// capability the grant does not hold pauses it as narrowed.
+#[test]
+fn a_schedule_capability_outside_the_live_grant_is_typed_narrowed() {
+    use ryeos_scheduler_contract::{ScheduleExecution, ScheduleExecutionAuthority};
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 20, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let execution = |capability: &str| ScheduleExecution {
+        owner: ryeos_node_runtime::grant_body::test_identity(),
+        authority: ScheduleExecutionAuthority::Authenticated {
+            principal_id: format!("fp:{holder}"),
+            principal_class:
+                ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::LocalClient,
+            effective_origin_site_id: "site:test".to_owned(),
+            grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: "00".repeat(32),
+                forwarding: None,
+            },
+            registration_request_hash: "88".repeat(32),
+        },
+        capabilities: vec![capability.to_owned()],
+        policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+            ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+        ),
+        limits: None,
+        max_fires: None,
+        expires_at: None,
+        sealed_project: None,
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    crate::scheduled_execution_authority::check_live_grant(&parts, &execution(CAPABILITY)).unwrap();
+    let error = crate::scheduled_execution_authority::check_live_grant(
+        &parts,
+        &execution("ryeos.execute.tool.other/job"),
+    )
+    .expect_err("a capability the grant does not hold is refused");
+    let refusal = ryeos_scheduler_contract::ScheduledAuthorityRefusal::find(&error)
+        .unwrap_or_else(|| panic!("untyped refusal: {error:#}"));
+    assert_eq!(
+        refusal.kind,
+        ryeos_scheduler_contract::ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
+    );
+    assert_eq!(refusal.kind.fire_outcome(), "authority_narrowed");
 }

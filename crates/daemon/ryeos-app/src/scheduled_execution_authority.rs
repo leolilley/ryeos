@@ -567,20 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn capability_outside_the_pinned_grant_is_typed_narrowed() {
-        let fixture = Fixture::new();
-        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
-        let mut execution = fixture.pinned_execution();
-        execution.capabilities = vec!["ryeos.execute.tool.other/job".to_owned()];
-        let kind = refusal_kind(fixture.check_on(&execution, SITE));
-        assert_eq!(
-            kind,
-            ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
-        );
-        assert_eq!(kind.fire_outcome(), "authority_narrowed");
-    }
-
-    #[test]
     fn changed_origin_is_typed_class_or_origin_changed() {
         let fixture = Fixture::new();
         fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
