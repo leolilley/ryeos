@@ -41,6 +41,77 @@ pub struct LaunchInputs {
     pub request_facts: Option<RequestFacts>,
 }
 
+impl LaunchInputs {
+    /// The inputs for a launch acting for `acting_principal`: the delegated
+    /// part of `capabilities` and, when an item is launched, that item's own
+    /// execute capability. The owner is the stamp of the first of `threads`
+    /// that is recorded (the launched thread, then its parent), else the
+    /// identity the acting key acts for (the owner a new root is stamped
+    /// with). The request facts are the live
+    /// request's when `handler_context` came from a signed request.
+    pub fn for_launch(
+        state: &AppState,
+        acting_principal: &str,
+        handler_context: Option<&crate::handler_context::HandlerContext>,
+        launched: Option<&ryeos_engine::canonical_ref::CanonicalRef>,
+        capabilities: &[String],
+        threads: &[&str],
+    ) -> Self {
+        let mut judged = crate::membership_judgement::delegated_capabilities(capabilities);
+        if let Some(launched) = launched {
+            judged.push(ryeos_runtime::authorizer::canonical_cap(
+                &launched.kind,
+                &launched.bare_id,
+                "execute",
+            ));
+        }
+        Self {
+            acting_principal: acting_principal.to_owned(),
+            capabilities: judged,
+            owner: launch_owner(state, acting_principal, threads),
+            request_facts: handler_context
+                .filter(|context| context.verified && context.signed_request_digest.is_some())
+                .map(|context| context.facts.clone()),
+        }
+    }
+}
+
+/// The owner a launch runs as: the stamp of a recorded thread's chain, or,
+/// for a thread not yet recorded, the identity the acting key acts for. An
+/// unstamped chain declares no owner (only scope any reaches it); an owner
+/// the node cannot work out is the node's failure, never the caller's.
+fn launch_owner(state: &AppState, acting_principal: &str, threads: &[&str]) -> Owner {
+    let unresolved = |cause: String| Owner::Unresolved { cause };
+    for &thread_id in threads {
+        match state.state_store.get_thread(thread_id) {
+            Ok(Some(thread)) => {
+                return match state
+                    .state_store
+                    .thread_owner(&thread.chain_root_id, thread_id)
+                {
+                    Ok(Some(owner)) => Owner::Known(owner),
+                    Ok(None) => Owner::NoneDeclared,
+                    Err(error) => {
+                        unresolved(format!("read the owner of thread {thread_id}: {error:#}"))
+                    }
+                };
+            }
+            Ok(None) => {}
+            Err(error) => return unresolved(format!("read thread {thread_id}: {error:#}")),
+        }
+    }
+    let key = acting_principal
+        .strip_prefix("fp:")
+        .unwrap_or(acting_principal);
+    match state.engine.trust_store.owner_for(key) {
+        Ok(owner) => Owner::Known(owner.principal),
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            unresolved(format!("{}: {refusal}", refusal.code()))
+        }
+        Err(_) => Owner::NoneDeclared,
+    }
+}
+
 /// Why a launch is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LaunchRefusal {
@@ -282,4 +353,32 @@ pub fn issuer_key_identity(
         }
         Err(_) => Ok(None),
     }
+}
+
+/// Admit a process a running job starts through its callback capability (a
+/// dedicated session worker, a local model worker stream) by the one check.
+/// The key judged is the one the job acts for, read from the job's own
+/// thread row, never another key of its owner's; the owner is the job's
+/// chain's stamp; the capabilities judged are the job's delegated ones. A
+/// thread whose row names no acting key is refused.
+pub fn admit_callback_start(
+    state: &AppState,
+    thread_id: &str,
+    capabilities: &[String],
+) -> Result<(), LaunchRefusal> {
+    let thread = state
+        .state_store
+        .get_thread(thread_id)
+        .map_err(|error| LaunchRefusal::Unavailable(format!("read thread {thread_id}: {error:#}")))?
+        .ok_or_else(|| LaunchRefusal::Unavailable(format!("thread {thread_id} is not recorded")))?;
+    let acting = thread.requested_by.as_deref().ok_or_else(|| {
+        LaunchRefusal::refused(
+            "launch_principal_unrecognised",
+            format!("thread {thread_id} names no acting key"),
+        )
+    })?;
+    admit_launch(
+        state,
+        &LaunchInputs::for_launch(state, acting, None, None, capabilities, &[thread_id]),
+    )
 }

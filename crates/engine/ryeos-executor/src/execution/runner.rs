@@ -11178,6 +11178,19 @@ fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Res
             Some(&params.resolved.resolved_item.canonical_ref),
             &params.effective_caps,
         ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
+            &params.acting_principal,
+            params.handler_context.as_ref(),
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &params.effective_caps,
+            &params
+                .pre_minted_thread_id
+                .iter()
+                .chain(params.parent_thread_id.iter())
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        ),
         &params.resolved.item_ref,
     )
     .map(|_| ())
@@ -13224,6 +13237,14 @@ mod member_recovery_tests {
                 None,
                 Some(&launched),
                 &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                row.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+                &["T-recovered-member"],
             ),
             &row.item_ref,
         )

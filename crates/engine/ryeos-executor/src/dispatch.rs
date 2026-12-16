@@ -2304,6 +2304,14 @@ pub(crate) async fn dispatch_method(
             Some(canonical_ref),
             &[],
         ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
+            request.acting_principal,
+            handler_context.as_ref(),
+            Some(canonical_ref),
+            &[],
+            &[],
+        ),
         &canonical_ref.to_string(),
     )
     .map_err(|error| match error {

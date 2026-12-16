@@ -113,6 +113,33 @@ pub fn revalidate_scheduled_execution(
                 anyhow::anyhow!("membership judgement unavailable: {reason}")
             }
         })?;
+        // Every registrant's key is judged by the one check on its live
+        // grant, roles read live, against the schedule's owner. A refusal
+        // pauses the schedule as above.
+        crate::launch_authority::admit_launch(
+            state,
+            &crate::launch_authority::LaunchInputs {
+                acting_principal: execution.principal_id().to_owned(),
+                capabilities: crate::membership_judgement::delegated_capabilities(
+                    &execution.capabilities,
+                ),
+                owner: ryeos_runtime::grant_check::Owner::Known(execution.owner.clone()),
+                request_facts: None,
+            },
+        )
+        .map_err(|refusal| match refusal {
+            crate::launch_authority::LaunchRefusal::Refused { code, message } => {
+                let kind = if code.starts_with("grant_") || code == "launch_grant_missing" {
+                    ScheduledAuthorityRefusalKind::GrantRevoked
+                } else {
+                    ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered
+                };
+                refused(kind, format!("{code}: {message}"))
+            }
+            crate::launch_authority::LaunchRefusal::Unavailable(reason) => {
+                anyhow::anyhow!("launch authority unavailable: {reason}")
+            }
+        })?;
     }
     Ok(context)
 }

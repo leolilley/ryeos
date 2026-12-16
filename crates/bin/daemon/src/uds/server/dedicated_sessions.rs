@@ -1149,6 +1149,9 @@ pub(super) async fn start(
         &cap.effective_caps,
     )
     .map_err(|error| anyhow!("{error}"))?;
+    // Every key is judged by the one check on its live grant.
+    ryeos_app::launch_authority::admit_callback_start(state, &cap.thread_id, &cap.effective_caps)
+        .map_err(|error| anyhow!("{error}"))?;
     if cap
         .provenance
         .project_authority()
