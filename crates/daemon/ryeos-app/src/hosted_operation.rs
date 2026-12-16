@@ -4,7 +4,7 @@
 //! gates close the in-process interval between the last durable authority
 //! check and process contact, and between a hosted root operation and root
 //! terminalization. The gates are generic: profile and root identifiers are
-//! opaque RyeOS ownership coordinates, never provider or workload kinds.
+//! opaque ryeos ownership coordinates, never provider or workload kinds.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};

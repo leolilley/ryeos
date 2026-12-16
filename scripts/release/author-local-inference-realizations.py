@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Author exact publisher realization archives for local inference.
 
-This release-only utility is never installed into a RyeOS bundle and never runs
+This release-only utility is never installed into a ryeos bundle and never runs
 on an activation target. Every download has an exact upstream identity and
 SHA-256. The resulting already-final trees are published as canonical archives;
 node activation performs no transforms.
@@ -280,7 +280,7 @@ def obtain(cache: Path, artifact: tuple[str, str, str], offline: bool) -> Path:
         raise RuntimeError(f"download staging path is not a regular file: {temporary}")
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "RyeOS-local-inference-release-authoring/1"},
+        headers={"User-Agent": "Ryeos-local-inference-release-authoring/1"},
     )
     try:
         with urllib.request.urlopen(request) as response, temporary.open("xb") as output:

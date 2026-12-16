@@ -271,7 +271,7 @@ async fn status_composes_capture_policy_and_reports_policy_only_changes_without_
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
-    // The ordinary state/ directory is not RyeOS runtime state. Its exclusion
+    // The ordinary state/ directory is not ryeos runtime state. Its exclusion
     // must come from policy, not an ad hoc reserved pathname in the preview.
     let executable =
         lillux::open_pinned_regular_file_no_follow(&project.path().join("script")).unwrap();

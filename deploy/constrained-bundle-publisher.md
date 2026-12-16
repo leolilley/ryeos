@@ -112,7 +112,7 @@ The publisher HTTP API is a closed authorization/signing boundary; it does not
 execute release work. The authenticated
 `service:bundle-release/submit` call (or, for a catalog's first release,
 `service:bundle-release/bootstrap`) asynchronously starts the outer canonical
-publish (or bootstrap) Graph under normal RyeOS project admission and returns an operation
+publish (or bootstrap) Graph under normal ryeos project admission and returns an operation
 coordinate. Downstream build and capture stages resolve the caller's exact
 pushed source snapshot, materialize that immutable generation into a private
 temporary workspace, and overlay only the publisher-authorized signed recipe

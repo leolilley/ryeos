@@ -62,7 +62,7 @@ pub struct ExecuteRequest {
     /// lost, without discovering threads globally or risking a relaunch.
     #[serde(default)]
     pub launch_id: Option<String>,
-    /// Signed assertion made by a forwarding RyeOS node. The target compares
+    /// Signed assertion made by a forwarding ryeos node. The target compares
     /// it to origin from the verified source-node proof and target-signed
     /// grant constraints; it is not an origin claim by itself.
     #[serde(default)]

@@ -114,11 +114,11 @@ impl RyeosCore {
                 result.id,
                 super::effect::RyeosUiError::definite(
                     "mismatched_effect_result",
-                    "RyeOS ignored a mismatched platform effect result.",
+                    "Ryeos ignored a mismatched platform effect result.",
                 ),
             );
             self.notice(
-                "RyeOS ignored a mismatched platform effect result.",
+                "Ryeos ignored a mismatched platform effect result.",
                 RyeosTone::Warn,
             );
             return self.finish_source_effect(completed_source_key.as_deref(), Vec::new());
@@ -176,7 +176,7 @@ impl RyeosCore {
                 .unwrap_or_else(|| {
                     super::effect::RyeosUiError::definite(
                         "platform_effect_failed",
-                        "RyeOS platform effect failed",
+                        "Ryeos platform effect failed",
                     )
                 })
                 .normalized();
@@ -1265,7 +1265,7 @@ const REFUSED_NOTICE: &str = "Delivery refused.";
 fn effect_success_notice(expected: &RyeosEffectKind, _data: &serde_json::Value) -> String {
     match expected {
         RyeosEffectKind::InvokeBinding { .. } => "Invocation completed.".to_string(),
-        _ => "RyeOS command completed.".to_string(),
+        _ => "Ryeos command completed.".to_string(),
     }
 }
 

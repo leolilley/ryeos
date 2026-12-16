@@ -1,6 +1,6 @@
 //! Canonical kind-neutral execution-workspace layout.
 //!
-//! The app owns the durable journal and RyeOS owns the canonical project
+//! The app owns the durable journal and ryeos owns the canonical project
 //! generation. Enforced isolation backends may additionally receive one opaque
 //! state directory; only the selected signed backend may interpret its
 //! contents.

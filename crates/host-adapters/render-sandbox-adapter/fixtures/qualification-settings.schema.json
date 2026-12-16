@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RyeOS Render restored-snapshot qualification settings",
+  "title": "Ryeos Render restored-snapshot qualification settings",
   "type": "object",
   "additionalProperties": false,
   "required": [

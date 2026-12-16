@@ -2358,7 +2358,7 @@ fn run_execution_history_reset_owned(
         }
         if schema_cut.to != current_runtime_schema_epoch {
             anyhow::bail!(
-                "execution-history schema cut targets epoch {}, but this RyeOS build owns epoch {}",
+                "execution-history schema cut targets epoch {}, but this ryeos build owns epoch {}",
                 schema_cut.to,
                 current_runtime_schema_epoch
             );

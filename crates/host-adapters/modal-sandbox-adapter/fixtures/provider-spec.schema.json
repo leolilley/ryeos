@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RyeOS Modal sandbox lease provider specification",
+  "title": "Ryeos Modal sandbox lease provider specification",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "provider_profile", "settings_schema_digest", "origin_profile", "budget_weight", "network_policy", "facade", "operations"],

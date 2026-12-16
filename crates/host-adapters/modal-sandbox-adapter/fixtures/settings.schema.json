@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RyeOS Modal sandbox lease settings",
+  "title": "Ryeos Modal sandbox lease settings",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "workspace", "lease_set", "tls_roots_der_base64"],

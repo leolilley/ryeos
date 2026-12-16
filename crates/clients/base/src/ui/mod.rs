@@ -1,6 +1,6 @@
-//! RyeOS UI core.
+//! Ryeos UI core.
 //!
-//! RyeOS is the WASM-led browser UI model. Rust owns RyeOS product state,
+//! Ryeos is the WASM-led browser UI model. Rust owns ryeos product state,
 //! reducers, semantic view models, and platform effects. Browser
 //! JavaScript owns adapters for fetch/EventSource/DOM and returns
 //! events/effect results to this core.

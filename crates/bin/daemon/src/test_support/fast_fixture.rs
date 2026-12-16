@@ -1048,7 +1048,7 @@ pub(super) fn register_bundle_record_at(
 
 /// Write a `kind: node` bundle record pointing at
 /// `bundles/ryeos-ui`, signed with the node key. Use this when
-/// a test needs the RyeOS UI bundle's UI routes and services.
+/// a test needs the ryeos UI bundle's UI routes and services.
 pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let ryeos_ui = super::workspace_root().join("bundles/ryeos-ui");
     if !ryeos_ui.is_dir() {

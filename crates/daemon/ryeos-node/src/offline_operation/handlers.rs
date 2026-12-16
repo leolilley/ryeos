@@ -356,9 +356,9 @@ pub struct SchemaCutArguments {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantClass {
-    /// The node key of a remote RyeOS node, bound to its site.
+    /// The node key of a remote ryeos node, bound to its site.
     RemoteNode,
-    /// An operator key forwarded by a remote RyeOS node of one origin site.
+    /// An operator key forwarded by a remote ryeos node of one origin site.
     RemotePrincipal,
 }
 

@@ -1,6 +1,6 @@
 {
  "category": "bundle-release",
- "description": "Exact publisher-authored ownership of native payloads, Cargo feature compositions and daemon-linked host features by RyeOS bundle.",
+ "description": "Exact publisher-authored ownership of native payloads, Cargo feature compositions and daemon-linked host features by ryeos bundle.",
  "payload_ownership": {
   "bundles": [
    {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RyeOS Render Sandbox lifecycle provider specification",
+  "title": "Ryeos Render Sandbox lifecycle provider specification",
   "type": "object",
   "additionalProperties": false,
   "required": [

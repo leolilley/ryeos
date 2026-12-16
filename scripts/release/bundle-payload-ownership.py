@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify and project the signed RyeOS bundle payload-ownership config item."""
+"""Verify and project the signed ryeos bundle payload-ownership config item."""
 
 import argparse
 import base64

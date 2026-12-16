@@ -599,7 +599,7 @@ jobs:
 
       - name: Check canonical naming
         # Pre-install CI calls the same canonical source as the signed Tool.
-        # This is source validation, not evidence of RyeOS runtime admission.
+        # This is source validation, not evidence of ryeos runtime admission.
         run: python3 .ryeos/tools/ryeos/development/repository-validation/naming.py --project-path "$PWD" --config-file .ryeos/config/development/ryeos/repository-validation.yaml
 
       - name: Check CLI presentation boundaries
@@ -765,7 +765,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           key: workspace-crates-v1
           cache-workspace-crates: false
@@ -834,7 +834,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          # Correction runs should reuse compiled RyeOS crates, not only third-party
+          # Correction runs should reuse compiled ryeos crates, not only third-party
           # dependencies, and a failing gate must still publish its valid artifacts.
           # Its own key: the root lint job saves workspace-crates-v1 at the same time.
           key: browser-crates-v1

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "RyeOS Render unsnapshotted materialization bootstrap settings",
+  "title": "Ryeos Render unsnapshotted materialization bootstrap settings",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -9298,7 +9298,7 @@ async fn run_claimed_thread_row_inner(
             .as_ref()
             .map(|generation| generation.snapshot_hash.as_str());
         // A retained worker-hosted candidate is a pre-terminal disposition
-        // saga. Its worker and managed controller have stopped, but the RyeOS
+        // saga. Its worker and managed controller have stopped, but the ryeos
         // root remains running until its admitted retained-for-review policy
         // or the owner's publish/discard decision settles durably.
         if let Some(candidate_snapshot_hash) = result_project_snapshot_hash

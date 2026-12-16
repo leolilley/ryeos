@@ -960,7 +960,7 @@ fn normalize_facet_filters(facets: BTreeMap<String, Value>) -> Result<BTreeMap<S
             }
         };
         // An unresolved optional selection facet is an absent filter, matching
-        // the established RyeOS UI filter semantics.
+        // the established ryeos UI filter semantics.
         if value.is_empty() {
             continue;
         }

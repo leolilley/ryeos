@@ -235,7 +235,7 @@ if "$root/tests/e2e/configured-remote/qualify.sh" \
     --item-ref tool:qualification/run \
     --evidence-dir "$tmp/project-binary-rejected" \
     --ryeos-bin "$project_binary/ryeos" >/dev/null 2>&1; then
-    echo "expected a RyeOS binary inside the synchronized project to be rejected" >&2
+    echo "expected a ryeos binary inside the synchronized project to be rejected" >&2
     exit 1
 fi
 
@@ -247,7 +247,7 @@ if "$root/tests/e2e/configured-remote/qualify.sh" \
     --item-ref tool:qualification/run \
     --evidence-dir "$tmp/symlink-binary-rejected" \
     --ryeos-bin "$tmp/ryeos-symlink" >/dev/null 2>&1; then
-    echo "expected a symlinked RyeOS binary to be rejected" >&2
+    echo "expected a symlinked ryeos binary to be rejected" >&2
     exit 1
 fi
 

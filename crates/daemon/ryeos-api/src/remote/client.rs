@@ -434,7 +434,7 @@ pub struct RemoteClient {
     /// Ordinary node-key clients remain compatible with existing direct grants
     /// and do not add this narrowing assertion.
     required_forwarding_origin_site_id: Option<String>,
-    /// Source RyeOS node identity that co-signs delegated requests. The target
+    /// Source ryeos node identity that co-signs delegated requests. The target
     /// admits this key independently as `remote_node`; its proof is what turns
     /// the source site into transport provenance.
     forwarding_identity: Option<Arc<NodeIdentity>>,

@@ -63,7 +63,7 @@ FROM debian:trixie-slim@sha256:28de0877c2189802884ccd20f15ee41c203573bd87bb6b883
 # Node 22 for TS-authored project tools (e.g. backend-client.js), and Python
 # for the bundled python/function and python/script runtimes. Include venv/pip
 # so project images can install their own Python tool dependencies without
-# rebuilding the RyeOS base from scratch.
+# rebuilding the ryeos base from scratch.
 RUN set -e; \
     for attempt in 1 2 3 4; do \
         if apt-get update; then break; fi; \

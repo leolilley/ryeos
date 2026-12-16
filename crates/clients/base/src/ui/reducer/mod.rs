@@ -1947,11 +1947,11 @@ impl RyeosCore {
                 Some("This UI session expired or was revoked. Relaunch it to continue.")
             }
             super::event::RyeosTransportFreshness::GapResnapshotRequired => {
-                Some("RyeOS state is stale while the UI resnapshots.")
+                Some("Ryeos state is stale while the UI resnapshots.")
             }
             super::event::RyeosTransportFreshness::Connecting
             | super::event::RyeosTransportFreshness::Reconnecting => {
-                Some("RyeOS is reconnecting; wait for current state before acting.")
+                Some("Ryeos is reconnecting; wait for current state before acting.")
             }
         }
     }
