@@ -39,9 +39,10 @@ pub(crate) fn check(app_root: &Path) -> CheckResult {
             json!({
                 "message": format!(
                     "{} thread(s) ended at the last restart because they are not resumable",
-                    report.threads.len()
+                    u64::try_from(report.threads.len()).unwrap_or(u64::MAX).saturating_add(report.omitted)
                 ),
                 "written_at": report.written_at,
+                "omitted": report.omitted,
                 "threads": report.threads.iter().map(|thread| json!({
                     "thread_id": thread.thread_id,
                     "outcome_code": thread.outcome_code,
@@ -98,6 +99,7 @@ mod tests {
             listed.detail["message"],
             "2 thread(s) ended at the last restart because they are not resumable"
         );
+        assert_eq!(listed.detail["omitted"], 0);
         assert_eq!(listed.detail["threads"][0]["thread_id"], "T-ran");
         assert_eq!(
             listed.detail["threads"][0]["outcome_code"],

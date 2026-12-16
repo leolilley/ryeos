@@ -30,14 +30,32 @@ pub struct RestartSkippedThread {
 pub struct RestartSkippedReport {
     pub written_at: String,
     pub threads: Vec<RestartSkippedThread>,
+    /// How many further threads the sweep ended that did not fit the bound.
+    /// The thread rows hold them all.
+    #[serde(default)]
+    pub omitted: u64,
 }
 
 pub fn report_path(state_dir: &Path) -> PathBuf {
     state_dir.join(RESTART_SKIPPED_REPORT_FILE)
 }
 
-/// Write the startup sweep's set. An empty set removes the report.
+/// Write the startup sweep's set. An empty set removes the report. A set that
+/// does not fit the bound is written as its first entries that do, with the
+/// count of the rest, so the file never names an earlier start's threads.
 pub fn write_report(state_dir: &Path, threads: Vec<RestartSkippedThread>) -> Result<()> {
+    write_report_within(
+        state_dir,
+        threads,
+        crate::detached_birth_refusal_report::MAX_DETACHED_BIRTH_REFUSAL_REPORT_BYTES,
+    )
+}
+
+fn write_report_within(
+    state_dir: &Path,
+    threads: Vec<RestartSkippedThread>,
+    bound: u64,
+) -> Result<()> {
     let path = report_path(state_dir);
     if threads.is_empty() {
         return match std::fs::remove_file(&path) {
@@ -47,15 +65,29 @@ pub fn write_report(state_dir: &Path, threads: Vec<RestartSkippedThread>) -> Res
                 .with_context(|| format!("remove restart skipped report {}", path.display())),
         };
     }
-    let report = RestartSkippedReport {
-        written_at: lillux::time::iso8601_now(),
-        threads,
+    let written_at = lillux::time::iso8601_now();
+    let total = threads.len();
+    let render = |keep: usize| -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&RestartSkippedReport {
+            written_at: written_at.clone(),
+            threads: threads[..keep].to_vec(),
+            omitted: u64::try_from(total - keep)?,
+        })?)
     };
-    let bytes = serde_json::to_vec_pretty(&report)?;
+    // The largest prefix that fits, by bisection.
+    let (mut fits, mut over) = (0_usize, total + 1);
+    while over - fits > 1 {
+        let middle = fits + (over - fits) / 2;
+        if u64::try_from(render(middle)?.len())? <= bound {
+            fits = middle;
+        } else {
+            over = middle;
+        }
+    }
+    let bytes = render(fits)?;
     anyhow::ensure!(
-        u64::try_from(bytes.len())?
-            <= crate::detached_birth_refusal_report::MAX_DETACHED_BIRTH_REFUSAL_REPORT_BYTES,
-        "restart skipped report exceeds its bound"
+        u64::try_from(bytes.len())? <= bound,
+        "restart skipped report exceeds its bound even with no entries"
     );
     lillux::atomic_fs::atomic_write(&path, &bytes)
         .with_context(|| format!("write restart skipped report {}", path.display()))
@@ -104,5 +136,35 @@ mod tests {
         write_report(dir.path(), Vec::new()).unwrap();
         assert!(read_report(dir.path()).unwrap().is_none());
         write_report(dir.path(), Vec::new()).unwrap();
+    }
+
+    /// Over the bound the file still replaces the earlier start's: it holds
+    /// the first entries that fit and counts the rest.
+    #[test]
+    fn an_oversize_set_is_written_truncated_with_a_count_and_replaces_the_old_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        write_report(dir.path(), vec![skipped("T-old", "interrupted_spawn")]).unwrap();
+        let many: Vec<_> = (0..40)
+            .map(|index| skipped(&format!("T-new-{index:02}"), "interrupted_by_restart"))
+            .collect();
+        write_report_within(dir.path(), many.clone(), 1500).unwrap();
+        let raw = std::fs::read(report_path(dir.path())).unwrap();
+        assert!(raw.len() <= 1500);
+        let report = read_report(dir.path()).unwrap().unwrap();
+        assert!(!report.threads.is_empty() && report.threads.len() < many.len());
+        assert_eq!(report.threads, many[..report.threads.len()]);
+        assert_eq!(
+            report.omitted,
+            u64::try_from(many.len() - report.threads.len()).unwrap()
+        );
+        assert!(
+            report
+                .threads
+                .iter()
+                .all(|thread| thread.thread_id != "T-old")
+        );
+        // Control: a set that fits has nothing omitted.
+        write_report_within(dir.path(), many, 1024 * 1024).unwrap();
+        assert_eq!(read_report(dir.path()).unwrap().unwrap().omitted, 0);
     }
 }
