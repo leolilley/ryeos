@@ -705,7 +705,10 @@ fn report_preview_secret_presence(
         error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
             DispatchError::LaunchPolicyForbidden {
                 code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
-                message: error.to_string(),
+                message: {
+                    tracing::warn!(error = %error, "principal vault unavailable");
+                    "the principal vault is unavailable".to_owned()
+                },
                 binding: None,
             }
         }
@@ -1583,7 +1586,10 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
             error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
                 DispatchError::LaunchPolicyForbidden {
                     code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
-                    message: error.to_string(),
+                    message: {
+                        tracing::warn!(error = %error, "principal vault unavailable");
+                        "the principal vault is unavailable".to_owned()
+                    },
                     binding: None,
                 }
             }
