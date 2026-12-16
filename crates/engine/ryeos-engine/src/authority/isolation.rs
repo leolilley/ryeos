@@ -7723,6 +7723,96 @@ fn withheld_endpoint_spellings(endpoint: &Path) -> Result<Vec<PathBuf>, EngineEr
     Ok(spellings)
 }
 
+/// The project mount a launch of this authority would carry, built by the
+/// same resolvers `apply` calls for the policy entry `{project}`: the proof's
+/// descriptor (re-verified now, as at launch) is the source handle, a read
+/// grant comes out of `resolve_readable_mounts` and is mounted read-only, and a
+/// write grant comes out of `resolve_writable_mount` and is mounted writable.
+/// A qualification probe runs a real process against it; the returned handle
+owns the descriptor the mount names.
+#[cfg(any(test, feature = "test-support"))]
+pub fn project_mount_for_probe(
+    proof: &ryeos_state::PinnedProjectMaterialization,
+    destination: &Path,
+    writable: bool,
+) -> Result<(lillux::LinuxSandboxMount, lillux::InheritedDescriptorAuthority), EngineError> {
+    let canonical_project = canonicalize_context_mount("project", proof.path())?;
+    if !proof.owns_path(&canonical_project).map_err(|error| {
+        refused(format!("immutable project binding cannot be checked: {error}"))
+    })? {
+        return Err(refused(
+            "immutable project proof does not own the execution input".to_string(),
+        ));
+    }
+    let handle = proof.verified_mount_descriptor().map_err(|error| {
+        refused(format!(
+            "immutable project content changed before launch: {error}"
+        ))
+    })?;
+    let namespace = MountNamespace {
+        project_destination: destination,
+        canonical_project: &canonical_project,
+        cwd_destination: destination,
+        canonical_cwd: &canonical_project,
+    };
+    let (source_handle, destination, access) = if writable {
+        let mount = resolve_writable_mount(
+            "{project}",
+            &WritableMountResolution {
+                namespace,
+                checkpoint_destination: None,
+                canonical_checkpoint_dir: None,
+                checkpoint_source_handle: None,
+                project_source_handle: Some(&handle),
+            },
+        )?
+        .ok_or_else(|| refused("a project write grant resolved to no mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            lillux::LinuxSandboxMountAccess::Writable,
+        )
+    } else {
+        let mut mounts = resolve_readable_mounts(
+            "{project}",
+            &ReadableMountResolution {
+                namespace,
+                project_source_handle: Some(&handle),
+                app_root: None,
+                app_root_authority: None,
+                app_root_destination: None,
+                daemon_socket: None,
+                requested_daemon_socket: None,
+                bundle_roots: &[],
+                verified_code_mounts: &[],
+            },
+        )?;
+        let mount = mounts
+            .pop()
+            .filter(|_| mounts.is_empty())
+            .ok_or_else(|| refused("a project read grant resolved to no one mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            lillux::LinuxSandboxMountAccess::ReadOnly,
+        )
+    };
+    let source_fd = source_handle
+        .inherited_descriptor()
+        .map_err(|error| refused(format!("project mount descriptor: {error}")))?;
+    // The handle owns the descriptor the mount names: the caller keeps it
+    // alive until the sandbox has been prepared.
+    Ok((
+        lillux::LinuxSandboxMount {
+            source_fd,
+            destination,
+            access,
+            layer: 20,
+        },
+        source_handle,
+    ))
+}
+
 /// Resolve one readable policy entry, refusing any mount that equals or
 /// contains a withheld daemon endpoint. A broad operator readable entry (a
 /// state directory, a runtime directory) therefore cannot hand a sandbox the
