@@ -1,9 +1,14 @@
-# ryeos:signed:2026-12-12T03:52:56Z:c2ce6fffaf9e0d80c93712302e6f9cb9ba536277e6dd03dd009aadf5b3c41885:BXCc7yJ0y56aTRHr8vTIaatE3tIXkAnh3O3xI7QyUzFffQcWFZ79ue9p6iLR9Ig6/bT46ewa4SI2tj81B9aDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T00:11:54Z:6d0d5350c652851a3e10d8bf0440f4462ae4dedf024b9c1ad865f624eff90202:mAXIwEwGpCK9aEDlgRL/ZI/LKpRKi89Rv/sYBi839nt4dF4FxNjiLeHNK4Veifrg0CQY54fHjGxL4w9ebi23Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
   - core
   - graph
+# The role items the first grants name: the identity that runs first run
+# takes the full role, and the node's own key the node-own role.
+genesis_roles:
+  first_holder: full
+  node: node-own
 policies:
   bundle_publication:
     schema: 2

@@ -153,3 +153,57 @@ fn a_grant_naming_no_role_reads_none() {
     .unwrap();
     assert_eq!(caller.unnarrowed_names(), vec![LIST.to_owned()]);
 }
+
+/// The shipped full role, as its bundle ships it.
+fn shipped_full_role() -> Role {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|path| path.join("bundles").is_dir())
+        .expect("workspace root with bundles/")
+        .to_path_buf();
+    let raw = std::fs::read_to_string(root.join("bundles/core/.ryeos/node/roles/full.yaml"))
+        .expect("the shipped full role");
+    role("full", &lillux::signature::strip_signature_lines(&raw))
+}
+
+#[test]
+fn a_genesis_grant_under_the_full_role_admits_a_capability_no_bundle_named_when_it_was_written() {
+    use crate::condition::{Condition, CustodyProof, KeyCustody};
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::Target;
+
+    let full = shipped_full_role();
+    let mut genesis = grant(&["full"], &[]);
+    genesis.conditions = vec![Condition::Custody {
+        accepted: vec![KeyCustody::NodeVolumeFile],
+    }];
+    // A capability of a bundle installed after the role item was written.
+    let later = "ryeos.execute.service.installed-later/act";
+    let found = RequestFacts {
+        custody: Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode)),
+        ..RequestFacts::default()
+    };
+    let caller = caller_grant_from(&genesis, None, &found, |_| Ok(full.clone())).unwrap();
+    Authorizer::new()
+        .check(
+            &caller,
+            &AuthorizationPolicy::require(later),
+            &Target::undeclared(),
+        )
+        .expect("the full role's wildcard admits a capability named after it was written");
+
+    // A key whose custody the node cannot find is refused under it.
+    let stated = RequestFacts {
+        custody: Some((KeyCustody::NodeVolumeFile, CustodyProof::StatedAtGenesis)),
+        ..RequestFacts::default()
+    };
+    let caller = caller_grant_from(&genesis, None, &stated, |_| Ok(full.clone())).unwrap();
+    let refusal = Authorizer::new()
+        .check(
+            &caller,
+            &AuthorizationPolicy::require(later),
+            &Target::undeclared(),
+        )
+        .unwrap_err();
+    assert_eq!(refusal.code(), "condition_unmet");
+}

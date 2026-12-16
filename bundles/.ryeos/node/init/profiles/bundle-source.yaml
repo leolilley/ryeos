@@ -1,8 +1,13 @@
-# ryeos:signed:2026-12-12T03:52:56Z:ab9c8ca1968ef8841abf18f5df0a5d5e0c9de50fc644265bd31d45495a9ec3fb:5+EgsyrjghcIX2zT/RyMsCNKRgDv0idWQTt7QqqR/1X08ySWzbp6kDhIalBb+14qHQ2dSfSyYEuKUoB3mOtsAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T00:11:54Z:908d9924f6f3db013ef4e8076fc23a1f97adfd69243b444dcd746139d23f860d:FQn4+V5CTBswnmYjCoDiofimjAQdk7BLH60b34yTkY0WfzmiRfW37J2G6akW7HWHJVhRNzf4k1vqc7qezCweAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
   - core
+# The role items the first grants name: the identity that runs first run
+# takes the full role, and the node's own key the node-own role.
+genesis_roles:
+  first_holder: full
+  node: node-own
 policies:
   bundle_publication:
     schema: 2
