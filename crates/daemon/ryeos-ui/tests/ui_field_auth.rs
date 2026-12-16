@@ -91,7 +91,7 @@ async fn every_field_handler_rejects_before_parsing_an_unauthenticated_request()
         &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
     ] {
         let result = ryeos_app::state::test_support::call_service(
-            &descriptor,
+            descriptor,
             malformed.clone(),
             unauthenticated.clone(),
             state.clone(),
