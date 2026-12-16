@@ -4682,7 +4682,10 @@ mod process_input_selection_tests {
             ".ryeos/knowledge/note.md".to_owned(),
         )];
         assert!(prove_candidate_view(Some(checkout), &clash, &mut refused_authority).is_err());
-        assert_eq!(refused_authority, IsolationProjectAuthority::EphemeralScratch);
+        assert_eq!(
+            refused_authority,
+            IsolationProjectAuthority::EphemeralScratch
+        );
     }
 
     /// A candidate integration's result is the daemon-mediated capture of its

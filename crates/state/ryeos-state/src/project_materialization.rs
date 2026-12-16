@@ -340,10 +340,7 @@ impl PinnedProjectMaterialization {
     /// mounts that attach to them come from one list. Nothing is inferred
     /// from the directory's contents, and a file anywhere beside the
     /// declared set (a write after preparing) refuses.
-    pub fn with_prepared_targets(
-        &self,
-        targets: &[PreparedViewTarget],
-    ) -> anyhow::Result<Self> {
+    pub fn with_prepared_targets(&self, targets: &[PreparedViewTarget]) -> anyhow::Result<Self> {
         let mut prepared = BTreeMap::new();
         let mut directories = Vec::new();
         for target in targets {
