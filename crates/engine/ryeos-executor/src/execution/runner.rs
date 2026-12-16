@@ -13536,10 +13536,9 @@ recording_depth: {depth}\n"
         assert!(error.to_string().contains("no longer trusted"), "{error:#}");
     }
 
-    /// A launcher refusal after the target pid reaches `finalize_completion`
-    /// as `engine_error`/`spawn` with the diagnostic as the operator-side
-    /// reason (the completion `translate_result` builds, see the engine's
-    /// dispatch test). The thread's stored terminal and its read carry the
+    /// A launcher refusal after the target pid, translated by the engine's
+    /// real `translate_result`, reaches `finalize_completion` as
+    /// `engine_error`/`spawn` with the diagnostic as the operator-side reason. The thread's stored terminal and its read carry the
     /// code and step only; the reason is only in the failure diagnostics.
     #[test]
     #[cfg(target_os = "linux")]
@@ -13565,19 +13564,28 @@ recording_depth: {depth}\n"
             .unwrap()
             .claimed_by;
         let diagnostic = r#"{"code":"launch_refused","message":"sandbox setup failed","details":{"stage":"after_target_pid"}}"#;
-        let completion = ExecutionCompletion {
-            status: ryeos_engine::contracts::ThreadTerminalStatus::Failed,
-            outcome_code: Some("engine_error".into()),
-            result: None,
-            error: Some(serde_json::json!({"code": "engine_error", "step": "spawn"})),
-            artifacts: vec![],
-            final_cost: None,
-            continuation_request: None,
-            metadata: None,
-            launch_failure_diagnostic: Some(format!(
-                "isolation adapter refused launch after the target pid: {diagnostic}"
-            )),
+        // The real translation of a finished subprocess whose launcher
+        // refused the launch after the target pid, with an exit status and
+        // stderr that say nothing of it.
+        let result = lillux::SubprocessResult {
+            success: false,
+            stdout: String::new(),
+            stderr: "all well".into(),
+            exit_code: 0,
+            signal: None,
+            duration_ms: 1.0,
+            pid: 4242,
+            timed_out: false,
+            launcher_refusal: Some(diagnostic.to_owned()),
+            aborted_before_attachment: None,
+            target_not_executed: None,
+            output_limit_exceeded: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            process_creation_busy: None,
         };
+        let completion = ryeos_engine::dispatch::translate_result_for_tests(result);
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
         let finalized = finalize_completion(&state, thread_id, completion, None, &owner);
         assert!(finalized.is_ok(), "the refusal completion finalizes");
         drop(claim);
