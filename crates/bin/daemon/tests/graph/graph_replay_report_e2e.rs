@@ -1,7 +1,7 @@
 //! `ryeos node doctor` names a recorded graph node that never replays.
 //!
 //! A graph's recorded node calls a tool with a value that differs on every
-//! run (the run's own execution identity), so each run publishes a new
+//! run (an input the caller changes each time), so each run publishes a new
 //! durable record and none replays. After three runs:
 //!
 //! - `service:graph/replay-report` names the graph and the node;
@@ -50,8 +50,10 @@ print(json.dumps({"msg": "ok"}))
     Ok(())
 }
 
-/// A graph whose one recorded node's action carries the run's execution
-/// identity, so its key differs on every run.
+/// A graph whose one recorded node's action carries an input the caller
+/// changes on every run, so its key differs each time. (The compile refuses
+/// the run's own identity there, so a changing input is how a node comes to
+/// never replay.)
 fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
@@ -70,7 +72,7 @@ config:
         item_id: "tool:echo/echo"
         ref_bindings: {}
         params:
-          run: "${execution}"
+          run: "${inputs.token}"
       next:
         type: unconditional
         to: done
@@ -164,7 +166,11 @@ async fn a_recorded_node_that_never_replays_is_named_by_the_service_and_by_docto
 
     for run in 0..3 {
         let (status, body) = h
-            .post_execute(GRAPH_REF, project.path().to_str().unwrap(), json!({}))
+            .post_execute(
+                GRAPH_REF,
+                project.path().to_str().unwrap(),
+                json!({"token": format!("run-{run}")}),
+            )
             .await
             .unwrap_or_else(|error| panic!("run {run}: {error:#}"));
         assert!(
