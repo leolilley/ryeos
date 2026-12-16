@@ -358,6 +358,9 @@ async fn command(
 /// it.
 async fn start_upstream_session(daemon: &DaemonHarness, chain_root_id: &str) -> Result<Value> {
     let mut last = None;
+    // The first refusal is kept apart: later ones only say the worker is gone,
+    // while the first names why the worker could not take the command.
+    let mut first = None;
     for _ in 0..300 {
         let (status, body) = command(
             daemon,
@@ -370,10 +373,15 @@ async fn start_upstream_session(daemon: &DaemonHarness, chain_root_id: &str) -> 
         if status == reqwest::StatusCode::OK {
             return Ok(body);
         }
+        if first.is_none() {
+            first = Some((status, body.clone()));
+        }
         last = Some((status, body));
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    anyhow::bail!("the session never accepted its first command: {last:?}")
+    anyhow::bail!(
+        "the session never accepted its first command.\nfirst answer: {first:?}\nlast answer: {last:?}"
+    )
 }
 
 fn command_sequence(response: &Value) -> Result<u64> {
