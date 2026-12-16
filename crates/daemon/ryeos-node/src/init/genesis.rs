@@ -110,8 +110,9 @@ pub fn first_holder_content(identity: &PrincipalId, role: &str) -> GrantContent 
 
 /// Write one genesis grant for `key`, giving `content`, issued by the node
 /// and never lapsing. A first holder's grant states the holder's `custody`
-/// on its issuance; the node's own grant states none. `request_digest`
-/// names the signed request that asked for it, when one did.
+/// on its issuance; the node's own grant states none. `request` names the
+/// signer's key and the digest of the signed request that asked for it,
+/// when one did; otherwise the key's own holder asked by running first run.
 #[allow(clippy::too_many_arguments)]
 pub fn write_genesis_grant(
     authorized_keys_dir: &Path,
@@ -121,7 +122,7 @@ pub fn write_genesis_grant(
     node_identity: &PrincipalId,
     node_key: &SigningKey,
     now: &str,
-    request_digest: Option<String>,
+    request: Option<(&str, &str)>,
 ) -> Result<()> {
     let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
     let key_b64 =
@@ -141,7 +142,12 @@ pub fn write_genesis_grant(
         // reset of the node's authorization names the request that asked.
         &GrantTerms {
             expires_at: GrantExpiry::None,
-            authorized_by: AuthorizedBy::principal_request(&fingerprint, request_digest),
+            authorized_by: match request {
+                Some((signer, digest)) => {
+                    AuthorizedBy::principal_request(signer, Some(digest.to_owned()))
+                }
+                None => AuthorizedBy::principal_request(&fingerprint, None),
+            },
             issued,
         },
         node_key,

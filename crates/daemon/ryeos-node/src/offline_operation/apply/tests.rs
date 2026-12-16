@@ -1167,7 +1167,6 @@ fn delegate_grant_digest(fx: &Fixture, key_fp: &str) -> String {
 fn trust_revoke_of_the_operator_says_no_admitted_operator_remains() {
     let fx = fixture();
     let operator_fp = fingerprint(&fx.operator);
-    fx.local_wildcard_grant_for(&fx.operator);
     assert!(grant_state(&fx, &operator_fp).is_some());
 
     let receipt = stop_receipt(
@@ -1553,7 +1552,21 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(kept.gate_scopes(), ["*"]);
+    // The operator is a first holder again: the full role, every offline
+    // operation, the genesis custody rule, and its key's custody stated.
+    assert_eq!(kept.content.roles, ["full"]);
+    assert_eq!(
+        kept.content.capabilities,
+        crate::init::genesis::first_holder_offline_capabilities()
+    );
+    assert_eq!(
+        kept.content.conditions,
+        vec![crate::init::genesis::genesis_custody_condition()]
+    );
+    assert_eq!(
+        kept.issued.custody,
+        Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile)
+    );
     assert!(
         !directory
             .parent()
@@ -4185,3 +4198,5 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
 }
 
 mod gate_probe;
+
+mod admission;
