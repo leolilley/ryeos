@@ -120,6 +120,7 @@ pub use operational::{
 };
 pub use pending_publication::PendingCasPublication;
 pub use project_materialization::PinnedProjectMaterialization;
+pub use project_materialization::PreparedViewTarget;
 pub use project_observation::{
     MAX_PROJECT_OBSERVATION_JSON_DEPTH, MAX_PROJECT_OBSERVATION_JSON_VALUES,
     MAX_PROJECT_OBSERVATION_NAMESPACE_BYTES, MAX_PROJECT_OBSERVATION_PAYLOAD_BYTES,

@@ -3099,6 +3099,13 @@ jobs:
           "$RUNNER_TEMP/run-probe" private_source_owner \
             cargo test -p lillux --locked --features test-support --test private_source_owner
 
+      - name: Native probe - project mount (unprivileged namespaces)
+        env:
+          RYEOS_PROJECT_MOUNT_NATIVE: "1"
+        run: |
+          "$RUNNER_TEMP/run-probe" project_mount_native \
+            cargo test -p ryeos-engine --locked --features test-support --test project_mount_native
+
       - name: Native probe - root overlay (root)
         env:
           LILLUX_ROOT_OVERLAY_NATIVE: "1"
