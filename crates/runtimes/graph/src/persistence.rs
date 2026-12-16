@@ -320,4 +320,43 @@ mod tests {
         );
         assert_eq!(mock.artifacts.lock().unwrap()[0]["metadata"], output);
     }
+
+    #[tokio::test]
+    async fn a_receipt_for_a_replayed_node_names_its_graph_run_node_and_replay_evidence() {
+        use ryeos_runtime::callback_contract::{
+            RuntimeDispatchEffectClass, RuntimeDispatchPublication, RuntimeDispatchSource,
+        };
+        let mut dispatch = live_dispatch('c');
+        dispatch.source = RuntimeDispatchSource::EffectRecord;
+        dispatch.effect_class = RuntimeDispatchEffectClass::Recorded;
+        dispatch.publication = RuntimeDispatchPublication::NotApplicable;
+        dispatch.record_hash = Some("f".repeat(64));
+        dispatch.replayed_from = Some("f".repeat(64));
+        let receipt = NodeReceipt {
+            node: "fetch".to_owned(),
+            step: 2,
+            definition_ref: "graph:test".to_owned(),
+            effective_definition_digest: "d".repeat(64),
+            result_hash: Some("e".repeat(64)),
+            cache_hit: false,
+            replayed_from: Some("f".repeat(64)),
+            dispatch: Some(dispatch),
+            elapsed_ms: 3,
+            error: None,
+            cost: None,
+            fanout: None,
+        };
+        let (callback, mock) = make_callback();
+        write_node_receipt(&callback, "gr-replay", &receipt)
+            .await
+            .unwrap();
+        let artifacts = mock.artifacts.lock().unwrap();
+        let metadata = &artifacts[0]["metadata"];
+        assert_eq!(artifacts[0]["artifact_type"], "graph_node_receipt");
+        assert_eq!(metadata["graph_run_id"], "gr-replay");
+        assert_eq!(metadata["node"], "fetch");
+        assert_eq!(metadata["replayed_from"], "f".repeat(64));
+        assert_eq!(metadata["dispatch"]["source"], "effect_record");
+        assert_eq!(metadata["dispatch"]["effect_class"], "recorded");
+    }
 }
