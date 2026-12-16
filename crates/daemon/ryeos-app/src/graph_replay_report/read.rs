@@ -1,9 +1,13 @@
 //! Reading the report from the node: the signed threshold, the newest graph
 //! runs and their per-node receipts.
 //!
-//! The scan is bounded: at most [`MAX_THREADS_SCANNED`] of the newest threads
-//! and [`MAX_RUNS_PER_GRAPH`] runs of any one graph. A run whose receipts are
-//! gone (thread artifacts removed) is unobserved, never a miss.
+//! The scan is bounded by two declared fields of the signed configuration: the
+//! newest threads looked at, and the newest runs of any one graph judged. A
+//! run is a graph run because it carries `graph_node_receipt` artifacts, and
+//! its graph is the `definition_ref` those receipts name; no item ref prefix
+//! picks it. Each scanned thread's artifacts are read through the store's
+//! bounded per-thread listing. A run whose receipts are gone (thread
+//! artifacts removed) is unobserved, never a miss.
 
 use std::collections::BTreeMap;
 
@@ -21,10 +25,6 @@ use crate::state_store::ThreadArtifactRecord;
 pub const CONFIG_PATH: &str = "ryeos/graph/replay-report.yaml";
 /// Artifact type of a graph run's per-node receipt.
 pub const RECEIPT_ARTIFACT_TYPE: &str = "graph_node_receipt";
-/// The newest threads the scan looks at, over every graph.
-pub const MAX_THREADS_SCANNED: usize = 2000;
-/// The newest runs of one graph the judgement considers.
-pub const MAX_RUNS_PER_GRAPH: usize = 50;
 
 /// One graph run's per-node observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub struct ReportedNode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplayReport {
     pub never_replayed_after_runs: usize,
+    pub max_runs_per_graph: usize,
+    pub max_threads_scanned: usize,
     pub threads_scanned: usize,
     pub runs_with_receipts: usize,
     /// Threads whose artifacts could not be read; their runs are unobserved.
@@ -62,12 +64,9 @@ const NOTE: &str = "a run counts only while its node receipts are kept; a run wh
 /// Fold a run's receipts into one observation per node. A node that ran
 /// several times in one run is a replay if any visit replayed, else a miss if
 /// any visit published a record, else what the last visit saw.
-pub fn run_from_artifacts(
-    graph_ref: &str,
-    thread_id: &str,
-    artifacts: &[ThreadArtifactRecord],
-) -> GraphRun {
+pub fn run_from_artifacts(thread_id: &str, artifacts: &[ThreadArtifactRecord]) -> GraphRun {
     let mut nodes: BTreeMap<String, RunObservation> = BTreeMap::new();
+    let mut graph_ref = String::new();
     for artifact in artifacts {
         if artifact.artifact_type != RECEIPT_ARTIFACT_TYPE {
             continue;
@@ -88,7 +87,7 @@ pub fn run_from_artifacts(
         *entry = combine(*entry, seen);
     }
     GraphRun {
-        graph_ref: graph_ref.to_string(),
+        graph_ref,
         thread_id: thread_id.to_string(),
         nodes,
     }
@@ -105,7 +104,7 @@ fn combine(held: RunObservation, seen: RunObservation) -> RunObservation {
 }
 
 /// Judge every node of every graph. `runs_newest_first` is in thread order,
-/// newest first; only the newest [`MAX_RUNS_PER_GRAPH`] runs of a graph count.
+/// newest first; only the newest `max_runs_per_graph` runs of a graph count.
 pub fn judge_runs(
     runs_newest_first: &[GraphRun],
     config: &ReplayReportConfig,
@@ -113,7 +112,7 @@ pub fn judge_runs(
     let mut by_graph: BTreeMap<&str, Vec<&GraphRun>> = BTreeMap::new();
     for run in runs_newest_first {
         let runs = by_graph.entry(run.graph_ref.as_str()).or_default();
-        if runs.len() < MAX_RUNS_PER_GRAPH {
+        if runs.len() < config.max_runs_per_graph() {
             runs.push(run);
         }
     }
@@ -191,30 +190,44 @@ pub fn read(state: &AppState) -> Result<ReplayReport> {
     let config = load_config(state)?;
     let threads = state
         .state_store
-        .list_threads_filtered(MAX_THREADS_SCANNED, None)?;
+        .list_threads_filtered(config.max_threads_scanned(), None)?;
     let mut runs = Vec::new();
     let mut unreadable_threads = 0;
     for thread in &threads {
-        if !thread.item_ref.starts_with("graph:") {
-            continue;
-        }
         let Ok(artifacts) = state.state_store.list_thread_artifacts(&thread.thread_id) else {
             unreadable_threads += 1;
             continue;
         };
-        let run = run_from_artifacts(&thread.item_ref, &thread.thread_id, &artifacts);
+        let run = run_from_artifacts(&thread.thread_id, &artifacts);
         if !run.nodes.is_empty() {
             runs.push(run);
         }
     }
-    Ok(ReplayReport {
+    Ok(build_report(
+        &config,
+        threads.len(),
+        unreadable_threads,
+        &runs,
+    ))
+}
+
+/// The report for runs already read, echoing the bounds it was judged under.
+pub fn build_report(
+    config: &ReplayReportConfig,
+    threads_scanned: usize,
+    unreadable_threads: usize,
+    runs: &[GraphRun],
+) -> ReplayReport {
+    ReplayReport {
         never_replayed_after_runs: config.runs(),
-        threads_scanned: threads.len(),
+        max_runs_per_graph: config.max_runs_per_graph(),
+        max_threads_scanned: config.max_threads_scanned(),
+        threads_scanned,
         runs_with_receipts: runs.len(),
         unreadable_threads,
         note: NOTE,
-        nodes: judge_runs(&runs, &config),
-    })
+        nodes: judge_runs(runs, config),
+    }
 }
 
 #[cfg(test)]

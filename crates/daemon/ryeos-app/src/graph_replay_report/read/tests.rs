@@ -7,7 +7,10 @@ use serde_json::json;
 use super::*;
 
 fn config(runs: u64) -> ReplayReportConfig {
-    ReplayReportConfig::from_yaml(&format!("never_replayed_after_runs: {runs}\n")).unwrap()
+    ReplayReportConfig::from_yaml(&format!(
+        "never_replayed_after_runs: {runs}\nmax_runs_per_graph: 50\nmax_threads_scanned: 1000\n"
+    ))
+    .unwrap()
 }
 
 fn receipt(
@@ -31,7 +34,9 @@ fn receipt(
         artifact_type: RECEIPT_ARTIFACT_TYPE.to_string(),
         uri: format!("graph://runs/r/node-receipts/{step}"),
         content_hash: None,
-        metadata: Some(json!({"node": node, "step": step, "dispatch": dispatch})),
+        metadata: Some(
+            json!({"node": node, "step": step, "definition_ref": "graph:flows/fetch", "dispatch": dispatch}),
+        ),
     }
 }
 
@@ -54,7 +59,7 @@ fn replay(node: &str) -> ThreadArtifactRecord {
 }
 
 fn run(thread: &str, artifacts: &[ThreadArtifactRecord]) -> GraphRun {
-    run_from_artifacts("graph:flows/fetch", thread, artifacts)
+    run_from_artifacts(thread, artifacts)
 }
 
 #[test]
@@ -131,10 +136,30 @@ fn other_artifacts_and_receipts_without_dispatch_evidence_are_unobserved() {
 #[test]
 fn only_the_newest_runs_of_a_graph_are_judged() {
     let mut runs = Vec::new();
-    for index in 0..MAX_RUNS_PER_GRAPH {
+    for index in 0..50 {
         runs.push(run(&format!("T-{index}"), &[miss("fetch")]));
     }
     // An older replay beyond the per-graph bound does not clear the node.
     runs.push(run("T-old", &[replay("fetch")]));
     assert_eq!(judge_runs(&runs, &config(3)).len(), 1);
+}
+
+#[test]
+fn a_graph_run_is_picked_by_its_receipts_and_named_by_their_definition_ref() {
+    let observed = run("T-1", &[miss("fetch")]);
+    assert_eq!(observed.graph_ref, "graph:flows/fetch");
+    // A thread with no receipt artifacts is not a graph run at all.
+    assert!(run("T-2", &[]).nodes.is_empty());
+}
+
+#[test]
+fn the_report_echoes_the_bounds_it_was_judged_under() {
+    let runs = [run("T-1", &[miss("fetch")])];
+    let report = build_report(&config(3), 7, 1, &runs);
+    assert_eq!(report.never_replayed_after_runs, 3);
+    assert_eq!(report.max_runs_per_graph, 50);
+    assert_eq!(report.max_threads_scanned, 1000);
+    assert_eq!(report.threads_scanned, 7);
+    assert_eq!(report.unreadable_threads, 1);
+    assert_eq!(report.runs_with_receipts, 1);
 }
