@@ -48,5 +48,11 @@ ryeos-state = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-tracing = { workspace = true, features = ["test-harness"] }
 
+[[test]]
+name = "project_mount_native"
+path = "tests/project_mount_native.rs"
+harness = false
+required-features = ["test-support"]
+
 [lints]
 workspace = true
