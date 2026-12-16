@@ -58,18 +58,15 @@ pub struct GrantCapability {
     /// kind the service's owner declaration names. Absent means no narrowing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<Vec<String>>,
-    /// Whether the holder may pass this capability on. Absent means it may;
-    /// a grant says `false` only for a capability its holder must not share.
-    #[serde(default = "passed_on_by_default", skip_serializing_if = "is_passed_on")]
+    /// Whether the holder may pass this capability on. Every grant written
+    /// states it; one written before the field existed reads as `true`, as
+    /// such a capability could be passed on then.
+    #[serde(default = "passed_on_by_default")]
     pub pass_on: bool,
 }
 
 fn passed_on_by_default() -> bool {
     true
-}
-
-fn is_passed_on(pass_on: &bool) -> bool {
-    *pass_on
 }
 
 impl GrantCapability {

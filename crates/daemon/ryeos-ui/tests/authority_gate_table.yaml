@@ -510,9 +510,9 @@ probes:
   setup: 'cases: the signer of the offline request a handler applies'
   today:
     local_operator: admit
-    local_operator_naming_a_grant: refuse:untyped
-    other_key: refuse:untyped
-    other_key_naming_a_grant: refuse:untyped
+    local_operator_naming_a_grant: refuse:consent_signer_not_operator
+    other_key: refuse:consent_signer_not_operator
+    other_key_naming_a_grant: refuse:consent_signer_not_operator
   after:
     local_operator: deleted
     local_operator_naming_a_grant: deleted

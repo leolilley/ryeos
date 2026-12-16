@@ -196,6 +196,32 @@ with `ryeos node reset authorization --confirm` on the stopped node; starting
 the daemon no longer writes it. An operator whose grant was narrowed is given
 the capability with a new grant.
 
+## Offline operations are judged by the signer's grant
+
+An offline operation (`ryeos node ...` applied from the inbox while the node
+is stopped) is admitted by the signer's stored grant: the grant must name the
+operation's exact `ryeos.offline.<id>` capability as a direct entry, and its
+conditions (where the key is held) are judged as at the running daemon. A
+first holder's grant, written at `ryeos init` or by `ryeos node reset
+authorization`, names every offline operation directly beside its role, so
+the operator and every `--holder` key can run them; a grant holding only a
+role or only `*` is refused, naming the missing capability, and an unmet
+condition is refused `condition_unmet`. A local signer names no grant digest
+and is judged by its grant as it stands when the request is applied. Every
+grant entry now states `pass_on`; the operations only a local signer may run
+are kept (`pass_on = false`), `policy-apply` among them, and are refused to
+every remote signer. `ryeos node reset authorization` admits the operator
+again as a first holder (its role from the node's genesis, the custody rule
+from that role's installed item) rather than with a bare `*`.
+
+The seven operations that write a document recording the operator's consent
+(`policy-apply`, `policy.accept-shipped`, `bundle-release.abandon-record`,
+`capacity.reissue`, `capacity.repair-account`, `capacity.reanchor`,
+`reset.accounting-ledger`) still need the node's operator key, since the
+document names it: a second genesis holder is refused there with
+`consent_signer_not_operator`. A node set up before first grants came from
+genesis is set up again (clean cut).
+
 ## The UI's pages refuse to be framed
 
 The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. A route declares that its pages carry the policy with `frame_policy: true` in its response (the UI bundle's index, assets and launch routes do; a route that is not a static or launch response refuses it). The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.

@@ -93,8 +93,10 @@ impl HandlerContext<'_> {
         ensure!(
             self.request.signer_fingerprint == operator.fingerprint()
                 && self.request.signer_grant_digest.is_none(),
-            "operation `{}` writes a document that records the operator's consent, so it must be \
-             signed by this node's own operator {}, not {}",
+            "consent_signer_not_operator: operation `{}` writes a document that records the \
+             operator's consent, and that document names this node's operator key {}, so the \
+             request must be signed by that key, not {}; another holder of the node's grants \
+             cannot run it",
             self.request.operation,
             operator.fingerprint(),
             self.request.signer_fingerprint
