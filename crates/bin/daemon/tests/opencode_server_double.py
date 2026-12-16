@@ -100,11 +100,34 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def read_body(self):
-        length = int(self.headers.get('Content-Length') or 0)
-        raw = self.rfile.read(length) if length else b''
+        if 'chunked' in (self.headers.get('Transfer-Encoding') or '').lower():
+            raw = b''
+            while True:
+                size = int(self.rfile.readline().split(b';')[0].strip() or b'0', 16)
+                if size == 0:
+                    self.rfile.readline()
+                    break
+                raw += self.rfile.read(size)
+                self.rfile.readline()
+        else:
+            length = int(self.headers.get('Content-Length') or 0)
+            raw = self.rfile.read(length) if length else b''
         return json.loads(raw) if raw else {}
 
+    def fail(self, error):
+        # The only channel out of the isolated worker is the event stream: an
+        # event of an unknown type is refused by the bridge and recorded with
+        # its type, so a failure here names itself in the chain's events.
+        emit('double.failed.' + repr(error)[:160].replace(' ', '_'), {})
+        self.send_error(500)
+
     def do_GET(self):
+        try:
+            self.do_GET_inner()
+        except Exception as error:
+            self.fail(error)
+
+    def do_GET_inner(self):
         if not self.authorized():
             return
         if self.path == '/global/health':
@@ -120,33 +143,45 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(('data: %s\n\n' % json.dumps(event, separators=(',', ':'))).encode())
                 self.wfile.flush()
         elif self.path == '/session/' + SESSION_ID and state['session_created']:
-                self.reply(200, session(os.getcwd()))
+                self.reply(200, session('/'))
         else:
             self.send_error(404)
 
     def do_POST(self):
+        try:
+            self.do_POST_inner()
+        except Exception as error:
+            self.fail(error)
+
+    def do_POST_inner(self):
         if not self.authorized():
             return
         body = self.read_body()
         with lock:
             if self.path == '/session' and not state['session_created']:
                 state['session_created'] = True
-                self.reply(200, session(body.get('directory') or os.getcwd()))
+                self.reply(200, session(body.get('directory') or '/'))
             elif self.path == '/session/%s/prompt_async' % SESSION_ID and state['session_created']:
                 text = body['parts'][0]['text']
                 prompts.append(text)
                 number = len(prompts)
                 threading.Thread(target=run_turn, args=(number, text), daemon=True).start()
-                self.reply(200, session(os.getcwd()))
+                self.reply(200, session('/'))
             else:
                 self.send_error(404)
 
     def do_PATCH(self):
+        try:
+            self.do_PATCH_inner()
+        except Exception as error:
+            self.fail(error)
+
+    def do_PATCH_inner(self):
         if not self.authorized():
             return
         body = self.read_body()
         if self.path == '/session/' + SESSION_ID and state['session_created']:
-            self.reply(200, session(os.getcwd()))
+            self.reply(200, session('/'))
         else:
             self.send_error(404)
 
