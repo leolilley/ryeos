@@ -63,7 +63,13 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     let contexts = [
-        HandlerContext::anonymous(),
+        // The gate admits any holder of the capability; the handler's own
+        // operator check is what refuses a caller that was never verified.
+        {
+            let mut unverified = HandlerContext::anonymous();
+            unverified.scopes = vec![CAP.into()];
+            unverified
+        },
         HandlerContext::new_with_authority(
             local.principal_id(),
             vec![CAP.into()],

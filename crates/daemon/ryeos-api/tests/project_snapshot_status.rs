@@ -126,7 +126,13 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     let local = local_operator(&state);
     let contexts = [
-        HandlerContext::anonymous(),
+        // The gate admits any holder of the capability; the handler's own
+        // operator check is what refuses a caller that was never verified.
+        {
+            let mut unverified = HandlerContext::anonymous();
+            unverified.scopes = vec![CAP.into()];
+            unverified
+        },
         HandlerContext::new_with_authority(
             local.fingerprint.clone(),
             vec![CAP.to_owned()],

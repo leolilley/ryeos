@@ -666,7 +666,7 @@ async fn product_launch_scope_cannot_reserve_acquired_content_work() {
     )
     .await
     .unwrap_err();
-    assert!(format!("{error:#}").contains("missing required capability"));
+    assert!(format!("{error:#}").contains("missing a required capability"));
     assert!(
         fixture
             .state
