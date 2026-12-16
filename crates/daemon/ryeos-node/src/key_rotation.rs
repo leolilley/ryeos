@@ -609,12 +609,12 @@ fn reissue_operator_grant(
             anyhow::anyhow!("the retiring operator key {old_fingerprint} holds no grant")
         })?;
         let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.as_bytes());
-        let content = rotated_grant_content(app_root, node_key, &old.content, &new_fingerprint)?;
+        let issuance = rotated_issuance(app_root, node_key, &old.issued, &new_fingerprint)?;
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &directory,
             &new_fingerprint,
             &public_key,
-            &content,
+            &old.content,
             &lillux::time::iso8601_now(),
             &GrantTerms {
                 expires_at: old.expires_at,
@@ -622,7 +622,7 @@ fn reissue_operator_grant(
                     old_fingerprint,
                     Some(request_digest.to_owned()),
                 ),
-                issued: old.issued.clone(),
+                issued: issuance,
             },
             node_key,
             WildcardPolicy::AllowBootstrap,
@@ -641,26 +641,18 @@ fn reissue_operator_grant(
     }))
 }
 
-/// The retiring grant's content for the new key: the same holder, roles and
-/// capabilities, with the custody the old key's entry recorded replaced by
-/// the new key's own, as the node finds it or the key's pinned record states
-/// it. The old key's custody is never carried over to another key.
-fn rotated_grant_content(
+/// The retiring grant's issuance for the new key: the same issuance, with
+/// the custody it states for the old key replaced by the new key's own, as
+/// the node finds it or the key's pinned record states it. The old key's
+/// custody is never carried over to another key.
+fn rotated_issuance(
     app_root: &Path,
     node_key: &SigningKey,
-    old: &ryeos_node_runtime::identity::GrantContent,
+    old: &ryeos_node_runtime::identity::Issuance,
     new_fingerprint: &str,
-) -> Result<ryeos_node_runtime::identity::GrantContent> {
-    use ryeos_node_runtime::condition::Condition;
-    let mut content = old.clone();
-    let recorded_custody = content
-        .conditions
-        .iter()
-        .any(|condition| matches!(condition, Condition::Custody { .. }));
-    content
-        .conditions
-        .retain(|condition| !matches!(condition, Condition::Custody { .. }));
-    if recorded_custody {
+) -> Result<ryeos_node_runtime::identity::Issuance> {
+    let mut issued = old.clone();
+    if old.custody.is_some() {
         let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
             .context("load the node's trust to find the new operator key's custody")?;
         let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key.verifying_key());
@@ -673,16 +665,14 @@ fn rotated_grant_content(
         )
         .with_context(|| {
             format!(
-                "rotation_custody_unknown: the retiring grant records where its key is held, \
+                "rotation_custody_unknown: the retiring grant states where its key is held, \
                  and where the new key {new_fingerprint} is held is neither found by the node \
                  nor stated by a pinned record"
             )
         })?;
-        content.conditions.push(Condition::Custody {
-            accepted: vec![custody],
-        });
+        issued.custody = Some(custody);
     }
-    Ok(content)
+    Ok(issued)
 }
 
 /// How long one key has been in service, as the doctor reports it. Age is a

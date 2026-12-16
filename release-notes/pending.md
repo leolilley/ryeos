@@ -284,6 +284,14 @@ finding, its genesis or the key's pinned record contradicts is refused at the
 write (`grant_custody_conflict`) or, when a record pinned later disagrees, at
 use with `custody_conflict`.
 
+A first holder's genesis grant carries the genesis custody rule (`file`,
+`hardware_store` or `node_volume_file`), not the holder's own custody, so what
+it passes on can be met by a receiver held off the node; the holder's custody
+is stated on the grant's issuance (`issued.custody`), and rotating the
+operator key states the new key's there. A node set up before this keeps a
+genesis grant that names the holder's custody, and nothing passed on from it
+can be used: set the node up again (clean cut).
+
 ## Cuts
 
 ### clean-cut

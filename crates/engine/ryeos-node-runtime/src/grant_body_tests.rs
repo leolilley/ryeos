@@ -67,15 +67,19 @@ fn an_issue_states_a_key_only_when_passed_on_and_evidence_only_on_admission() {
 }
 
 #[test]
-fn a_receivers_custody_is_stated_only_on_a_passed_on_grant() {
+fn a_receivers_custody_is_stated_only_on_a_passed_on_or_genesis_grant() {
     use ryeos_engine::trust::KeyCustody;
     let issuer = test_identity();
     Issuance::passed_on(issuer.clone(), &"a".repeat(64))
         .with_receiver_custody(KeyCustody::File)
         .validate()
         .unwrap();
-    let mut admission = Issuance::genesis(issuer.clone());
-    admission.custody = Some(KeyCustody::File);
+    Issuance::genesis(issuer.clone())
+        .with_receiver_custody(KeyCustody::NodeVolumeFile)
+        .validate()
+        .unwrap();
+    let admission =
+        Issuance::admission(issuer.clone(), "token").with_receiver_custody(KeyCustody::File);
     assert_eq!(admission.validate().unwrap_err().field, "issued.custody");
     let unknown =
         Issuance::passed_on(issuer, &"a".repeat(64)).with_receiver_custody(KeyCustody::Unknown);

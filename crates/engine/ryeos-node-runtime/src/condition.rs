@@ -92,8 +92,9 @@ pub enum CustodyProof {
     /// The key's holder stated it when it ran the node's first run, and the
     /// node's genesis record holds it; the node cannot check it.
     StatedAtGenesis,
-    /// The issuer that passed the key's grant on stated it, and the grant
-    /// records it; the node cannot check it.
+    /// The key's grant records it as stated when the grant was issued (by
+    /// the issuer that passed it on, or when a rotation moved a first
+    /// holder's grant to a new key); the node cannot check it.
     StatedAtAuthorization,
     /// The node's own record of the key (its genesis or the grant that
     /// passed something on to it) and the key's pinned principal record
@@ -133,7 +134,7 @@ impl CustodyProof {
             }
             Self::StatedByDevice => "stated by the device",
             Self::StatedAtGenesis => "stated at genesis",
-            Self::StatedAtAuthorization => "stated at authorization by its issuer",
+            Self::StatedAtAuthorization => "stated at authorization on its grant",
             Self::Conflicting {
                 at: NodeStatement::Genesis,
                 ..

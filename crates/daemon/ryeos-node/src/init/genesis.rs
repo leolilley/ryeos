@@ -61,16 +61,32 @@ pub fn write_node_genesis(
         .map_err(|error| anyhow::anyhow!("write genesis {}: {error}", path.display()))
 }
 
+/// The custody condition a first holder's grant carries: a key held on a
+/// device or on the node, never in a browser. It is a rule, not the holder's
+/// own custody, so a grant passed on from it can be met by a receiver held
+/// elsewhere than the holder; the holder's own custody is stated on the
+/// grant's issuance.
+pub fn genesis_custody_condition() -> Condition {
+    Condition::Custody {
+        accepted: vec![
+            KeyCustody::File,
+            KeyCustody::HardwareStore,
+            KeyCustody::NodeVolumeFile,
+        ],
+    }
+}
+
 /// The grant genesis writes for `identity`'s `key`: the role and nothing
-/// else, with any `conditions` the entry records, issued at genesis by the
-/// node and never lapsing.
+/// else, issued at genesis by the node and never lapsing. A holder's grant
+/// (one with a stated `custody`) carries [`genesis_custody_condition`] and
+/// states that custody on its issuance; the node's own grant carries none.
 #[allow(clippy::too_many_arguments)]
 fn write_genesis_grant(
     authorized_keys_dir: &Path,
     key: &VerifyingKey,
     identity: &PrincipalId,
     role: &str,
-    conditions: Vec<Condition>,
+    custody: Option<KeyCustody>,
     node_identity: &PrincipalId,
     node_key: &SigningKey,
     now: &str,
@@ -87,7 +103,9 @@ fn write_genesis_grant(
             label: GENESIS_GRANT_LABEL.to_owned(),
             roles: vec![role.to_owned()],
             capabilities: Vec::new(),
-            conditions,
+            conditions: custody
+                .map(|_| vec![genesis_custody_condition()])
+                .unwrap_or_default(),
         },
         now,
         // Genesis has no signed request: the holder of the first grant asks
@@ -95,7 +113,12 @@ fn write_genesis_grant(
         &GrantTerms {
             expires_at: GrantExpiry::None,
             authorized_by: AuthorizedBy::principal_request(&fingerprint, None),
-            issued: Issuance::genesis(node_identity.clone()),
+            issued: match custody {
+                Some(custody) => {
+                    Issuance::genesis(node_identity.clone()).with_receiver_custody(custody)
+                }
+                None => Issuance::genesis(node_identity.clone()),
+            },
         },
         node_key,
         // Genesis grants are the node's first grants and never lapse; the
@@ -136,9 +159,7 @@ pub fn write_genesis_grants(
             key,
             &holder.identity,
             &holder.role,
-            vec![Condition::Custody {
-                accepted: vec![holder.custody],
-            }],
+            Some(holder.custody),
             &genesis.node.identity,
             node_key,
             &now,
@@ -149,7 +170,7 @@ pub fn write_genesis_grants(
         &node_key.verifying_key(),
         &genesis.node.identity,
         &genesis.node.role,
-        Vec::new(),
+        None,
         &genesis.node.identity,
         node_key,
         &now,

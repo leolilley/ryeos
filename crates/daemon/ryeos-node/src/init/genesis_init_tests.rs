@@ -104,10 +104,9 @@ fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
     assert!(grant.content.capabilities.is_empty());
     assert_eq!(
         grant.content.conditions,
-        vec![Condition::Custody {
-            accepted: vec![KeyCustody::NodeVolumeFile]
-        }]
+        vec![super::genesis::genesis_custody_condition()]
     );
+    assert_eq!(grant.issued.custody, Some(KeyCustody::NodeVolumeFile));
     let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
         &report.node_key_fingerprint,
         &dir,
