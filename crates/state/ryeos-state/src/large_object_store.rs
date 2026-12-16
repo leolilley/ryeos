@@ -63,11 +63,6 @@ pub const LARGE_OBJECT_SIDECAR_SCHEMA: &str = "ryeos.large_object_sidecar.v1";
 pub const LARGE_OBJECT_REFERENCE_SCHEMA: &str = "ryeos.large_object_reference.v1";
 const MAX_REFERENCE_RECORD_BYTES: u64 = 64 * 1024;
 
-/// Default node budget for the store as a whole. Large content is the point
-/// of this tier: the ceiling is generous and eviction is honest loss — a
-/// re-pin re-ingests.
-pub const DEFAULT_LARGE_OBJECT_STORE_BUDGET_BYTES: u64 = 512 * 1024 * 1024 * 1024;
-
 const OBJECTS_DIR: &str = "objects";
 const SIDECARS_DIR: &str = "sidecars";
 const EXECUTABLES_DIR: &str = "executables";
