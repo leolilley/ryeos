@@ -370,6 +370,10 @@ pub struct ActiveThreadReconcileReport {
     /// place (a kill, a liveness read or a compare-and-clear did not settle).
     /// Stranded job scopes are swept only when this is empty.
     pub unsettled_thread_ids: BTreeSet<String>,
+    /// Threads this pass finalized because they have no resume policy and no
+    /// attached process, each with its outcome code. Only the startup pass
+    /// mirrors them to `ryeos node doctor`.
+    pub skipped_non_resumable: Vec<ryeos_app::restart_skipped_report::RestartSkippedThread>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1504,6 +1508,9 @@ pub async fn reconcile_active_threads_after_latched_stop(
     latched: Option<&ryeos_node::lifecycle_marker::LatchedDrainFacts>,
 ) -> Result<ActiveThreadReconcileReport> {
     let report = reconcile_active_threads_inner(state, ActiveReconcileMode::Startup, latched).await;
+    if let Ok(report) = &report {
+        mirror_restart_skipped_report(state, report);
+    }
     mirror_process_quarantine_report(state);
     mirror_detached_birth_refusal_report(state);
     report
@@ -1535,6 +1542,25 @@ fn mirror_process_quarantine_report(state: &AppState) {
         tracing::warn!(
             error = %format!("{error:#}"),
             "failed to mirror the process quarantine report for node doctor"
+        );
+    }
+}
+
+/// Mirror the threads the startup sweep ended as not resumable into the report
+/// `ryeos node doctor` reads offline. Startup only: the periodic pass never
+/// calls this, so it cannot erase the list. A start with none removes the old
+/// report. Best effort: the thread rows stay the authority.
+pub(crate) fn mirror_restart_skipped_report(
+    state: &AppState,
+    report: &ActiveThreadReconcileReport,
+) {
+    if let Err(error) = ryeos_app::restart_skipped_report::write_report(
+        &state.config.runtime_root().state(),
+        report.skipped_non_resumable.clone(),
+    ) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to mirror the restart skipped report for node doctor"
         );
     }
 }
@@ -1801,6 +1827,7 @@ async fn reconcile_active_threads_inner(
     }
     let mut reconciled = reconcile_in_process_handler_reservations(state, mode)?;
     let mut unsettled_thread_ids = BTreeSet::new();
+    let mut skipped_non_resumable = Vec::new();
     // Orphan thread cleanup.
     let mut running_threads = state
         .state_store
@@ -1870,6 +1897,7 @@ async fn reconcile_active_threads_inner(
             resume_intents: Vec::new(),
             held_roots: BTreeMap::new(),
             unsettled_thread_ids: BTreeSet::new(),
+            skipped_non_resumable: Vec::new(),
         });
     }
 
@@ -2741,6 +2769,15 @@ async fn reconcile_active_threads_inner(
                     no_process_cause = ?no_process_cause,
                     "dead process, no native_resume policy — finalizing failed"
                 );
+                if let Some(cause) = no_process_cause {
+                    skipped_non_resumable.push(
+                        ryeos_app::restart_skipped_report::RestartSkippedThread {
+                            thread_id: thread.thread_id.clone(),
+                            outcome_code: cause.outcome_code().to_owned(),
+                            prior_status: thread.status.clone(),
+                        },
+                    );
+                }
                 finalize_dead(
                     state,
                     mode,
@@ -2948,6 +2985,7 @@ async fn reconcile_active_threads_inner(
         resume_intents: intents,
         held_roots,
         unsettled_thread_ids,
+        skipped_non_resumable,
     })
 }
 
