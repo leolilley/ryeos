@@ -9,6 +9,7 @@ use rune::Color;
 use rune::tok::{Family, TextStyle};
 
 use ryeos_client_base::layout_table::{LAYOUT, TypeStep};
+use ryeos_client_base::theme_look::{ThemeFile, ThemeLook};
 use ryeos_client_base::theme_preference::{ThemeCatalogue, ThemeEntry, ThemePalette};
 use ryeos_client_base::ui::view_model::RyeosTone;
 
@@ -78,6 +79,20 @@ pub fn use_embedded(id: &str) -> bool {
     true
 }
 
+/// Lab: select a theme file for every later draw: its colours and its look.
+/// Its ref is `theme:lab/<id>`.
+pub fn use_theme_file(theme: &ThemeFile) {
+    let tokens = Tokens {
+        look: Look::of(&theme.look),
+        ..Tokens::from_palette(&theme.palette)
+    };
+    let mut current = current()
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    current.theme_ref = Some(format!("theme:lab/{}", theme.id));
+    current.tokens = tokens;
+}
+
 /// The ref of the theme in force; `None` while the boot theme draws.
 pub fn current_theme_ref() -> Option<String> {
     current()
@@ -105,6 +120,139 @@ pub struct Tokens {
     pub warn: Color,
     /// Tone `danger`.
     pub danger: Color,
+    /// Lab: every other look value the theme gives.
+    pub look: Look,
+}
+
+/// Lab: the look values of the theme in force beyond its six colours. A
+/// theme file gives every one ([`Look::of`]); a signed theme item holds a
+/// palette only today, and draws with [`Look::SHIPPED`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub ink_strong: f32,
+    pub ink_body: f32,
+    pub ink_soft: f32,
+    pub ink_dim: f32,
+    pub ink_faint: f32,
+    pub ink_mute: f32,
+    pub sheet_fill: f32,
+    pub sheet_border: f32,
+    pub sheet_focus: f32,
+    pub select_fill: f32,
+    pub rule: f32,
+    pub control_border: f32,
+    pub control_border_strong: f32,
+    pub ground_opacity: f32,
+    pub ground_blur: f32,
+    pub ground_wash_top: f32,
+    pub ground_wash_bottom: f32,
+    pub hero_opacity: f32,
+    pub hero_shade_left: f32,
+    pub hero_shade_third: f32,
+    pub hero_shade_clear: f32,
+    pub hero_vignette: f32,
+    /// The families behind the working and code faces.
+    pub reading: &'static str,
+    pub code: &'static str,
+    /// The face a name is set in at display size; `None` sets it in the
+    /// working face.
+    pub name_face: Option<&'static str>,
+    pub name_weight: f32,
+    pub name_scale: f32,
+    pub name_tracking: f32,
+}
+
+/// The families Rune embeds, which the shipped look names.
+pub const READING_FAMILY: &str = "Inter";
+pub const CODE_FAMILY: &str = "IBM Plex Mono";
+
+impl Look {
+    /// The look every signed theme item draws with: the constants below.
+    pub const SHIPPED: Look = Look {
+        ink_strong: INK_STRONG,
+        ink_body: INK_BODY,
+        ink_soft: INK_SOFT,
+        ink_dim: INK_DIM,
+        ink_faint: INK_FAINT,
+        ink_mute: INK_MUTE,
+        sheet_fill: SHEET_FILL,
+        sheet_border: SHEET_BORDER,
+        sheet_focus: SHEET_FOCUS,
+        select_fill: SELECT_FILL,
+        rule: RULE,
+        control_border: CONTROL_BORDER,
+        control_border_strong: CONTROL_BORDER_STRONG,
+        ground_opacity: GROUND_OPACITY,
+        ground_blur: GROUND_BLUR,
+        ground_wash_top: GROUND_WASH_TOP,
+        ground_wash_bottom: GROUND_WASH_BOTTOM,
+        hero_opacity: HERO_OPACITY,
+        hero_shade_left: HERO_SHADE_LEFT,
+        hero_shade_third: HERO_SHADE_THIRD,
+        hero_shade_clear: HERO_SHADE_CLEAR,
+        hero_vignette: HERO_VIGNETTE,
+        reading: READING_FAMILY,
+        code: CODE_FAMILY,
+        name_face: None,
+        name_weight: LAYOUT.px.type_scale.regular_weight,
+        name_scale: 1.0,
+        name_tracking: LAYOUT.px.type_scale.tracking_display,
+    };
+
+    /// The look a theme file gives. Family names are kept for the life of
+    /// the client: Rune's styles hold them by reference.
+    pub fn of(look: &ThemeLook) -> Look {
+        let names = &look.lettering.names;
+        let reading = family(&look.lettering.reading.family);
+        let name_face = family(&names.family);
+        Look {
+            ink_strong: look.ink.strong,
+            ink_body: look.ink.body,
+            ink_soft: look.ink.soft,
+            ink_dim: look.ink.dim,
+            ink_faint: look.ink.faint,
+            ink_mute: look.ink.mute,
+            sheet_fill: look.surfaces.sheet_fill,
+            sheet_border: look.surfaces.sheet_border,
+            sheet_focus: look.surfaces.sheet_focus,
+            select_fill: look.surfaces.select_fill,
+            rule: look.surfaces.rule,
+            control_border: look.surfaces.control_border,
+            control_border_strong: look.surfaces.control_border_strong,
+            ground_opacity: look.pictures.behind_tiles.opacity,
+            ground_blur: look.pictures.behind_tiles.blur,
+            ground_wash_top: look.pictures.behind_tiles.wash_top,
+            ground_wash_bottom: look.pictures.behind_tiles.wash_bottom,
+            hero_opacity: look.pictures.behind_page.opacity,
+            hero_shade_left: look.pictures.behind_page.shade_left,
+            hero_shade_third: look.pictures.behind_page.shade_third,
+            hero_shade_clear: look.pictures.behind_page.shade_clear,
+            hero_vignette: look.pictures.behind_page.vignette,
+            reading,
+            code: family(&look.lettering.code.family),
+            // A name in the working face is set through the working slot,
+            // so it follows the slot's own fallbacks.
+            name_face: (name_face != reading).then_some(name_face),
+            name_weight: names.weight,
+            name_scale: names.scale,
+            name_tracking: names.tracking,
+        }
+    }
+}
+
+/// A family name held for the life of the client, one copy per name.
+fn family(name: &str) -> &'static str {
+    static NAMES: OnceLock<RwLock<Vec<&'static str>>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| RwLock::new(vec![READING_FAMILY, CODE_FAMILY]));
+    let mut names = names
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(held) = names.iter().find(|held| **held == name) {
+        return held;
+    }
+    let held: &'static str = Box::leak(name.to_owned().into_boxed_str());
+    names.push(held);
+    held
 }
 
 /// Opacity steps on `ink`: titles, the selected row's name, values.
@@ -180,6 +328,7 @@ impl Tokens {
             good: hex(&palette.good),
             warn: hex(&palette.warn),
             danger: hex(&palette.danger),
+            look: Look::SHIPPED,
         }
     }
 
@@ -202,48 +351,48 @@ impl Tokens {
     }
 
     pub fn ink_strong(&self) -> Color {
-        self.ink_at(INK_STRONG)
+        self.ink_at(self.look.ink_strong)
     }
     pub fn ink_body(&self) -> Color {
-        self.ink_at(INK_BODY)
+        self.ink_at(self.look.ink_body)
     }
     pub fn ink_soft(&self) -> Color {
-        self.ink_at(INK_SOFT)
+        self.ink_at(self.look.ink_soft)
     }
     pub fn ink_dim(&self) -> Color {
-        self.ink_at(INK_DIM)
+        self.ink_at(self.look.ink_dim)
     }
     pub fn ink_faint(&self) -> Color {
-        self.ink_at(INK_FAINT)
+        self.ink_at(self.look.ink_faint)
     }
     pub fn ink_mute(&self) -> Color {
-        self.ink_at(INK_MUTE)
+        self.ink_at(self.look.ink_mute)
     }
 
     pub fn sheet_fill(&self) -> Color {
-        self.bg_at(SHEET_FILL)
+        self.bg_at(self.look.sheet_fill)
     }
     pub fn sheet_border(&self) -> Color {
-        self.ink_at(SHEET_BORDER)
+        self.ink_at(self.look.sheet_border)
     }
     pub fn sheet_focus(&self) -> Color {
         if lab_accent_asks() {
             self.focus()
         } else {
-            self.accent.alpha(SHEET_FOCUS)
+            self.accent.alpha(self.look.sheet_focus)
         }
     }
     pub fn select_fill(&self) -> Color {
-        self.ink_at(SELECT_FILL)
+        self.ink_at(self.look.select_fill)
     }
     pub fn rule(&self) -> Color {
-        self.ink_at(RULE)
+        self.ink_at(self.look.rule)
     }
     pub fn control_border(&self) -> Color {
-        self.ink_at(CONTROL_BORDER)
+        self.ink_at(self.look.control_border)
     }
     pub fn control_border_strong(&self) -> Color {
-        self.ink_at(CONTROL_BORDER_STRONG)
+        self.ink_at(self.look.control_border_strong)
     }
 
     /// The colour of a tone; no tone has none, and there is no fifth colour.
@@ -262,8 +411,9 @@ impl Tokens {
 
 /// Lab: the style a name is set in at display size. `RYEOS_LAB_NAME_FACE`
 /// names a family (registered, or installed on a native host) and
-/// `RYEOS_LAB_NAME_WEIGHT` its weight; without them a name is set in the UI
-/// face at the display tracking, as shipped.
+/// `RYEOS_LAB_NAME_WEIGHT` its weight; without them a name is set as the
+/// theme's look says, which for a signed theme item is the UI face at the
+/// display tracking, as shipped.
 pub fn name(size: f32) -> TextStyle {
     static FACE: OnceLock<Option<(&'static str, f32)>> = OnceLock::new();
     let face = FACE.get_or_init(|| {
@@ -276,9 +426,19 @@ pub fn name(size: f32) -> TextStyle {
             .unwrap_or(LAYOUT.px.type_scale.regular_weight);
         Some((&*Box::leak(family.into_boxed_str()), weight))
     });
-    match face {
-        Some((family, weight)) => TextStyle::new(size, *weight).family(Family::Named(family)),
-        None => ui(size).tracking(LAYOUT.px.type_scale.tracking_display),
+    if let Some((family, weight)) = face {
+        return TextStyle::new(size, *weight).family(Family::Named(family));
+    }
+    let look = Tokens::get().look;
+    let style = TextStyle::new(size * look.name_scale, look.name_weight);
+    let style = match look.name_face {
+        Some(face) => style.family(Family::Named(face)),
+        None => style.family(UI),
+    };
+    if look.name_tracking == 0.0 {
+        style
+    } else {
+        style.tracking(look.name_tracking)
     }
 }
 
@@ -415,7 +575,7 @@ impl Palette {
             plane: over(0.04),
             plane_raised: over(0.07),
             plane_selected: over(0.12),
-            line: over(RULE),
+            line: over(t.look.rule),
             line_strong: over(0.22),
             text: t.ink,
             muted: over(0.62),

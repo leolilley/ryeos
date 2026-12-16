@@ -873,13 +873,18 @@ fn sync_pictures(app: &mut App) -> bool {
     changed
 }
 
-/// Lab: the ground a fixture draws. `RYEOS_FIXTURE_GROUND_SHA` is the hash of
-/// a picture in `RYEOS_FIXTURE_ART_DIR`; it becomes the active Surface's
-/// ground in the theme in force, as a node would have granted it.
+/// Lab: the ground a fixture draws. `RYEOS_FIXTURE_GROUND_SHA`, or the picture
+/// a selected theme file bound, is the hash of a picture in
+/// `RYEOS_FIXTURE_ART_DIR`; it becomes the active Surface's ground in the
+/// theme in force, as a node would have granted it.
 #[cfg(not(target_arch = "wasm32"))]
 fn fixture_ground(model: &mut RyeosViewModel) {
     use ryeos_client_base::ui::view_model::{GROUND_ORIGIN_THEME, RyeosGroundVm};
-    let Ok(sha256) = std::env::var("RYEOS_FIXTURE_GROUND_SHA") else {
+    // A picture named directly wins over the one a theme file bound.
+    let Some(sha256) = std::env::var("RYEOS_FIXTURE_GROUND_SHA")
+        .ok()
+        .or_else(|| FIXTURE_GROUND.get().cloned())
+    else {
         return;
     };
     let Some(theme_ref) = theme::current_theme_ref() else {
@@ -1017,6 +1022,22 @@ pub fn select_theme(name: &str) -> bool {
     theme::use_embedded(name)
 }
 
+/// Lab: select a whole theme file (its colours and its look) for every later
+/// draw, for fixtures. `ground` is the hash of the picture the theme binds to
+/// the scene's Surface, when the caller resolved one; it is then drawn as the
+/// scene's ground from `RYEOS_FIXTURE_ART_DIR`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn select_theme_file(theme: &ryeos_client_base::theme_look::ThemeFile, ground: Option<String>) {
+    theme::use_theme_file(theme);
+    if let Some(sha256) = ground {
+        let _ = FIXTURE_GROUND.set(sha256);
+    }
+}
+
+/// Lab: the ground picture a theme file bound for the fixture's scene.
+#[cfg(not(target_arch = "wasm32"))]
+static FIXTURE_GROUND: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// The app. `fonts` are the coverage faces the page fetched beside the
 /// renderer (CJK and emoji); Rune keeps its embedded Inter and IBM Plex Mono
 /// first and falls back to these.
@@ -1043,7 +1064,8 @@ pub fn start_fixture(
     dress: Dress,
     fonts: &'static [&'static [u8]],
 ) {
-    fixture_app(core, dress, fonts, ("Inter", "IBM Plex Mono")).run();
+    let look = theme::Tokens::get().look;
+    fixture_app(core, dress, fonts, (look.reading, look.code)).run();
 }
 
 /// The fixture shell as a windowless runtime at `size`, for tests that press,

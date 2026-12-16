@@ -106,6 +106,15 @@ pub const LAB_SCENES: &[&str] = &[
     "lab-home-ja",
 ];
 
+/// Lab: the Surface a scene opens, so a theme file's picture for that Surface
+/// can be found. `None` for a scene that names none or is not known.
+#[allow(dead_code)]
+pub fn surface_ref(name: &str) -> Option<String> {
+    let name = if name.is_empty() { "default" } else { name };
+    let scene: serde_json::Value = serde_json::from_str(scene_text(name)?).ok()?;
+    Some(scene.get("surface")?.get("root_ref")?.as_str()?.to_owned())
+}
+
 /// The text of the scene file for `name`.
 fn scene_text(name: &str) -> Option<&'static str> {
     Some(match name {

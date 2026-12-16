@@ -216,10 +216,10 @@ impl GroundMode {
     }
 
     /// The picture's opacity and blur sigma in this mode.
-    fn picture(self) -> (f32, f32) {
+    fn picture(self, t: &Tokens) -> (f32, f32) {
         match self {
-            GroundMode::Tiled => (theme::GROUND_OPACITY, theme::GROUND_BLUR),
-            GroundMode::Hero => (theme::HERO_OPACITY, 0.0),
+            GroundMode::Tiled => (t.look.ground_opacity, t.look.ground_blur),
+            GroundMode::Hero => (t.look.hero_opacity, 0.0),
         }
     }
 
@@ -229,8 +229,8 @@ impl GroundMode {
             GroundMode::Tiled => vec![GroundLayer::Linear {
                 angle: std::f32::consts::PI,
                 stops: vec![
-                    (0.0, t.bg_at(theme::GROUND_WASH_TOP)),
-                    (1.0, t.bg_at(theme::GROUND_WASH_BOTTOM)),
+                    (0.0, t.bg_at(t.look.ground_wash_top)),
+                    (1.0, t.bg_at(t.look.ground_wash_bottom)),
                 ],
             }],
             GroundMode::Hero => {
@@ -242,15 +242,15 @@ impl GroundMode {
                         stops: vec![
                             (0.0, t.bg_at(0.0)),
                             (0.55, t.bg_at(0.0)),
-                            (1.0, t.bg_at(theme::HERO_VIGNETTE)),
+                            (1.0, t.bg_at(t.look.hero_vignette)),
                         ],
                     },
                     GroundLayer::Linear {
                         angle: std::f32::consts::FRAC_PI_2,
                         stops: vec![
-                            (0.0, t.bg_at(theme::HERO_SHADE_LEFT)),
-                            (0.33, t.bg_at(theme::HERO_SHADE_THIRD)),
-                            (theme::HERO_SHADE_CLEAR, t.bg_at(0.0)),
+                            (0.0, t.bg_at(t.look.hero_shade_left)),
+                            (0.33, t.bg_at(t.look.hero_shade_third)),
+                            (t.look.hero_shade_clear, t.bg_at(0.0)),
                         ],
                     },
                 ]
@@ -307,7 +307,7 @@ fn ground(vm: &RyeosViewModel, local: &Local) -> Option<El> {
     let image = local.pictures.image(&art.sha256)?;
     let t = Tokens::get();
     let mode = GroundMode::of(vm);
-    let (opacity, blur) = mode.picture();
+    let (opacity, blur) = mode.picture(&t);
     // Keyed by picture, so a Surface with another ground fades one out and
     // the next in.
     let picture = el()
@@ -2008,7 +2008,7 @@ mod tests {
     #[test]
     fn the_tiled_ground_is_the_specs_picture_token_in_every_theme() {
         // look-spec 0.3 `picture`: opacity 0.70, blur 10, a wash of bg 0.45 to 0.90.
-        assert_eq!(GroundMode::Tiled.picture(), (0.70, 10.0));
+        assert_eq!(GroundMode::Tiled.picture(&Tokens::get()), (0.70, 10.0));
         for id in THEMES {
             let t = theme::embedded(id).expect("embedded theme");
             let layers = GroundMode::Tiled.layers(&t, (1600.0, 1000.0));
@@ -2025,7 +2025,7 @@ mod tests {
 
     #[test]
     fn the_hero_ground_is_sharp_and_keeps_the_left_third_dark_in_every_theme() {
-        let (opacity, blur) = GroundMode::Hero.picture();
+        let (opacity, blur) = GroundMode::Hero.picture(&Tokens::get());
         assert_eq!(blur, 0.0, "the hero picture is not blurred");
         assert!(
             opacity > theme::GROUND_OPACITY,

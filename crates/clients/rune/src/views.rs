@@ -182,7 +182,7 @@ fn frame_edge(t: &Tokens, page: bool, focus_shown: bool) -> rune::Color {
     match (page, focus_shown) {
         (false, true) => t.sheet_focus(),
         (false, false) => t.sheet_border(),
-        (true, true) => t.ink_at(theme::CONTROL_BORDER_STRONG),
+        (true, true) => t.control_border_strong(),
         (true, false) => t.sheet_border().alpha(0.0),
     }
 }
