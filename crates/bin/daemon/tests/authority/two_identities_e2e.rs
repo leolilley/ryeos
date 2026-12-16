@@ -1,17 +1,21 @@
-//! End to end: one service, judged by the gate alone, answers three callers on
+//! End to end: one record, judged by the gate alone, answers three callers on
 //! a real node.
 //!
-//! Identity A and identity B each hold the schedule services at scope own;
-//! identity C holds them at scope any. Each of A and B registers a schedule.
-//! `scheduler/pause` and `scheduler/resume` check nothing of their own: the
-//! item declares the owner of the schedule it names, so the gate's one check
-//! is the whole answer. On a real daemon:
+//! `POST /threads/{id}/cancel` reaches `service:threads/cancel` through the
+//! service invoker straight to the gate: no route-level capability check
+//! reads the caller first. The service item declares the thread's owner and
+//! the answer for a caller outside the owner's scope.
 //!
-//! 1. A pauses and resumes A's schedule;
-//! 2. A is refused B's schedule with the refusal the item records for a
-//!    caller outside the owner's scope, byte-identical to the answer for a
-//!    schedule that does not exist;
-//! 3. C, at scope any, pauses and resumes both.
+//! The node runs four keys: P1 (the operator), P2 (a second key that P1's
+//! pinned principal record adds, so it speaks for the same identity, granted
+//! the cancel capability at scope own), Q (a key of another identity, also at
+//! scope own) and C (a key of a third identity, at scope any). P1 launches a
+//! thread and it finishes. On a real daemon:
+//!
+//! 1. P2, at scope own of the thread's owner, is admitted;
+//! 2. Q, at scope own of another identity, is answered with the refusal the
+//!    item records, exactly as for a thread id that does not exist;
+//! 3. C, at scope any, is admitted and gets the answer P2 got.
 
 use ryeosd::test_support as common;
 
@@ -19,218 +23,195 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::DaemonHarness;
-use common::fast_fixture::{FastFixture, write_authorized_key_with_capabilities};
+use common::fast_fixture::{
+    FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_capabilities,
+};
 use lillux::crypto::SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
 use serde_json::{Value, json};
 
-const A_SCHEDULE: &str = "two-identities-a";
-const B_SCHEDULE: &str = "two-identities-b";
-const ABSENT: &str = "two-identities-absent";
+const BUNDLE: &str = "twoidfix";
+const TOOL_REF: &str = "tool:twoidfix/echo";
+const CANCEL_CAP: &str = "ryeos.execute.service.threads/cancel";
+const ABSENT_THREAD: &str = "T-00000000-0000-4000-8000-0000000000ff";
+
+/// A direct subprocess tool that prints one line and exits: the cheapest
+/// launch that leaves a finished thread behind.
+const ECHO_TOOL: &str = "category: twoidfix
+version: \"1.0.0\"
+executor_id: \"@subprocess\"
+execution_protocol: \"protocol:ryeos/core/opaque\"
+description: \"two identities fixture\"
+config:
+  command: /bin/echo
+  args: [\"two-identities\"]
+";
 
 fn key_of(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
+fn plant_bundle(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
+    let root = state_path.join(".ryeos/bundles").join(BUNDLE);
+    let tool = root.join(format!(".ryeos/tools/{BUNDLE}/echo.yaml"));
+    std::fs::create_dir_all(tool.parent().expect("tool parent"))?;
+    std::fs::write(
+        &tool,
+        lillux::signature::sign_content_at(
+            ECHO_TOOL,
+            &fixture.publisher,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    register_fixture_bundle(state_path, BUNDLE, &root, fixture)
+}
+
 struct World {
     h: DaemonHarness,
-    a: SigningKey,
-    b: SigningKey,
+    p1: SigningKey,
+    p2: SigningKey,
+    q: SigningKey,
     c: SigningKey,
 }
 
 async fn start() -> World {
-    let (a, b, c) = (key_of(0x81), key_of(0x82), key_of(0x83));
+    let (p2, q, c) = (key_of(0x81), key_of(0x82), key_of(0x83));
     let planted = [
-        (a.clone(), GrantScope::Own),
-        (b.clone(), GrantScope::Own),
+        (p2.clone(), GrantScope::Own),
+        (q.clone(), GrantScope::Own),
         (c.clone(), GrantScope::Any),
     ];
-    let plant = move |state_path: &Path,
-                      _user: &Path,
-                      fixture: &FastFixture|
-          -> anyhow::Result<()> {
-        for (key, scope) in &planted {
-            let capabilities = [
-                "ryeos.execute.service.scheduler/register",
-                "ryeos.execute.service.scheduler/pause",
-                "ryeos.execute.service.scheduler/resume",
-                "ryeos.execute.directive.test/*",
-            ]
-            .map(|name| GrantCapability {
-                scope: scope.clone(),
-                ..GrantCapability::any(name)
-            });
-            write_authorized_key_with_capabilities(state_path, key, &fixture.node, &capabilities)?;
-        }
-        Ok(())
-    };
+    let p2_pin = p2.clone();
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            plant_bundle(state_path, fixture)?;
+            for (key, scope) in &planted {
+                write_authorized_key_with_capabilities(
+                    state_path,
+                    key,
+                    &fixture.node,
+                    &[GrantCapability {
+                        scope: scope.clone(),
+                        ..GrantCapability::any(CANCEL_CAP)
+                    }],
+                )?;
+            }
+            ryeos_engine::trust::pin_principal_record_for_tests(
+                state_path,
+                &fixture.node,
+                &fixture.user,
+                &[&p2_pin],
+            )
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))
+        };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start a daemon with three identities");
-    World { h, a, b, c }
+        .expect("start a daemon with a second key of the operator's record and two identities");
+    let p1 = h.user_key.clone().expect("fast fixture operator key");
+    World { h, p1, p2, q, c }
 }
 
-async fn call(w: &World, key: &SigningKey, service: &str, params: Value) -> (StatusCode, Value) {
-    let body = json!({
-        "item_ref": service,
-        "ref_bindings": {},
-        "project_path": null,
-        "parameters": params,
-        "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
-    });
+async fn send(w: &World, key: &SigningKey, path: &str, body: Value) -> (StatusCode, Value) {
     let bytes = serde_json::to_vec(&body).expect("encode the request");
     let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
-        .post(format!("http://{}/execute", w.h.bind))
+        .post(format!("http://{}{path}", w.h.bind))
         .header("content-type", "application/json")
         .body(bytes.clone());
-    for (name, value) in
-        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    for (name, value) in common::build_signed_headers_for_bytes(key, node_key, "POST", path, &bytes)
     {
         request = request.header(name, value);
     }
     let response = tokio::time::timeout(Duration::from_secs(60), request.send())
         .await
-        .expect("/execute timed out")
-        .expect("/execute send failed");
+        .expect("request timed out")
+        .expect("request send failed");
     let status = response.status();
     let value = response.json().await.unwrap_or(Value::Null);
     (status, value)
 }
 
-fn registration(schedule_id: &str) -> Value {
-    json!({
-        "schedule_id": schedule_id,
-        "item_ref": "directive:test/hello",
-        "ref_bindings": {"model": "directive:test/hello"},
-        "schedule_type": "interval",
-        "expression": "86400",
-        "params": {},
-        "timezone": "UTC",
-        "misfire_policy": "skip",
-        "overlap_policy": "skip",
-        "lateness_grace_secs": 60,
-        "enabled": true,
-        "capabilities": ["ryeos.execute.directive.test/*"],
-        "execution_policy": {
-            "schema_version": 2,
-            "ownership": "daemon_owned",
-            "recovery": "restart_recoverable",
-            "response": "accepted",
-            "target": {"kind": "here"},
-            "environment": {"kind": "none"},
-            "project": {"kind": "projectless"}
-        },
-    })
-}
-
-fn result(status: StatusCode, body: &Value, what: &str) -> Value {
-    assert_eq!(status, StatusCode::OK, "{what}: {body:#}");
-    body.get("result")
-        .cloned()
-        .unwrap_or_else(|| panic!("{what}: the answer has no result: {body:#}"))
-}
-
-/// The refusal the pause item records for a caller its owner scope does not
-/// reach, read from the shipped item and never written here.
-fn recorded_non_owner_refusal() -> String {
-    let item = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../bundles/scheduling/.ryeos/services/scheduler/pause.yaml"),
+/// P1 launches the echo tool outside any project and waits for it.
+async fn launch_as_operator(w: &World) -> String {
+    let (status, body) = send(
+        w,
+        &w.p1,
+        "/execute",
+        json!({
+            "item_ref": TOOL_REF,
+            "ref_bindings": {},
+            "project_path": null,
+            "parameters": {},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }),
     )
-    .expect("the shipped pause item");
-    let item: serde_yaml::Value =
-        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&item))
-            .expect("the pause item parses");
-    item["non_owner_refusal"]
-        .as_str()
-        .expect("the pause item records a non-owner refusal")
+    .await;
+    assert_eq!(status, StatusCode::OK, "launch: {body:#}");
+    body.pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("the launch names no thread: {body:#}"))
         .to_owned()
 }
 
-fn status_of_refusal(code: &str) -> StatusCode {
-    match code {
-        "not_found" => StatusCode::NOT_FOUND,
-        other => panic!("the test knows no status for the recorded refusal `{other}`"),
+async fn cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
+    send(w, key, &format!("/threads/{thread_id}/cancel"), json!({})).await
+}
+
+/// The status the cancel item records for a caller its owner scope does not
+/// reach, read from the shipped item and never written here.
+fn recorded_non_owner_status() -> StatusCode {
+    let item = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../bundles/core/.ryeos/services/threads/cancel.yaml"),
+    )
+    .expect("the shipped cancel item");
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&item))
+            .expect("the cancel item parses");
+    match item["non_owner_refusal"].as_str() {
+        Some("not_found") => StatusCode::NOT_FOUND,
+        other => panic!("the test knows no status for the recorded refusal {other:?}"),
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn two_scope_own_identities_and_one_scope_any_identity_get_three_answers_from_one_gate() {
+async fn a_scope_own_key_of_the_owner_and_a_scope_any_key_are_admitted_and_another_identity_is_not()
+{
     let w = start().await;
-    for (key, id) in [(&w.a, A_SCHEDULE), (&w.b, B_SCHEDULE)] {
-        let (status, body) = call(&w, key, "service:scheduler/register", registration(id)).await;
-        assert_eq!(
-            result(status, &body, "scheduler.register as its owner")["created"],
-            true
-        );
-    }
+    let thread = launch_as_operator(&w).await;
 
-    // A holds the service at scope own: A's schedule answers, B's does not.
-    let (status, body) = call(
-        &w,
-        &w.a,
-        "service:scheduler/pause",
-        json!({"schedule_id": A_SCHEDULE}),
-    )
-    .await;
+    // Another identity at scope own is answered as for a thread that does not
+    // exist, measured against a real call on an absent id.
+    let (status, body) = cancel(&w, &w.q, &thread).await;
+    let (absent_status, absent_body) = cancel(&w, &w.q, ABSENT_THREAD).await;
+    assert_eq!(status, recorded_non_owner_status(), "Q: {body:#}");
     assert_eq!(
-        result(status, &body, "scheduler.pause of A's schedule as A")["enabled"],
-        false
-    );
-    let (status, body) = call(
-        &w,
-        &w.a,
-        "service:scheduler/resume",
-        json!({"schedule_id": A_SCHEDULE}),
-    )
-    .await;
-    assert_eq!(
-        result(status, &body, "scheduler.resume of A's schedule as A")["enabled"],
-        true
+        (status, body.to_string().replace(&thread, ABSENT_THREAD)),
+        (absent_status, absent_body.to_string()),
+        "Q's answer on P's thread is its answer on a thread that does not exist"
     );
 
-    let want = status_of_refusal(&recorded_non_owner_refusal());
-    for service in ["service:scheduler/pause", "service:scheduler/resume"] {
-        let (status, body) = call(&w, &w.a, service, json!({"schedule_id": B_SCHEDULE})).await;
-        let (absent_status, absent_body) =
-            call(&w, &w.a, service, json!({"schedule_id": ABSENT})).await;
-        assert_eq!(status, want, "{service} of B's schedule as A: {body:#}");
-        assert_eq!(
-            (status, body.to_string().replace(B_SCHEDULE, ABSENT)),
-            (absent_status, absent_body.to_string()),
-            "{service} as A answers on B's schedule as on one that does not exist"
-        );
-        let (status, body) = call(&w, &w.b, service, json!({"schedule_id": A_SCHEDULE})).await;
-        assert_eq!(status, want, "{service} of A's schedule as B: {body:#}");
-    }
+    // A second key of the owner, at scope own, is admitted.
+    let (own_status, own_body) = cancel(&w, &w.p2, &thread).await;
+    assert!(
+        ![
+            StatusCode::NOT_FOUND,
+            StatusCode::FORBIDDEN,
+            StatusCode::UNAUTHORIZED
+        ]
+        .contains(&own_status),
+        "P2 at scope own of the owner is admitted: {own_status} {own_body:#}"
+    );
 
-    // C holds the service at scope any: both schedules answer.
-    for id in [A_SCHEDULE, B_SCHEDULE] {
-        let (status, body) = call(
-            &w,
-            &w.c,
-            "service:scheduler/pause",
-            json!({"schedule_id": id}),
-        )
-        .await;
-        assert_eq!(
-            result(status, &body, &format!("scheduler.pause of {id} as C"))["enabled"],
-            false
-        );
-        let (status, body) = call(
-            &w,
-            &w.c,
-            "service:scheduler/resume",
-            json!({"schedule_id": id}),
-        )
-        .await;
-        assert_eq!(
-            result(status, &body, &format!("scheduler.resume of {id} as C"))["enabled"],
-            true
-        );
-    }
+    // A key at scope any is admitted and gets the same answer.
+    let (any_status, any_body) = cancel(&w, &w.c, &thread).await;
+    assert_eq!(
+        (any_status, any_body.to_string()),
+        (own_status, own_body.to_string()),
+        "C at scope any gets the answer P2 got"
+    );
 }
