@@ -176,6 +176,15 @@ impl Issuance {
         }
     }
 
+    /// Whether this is a grant the node issued at genesis (or an
+    /// authorization reset) for one of its first holders: an admission by
+    /// `node_identity` under the genesis evidence.
+    pub fn is_genesis_by(&self, node_identity: &PrincipalId) -> bool {
+        self.kind == IssueKind::Admission
+            && self.issuer == *node_identity
+            && self.evidence.as_deref() == Some(GENESIS_EVIDENCE)
+    }
+
     /// Whether the key `key` (bare hex or `fp:<hex>`) passed this grant on.
     pub fn was_passed_on_by(&self, key: &str) -> bool {
         let bare = key.strip_prefix("fp:").unwrap_or(key);

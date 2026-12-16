@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-18T05:02:16Z:949206ca15dbc161c247a841a08ff4e17e78536c820e2bbb11753d7cc4c2752d:KKd3ociitAEfCmYYJR7rail6XHO1SNN2pjlfN6ANT0KkcHdQ96ADu3JsuGNusVAdUxXOIXKKpkZQ+ZM27Jr5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T13:01:11Z:c1c0b71a2d9d3f82261542a5e46de1d3c35f378438508edcde2611247c589919:eEST+ZAG1kCOiQxC0PcvUvoaWKUl2QuLUEa4GYVK8mzppwQCcjC0npuVnlM1rJuEddNLN7RbkbtlfO+FwPYyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Read-only repository validation shared by signed Tools and external CI.
 
 The resolved project Config owns rules and input selection. This module owns
@@ -87,7 +87,7 @@ def validate_config(config: dict) -> None:
         for rule in rules:
             if not isinstance(rule, dict) or not set(rule).issubset({
                 "roots", "exclude", "suffixes", "patterns", "regex", "ignore_case",
-                "before_marker"
+                "before_marker", "ceilings"
             }) or not {
                 "roots", "exclude", "suffixes", "patterns", "regex", "ignore_case"
             }.issubset(rule):
@@ -105,6 +105,14 @@ def validate_config(config: dict) -> None:
             marker = rule.get("before_marker")
             if marker is not None and (not isinstance(marker, str) or not marker):
                 raise ValueError("text rule product marker must be nonempty text")
+            ceilings = rule.get("ceilings", {})
+            if not isinstance(ceilings, dict) or any(
+                not isinstance(k, str) or not k or type(v) is not int or v <= 0
+                for k, v in ceilings.items()
+            ):
+                raise ValueError("text rule ceilings must map paths to positive counts")
+            for path in ceilings:
+                relative(path)
             for pattern in rule["patterns"]:
                 re.compile(pattern if rule["regex"] else re.escape(pattern))
 
@@ -256,12 +264,25 @@ def text_check(root: Path, config: dict, operation: str) -> tuple[list[str], int
                     raise ValueError(
                         f"validation product marker is not unique: {value}")
                 body = body.split(marker, 1)[0]
+            ceiling = rule.get("ceilings", {}).get(value)
+            hits = []
             for line, text in enumerate(body.splitlines(), 1):
                 if any(pattern.search(text) for pattern in patterns):
-                    # Report bounded coordinates, not arbitrary source content.
-                    failures.append(f"{value}:{line}: forbidden text")
-                    if len(failures) >= limits["max_findings"]:
-                        return failures, len(checked)
+                    hits.append(line)
+            if ceiling is not None:
+                # A pinned file may keep up to its ceiling of lines, and the
+                # ceiling only goes down: a count above it is new use, a count
+                # below it means the entry is stale and must be lowered.
+                if len(hits) > ceiling:
+                    failures.append(f"{value}: {len(hits)} matching lines, ceiling {ceiling}")
+                elif len(hits) < ceiling:
+                    failures.append(f"{value}: {len(hits)} matching lines, lower its ceiling from {ceiling}")
+                hits = []
+            for line in hits:
+                # Report bounded coordinates, not arbitrary source content.
+                failures.append(f"{value}:{line}: forbidden text")
+            if len(failures) >= limits["max_findings"]:
+                return failures, len(checked)
     return failures, len(checked)
 
 
