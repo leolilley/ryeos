@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:28Z:121db80486a68541ee99259953523c06447279262f6e129fa8455893410fd184:i4wJqm0QG6JZ0JLEPWsfqOKykk5Vcmn8i1umdljUq0J8kU9AXcvP/T98mx+4chDCU9+vc7KdRyGbM33dSaSsAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T13:01:11Z:181169f7278e3a4672cbc72566f7da6f8b02da46c4eae8f20015f717280294a8:YIydY0D/wvqEo071G5YLUZcdkzexCIwghUxRpuRX3GhB3EozfJNh210etxv3f1IJG2XapXJ9VDoVWxUvwtl3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -405,6 +405,49 @@
         ],
         "regex": true,
         "ignore_case": false
+      }
+    ],
+    "os-calls-outside-lillux": [
+      {
+        "roots": [
+          "crates"
+        ],
+        "exclude": [
+          "crates/kernel/lillux*",
+          "*/tests",
+          "*/benches",
+          "*/tests.rs",
+          "*_tests.rs"
+        ],
+        "suffixes": [
+          ".rs"
+        ],
+        "patterns": [
+          "\\blibc::|\\bnix::|\\b(libc|nix)\\s+as\\b|extern\\s+\"C\""
+        ],
+        "regex": true,
+        "ignore_case": false,
+        "ceilings": {
+          "crates/bin/cli/src/tty/capabilities.rs": 2,
+          "crates/daemon/ryeos-app/src/accounting_anchor.rs": 2,
+          "crates/daemon/ryeos-app/src/process.rs": 36,
+          "crates/daemon/ryeos-app/src/standalone_audit.rs": 1,
+          "crates/daemon/ryeos-app/src/vault.rs": 1,
+          "crates/engine/ryeos-engine/src/authority/isolation.rs": 10,
+          "crates/engine/ryeos-engine/src/registry/binary_resolver.rs": 8,
+          "crates/engine/ryeos-executor/src/augmentations/compose_context_positions.rs": 2,
+          "crates/engine/ryeos-executor/src/execution/cache.rs": 1,
+          "crates/engine/ryeos-executor/src/execution/launch.rs": 5,
+          "crates/engine/ryeos-external-execution/src/launcher_protocol.rs": 1,
+          "crates/engine/ryeos-external-execution/src/qualification_fixture.rs": 1,
+          "crates/engine/ryeos-runtime/src/daemon_rpc.rs": 1,
+          "crates/host-adapters/lillux-oci-hook/src/main.rs": 1,
+          "crates/state/ryeos-state/src/refs.rs": 38,
+          "crates/state/ryeos-state/src/state_db.rs": 1,
+          "crates/tools/browser-tools/src/browser.rs": 5,
+          "crates/tools/structured-session/src/configuration_absence.rs": 1,
+          "crates/tools/structured-session/src/main.rs": 4
+        }
       }
     ],
     "host-capability-ownership": [
