@@ -244,3 +244,37 @@ fn a_grant_an_identity_passed_on_to_its_own_key_is_judged_against_its_other_gran
     let (_, dead) = judge_grant(&second_key, &mut source).unwrap();
     assert_eq!(dead.len(), 2);
 }
+
+/// The shipped full role's wildcard carries a custody condition. What
+/// `authorize_key` asks the issuer to hold (the name at scope any, with no
+/// condition) is not covered by it: today a first holder under the full role
+/// cannot pass anything on. This records the answer as it stands.
+#[test]
+fn a_custody_conditioned_wildcard_does_not_cover_a_passed_holding_with_no_condition() {
+    use crate::condition::{Condition, KeyCustody};
+    let a = id('1');
+    let custody = Condition::Custody {
+        accepted: vec![
+            KeyCustody::File,
+            KeyCustody::HardwareStore,
+            KeyCustody::NodeVolumeFile,
+        ],
+    };
+    let full = Holding {
+        conditions: vec![custody.clone()],
+        ..holding("*", Scope::Any)
+    };
+    let unconditioned = holding(READ, Scope::Any);
+    assert!(
+        !issuer_holds(&a, std::slice::from_ref(&full), &unconditioned),
+        "a passed grant with no condition is wider than the issuer's conditioned entry"
+    );
+    let carrying = Holding {
+        conditions: vec![custody],
+        ..holding(READ, Scope::Any)
+    };
+    assert!(
+        issuer_holds(&a, &[full], &carrying),
+        "a passed grant carrying the same condition is covered"
+    );
+}
