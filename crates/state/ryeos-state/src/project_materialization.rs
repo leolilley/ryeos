@@ -134,7 +134,21 @@ pub struct PinnedProjectMaterialization {
     snapshot_hash: String,
     root: Arc<lillux::PinnedDirectory>,
     expected_tree: Arc<BTreeMap<String, ProjectFile>>,
+    /// Empty files an owner prepared in the tree after it was materialized
+    /// (see [`Self::with_prepared_targets`]). They are part of what the tree
+    /// must hold, but never answer an authoritative project read.
+    prepared_files: Arc<BTreeMap<String, ProjectFile>>,
     cas: Arc<lillux::CasStore>,
+}
+
+/// One empty entry a project view's owner prepared beside the snapshot's own
+/// files, for a later mount to attach to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreparedViewTarget {
+    /// An empty regular file at this project-relative path.
+    EmptyFile(String),
+    /// An empty directory at this project-relative path.
+    EmptyDirectory(String),
 }
 
 impl PinnedProjectMaterialization {
@@ -174,6 +188,7 @@ impl PinnedProjectMaterialization {
             snapshot_hash,
             root: Arc::new(root),
             expected_tree,
+            prepared_files: Arc::new(BTreeMap::new()),
             // Contract tests exercise descriptor validation and relocation,
             // not authoritative blob reads. Keep the unused CAS namespace
             // outside the materialized tree so it cannot affect observation.
@@ -235,6 +250,7 @@ impl PinnedProjectMaterialization {
             snapshot_hash: snapshot_hash.to_owned(),
             root: Arc::new(root),
             expected_tree: expected,
+            prepared_files: Arc::new(BTreeMap::new()),
             cas,
         })
     }
@@ -276,6 +292,7 @@ impl PinnedProjectMaterialization {
             snapshot_hash: closure.snapshot_hash().to_owned(),
             root: Arc::new(root),
             expected_tree: Arc::clone(&closure.tree.files),
+            prepared_files: Arc::new(BTreeMap::new()),
             cas,
         })
     }
@@ -290,14 +307,87 @@ impl PinnedProjectMaterialization {
 
     pub fn ensure_path_binding(&self) -> anyhow::Result<()> {
         self.root.ensure_path_binding()?;
-        let observed = observe_materialized_tree(&self.root, &self.expected_tree)?;
-        if observed.as_ref() != self.expected_tree.as_ref() {
+        let expected = self.observed_expectation();
+        let observed = observe_materialized_tree(&self.root, &expected)?;
+        if observed.as_ref() != expected.as_ref() {
             anyhow::bail!(
                 "materialized project tree changed after authority was admitted for snapshot {}",
                 self.snapshot_hash
             );
         }
         Ok(())
+    }
+
+    /// Every regular file the tree must hold: the snapshot's own and the
+    /// prepared empty ones.
+    fn observed_expectation(&self) -> Arc<BTreeMap<String, ProjectFile>> {
+        if self.prepared_files.is_empty() {
+            return Arc::clone(&self.expected_tree);
+        }
+        let mut all = self.expected_tree.as_ref().clone();
+        all.extend(
+            self.prepared_files
+                .iter()
+                .map(|(path, file)| (path.clone(), file.clone())),
+        );
+        Arc::new(all)
+    }
+
+    /// The proof for this same directory once its owner has prepared exact
+    /// empty targets in it: the tree must now hold the snapshot's files and
+    /// those empty entries and nothing else, checked against the descriptor
+    /// now. The targets are declared by the caller, so the proof and the
+    /// mounts that attach to them come from one list. Nothing is inferred
+    /// from the directory's contents, and a file anywhere beside the
+    /// declared set (a write after preparing) refuses.
+    pub fn with_prepared_targets(
+        &self,
+        targets: &[PreparedViewTarget],
+    ) -> anyhow::Result<Self> {
+        let mut prepared = BTreeMap::new();
+        let mut directories = Vec::new();
+        for target in targets {
+            match target {
+                PreparedViewTarget::EmptyFile(relative) => {
+                    crate::project_sync::validate_safe_relative_path(relative)?;
+                    if self.expected_tree.contains_key(relative) {
+                        anyhow::bail!("prepared target {relative} is a file of the snapshot");
+                    }
+                    let empty = ProjectFile {
+                        blob_hash: lillux::sha256_hex(b""),
+                        size: 0,
+                        normalized_mode: ProjectFile::REGULAR_MODE,
+                    };
+                    empty.validate()?;
+                    if prepared.insert(relative.clone(), empty).is_some() {
+                        anyhow::bail!("prepared target {relative} is declared twice");
+                    }
+                }
+                PreparedViewTarget::EmptyDirectory(relative) => {
+                    crate::project_sync::validate_safe_relative_path(relative)?;
+                    directories.push(relative.as_str());
+                }
+            }
+        }
+        let proof = Self {
+            snapshot_hash: self.snapshot_hash.clone(),
+            root: Arc::clone(&self.root),
+            expected_tree: Arc::clone(&self.expected_tree),
+            prepared_files: Arc::new(prepared),
+            cas: Arc::clone(&self.cas),
+        };
+        for relative in directories {
+            let mut walked = proof.root.try_clone()?;
+            for component in relative.split('/') {
+                walked = walked
+                    .open_child_directory(std::ffi::OsStr::new(component))?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("prepared directory target {relative} is missing")
+                    })?;
+            }
+        }
+        proof.ensure_path_binding()?;
+        Ok(proof)
     }
 
     /// Revalidate only the retained root inode/path binding. This is not a
@@ -958,9 +1048,72 @@ mod tests {
                 snapshot_hash: "a".repeat(64),
                 root: Arc::new(pinned),
                 expected_tree,
+                prepared_files: Arc::new(BTreeMap::new()),
                 cas,
             },
         )
+    }
+
+    fn prepared(root: &std::path::Path) -> Vec<PreparedViewTarget> {
+        std::fs::create_dir_all(root.join("mounts/tree")).unwrap();
+        std::fs::write(root.join("mounts/file"), b"").unwrap();
+        vec![
+            PreparedViewTarget::EmptyDirectory("mounts/tree".to_owned()),
+            PreparedViewTarget::EmptyFile("mounts/file".to_owned()),
+        ]
+    }
+
+    #[test]
+    fn a_view_with_its_declared_empty_targets_is_proved_and_stays_proved() {
+        let (root, materialization) = fixture();
+        let targets = prepared(&root);
+        let proof = materialization.with_prepared_targets(&targets).unwrap();
+        proof.ensure_path_binding().unwrap();
+        proof.verified_mount_descriptor().unwrap();
+        // The targets never answer a project read.
+        assert!(
+            proof
+                .authoritative_file_bounded("mounts/file", 1024)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_write_into_the_view_after_it_was_prepared_is_refused() {
+        let (root, materialization) = fixture();
+        let targets = prepared(&root);
+        let proof = materialization.with_prepared_targets(&targets).unwrap();
+        std::fs::write(root.join("mounts/file"), b"written").unwrap();
+        assert!(proof.ensure_path_binding().is_err());
+        assert!(proof.verified_mount_descriptor().is_err());
+    }
+
+    #[test]
+    fn a_new_file_in_a_prepared_directory_is_refused() {
+        let (root, materialization) = fixture();
+        let targets = prepared(&root);
+        let proof = materialization.with_prepared_targets(&targets).unwrap();
+        std::fs::write(root.join("mounts/tree/new"), b"x").unwrap();
+        assert!(proof.ensure_path_binding().is_err());
+    }
+
+    #[test]
+    fn an_undeclared_file_or_a_missing_target_is_not_proved() {
+        let (root, materialization) = fixture();
+        let targets = prepared(&root);
+        std::fs::write(root.join("mounts/undeclared"), b"").unwrap();
+        assert!(materialization.with_prepared_targets(&targets).is_err());
+        std::fs::remove_file(root.join("mounts/undeclared")).unwrap();
+        std::fs::remove_dir(root.join("mounts/tree")).unwrap();
+        assert!(materialization.with_prepared_targets(&targets).is_err());
+    }
+
+    #[test]
+    fn a_prepared_target_cannot_stand_on_a_snapshot_file() {
+        let (_root, materialization) = fixture();
+        let target = PreparedViewTarget::EmptyFile(".ryeos/tools/example.yaml".to_owned());
+        assert!(materialization.with_prepared_targets(&[target]).is_err());
     }
 
     #[test]
