@@ -132,6 +132,21 @@ async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> R
 #[tokio::test(flavor = "multi_thread")]
 async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Result<()> {
     let pair = start_pair_admitting(None, &[], false).await?;
+    // The delegation is signed here, so the install goes out to the peer.
+    json_of(
+        &ryeos(
+            &pair.origin,
+            &[
+                "remote",
+                "delegate",
+                "--remote",
+                HOSTED_REMOTE,
+                "--scopes",
+                "ryeos.execute.service.bundle/export",
+            ],
+        ),
+        "remote delegate",
+    )?;
     let refused = ryeos(
         &pair.origin,
         &["remote", "bundle-install", HOSTED_REMOTE, STAGED_BUNDLE],
