@@ -26,6 +26,11 @@ fn the_shipped_full_role_holds_every_capability_for_a_key_outside_a_browser_stor
         }],
         "every custody but a browser's non-extractable store"
     );
+    assert!(
+        wildcard.pass_on,
+        "a holder of the full role may pass on what it holds"
+    );
+    assert_eq!(wildcard.max_hops, None);
     assert!(!role.expiry_required);
     assert!(role.limits.is_empty());
 }

@@ -833,6 +833,13 @@ pub(crate) fn verify_request_arriving(
     // key's holder learns why either refuses.
     let identity = identity_of(state, fingerprint)?;
     let content = &auth_key.grant.content;
+    ryeos_node_runtime::identity::refuse_moved_genesis_holder(
+        fingerprint,
+        content,
+        &auth_key.grant.issued,
+        identity.as_ref(),
+    )
+    .map_err(RequestAuthError::Grant)?;
     let roles = content
         .roles
         .iter()

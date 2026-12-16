@@ -609,11 +609,12 @@ fn reissue_operator_grant(
             anyhow::anyhow!("the retiring operator key {old_fingerprint} holds no grant")
         })?;
         let public_key = base64::engine::general_purpose::STANDARD.encode(new_operator.as_bytes());
+        let content = rotated_grant_content(app_root, node_key, &old.content, &new_fingerprint)?;
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &directory,
             &new_fingerprint,
             &public_key,
-            &old.content,
+            &content,
             &lillux::time::iso8601_now(),
             &GrantTerms {
                 expires_at: old.expires_at,
@@ -638,6 +639,49 @@ fn reissue_operator_grant(
             "request_digest": request_digest,
         },
     }))
+}
+
+/// The retiring grant's content for the new key: the same holder, roles and
+/// capabilities, with the custody the old key's entry recorded replaced by
+/// the new key's own, as the node finds it or the key's pinned record states
+/// it. The old key's custody is never carried over to another key.
+fn rotated_grant_content(
+    app_root: &Path,
+    node_key: &SigningKey,
+    old: &ryeos_node_runtime::identity::GrantContent,
+    new_fingerprint: &str,
+) -> Result<ryeos_node_runtime::identity::GrantContent> {
+    use ryeos_node_runtime::condition::Condition;
+    let mut content = old.clone();
+    let recorded_custody = content
+        .conditions
+        .iter()
+        .any(|condition| matches!(condition, Condition::Custody { .. }));
+    content
+        .conditions
+        .retain(|condition| !matches!(condition, Condition::Custody { .. }));
+    if recorded_custody {
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .context("load the node's trust to find the new operator key's custody")?;
+        let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key.verifying_key());
+        let (custody, _) = ryeos_node_runtime::condition::key_custody(
+            app_root,
+            &node_fingerprint,
+            &trust,
+            new_fingerprint,
+        )
+        .with_context(|| {
+            format!(
+                "rotation_custody_unknown: the retiring grant records where its key is held, \
+                 and where the new key {new_fingerprint} is held is neither found by the node \
+                 nor stated by a pinned record"
+            )
+        })?;
+        content.conditions.push(Condition::Custody {
+            accepted: vec![custody],
+        });
+    }
+    Ok(content)
 }
 
 /// How long one key has been in service, as the doctor reports it. Age is a
