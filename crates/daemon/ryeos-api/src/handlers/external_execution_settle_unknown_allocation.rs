@@ -25,7 +25,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/settle-unknown-allocation",
     endpoint: "external-execution.settle-unknown-allocation",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state: Arc<AppState>| {
+    handler: |params, ctx, _proof, state: Arc<AppState>| {
         Box::pin(async move {
             ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
             let req: Request = crate::handler_error::parse_request(params)?;

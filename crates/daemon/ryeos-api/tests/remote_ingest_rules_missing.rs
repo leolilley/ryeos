@@ -2,7 +2,6 @@
 //! to it is refused with a typed code, naming the fix, before any network call.
 
 use base64::Engine as _;
-use ryeos_api::registry::build_service_registry;
 use ryeos_api::remote::config::{REMOTE_PINNED_WITHOUT_INGEST_RULES, pin_remote};
 use ryeos_api::remote::descriptor::{
     REMOTE_DESCRIPTOR_VERSION, RemoteDescriptor, RemoteDescriptorNode,
@@ -71,8 +70,8 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     );
-    let registry = build_service_registry();
-    let error = registry.get("remote.push").expect("remote.push registered")(
+    let error = ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::remote_push::DESCRIPTOR,
         json!({ "remote": "bare", "project": project.path() }),
         ctx,
         state.clone(),

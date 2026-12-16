@@ -456,3 +456,51 @@ if "$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3
     echo "expected the rehearsal verifier to refuse an official archive" >&2
     exit 1
 fi
+
+# The `publish` job of the release workflow never names a rehearsal: a
+# rehearsal archive carries the development publisher, so the job that
+# publishes official archives must not package, verify or stage one.
+publish_job_text() {
+    awk '
+        /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_publish = ($1 == "publish:") }
+        in_publish { print }
+    ' "$1"
+}
+publish_job_names_rehearsal() {
+    publish_job_text "$1" | grep -qiE -- '--rehearsal|rehearsal-bundle-artifact|\.rehearsal\.'
+}
+
+publish_workflow="$root/.github/workflows/publish-ryeosd.yml"
+if [ -z "$(publish_job_text "$publish_workflow")" ]; then
+    echo "expected the release workflow to have a publish job" >&2
+    exit 1
+fi
+if publish_job_names_rehearsal "$publish_workflow"; then
+    echo "the publish job must never name --rehearsal or a rehearsal target" >&2
+    exit 1
+fi
+# The check fails on a publish job that does name one, and ignores a rehearsal
+# named only by another job.
+cat > "$tmp/workflow-rehearsal-in-publish.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+  rehearse:
+    steps:
+      - run: echo done
+WORKFLOW
+publish_job_names_rehearsal "$tmp/workflow-rehearsal-in-publish.yml"
+cat > "$tmp/workflow-rehearsal-elsewhere.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: echo official
+  rehearse:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+WORKFLOW
+if publish_job_names_rehearsal "$tmp/workflow-rehearsal-elsewhere.yml"; then
+    echo "a rehearsal named by another job must not trip the publish-job check" >&2
+    exit 1
+fi

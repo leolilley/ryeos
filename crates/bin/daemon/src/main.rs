@@ -9965,6 +9965,9 @@ mod structured_service_body_tests {
 mod recovery_tests;
 
 #[cfg(test)]
+mod restart_skipped_tests;
+
+#[cfg(test)]
 mod exit_custody_tests;
 
 #[cfg(test)]

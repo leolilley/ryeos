@@ -410,14 +410,16 @@ async fn claim_presentation_in_session(
     let mut request = serde_json::to_value(root).unwrap();
     request["action"] = serde_json::json!("prepare");
     request["creation_request_id"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
-    let prepared = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let prepared = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         request,
         ctx.clone(),
         Arc::new(state.clone()),
     )
     .await
     .expect("prepare independently owned presentation");
-    let observed = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let observed = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         serde_json::json!({
             "action":"observe", "presentation_id":prepared["presentation_id"],
             "thread_id":prepared["thread_id"], "chain_root_id":prepared["chain_root_id"]
@@ -442,7 +444,8 @@ async fn claim_presentation_in_session(
     claim
         .assign_identity()
         .expect("derive exact control intent");
-    let claimed = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let claimed = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         serde_json::to_value(claim).unwrap(),
         ctx.clone(),
         Arc::new(state.clone()),

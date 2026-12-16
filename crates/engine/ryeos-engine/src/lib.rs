@@ -32,6 +32,7 @@ pub mod parsers;
 pub mod principal_contract;
 pub mod project_content;
 pub mod protocol_vocabulary;
+pub mod recorded_callee_findings;
 pub mod registry;
 pub mod role_source;
 pub mod roots;

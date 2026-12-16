@@ -23,7 +23,7 @@ impl CliError {
             CliError::Dispatch(d) => d.exit_code(),
             CliError::Transport(t) => transport_exit_code(t),
             CliError::Io(_) => EX_SOFTWARE,
-            CliError::Local { .. } => 1,
+            CliError::Local { .. } | CliError::Refused(_) => 1,
             CliError::NodeState { state, .. } => node_state_exit_code(*state),
             CliError::Reported { .. } => 1,
             CliError::ResultFetchLost { .. } => EX_PROTOCOL,
@@ -100,7 +100,7 @@ mod tests {
         };
         assert_eq!(error.exit_code(), 76);
         assert_ne!(error.exit_code(), EX_TEMPFAIL);
-        assert_eq!(error.code(), Some("result_fetch_lost"));
+        assert_eq!(error.code(), "result_fetch_lost");
     }
 
     #[test]

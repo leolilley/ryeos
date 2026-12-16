@@ -381,7 +381,7 @@ macro_rules! descriptor {
             service_ref: $service,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            handler: |params, ctx, state| Box::pin(async move {
+            handler: |params, ctx, _proof, state| Box::pin(async move {
                 let request: $request = crate::handler_error::parse_request(params)?;
                 descriptor!(@call $handler, request, ctx, state $(, $context)?)
             }),

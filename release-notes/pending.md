@@ -101,6 +101,10 @@ Nothing in a newer release reaches an existing node by itself: at start the node
 
 Known gaps in this release: the start failure for old bundles does not name this procedure; the package's upgrade message repeats the fresh-install line; there is no command that prints the substrate digest or adopts a new bundle tree short of `ryeos init`; the five refusals (old bundles, substrate identity, host binding, grant format, runtime epoch) appear one at a time.
 
+## Signature wording
+
+Every sentence a client draws about a signature now comes from one signed entry, `config:ryeos/ui/signature-wording`, served with the node capability wording under `signature`. The provenance line reads `signed by a key this node labels <label> (<key>)` for a key the node's trust registry labels, and `signed by key <key>` for one it does not; the label is the node's own, not a name the key's holder chose. A guard test fails a client or UI source that carries its own signature sentence.
+
 ## Node status exit
 
 `ryeos node status` now exits non-zero in two states, each with a stable `code` in `--json`: an uninitialized node (`node_not_initialized`) and a daemon that could not start (`daemon_start_failed`). Every other state, a stopped or starting node included, still exits zero. A script that treated every exit as success reads the code instead. Existing nodes need no step.
@@ -147,6 +151,18 @@ The web fetch tool's private-network check now also refuses shared address space
 ## Setup steps
 
 A host below the floor is refused on one line that ends with the fix, and `ryeos node doctor` shows the fix under its `host_floor` row. `ryeos node host setup` and `ryeos start` end by printing the next command. Existing nodes need no step.
+
+## CLI errors under `--json`
+
+A failing command run with `--json` now writes
+`{"error": {"code", "message", "fix"}}` (plus `details` when the source refusal
+had typed fields) as the whole of stdout; `fix` is the same fix stderr names.
+stderr keeps the text and the exit status is unchanged. Programs that
+parsed the text for a refusal can read `code` instead. Typed refusals keep
+their own codes; every other failure has one of the CLI's `cli_*` codes. A
+command that already printed its own result or diagnostic (`cli_reported`)
+writes no error object. The codes are listed in the CLI reference under
+"Failures with `--json`".
 
 ## Local operator files and the app root
 

@@ -307,10 +307,11 @@ async fn the_authorize_client_service_refuses_offline_bind_and_writes_no_grant()
         "origin_site_id": "site:source",
         "offline_bind": "[]",
     });
-    let error = ryeos_api::registry::build_service_registry()
-        .get("identity.authorize-client")
-        .expect("identity.authorize-client is registered")(
-        params, context, state.clone()
+    let error = ryeos_api::test_support::call_endpoint(
+        "identity.authorize-client",
+        params,
+        context,
+        state.clone(),
     )
     .await
     .expect_err("offline_bind is not a field of the request");

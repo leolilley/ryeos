@@ -3,7 +3,6 @@
 //! them, another identity is refused as if the session were absent, and a
 //! session whose thread carries no stamp is owned by nobody.
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_api::test_support as test_state;
 use ryeos_api::test_support::dedicated_session_fixtures::{
     project_turn_start, root_thread, seed_pending_turn_fixture_stamped,
@@ -52,9 +51,8 @@ async fn approvals(
     ctx: HandlerContext,
     root: &str,
 ) -> anyhow::Result<Value> {
-    build_service_registry()
-        .get("worker-executions.approvals")
-        .expect("worker-executions.approvals is registered")(
+    ryeos_api::test_support::call_endpoint(
+        "worker-executions.approvals",
         json!({"chain_root_id": root}),
         ctx,
         Arc::clone(state),

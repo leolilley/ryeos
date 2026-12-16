@@ -217,6 +217,11 @@ covers = ["ryeos-codex-external-configuration", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/daemon/ryeos-app/src/runtime_vault_service.rs", "crates/daemon/ryeos-app/src/vault/**", "crates/kernel/lillux/src/vault.rs"]
 authority = true
 
+[tests.remote_cli_e2e]
+covers = ["ryeos-cli", "ryeos-node"]
+paths = ["bundles/core/.ryeos/node/commands/remote-*.yaml", "crates/bin/cli/src/dispatcher.rs", "crates/daemon/ryeos-api/src/remote/**", "crates/daemon/ryeos-app/src/remote_*.rs"]
+authority = true
+
 [tests.credential_backup_cli_e2e]
 covers = ["ryeos-cli", "ryeos-node"]
 paths = ["crates/daemon/ryeos-app/src/credential_backup.rs", "crates/daemon/ryeos-app/src/credential_backup_tests.rs", "crates/engine/ryeos-node-runtime/src/grant_revocation.rs", "crates/engine/ryeos-node-runtime/src/identity.rs", "crates/kernel/lillux/src/vault.rs"]

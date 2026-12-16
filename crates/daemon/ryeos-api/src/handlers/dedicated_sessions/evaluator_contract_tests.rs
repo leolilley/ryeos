@@ -83,6 +83,52 @@ config: {command: /bin/true, args: [], timeout_secs: 1}
 config_schema: {type: object, properties: {}, additionalProperties: false}
 "#,
         )?;
+        // A tool that declares a shared writable workspace, and recorded
+        // graphs that each call one tool: the writer, a read-only tool, and
+        // an item that does not exist.
+        write(
+            ".ryeos/tools/evaluator-fixture/writer.yaml",
+            r#"version: '1.0.0'
+category: evaluator-fixture
+description: Flat tool declaring a shared writable workspace
+executor_id: '@subprocess'
+execution_protocol: protocol:ryeos/core/opaque
+effects: live
+workspace_access: shared_exclusive
+filesystem_authority: captured_execution
+network_authority: isolated
+config: {command: /bin/true, args: [], timeout_secs: 1}
+config_schema: {type: object, properties: {}, additionalProperties: false}
+"#,
+        )?;
+        for (name, callee) in [
+            ("writer-caller", "writer"),
+            ("declared-caller", "declared"),
+            ("missing-caller", "absent"),
+        ] {
+            write(
+                &format!(".ryeos/graphs/evaluator-fixture/{name}.yaml"),
+                &format!(
+                    r#"version: '1.0.0'
+category: evaluator-fixture
+description: Recorded node calling one tool
+requires: {{capabilities: {{declared: []}}}}
+config:
+  start: call
+  max_steps: 2
+  on_error: fail
+  nodes:
+    call:
+      action: {{item_id: "tool:evaluator-fixture/{callee}"}}
+      effects: recorded
+      next: {{type: unconditional, to: done}}
+    done:
+      node_type: return
+      output: {{accepted: true}}
+"#
+                ),
+            )?;
+        }
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let mut roots = vec![core.clone()];

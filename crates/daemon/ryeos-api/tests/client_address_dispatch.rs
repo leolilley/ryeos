@@ -35,6 +35,7 @@ static OBSERVED: Mutex<Option<Option<SourceAddress>>> = Mutex::new(None);
 fn recording_handler(
     _params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
     *OBSERVED.lock().unwrap() = Some(context.source_address);

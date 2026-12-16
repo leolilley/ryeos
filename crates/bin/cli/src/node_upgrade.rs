@@ -1337,11 +1337,20 @@ pub fn plan_digest(plan: &Plan) -> Result<String> {
 async fn detect_running(env: &ryeos_node::LocalLifecycleEnv) -> Result<bool> {
     match ryeos_node::status::status(env).await? {
         ryeos_node::LifecycleStatus::Stopped { .. } => Ok(false),
-        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => anyhow::bail!(
-            "there is no initialized node at {} to upgrade: {}",
-            env.config().app_root.display(),
-            diagnostics.message
-        ),
+        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => Err(anyhow::Error::new(
+            crate::error::CodedRefusal::new(
+                "upgrade_node_not_initialized",
+                format!(
+                    "there is no initialized node at {} to upgrade: {}",
+                    env.config().app_root.display(),
+                    diagnostics.message
+                ),
+                "check that the app root names the node you mean (RYEOS_APP_ROOT or --app-root); \
+                 a new node needs `ryeos init`, not an upgrade",
+                None,
+            )
+            .expect("a fixed snake_case code"),
+        )),
         _ => Ok(true),
     }
 }

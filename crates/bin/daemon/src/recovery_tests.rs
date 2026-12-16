@@ -993,7 +993,7 @@ fn resource_owner_startup_reconciliation_retries_settlement_after_cleanup() {
 /// The Store owner sits between the directory and the application so
 /// destructuring drops the application before the Store closes. It stays on
 /// the building thread.
-fn build_test_state() -> (
+pub(super) fn build_test_state() -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
     AppState,
@@ -1147,7 +1147,7 @@ fn build_test_state() -> (
     (tmpdir, store_owner, state)
 }
 
-fn thread_record(
+pub(super) fn thread_record(
     thread_id: &str,
     project_root: Option<std::path::PathBuf>,
     project_authority: ryeos_state::objects::ExecutionProjectAuthority,
