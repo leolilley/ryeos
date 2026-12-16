@@ -58,8 +58,18 @@ def session(directory):
     }
 
 
+event_counter = [0]
+
+
 def emit(event_type, properties):
-    events.put({'type': event_type, 'properties': properties})
+    # Every event of the real server carries an `evt_` id; the bridge checks
+    # the ignored ones against their whole envelope.
+    event_counter[0] += 1
+    events.put({
+        'id': 'evt_double%06d' % event_counter[0],
+        'type': event_type,
+        'properties': properties,
+    })
 
 
 def run_turn(number, text):
@@ -119,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.end_headers()
-            self.wfile.write(b'data: {"type":"server.connected","properties":{}}\n\n')
+            self.wfile.write(b'data: {"id":"evt_doubleconnected","type":"server.connected","properties":{}}\n\n')
             self.wfile.flush()
             while True:
                 event = events.get()
