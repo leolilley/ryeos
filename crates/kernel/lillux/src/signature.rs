@@ -1,5 +1,5 @@
 use base64::Engine as _;
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
+use crate::crypto::{Ed25519SigningKey, PublicKey};
 use sha2::{Digest, Sha256};
 
 /// Canonical prefix for the Ed25519 signature envelope.
@@ -17,14 +17,8 @@ pub struct SignatureHeader {
     pub signer_fingerprint: String,
 }
 
-pub fn compute_fingerprint(key: &VerifyingKey) -> String {
-    let hash = Sha256::digest(key.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in hash.iter() {
-        use std::fmt::Write;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
+pub fn compute_fingerprint(key: &PublicKey) -> String {
+    key.fingerprint().to_hex()
 }
 
 pub mod domains;
@@ -86,7 +80,7 @@ pub fn content_hash(content: &str) -> String {
 /// should call this.
 pub fn sign_content_at(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     signed_at: &str,
@@ -96,7 +90,7 @@ pub fn sign_content_at(
 
 pub fn sign_content_at_with_options(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     signed_at: &str,
@@ -122,7 +116,7 @@ pub fn sign_content_at_with_options(
 /// that is a framed signing-domain message instead of panicking.
 pub fn try_sign_content_at_with_options(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     signed_at: &str,
@@ -139,9 +133,9 @@ pub fn try_sign_content_at_with_options(
     };
     refuse_framed_item_content(&signed_content)?;
     let hash = content_hash(&signed_content);
-    let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
-    let fp = compute_fingerprint(&signing_key.verifying_key());
+    let signature = signing_key.sign(hash.as_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
+    let fp = compute_fingerprint(&signing_key.public_key());
 
     let sig_line = match suffix {
         Some(s) => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp} {s}"),
@@ -156,7 +150,7 @@ pub fn try_sign_content_at_with_options(
 
 pub fn sign_content(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
 ) -> String {
@@ -193,7 +187,7 @@ fn fixed_hex_digest(input: &[u8]) -> [u8; 64] {
 /// the body, cryptographic work, or returned storage.
 pub fn sign_content_bounded(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     maximum_bytes: usize,
@@ -242,12 +236,12 @@ pub fn sign_content_bounded(
     let signature = signing_key.sign(&hash);
     let mut encoded = [0; 88];
     let encoded_len = base64::engine::general_purpose::STANDARD
-        .encode_slice(signature.to_bytes(), &mut encoded)
+        .encode_slice(signature.as_bytes(), &mut encoded)
         .map_err(|_| "signature base64 exceeds fixed storage")?;
     if encoded_len != encoded.len() {
         return Err("signature base64 length changed");
     }
-    let fingerprint = fixed_hex_digest(signing_key.verifying_key().as_bytes());
+    let fingerprint = fixed_hex_digest(signing_key.public_key().raw_bytes());
     let mut used = 0;
     let mut append = |bytes: &[u8]| -> Result<(), &'static str> {
         if bytes.len() > output.len().saturating_sub(used) {
@@ -286,7 +280,7 @@ pub fn sign_content_bounded(
 /// [`sign_content_with_options`] that refuses framed signing-domain content.
 pub fn try_sign_content_with_options(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     after_shebang: bool,
@@ -303,7 +297,7 @@ pub fn try_sign_content_with_options(
 
 pub fn sign_content_with_options(
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
     after_shebang: bool,
@@ -460,7 +454,7 @@ pub fn verified_leading_body<'a>(
     content: &'a str,
     prefix: &str,
     suffix: Option<&str>,
-    verifying_key: &VerifyingKey,
+    verifying_key: &PublicKey,
     expected_fingerprint: &str,
 ) -> anyhow::Result<&'a str> {
     let (line, body) = content.split_once('\n').unwrap_or((content, ""));
@@ -512,7 +506,7 @@ pub fn verified_leading_body<'a>(
 pub fn verify_signature(
     content_hash: &str,
     signature_b64: &str,
-    verifying_key: &VerifyingKey,
+    verifying_key: &PublicKey,
 ) -> bool {
     check_signature(content_hash, signature_b64, verifying_key).is_ok()
 }
@@ -524,9 +518,9 @@ pub fn verify_signature(
 pub fn check_signature(
     content_hash: &str,
     signature_b64: &str,
-    verifying_key: &VerifyingKey,
+    verifying_key: &PublicKey,
 ) -> Result<(), crate::crypto::key::VerifyError> {
-    use crate::crypto::key::{KeyAlgorithm, KeySignature, PublicKey, VerifyError};
+    use crate::crypto::key::{KeyAlgorithm, KeySignature, VerifyError};
     // Ed25519 signatures decode to exactly 64 bytes. Base64 decode_slice may
     // conservatively require 66 slots for an 88-character padded encoding;
     // retain that fixed scratch on the stack rather than allocating a Vec.
@@ -548,7 +542,7 @@ pub fn check_signature(
     };
     match decoded {
         Ok(64) => {
-            let key = PublicKey::from_ed25519(*verifying_key).map_err(|_| VerifyError::Invalid)?;
+            let key = verifying_key;
             let signature = KeySignature::from_bytes(&bytes[..64]).map_err(|_| malformed(64))?;
             key.verify(content_hash.as_bytes(), &signature)
         }
@@ -577,7 +571,7 @@ pub fn is_valid_signature_for(
     signature_b64: &str,
     signer_fingerprint: &str,
     body: &str,
-    verifying_key: &VerifyingKey,
+    verifying_key: &PublicKey,
     expected_fingerprint: &str,
 ) -> bool {
     // SHA256's canonical lowercase representation is exactly 64 ASCII bytes;

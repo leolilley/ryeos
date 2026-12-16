@@ -15,7 +15,7 @@ pub struct Ed25519SigningKey(ed25519_dalek::SigningKey);
 impl Ed25519SigningKey {
     /// A new key from the platform CSPRNG.
     pub fn generate() -> Self {
-        Ed25519SigningKey(super::generate_signing_key())
+        Ed25519SigningKey(super::generate_raw_signing_key())
     }
 
     /// The key a 32-byte seed names: the same key the library derives from
