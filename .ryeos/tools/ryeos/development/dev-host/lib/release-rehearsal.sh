@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-04T08:33:45Z:1b2bc1b90467a6074386de9150954c811b640fbb0b433c11fe7521d353d647f2:4+406Ssez6iTQqzjeG7hsUfySM1Eg+lVXan7Jj0xID+vD7V7RquaLQzB4jtr7IanrkEO7deiS4NxgeZNLnw7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:5a6f12f6871b5c1ea6c1eb882c29c8eb4965824751dd5edf5fd298318cf743c2:XVscuFsrF1dd80pYBR5Dv+u3sKi76AV4Renh5Jl6jjsB2ART+En3BeXQnNdqO3oQxRxdrNUYDpsRTUqu7ymoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -323,14 +323,14 @@ prepare_nodes() { # policy to all three, grants, publisher, restart
     # Admit the release node on the registry (stopped target) with exactly the scopes catalog publication uses.
     local site; site="$(need rel-site)"; [[ $site == site:* ]] || site="site:$site"
     local sc="ryeos.execute.service.bundle-catalog/upload,ryeos.execute.service.bundle-catalog/publish,ryeos.execute.service.bundle-catalog/inspect,ryeos.execute.service.bundle-catalog/resolve"
-    run_in "$src" genesis-prepare "" -- authorize-client --public-key "$(need rel-pub)" --remote-node-origin-site-id "$site" --label "$rel" --scopes "$sc"
+    run_in "$src" genesis-prepare "" -- authorize-client --custody file --public-key "$(need rel-pub)" --remote-node-origin-site-id "$site" --label "$rel" --scopes "$sc"
     if [[ $grant == 1 ]]; then
         # The raw ed25519 public key of C's operator signing key (the last 32 bytes of its DER public form).
         local ckey="$(app "$con")/.ryeos/node/operator/signing/private_key.pem" cpub
         [[ -f $ckey ]] || die "consumer operator key not found at $ckey"
         cpub="$(openssl pkey -in "$ckey" -pubout -outform DER | tail -c 32 | base64 -w0)"
         [[ -n $cpub ]] || die "could not derive the consumer operator public key"
-        run_in "$src" genesis-prepare "" -- authorize-client --public-key "$cpub" --label "$con" --scopes "ryeos.execute.service.bundle-catalog/resolve,ryeos.execute.service.objects/closure/get"
+        run_in "$src" genesis-prepare "" -- authorize-client --custody file --public-key "$cpub" --label "$con" --scopes "ryeos.execute.service.bundle-catalog/resolve,ryeos.execute.service.objects/closure/get"
     fi
     "$pexe" --prepare-policy "$work/state/section.yaml" --catalog-namespace "$ns" > "$work/state/publisher-policy.json"
     logline genesis-prepare "$pexe --prepare-policy" 0 "publisher_policy=$work/state/publisher-policy.json"
