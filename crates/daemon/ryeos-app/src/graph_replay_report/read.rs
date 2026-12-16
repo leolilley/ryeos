@@ -54,6 +54,8 @@ pub struct ReplayReport {
     pub runs_with_receipts: usize,
     /// Threads whose artifacts could not be read; their runs are unobserved.
     pub unreadable_threads: usize,
+    /// Runs whose receipts name no graph; they are unobserved and not judged.
+    pub runs_without_graph_name: usize,
     /// Runs whose receipts are gone are unobserved, not misses.
     pub note: &'static str,
     pub nodes: Vec<ReportedNode>,
@@ -223,6 +225,13 @@ pub fn build_report(
     unreadable_threads: usize,
     runs: &[GraphRun],
 ) -> ReplayReport {
+    // A run whose receipts name no graph cannot be attributed to one; it is
+    // unobserved, counted, and never judged under an empty name.
+    let named: Vec<GraphRun> = runs
+        .iter()
+        .filter(|run| !run.graph_ref.is_empty())
+        .cloned()
+        .collect();
     ReplayReport {
         never_replayed_after_runs: config.runs(),
         max_runs_per_graph: config.max_runs_per_graph(),
@@ -230,8 +239,9 @@ pub fn build_report(
         threads_scanned,
         runs_with_receipts: runs.len(),
         unreadable_threads,
+        runs_without_graph_name: runs.len() - named.len(),
         note: NOTE,
-        nodes: judge_runs(runs, config),
+        nodes: judge_runs(&named, config),
     }
 }
 
