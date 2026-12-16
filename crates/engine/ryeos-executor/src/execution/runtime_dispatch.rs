@@ -2826,12 +2826,13 @@ fn awaited_root_terminal_failure(
     status: &str,
     retained_error: &str,
 ) -> anyhow::Error {
-    let retained_error = ryeos_runtime::workload_client::bounded_error_message(retained_error);
+    // The producer's own error stays on its thread; the answer names the
+    // thread and its status.
+    tracing::warn!(thread_id, retained_error, "retained producer thread failed");
     anyhow::Error::new(crate::dispatch_error::DispatchError::SubprocessRunFailed {
         item_ref: item_ref.to_owned(),
-        detail: format!(
-            "retained producer thread {thread_id} ended with status {status}: {retained_error}"
-        ),
+        step: "producer".to_owned(),
+        detail: format!("retained producer thread {thread_id} ended with status {status}"),
     })
 }
 

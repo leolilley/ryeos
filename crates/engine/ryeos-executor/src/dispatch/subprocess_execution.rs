@@ -1168,6 +1168,7 @@ async fn dispatch_tool_subprocess(
             tracing::warn!(item_ref = %resolved.item_ref, error = %e, "validate_only join failure");
             DispatchError::SubprocessRunFailed {
                 item_ref: resolved.item_ref.clone(),
+                step: "join".to_owned(),
                 detail: "the validate-only run failed at step `join`".to_owned(),
             }
         })?
@@ -1634,15 +1635,22 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
     // (paths, OS messages, Lillux text) goes to the thread's diagnostics
     // record through `settle_runner_error`, which a caller holding the
     // diagnostics capability reads.
+    let step = runner_step(error);
     DispatchError::SubprocessRunFailed {
         item_ref,
-        detail: SUBPROCESS_RUN_FAILED_DETAIL.to_owned(),
+        step: step.to_owned(),
+        detail: format!(
+            "the run failed at step `{step}`; the reason is in the thread's diagnostics"
+        ),
     }
 }
 
-/// The fixed text of a generic subprocess failure.
-const SUBPROCESS_RUN_FAILED_DETAIL: &str =
-    "the run failed at step `run`; the reason is in the thread's diagnostics";
+/// The step a runner error names, or `run`.
+fn runner_step(error: &anyhow::Error) -> &'static str {
+    error
+        .downcast_ref::<crate::execution::runner::RunStep>()
+        .map_or("run", |step| step.0)
+}
 
 /// [`map_runner_error`], and for the generic fallback the redacted cause
 /// chain goes to the thread's diagnostics record (or the node log when the
@@ -1658,7 +1666,10 @@ fn settle_runner_error(
         let cause: &(dyn std::error::Error + 'static) = error.as_ref();
         match thread_id {
             Some(thread_id) => crate::execution::runner::record_engine_error_diagnostics(
-                state, thread_id, "run", cause,
+                state,
+                thread_id,
+                runner_step(&error),
+                cause,
             ),
             None => tracing::warn!(
                 error = %format!("{error:#}"),
@@ -1805,11 +1816,17 @@ mod runner_error_tests {
     fn ordinary_spawn_failure_answers_with_a_fixed_text_and_no_cause_chain() {
         let error = anyhow::anyhow!("lillux refused exact mount authority").context("spawn item");
         let mapped = map_runner_error("tool:test/run".to_owned(), &error);
-        let DispatchError::SubprocessRunFailed { item_ref, detail } = mapped else {
+        let DispatchError::SubprocessRunFailed {
+            item_ref, detail, ..
+        } = mapped
+        else {
             panic!("ordinary spawn failure must retain the subprocess error class");
         };
         assert_eq!(item_ref, "tool:test/run");
-        assert_eq!(detail, SUBPROCESS_RUN_FAILED_DETAIL);
+        assert_eq!(
+            detail,
+            "the run failed at step `run`; the reason is in the thread's diagnostics"
+        );
         assert!(!detail.contains("lillux"), "{detail}");
     }
 
