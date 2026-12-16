@@ -2,7 +2,6 @@ use ryeos_api::test_support as test_state;
 
 use std::sync::Arc;
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::NewCredentialProfile;
@@ -76,11 +75,7 @@ fn add_profile(state: &AppState, id: &str, owner: &str) {
 }
 
 async fn list(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
-    let registry = build_service_registry();
-    registry
-        .get("credential-profiles.list")
-        .expect("list service registered")(params, ctx, state)
-    .await
+    ryeos_api::test_support::call_endpoint("credential-profiles.list", params, ctx, state).await
 }
 
 #[tokio::test]

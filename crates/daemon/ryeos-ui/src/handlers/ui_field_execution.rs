@@ -3027,14 +3027,14 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: SERVICE_REF,
     endpoint: ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 pub const OCCURRENCE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: OCCURRENCE_SERVICE_REF,
     endpoint: OCCURRENCE_ENDPOINT,
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_occurrence(params, ctx, state).await })
     },
 };

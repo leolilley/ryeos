@@ -538,7 +538,7 @@ pub const OPEN_SURFACE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/surfaces/open",
     endpoint: "ui.session.surfaces.open",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_open_surface(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_open_surface(params, ctx, state)),
 };
 
 #[derive(Debug, Deserialize)]
@@ -808,12 +808,12 @@ pub const REVISE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/attachments/revise",
     endpoint: "ui.session.attachments.revise",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_revise(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_revise(params, ctx, state)),
 };
 
 pub const DETACH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/attachments/detach",
     endpoint: "ui.session.attachments.detach",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_detach(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_detach(params, ctx, state)),
 };

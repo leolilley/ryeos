@@ -792,7 +792,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: REMOTE_FOLLOW_DELIVERY_SERVICE,
     endpoint: "federation.follow-terminal-deliver",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: RemoteFollowTerminalDeliveryRequest =
                 crate::handler_error::parse_request(params)?;

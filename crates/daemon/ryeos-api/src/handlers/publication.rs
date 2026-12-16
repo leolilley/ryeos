@@ -263,7 +263,7 @@ pub const FREEZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/freeze",
     endpoint: "publication.freeze",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: FreezeRequest = crate::handler_error::parse_request(params)?;
             freeze(req, ctx, state).await.map_err(Into::into)
@@ -364,7 +364,7 @@ pub const PUBLISH: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/publish",
     endpoint: "publication.publish",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: PublishRequest = crate::handler_error::parse_request(params)?;
             publish(req, ctx, state).await.map_err(Into::into)
@@ -412,7 +412,7 @@ pub const RETIRE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/retire",
     endpoint: "publication.retire",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: RetireRequest = crate::handler_error::parse_request(params)?;
             retire(req, ctx, state).await.map_err(Into::into)
@@ -474,7 +474,7 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:publication/list",
     endpoint: "publication.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {
                 ListRequest::default()

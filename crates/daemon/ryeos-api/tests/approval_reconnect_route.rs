@@ -6,7 +6,6 @@
 //! count of those records is the count of messages the worker could have
 //! received.
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_api::test_support as test_state;
 use ryeos_api::test_support::dedicated_session_fixtures::{
     PendingTurnFixture, create_pending_approval, project_turn_start, reserve_approval,
@@ -45,14 +44,8 @@ async fn call(
     endpoint: &str,
     params: Value,
 ) -> anyhow::Result<Value> {
-    build_service_registry()
-        .get(endpoint)
-        .unwrap_or_else(|| panic!("{endpoint} is registered"))(
-        params,
-        context(owner),
-        Arc::clone(state),
-    )
-    .await
+    ryeos_api::test_support::call_endpoint(endpoint, params, context(owner), Arc::clone(state))
+        .await
 }
 
 fn refusal(error: &anyhow::Error) -> (&str, u16) {

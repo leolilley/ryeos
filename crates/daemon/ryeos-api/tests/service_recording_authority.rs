@@ -38,6 +38,7 @@ static HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
 fn counting_handler(
     _params: Value,
     _context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
     HANDLER_CALLS.fetch_add(1, Ordering::SeqCst);
@@ -47,6 +48,7 @@ fn counting_handler(
 fn route_handler(
     _params: Value,
     _context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
     Box::pin(async { Ok(json!({"admitted": true})) })
@@ -55,6 +57,7 @@ fn route_handler(
 fn failing_route_handler(
     _params: Value,
     _context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     _state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> {
     Box::pin(async {

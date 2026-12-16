@@ -104,7 +104,7 @@ pub const VERIFY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:projection/verify",
     endpoint: "projection.verify",
     availability: ServiceAvailability::StoppedNodeOnly,
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let _: Request = crate::handler_error::parse_request(params)?;
             handle(Operation::Verify, state).await
@@ -116,7 +116,7 @@ pub const REBUILD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:projection/rebuild",
     endpoint: "projection.rebuild",
     availability: ServiceAvailability::StoppedNodeOnly,
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let _: Request = crate::handler_error::parse_request(params)?;
             handle(Operation::Rebuild, state).await

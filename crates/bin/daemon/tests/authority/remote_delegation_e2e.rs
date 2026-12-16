@@ -47,9 +47,9 @@ const REVOKE_CAP: &str = "ryeos.execute.service.identity/revoke-delegation";
 const BUNDLE_EXPORT: &str = "ryeos.execute.service.bundle/export";
 const OBJECTS_GET: &str = "ryeos.execute.service.objects/get";
 /// A bundle HOSTED holds and ORIGIN does not, for the staging scenario.
-const STAGED_BUNDLE: &str = "staged-demo";
+pub(super) const STAGED_BUNDLE: &str = "staged-demo";
 
-fn hosted_node_key() -> SigningKey {
+pub(super) fn hosted_node_key() -> SigningKey {
     SigningKey::from_bytes(&[171_u8; 32])
 }
 
@@ -200,6 +200,16 @@ pub(super) async fn start_pair_with(
     bound_project: Option<&Path>,
     u1_hosted_scopes: &[&str],
 ) -> Result<Pair> {
+    start_pair_admitting(bound_project, u1_hosted_scopes, true).await
+}
+
+/// The pair, with HOSTED admitting ORIGIN's node key only when `admit_origin`
+/// is set: without it HOSTED has never heard of ORIGIN.
+pub(super) async fn start_pair_admitting(
+    bound_project: Option<&Path>,
+    u1_hosted_scopes: &[&str],
+    admit_origin: bool,
+) -> Result<Pair> {
     let origin_node = common::fast_fixture::node_signing_key();
     let u1 = common::fast_fixture::user_signing_key();
     let u2 = u2_key();
@@ -250,7 +260,9 @@ pub(super) async fn start_pair_with(
         hosted_node_key(),
         hosted_operator_key(),
         |state_path, _, fixture| {
-            authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
+            if admit_origin {
+                authorize_remote_node(state_path, fixture, &origin_node, &origin_site)?;
+            }
             if !u1_hosted_scopes.is_empty() {
                 authorize_remote_principal(state_path, &u1, &origin_site, u1_hosted_scopes)?;
             }
