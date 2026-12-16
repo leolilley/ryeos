@@ -1,7 +1,7 @@
-# ryeos:signed:2026-12-16T08:17:28Z:b73cdc4d90b55a7fe7005155d6367e1869fc01b849632ce714a009db3f4b3117:bpXDU14aHbgsr1fTDjfFWJN6Td9MswiJ3G81IcOnrSkpGEAr8hCwllvIl48yM/YtZMxIjqg5DtmhoThm6aDNDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T09:20:40Z:c71572eb8b76c0608da2e336ae2ef4008c5e34de617f18f5560a1eb5acfb2e5e:Q2K2FSQ3d7O83WNNCeMbru/nT0UQu457kzTfXGH0s/00iBgqeNgKH5P+TdxSKaPH3MYgrRKhT3+CYoC41saiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - admission-token
-description: "Mint a one-time node-local admission token that admits one grant class (local_client, remote_node, or remote_principal bound to an origin site) into one membership class of the node's membership policy The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
+description: "Mint a one-time node-local admission token that admits one grant class (local_client, remote_node, or remote_principal bound to an origin site) into one membership class of the node's membership policy. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
 help:
   usage: "ryeos admission-token --class <local_client|remote_node|remote_principal> --membership-class <class id> --scopes <scope,...> [--origin-site-id <site:id>] [--label <label>] [--ttl-secs <seconds>] [--grant-lifetime-secs <seconds>]"
 parameter_binding:
