@@ -226,14 +226,15 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(owner.text_check(root, self.config, "host-capability-ownership"),
                              ([], 1))
 
-    def test_os_calls_stay_inside_lillux_and_the_pinned_list_only_shrinks(self):
+    def test_os_calls_stay_inside_lillux_and_the_pinned_counts_only_go_down(self):
+        # Production code only (decision 127): test files are outside the rule.
         rule = self.config["text_checks"]["os-calls-outside-lillux"][0]
-        pinned = [value for value in rule["exclude"] if value.startswith("crates/") and value.endswith(".rs")]
-        self.assertEqual(pinned, sorted(pinned))
-        for value in pinned:
-            self.assertTrue((ROOT / value).is_file(), f"pinned file is gone, drop it: {value}")
-            self.assertTrue(re.search(rule["patterns"][0], (ROOT / value).read_text()),
-                            f"pinned file no longer calls the OS directly, drop it: {value}")
+        ceilings = rule["ceilings"]
+        self.assertEqual(list(ceilings), sorted(ceilings))
+        for value, count in ceilings.items():
+            lines = (ROOT / value).read_text().splitlines()
+            matching = [line for line in lines if re.search(rule["patterns"][0], line)]
+            self.assertEqual(len(matching), count, f"pinned count is stale, set it to {len(matching)}: {value}")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ("crates/kernel/lillux/src", "crates/kernel/lillux-sqlite/src",
@@ -244,13 +245,23 @@ class ValidationTests(unittest.TestCase):
             (root / "crates/kernel/lillux-sqlite/src/a.rs").write_text(planted)
             (root / "crates/app/tests/a.rs").write_text(planted)
             (root / "crates/app/src/ok.rs").write_text("fn f() { std::process::id(); }\n")
-            plain = {**rule, "exclude": [value for value in rule["exclude"] if value not in pinned]}
+            pinned = "crates/app/src/pinned.rs"
+            (root / pinned).write_text(planted)
+            plain = {**rule, "ceilings": {pinned: 1}}
             self.config["text_checks"]["os-calls-outside-lillux"] = [plain]
-            self.assertEqual(owner.text_check(root, self.config, "os-calls-outside-lillux"), ([], 1))
-            for text in ("nix::unistd::getpid();", "extern \"C\" { fn f(); }", "use libc::c_int;"):
+            check = lambda: owner.text_check(root, self.config, "os-calls-outside-lillux")
+            self.assertEqual(check(), ([], 2))
+            for text in ("nix::unistd::getpid();", "extern \"C\" { fn f(); }", "use libc::c_int;", "use libc as c;"):
                 (root / "crates/app/src/bad.rs").write_text(text + "\n")
-                findings, _ = owner.text_check(root, self.config, "os-calls-outside-lillux")
+                findings, _ = check()
                 self.assertEqual(findings, ["crates/app/src/bad.rs:1: forbidden text"], text)
+            (root / "crates/app/src/bad.rs").unlink()
+            # One more call in a pinned file raises its count over the ceiling.
+            (root / pinned).write_text(planted + planted)
+            self.assertEqual(check()[0], [f"{pinned}: 2 matching lines, ceiling 1"])
+            # A call removed leaves a stale ceiling that must be lowered.
+            (root / pinned).write_text("fn f() {}\n")
+            self.assertEqual(check()[0], [f"{pinned}: 0 matching lines, lower its ceiling from 1"])
 
     def test_entries_reuse_existing_python_without_new_worker_grants(self):
         import yaml
