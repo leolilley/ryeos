@@ -22,6 +22,12 @@ use super::remote_delegation_e2e::{
 /// A remote name the pair's fixture does not write.
 const CLI_REMOTE: &str = "by-cli";
 
+/// What a bundle fetch needs on the peer: the export, then the object reads.
+const FETCH_SCOPES: &[&str] = &[
+    "ryeos.execute.service.bundle/export",
+    "ryeos.execute.service.objects/get",
+];
+
 fn ryeos(origin: &DaemonHarness, args: &[&str]) -> Output {
     std::process::Command::new(common::ryeos_binary())
         .args(args)
@@ -130,8 +136,7 @@ async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> R
 /// Sign a delegation for HOSTED, then fetch a bundle from it, through the real
 /// verbs. `admit_origin` says whether HOSTED has admitted this node.
 async fn delegate_then_install(admit_origin: bool) -> Result<Output> {
-    let pair =
-        start_pair_admitting(None, &["ryeos.execute.service.bundle/export"], admit_origin).await?;
+    let pair = start_pair_admitting(None, FETCH_SCOPES, admit_origin).await?;
     json_of(
         &ryeos(
             &pair.origin,
@@ -141,7 +146,7 @@ async fn delegate_then_install(admit_origin: bool) -> Result<Output> {
                 "--remote",
                 HOSTED_REMOTE,
                 "--scopes",
-                "ryeos.execute.service.bundle/export",
+                &FETCH_SCOPES.join(","),
             ],
         ),
         "remote delegate",
