@@ -98,7 +98,10 @@ fn write_genesis_grant(
             issued: Issuance::genesis(node_identity.clone()),
         },
         node_key,
-        WildcardPolicy::Reject,
+        // Genesis grants are the node's first grants and never lapse; the
+        // writer admits no expiry only under this policy. They name no
+        // direct capability, so no wildcard is written through it.
+        WildcardPolicy::AllowBootstrap,
     )
     .with_context(|| format!("write the genesis grant for key {fingerprint}"))?;
     Ok(())
