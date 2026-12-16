@@ -228,13 +228,13 @@ mod tests {
 
     /// A second node key.
     struct OtherSigner {
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl OtherSigner {
         fn new() -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[9u8; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]);
             let fingerprint = lillux::sha256_hex(key.verifying_key().as_bytes());
             Self { key, fingerprint }
         }
@@ -243,14 +243,13 @@ mod tests {
     impl Signer for OtherSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.key.sign(data).to_bytes().to_vec()
+            self.key.sign(data).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.fingerprint
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.key.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.key.public_key()
         }
     }
 

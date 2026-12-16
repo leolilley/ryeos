@@ -57,7 +57,7 @@ pub fn ensure_signer_trusted(
 /// public key.
 #[cfg(any(test, feature = "test-support"))]
 pub struct TestSigner {
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
     fingerprint: String,
 }
 
@@ -67,9 +67,8 @@ impl TestSigner {
     pub fn new() -> Self {
         // Deterministic seed: 32 bytes of 42
         let seed = [42u8; 32];
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&seed);
-        let verifying_key = signing_key.verifying_key();
-        let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
+        let fingerprint = lillux::sha256_hex(&signing_key.public_key().raw_bytes());
 
         Self {
             signing_key,
@@ -78,8 +77,8 @@ impl TestSigner {
     }
 
     /// Get the verifying key for signature verification.
-    pub fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        self.signing_key.verifying_key()
+    pub fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.signing_key.public_key()
     }
 
     /// Create a test signer with a custom fingerprint (for testing fingerprint mismatches).
@@ -94,7 +93,7 @@ impl TestSigner {
 impl Signer for TestSigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
         use lillux::crypto::Signer as Ed25519Signer;
-        self.signing_key.sign(data).to_bytes().to_vec()
+        self.signing_key.sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
@@ -102,8 +101,7 @@ impl Signer for TestSigner {
     }
 
     fn verifying_key(&self) -> lillux::crypto::PublicKey {
-        lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
-            .expect("a verifying key derived from a signing key is a valid public key")
+        self.signing_key.public_key()
     }
 }
 

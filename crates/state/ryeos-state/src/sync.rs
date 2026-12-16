@@ -958,11 +958,11 @@ mod tests {
 
     fn admitted_writer_transition() -> (
         AdmittedChainWriterTransition,
-        lillux::crypto::SigningKey,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
+        lillux::crypto::Ed25519SigningKey,
     ) {
-        let source = lillux::crypto::SigningKey::from_bytes(&[1_u8; 32]);
-        let target = lillux::crypto::SigningKey::from_bytes(&[2_u8; 32]);
+        let source = lillux::crypto::Ed25519SigningKey::from_seed(&[1_u8; 32]);
+        let target = lillux::crypto::Ed25519SigningKey::from_seed(&[2_u8; 32]);
         let evidence = crate::objects::ChainWriterTransitionEvidence {
             schema: crate::objects::CHAIN_WRITER_TRANSITION_SCHEMA,
             operation_id: "1".repeat(64),
@@ -999,7 +999,7 @@ mod tests {
         let (transition, source, target) = admitted_writer_transition();
         transition.validate().unwrap();
 
-        let unrelated = lillux::crypto::SigningKey::from_bytes(&[3_u8; 32]);
+        let unrelated = lillux::crypto::Ed25519SigningKey::from_seed(&[3_u8; 32]);
         let mut wrong_source = transition.clone();
         wrong_source.source_node_verifying_key = unrelated.verifying_key();
         assert!(

@@ -129,7 +129,7 @@ struct SupervisorStore {
     _lifetime_lock: lillux::PinnedDirectoryLock,
     bootstrap: ExternalSupervisorBootstrap,
     transport_capture: ExternalSupervisorTransportCapture,
-    supervisor_signing_key: lillux::crypto::SigningKey,
+    supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
     attachment_request: ExternalChannelAttachRequest,
     binding: Option<ExecutionChannelBinding>,
     launch_intent: Option<ExternalSupervisorLaunchIntent>,
@@ -281,7 +281,7 @@ impl PreparedExternalSupervisorJournal {
         directory: lillux::PinnedDirectory,
         bootstrap: ExternalSupervisorBootstrap,
         captured_network_inputs: ExternalCapturedNetworkInputs,
-        supervisor_signing_key: lillux::crypto::SigningKey,
+        supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
         factory: &Arc<OriginalNativeFactory>,
         destination: Arc<dyn OriginalNativeDestinationAuthority>,
         retain: RetainTerminal<'_>,
@@ -304,7 +304,7 @@ impl PreparedExternalSupervisorJournal {
         directory: lillux::PinnedDirectory,
         bootstrap: ExternalSupervisorBootstrap,
         mailbox: &lillux::PinnedDirectory,
-        supervisor_signing_key: lillux::crypto::SigningKey,
+        supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
         factory: &Arc<OriginalNativeFactory>,
         destination: Arc<dyn OriginalNativeDestinationAuthority>,
         retain: RetainTerminal<'_>,
@@ -325,7 +325,7 @@ impl PreparedExternalSupervisorJournal {
         directory: lillux::PinnedDirectory,
         bootstrap: ExternalSupervisorBootstrap,
         transport_capture: ExternalSupervisorTransportCapture,
-        supervisor_signing_key: lillux::crypto::SigningKey,
+        supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
         factory: &Arc<OriginalNativeFactory>,
         destination: Arc<dyn OriginalNativeDestinationAuthority>,
         retain: RetainTerminal<'_>,
@@ -481,7 +481,7 @@ impl PreparedExternalSupervisorJournal {
         &self.0.bootstrap
     }
 
-    pub fn supervisor_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub fn supervisor_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.0.supervisor_signing_key
     }
 
@@ -633,7 +633,7 @@ impl AttachedExternalSupervisorJournal {
             .map_err(|(store, error)| (Self(store), error))
     }
 
-    pub fn supervisor_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub fn supervisor_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.0.supervisor_signing_key
     }
 
@@ -750,7 +750,7 @@ impl LaunchIntentExternalSupervisorJournal {
         self.0.binding.as_ref().expect("launch stage has binding")
     }
 
-    pub fn supervisor_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub fn supervisor_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.0.supervisor_signing_key
     }
 
@@ -1177,7 +1177,7 @@ fn load_content(
 ) -> Result<(
     ExternalSupervisorBootstrap,
     ExternalSupervisorTransportCapture,
-    lillux::crypto::SigningKey,
+    lillux::crypto::Ed25519SigningKey,
     ExternalChannelAttachRequest,
     Option<ExecutionChannelBinding>,
     Option<ExternalSupervisorLaunchIntent>,
@@ -1599,7 +1599,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[11; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]).verifying_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([12_u8; 32]),
@@ -1623,7 +1623,7 @@ mod tests {
 
     fn binding(
         bootstrap: &ExternalSupervisorBootstrap,
-        supervisor: &lillux::crypto::SigningKey,
+        supervisor: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutionChannelBinding {
         let issued_at_ms = lillux::time::timestamp_millis();
         ExecutionChannelBinding {
@@ -1667,7 +1667,7 @@ mod tests {
         directory: lillux::PinnedDirectory,
         bootstrap: ExternalSupervisorBootstrap,
         capture: ExternalCapturedNetworkInputs,
-        supervisor: lillux::crypto::SigningKey,
+        supervisor: lillux::crypto::Ed25519SigningKey,
     ) -> Result<PreparedExternalSupervisorJournal> {
         PreparedExternalSupervisorJournal::create(
             directory,
@@ -1769,7 +1769,7 @@ mod tests {
                 directory,
                 bootstrap(),
                 invalid,
-                lillux::crypto::SigningKey::from_bytes(&[13; 32]),
+                lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]),
             ),
         );
         assert!(
@@ -1948,7 +1948,7 @@ mod tests {
             directory,
             bootstrap(),
             capture(),
-            lillux::crypto::SigningKey::from_bytes(&[13; 32]),
+            lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]),
         )
         .unwrap();
         let identity = journal.store_identity().clone();
@@ -1965,7 +1965,7 @@ mod tests {
             .unwrap();
         directory.tighten_owner_private_directory().unwrap();
         let bootstrap = bootstrap();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[13; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]);
         let expected_binding = binding(&bootstrap, &supervisor);
         let journal = create(host, directory, bootstrap, capture(), supervisor).unwrap();
         let identity = journal.store_identity().clone();
@@ -2008,7 +2008,7 @@ mod tests {
             .unwrap();
         outer_directory.tighten_owner_private_directory().unwrap();
         let bootstrap = bootstrap();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[13; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]);
         let expected_binding = binding(&bootstrap, &supervisor);
         let journal = create(&host, outer_directory, bootstrap, capture(), supervisor).unwrap();
         let store_identity = journal.store_identity().clone();
@@ -2096,7 +2096,7 @@ mod tests {
             .unwrap();
         directory.tighten_owner_private_directory().unwrap();
         let first_bootstrap = bootstrap();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[13; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]);
         let mut wrong_binding = binding(&first_bootstrap, &supervisor);
         let journal = create(&host, directory, first_bootstrap, capture(), supervisor).unwrap();
         wrong_binding.candidate_program_digest = "0".repeat(64);
@@ -2112,7 +2112,7 @@ mod tests {
             other_directory,
             bootstrap(),
             capture(),
-            lillux::crypto::SigningKey::from_bytes(&[14; 32]),
+            lillux::crypto::Ed25519SigningKey::from_seed(&[14; 32]),
         )
         .unwrap();
         let other_identity = other_journal.store_identity().clone();
@@ -2294,7 +2294,7 @@ mod tests {
             .unwrap();
         directory.tighten_owner_private_directory().unwrap();
         let bootstrap = bootstrap();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[13; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]);
         let expected_binding = binding(&bootstrap, &supervisor);
         let journal = create(&host, directory, bootstrap, capture(), supervisor).unwrap();
         let identity = journal.store_identity().clone();

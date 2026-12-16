@@ -367,13 +367,13 @@ mod tests {
     }
 
     struct TestSignerAlt {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSignerAlt {
         fn new(seed: [u8; 32]) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&seed);
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
             let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
             Self {
                 signing_key,
@@ -382,15 +382,14 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSignerAlt {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
@@ -398,8 +397,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.signing_key.public_key()
         }
     }
 

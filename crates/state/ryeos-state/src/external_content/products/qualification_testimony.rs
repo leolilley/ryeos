@@ -709,10 +709,7 @@ impl RemoteQualificationAcceptanceEvidence {
                 "remote qualification attester key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("remote qualification attester key is invalid")
+        })
     }
 
     pub fn origin_node_key(&self) -> anyhow::Result<lillux::crypto::PublicKey> {
@@ -725,10 +722,7 @@ impl RemoteQualificationAcceptanceEvidence {
                 "remote qualification origin node key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("remote qualification origin node key is invalid")
+        })
     }
 
     /// Re-verify the retained testimony with the retained keys. This consults
@@ -1092,11 +1086,11 @@ pub(crate) mod tests {
         }
     }
 
-    struct KeySigner(lillux::crypto::SigningKey, String);
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl KeySigner {
         fn new(seed: u8) -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
             Self(key, fingerprint)
         }
@@ -1105,14 +1099,13 @@ pub(crate) mod tests {
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.0.public_key()
         }
     }
 

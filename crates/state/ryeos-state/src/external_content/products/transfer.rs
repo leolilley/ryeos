@@ -78,10 +78,7 @@ impl ReceivedProductEvidence {
                 "received product origin key is invalid: {}: {error}",
                 error.code()
             )
-        })?
-        .as_ed25519()
-        .copied()
-        .context("received product origin key is invalid")
+        })
     }
 
     pub fn from_value(value: &Value) -> anyhow::Result<Self> {
@@ -350,11 +347,11 @@ mod tests {
     use crate::signer::TestSigner;
     use serde_json::json;
 
-    struct ReceiverSigner(lillux::crypto::SigningKey, String);
+    struct ReceiverSigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl ReceiverSigner {
         fn new() -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
             let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
             Self(key, fingerprint)
         }
@@ -363,7 +360,7 @@ mod tests {
     impl Signer for ReceiverSigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
@@ -371,8 +368,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.0.public_key()
         }
     }
 

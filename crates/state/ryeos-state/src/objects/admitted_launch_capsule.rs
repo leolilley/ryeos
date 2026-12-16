@@ -3087,7 +3087,7 @@ mod tests {
     };
 
     fn signed_descriptor(body: &str, seed: u8) -> (String, String, String) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         // A fixed signing time keeps two fixtures built in different seconds
         // byte-identical, so comparisons of their descriptors are stable.
         let document =
