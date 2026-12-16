@@ -1233,3 +1233,150 @@ fn cooperative_child_termination_exposes_natural_exit_without_forcing_it() {
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
     assert!(pending.has_exited().expect("observe natural child exit"));
 }
+
+/// A launcher that starts a long-lived target, reports its pid, then writes
+/// `status_lines` (shell `printf` formats, one per entry) to the status
+/// channel and exits with `exit_code`, after printing `stderr_text`.
+#[cfg(target_os = "linux")]
+fn launcher_with_post_pid_lines(
+    status_lines: &[&str],
+    exit_code: i32,
+    stderr_text: &str,
+    pid_file: &std::path::Path,
+) -> SubprocessRequest {
+    let status = supervised_launcher_status_pipe().expect("status pipe");
+    let status_fd = status.writer_descriptor().unwrap() as i32;
+    let mut writes = String::new();
+    for line in status_lines {
+        writes.push_str(&format!(
+            "printf '%s\\n' '{line}' > /proc/self/fd/{status_fd}; "
+        ));
+    }
+    let script = format!(
+        "sleep 30 & target=$!; echo $target > {pid}; \
+         printf '{{\"child-pid\":%s}}\\n' \"$target\" > /proc/self/fd/{status_fd}; \
+         {writes}echo '{stderr_text}' >&2; exit {exit_code}",
+        pid = pid_file.display()
+    );
+    let mut request = sh(&["-c", &script]);
+    request.envs = path_env();
+    request.timeout = 20.0;
+    request.inherited_fds.push(status.writer);
+    request.supervised_status = Some(status.reader);
+    request
+}
+
+#[cfg(target_os = "linux")]
+fn post_pid_run(
+    status_lines: &[&str],
+    exit_code: i32,
+    stderr_text: &str,
+) -> (lillux::SubprocessResult, u32) {
+    let directory = std::env::temp_dir().join(format!(
+        "lillux-post-pid-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let pid_file = directory.join("target.pid");
+    let running = spawn(launcher_with_post_pid_lines(
+        status_lines,
+        exit_code,
+        stderr_text,
+        &pid_file,
+    ))
+    .unwrap_or_else(|failure| panic!("the launch must start: {}", failure.stderr));
+    let result = running.wait();
+    let target: u32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&directory);
+    (result, target)
+}
+
+#[cfg(target_os = "linux")]
+fn process_is_gone(pid: u32) -> bool {
+    for _ in 0..100 {
+        if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+const POST_PID_REFUSAL: &str =
+    "{\"refused\":{\"code\":\"launch_refused\",\"message\":\"sandbox setup failed\"}}";
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_refusal_after_the_pid_is_the_launch_refusal_and_the_target_is_gone() {
+    let (result, target) = post_pid_run(&[POST_PID_REFUSAL], 126, "");
+    let refusal = result.launcher_refusal.expect("the refusal is carried");
+    let value: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+    assert_eq!(value["message"], "sandbox setup failed");
+    assert_eq!(value["details"]["stage"], "after_target_pid");
+    assert!(!result.success);
+    assert!(
+        process_is_gone(target),
+        "the refused target {target} is still running"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_classification_reads_neither_the_exit_status_nor_stderr() {
+    // A refusal on the status channel with a clean exit and calm stderr.
+    let (result, _) = post_pid_run(&[POST_PID_REFUSAL], 0, "all well");
+    assert!(result.launcher_refusal.is_some());
+    assert!(!result.success);
+    // Misleading exit status and stderr with nothing on the status channel.
+    let (result, _) = post_pid_run(&[], 126, "launch_refused: sandbox setup failed");
+    assert!(result.launcher_refusal.is_none());
+    assert_eq!(result.exit_code, 126);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_target_that_prints_the_refusal_bytes_stays_a_run_failure() {
+    let status = supervised_launcher_status_pipe().expect("status pipe");
+    let status_fd = status.writer_descriptor().unwrap() as i32;
+    let script = format!(
+        "/bin/sh -c 'printf \"%s\\n\" \"$1\"; exit 126' ryeos-target '{POST_PID_REFUSAL}' & \
+         target=$!; printf '{{\"child-pid\":%s}}\\n' \"$target\" > /proc/self/fd/{status_fd}; \
+         wait \"$target\""
+    );
+    let mut request = sh(&["-c", &script]);
+    request.envs = path_env();
+    request.timeout = 20.0;
+    request.inherited_fds.push(status.writer);
+    request.supervised_status = Some(status.reader);
+    let result = spawn(request)
+        .unwrap_or_else(|failure| panic!("the launch must start: {}", failure.stderr))
+        .wait();
+    assert!(result.stdout.contains("launch_refused"));
+    assert!(result.launcher_refusal.is_none());
+    assert_eq!(result.exit_code, 126);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_line_outside_the_grammar_after_the_pid_is_a_refusal_of_its_own() {
+    let (result, target) = post_pid_run(&["not json at all"], 0, "");
+    let refusal = result.launcher_refusal.expect("the violation is a refusal");
+    let value: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+    assert_eq!(value["code"], "launch_refused");
+    assert!(
+        value["message"]
+            .as_str()
+            .unwrap()
+            .contains("status protocol violation")
+    );
+    assert!(!result.success);
+    assert!(process_is_gone(target));
+}
