@@ -13191,6 +13191,70 @@ mod tests {
 mod member_recovery_tests {
     use super::*;
 
+    /// A recovered job whose chain carries no owner stamp: the key holds the
+    /// launched item's capability, and the recovery is still refused typed,
+    /// never judged as owned by the key that acts.
+    #[test]
+    fn a_recovery_of_an_unstamped_thread_is_refused_typed() {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let mut record =
+            crate::augmentations::compose_context_positions::tests::augmentation_child_record(
+                "T-unstamped",
+            );
+        let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.item_ref).unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fingerprint,
+            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "recovering key",
+                &[ryeos_runtime::authorizer::canonical_cap(
+                    &launched.kind,
+                    &launched.bare_id,
+                    "execute",
+                )],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        record.requested_by = Some(format!("fp:{fingerprint}"));
+        assert!(record.owner.is_none());
+        state.state_store.create_thread_for_test(&record).unwrap();
+        let error = super::super::launch::admit_member_launch_gate(
+            &state,
+            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+                record.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                record.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+                &["T-unstamped"],
+            ),
+            &record.item_ref,
+        )
+        .map_err(direct_gate_error)
+        .expect_err("an unstamped thread's recovery is refused");
+        match error.downcast_ref::<crate::dispatch_error::DispatchError>() {
+            Some(crate::dispatch_error::DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "thread_owner_missing")
+            }
+            _ => panic!("not a typed launch refusal: {error:#}"),
+        }
+    }
+
     /// A recovered member job whose grant was revoked: the recovery claims
     /// its own row, the gate refuses the key the row records, and the row
     /// ends failed with the gate's code, with no scope reserved and no other

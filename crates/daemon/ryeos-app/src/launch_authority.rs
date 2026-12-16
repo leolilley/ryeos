@@ -445,3 +445,7 @@ pub fn admit_callback_start(
         &LaunchInputs::for_launch(state, acting, None, None, capabilities, &[thread_id]),
     )
 }
+
+#[cfg(test)]
+#[path = "launch_authority_tests.rs"]
+mod tests;
