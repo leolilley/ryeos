@@ -7267,6 +7267,7 @@ pub async fn run_and_wait(
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
+                record_anyhow_diagnostics(&state, &running.thread_id, "settle", &error);
                 return Err(anyhow::Error::new(
                     wait_settlement.into_unsettled_failure(error),
                 ));
@@ -7277,6 +7278,7 @@ pub async fn run_and_wait(
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "failed to observe waiting execution");
+            record_anyhow_diagnostics(&state, &running.thread_id, "observe", &join_err);
             if let Err(error) = wait_settlement.settle_after_reap() {
                 return Err(
                     anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
@@ -9553,6 +9555,12 @@ fn bound_reason(reason: String) -> String {
         end -= 1;
     }
     format!("{}...", &reason[..end])
+}
+
+/// [`record_engine_error_diagnostics`] for an `anyhow` error.
+fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, error: &anyhow::Error) {
+    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+    record_engine_error_diagnostics(state, thread_id, step, cause);
 }
 
 /// Record the operator-side reason for an `engine_error` launch failure,
