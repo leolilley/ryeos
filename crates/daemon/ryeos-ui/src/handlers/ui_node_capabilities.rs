@@ -148,7 +148,9 @@ pub const WORDING_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/capabilities/wording",
     endpoint: "ui.ryeos.node.capabilities.wording",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(async move { handle_wording(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| {
+        Box::pin(async move { handle_wording(params, ctx, state).await })
+    },
 };
 
 #[cfg(test)]

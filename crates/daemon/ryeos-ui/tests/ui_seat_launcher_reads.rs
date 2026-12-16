@@ -118,6 +118,7 @@ async fn inspect(
         (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
             json!({"thread_id": thread_id, "event_limit": 1}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )

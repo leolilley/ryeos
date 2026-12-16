@@ -2268,6 +2268,7 @@ async fn transfer_route(
     (ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR.handler)(
         input,
         handler_context(session),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -2975,6 +2976,7 @@ async fn thread_inspection_facets_cross_a_fixed_anchor_page_boundary() {
         (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
             json!({"thread_id": producer.thread_id, "event_limit": 1}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -3058,6 +3060,7 @@ async fn thread_inspection_does_not_publish_a_partial_facet_map_at_page_budget()
         (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
             json!({"thread_id": producer.thread_id, "event_limit": 1}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -3176,6 +3179,7 @@ async fn a_seat_is_launched_by_its_sessions_key_and_held_by_that_session_alone()
                 vec!["ui.read".into()],
                 true,
             ),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )

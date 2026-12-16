@@ -80,6 +80,7 @@ async fn acknowledge(
     (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
         json!({"item_id": item_id}),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -89,6 +90,7 @@ async fn queue(state: &Arc<AppState>, ctx: &HandlerContext) -> Value {
     (ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR.handler)(
         json!({"limit": 50}),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -109,6 +111,7 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
     let error = (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
         json!({"not": "a valid acknowledge request"}),
         anonymous,
+        ryeos_app::test_support::public_proof(),
         state,
     )
     .await
@@ -151,6 +154,7 @@ async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
     let error = (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
         json!({"item_id": "failed_run:T-mine", "principal": "fp:someone-else"}),
         operator.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

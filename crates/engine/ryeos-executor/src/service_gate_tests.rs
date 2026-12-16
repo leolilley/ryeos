@@ -54,7 +54,7 @@ fn the_gate_admits_own_on_the_callers_object_and_refuses_it_on_anothers() {
     let a = pid('a');
     let grant = holding_own(a.clone());
     let proof = gate(Some(&grant), &[], &owned_by(a)).unwrap();
-    assert_eq!(proof.clauses[0].scope, Scope::Own);
+    assert_eq!(proof.clauses()[0].scope, Scope::Own);
 
     let refused = gate(Some(&grant), &[], &owned_by(pid('b'))).unwrap_err();
     assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
@@ -207,4 +207,41 @@ fn a_grant_narrowed_to_one_resource_does_not_reach_another_record_in_the_request
     };
     gate(Some(&narrowed), &[], &at("T-1")).unwrap();
     assert!(gate(Some(&narrowed), &[], &at("T-2")).is_err());
+}
+
+/// `launch.cancel` hands its own proof on to the thread cancel it delegates
+/// to, so it must never admit a caller by scope own: its item names no owner,
+/// and a holder of the capability at scope own is refused at the gate. A
+/// launch cannot become an own-scoped way around `threads/cancel`'s answer.
+#[test]
+fn launch_cancel_names_no_owner_so_a_scope_own_holder_is_refused_at_the_gate() {
+    const CANCEL: &str = "ryeos.execute.service.launch/cancel";
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../bundles/core/.ryeos/services/launch/cancel.yaml"
+    );
+    let raw = std::fs::read_to_string(path).expect("the shipped launch/cancel item");
+    let item: std::collections::HashMap<String, Value> =
+        serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+            .expect("the launch/cancel item parses");
+    assert!(matches!(
+        extract_service_owner(&item),
+        Ok(ServiceOwner::None)
+    ));
+    assert_eq!(item["required_caps"], serde_json::json!([CANCEL]));
+
+    let a = pid('a');
+    let mut grant = holding_own(a);
+    grant.entries[0].capability = CANCEL.to_owned();
+    let refused = judge_grant(
+        &Authorizer::new(),
+        Some(&grant),
+        &[],
+        "service:launch/cancel",
+        &[CANCEL.to_owned()],
+        &Target::undeclared(),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
 }

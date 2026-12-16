@@ -165,6 +165,7 @@ async fn inspect(
         (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
             json!({"thread_id": thread_id, "event_limit": 1}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )
@@ -294,7 +295,12 @@ async fn call_service(
     );
     ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        (descriptor.handler)(params, ctx, state.clone()),
+        (descriptor.handler)(
+            params,
+            ctx,
+            ryeos_app::test_support::public_proof(),
+            state.clone(),
+        ),
     )
     .await
 }
@@ -314,7 +320,13 @@ async fn call_core_read(
         true,
     )
     .with_seat_reader(reader);
-    (descriptor.handler)(params, ctx, state.clone()).await
+    (descriptor.handler)(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state.clone(),
+    )
+    .await
 }
 
 /// Call the core thread list as the compiled dispatch calls it for `attachment`.

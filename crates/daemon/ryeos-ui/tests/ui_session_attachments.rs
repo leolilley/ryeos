@@ -88,6 +88,7 @@ async fn detach_refuses_surface_attachment() {
     let result = (ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR.handler)(
         request(&coordinate),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await;
@@ -104,6 +105,7 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
     let other = (ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR.handler)(
         request(&coordinate),
         other_ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await;
@@ -121,6 +123,7 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
     let detached = (ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR.handler)(
         request(&coordinate),
         owner_ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -138,6 +141,7 @@ async fn detach_is_session_exact_fences_dispatch_and_replays() {
     let replay = (ryeos_ui::handlers::ui_session_attachments::DETACH_DESCRIPTOR.handler)(
         request(&coordinate),
         owner_ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -160,9 +164,14 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
         "selection": {"kind":"authored", "surface_ref": "surface:ryeos/ui/base"},
     });
     let descriptor = &ryeos_ui::handlers::ui_session_attachments::OPEN_SURFACE_DESCRIPTOR;
-    (descriptor.handler)(params.clone(), ctx.clone(), Arc::new(state.clone()))
-        .await
-        .expect_err("a cookie and root attachment do not create presentation producer authority");
+    (descriptor.handler)(
+        params.clone(),
+        ctx.clone(),
+        ryeos_app::test_support::public_proof(),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("a cookie and root attachment do not create presentation producer authority");
     let mut predecessor = params.clone();
     predecessor["root_binding"] =
         serde_json::to_value(session.attachments[&session.root_attachment_id].coordinate())
@@ -171,19 +180,30 @@ async fn surface_open_requires_existing_presentation_producer_and_rejects_browse
         "presentation_id":"00000000-0000-4000-8000-000000000001",
         "thread_id":"T-not-a-seat", "producer_incarnation":"11".repeat(32)
     });
-    let error = (descriptor.handler)(predecessor, ctx.clone(), Arc::new(state.clone()))
-        .await
-        .expect_err("predecessor browser-selected root/producer grammar is rejected");
+    let error = (descriptor.handler)(
+        predecessor,
+        ctx.clone(),
+        ryeos_app::test_support::public_proof(),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("predecessor browser-selected root/producer grammar is rejected");
     assert!(format!("{error:#}").contains("unknown field"));
     let mut project_params = params.clone();
     project_params["project_path"] = serde_json::json!("/another-project");
-    let error = (descriptor.handler)(project_params, ctx, Arc::new(state.clone()))
-        .await
-        .expect_err("Surface open never accepts a browser-selected project path");
+    let error = (descriptor.handler)(
+        project_params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        Arc::new(state.clone()),
+    )
+    .await
+    .expect_err("Surface open never accepts a browser-selected project path");
     assert!(format!("{error:#}").contains("unknown field"));
     (descriptor.handler)(
         params,
         HandlerContext::new("fp:operator".into(), vec!["*".into()], true),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -222,6 +242,7 @@ async fn revise_refuses_the_root_and_a_foreign_or_unowned_attachment() {
     let refused = (ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR.handler)(
         revise_request(&root),
         owner_ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await;
@@ -233,6 +254,7 @@ async fn revise_refuses_the_root_and_a_foreign_or_unowned_attachment() {
         let result = (ryeos_ui::handlers::ui_session_attachments::REVISE_DESCRIPTOR.handler)(
             revise_request(&coordinate),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state.clone()),
         )
         .await;

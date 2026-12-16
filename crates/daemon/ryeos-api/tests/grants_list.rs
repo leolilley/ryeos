@@ -129,7 +129,12 @@ fn member_context(subject: &SigningKey) -> HandlerContext {
 async fn list(state: &Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
     build_service_registry()
         .get("identity.grants.list")
-        .expect("grants list registered")(params, ctx, state.clone())
+        .expect("grants list registered")(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state.clone(),
+    )
     .await
 }
 

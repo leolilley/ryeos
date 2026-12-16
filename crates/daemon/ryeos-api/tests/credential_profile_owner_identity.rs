@@ -48,7 +48,13 @@ async fn call(
     params: Value,
 ) -> anyhow::Result<Value> {
     let registry = build_service_registry();
-    registry.get(endpoint).expect("service registered")(params, ctx, state.clone()).await
+    registry.get(endpoint).expect("service registered")(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state.clone(),
+    )
+    .await
 }
 
 fn listed(page: &Value) -> Vec<String> {

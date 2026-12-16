@@ -90,8 +90,13 @@ async fn every_field_handler_rejects_before_parsing_an_unauthenticated_request()
         &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
     ] {
-        let result =
-            (descriptor.handler)(malformed.clone(), unauthenticated.clone(), state.clone()).await;
+        let result = (descriptor.handler)(
+            malformed.clone(),
+            unauthenticated.clone(),
+            ryeos_app::test_support::public_proof(),
+            state.clone(),
+        )
+        .await;
         let error = result.expect_err("field reads require seat authority");
         assert!(
             format!("{error:#}").contains("admitted operator required"),
@@ -125,6 +130,7 @@ async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() 
             }
         }),
         operator.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -144,6 +150,7 @@ async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() 
             }
         }),
         operator,
+        ryeos_app::test_support::public_proof(),
         state,
     )
     .await
@@ -167,6 +174,7 @@ async fn admitted_operator_cannot_read_a_foreign_signed_thread() {
             }}
         }),
         operator,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     ).await.expect_err("operator authentication does not grant another principal's projectless thread");
     assert!(matches!(
@@ -201,6 +209,7 @@ async fn execution_handler_applies_expansion_to_a_valid_braid_cut() {
             }]
         }),
         operator,
+        ryeos_app::test_support::public_proof(),
         state,
     )
     .await

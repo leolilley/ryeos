@@ -156,6 +156,7 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
         let error = registry.get(DESCRIPTOR.endpoint).unwrap()(
             json!({"project_path":"relative","time_budget_ms":0}),
             caller,
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -173,6 +174,7 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
     let error = registry.get(DESCRIPTOR.endpoint).unwrap()(
         json!({"project_path":"relative","time_budget_ms":0}),
         local,
+        ryeos_app::test_support::public_proof(),
         state,
     )
     .await
@@ -206,6 +208,7 @@ async fn local_operator_status_reuses_principal_head_comparison_without_creating
     let result = registry.get(DESCRIPTOR.endpoint).unwrap()(
         json!({"project_path":project.path(),"time_budget_ms":0}),
         caller,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

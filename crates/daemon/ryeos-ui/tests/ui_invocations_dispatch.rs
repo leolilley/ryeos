@@ -172,6 +172,7 @@ async fn arbitrary_event_targets_are_rejected() {
             "params": { "key": "val" }
         }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await;
@@ -209,6 +210,7 @@ async fn legacy_client_authority_flags_are_rejected() {
             "target": { "kind": "ref", "ref": "service:commands/submit" },
         }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await;
@@ -268,6 +270,7 @@ async fn session_cookie_required() {
             }
         }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await;
@@ -325,6 +328,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
             }
         }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -371,6 +375,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
             }
         }),
         other_ctx,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -430,6 +435,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             "payload_digest": payload_digest, "events": events
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -465,6 +471,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     let node_rows = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         serde_json::json!({ "limit": 100, "sort": "watch" }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -478,6 +485,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             "sort": "watch"
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -500,6 +508,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             }
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -540,6 +549,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             }
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -574,6 +584,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
             }
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -660,6 +671,7 @@ async fn a_crafted_call_outside_the_surface_ceiling_is_refused_at_dispatch() {
                 }
             }),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await

@@ -87,6 +87,7 @@ async fn list_for_seat(
     (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
         params,
         ctx.with_seat_reader(reader),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

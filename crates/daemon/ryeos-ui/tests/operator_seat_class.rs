@@ -47,6 +47,7 @@ async fn dispatch(
             }
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

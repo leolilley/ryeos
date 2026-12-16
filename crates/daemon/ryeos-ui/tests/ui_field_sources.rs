@@ -69,6 +69,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         let arbitrary_project = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
             serde_json::json!({"project_path": "/must/not/be/accepted"}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await;
@@ -76,6 +77,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         let project = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
             serde_json::json!({}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await;
@@ -100,6 +102,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
                 "facets": {"opaque.test_key": "not-present"}
             }),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -111,6 +114,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         let item_scoped_runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
             serde_json::json!({"item_ref": "graph:test/item", "limit": 1}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -126,6 +130,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
                 "limit": 1
             }),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -138,6 +143,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         let digest_scoped_runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
             serde_json::json!({"effective_definition_digest": "a".repeat(64), "limit": 1}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -151,6 +157,7 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         let execution = (ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler)(
             serde_json::json!({}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await

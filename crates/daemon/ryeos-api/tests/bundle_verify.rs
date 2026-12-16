@@ -94,6 +94,7 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
         let error = registry.get("bundle.verify").unwrap()(
             json!({"source":"relative"}),
             context,
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -124,6 +125,7 @@ async fn configured_local_operator_reaches_strict_request_validation() {
     let error = registry.get("bundle.verify").unwrap()(
         json!({"source":"relative"}),
         context,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await

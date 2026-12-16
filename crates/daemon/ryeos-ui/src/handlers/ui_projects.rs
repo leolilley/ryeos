@@ -2115,7 +2115,7 @@ macro_rules! descriptor {
             service_ref: $service_ref,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            handler: |params, ctx, state| {
+            handler: |params, ctx, _proof, state| {
                 Box::pin(async move { $handler(params, ctx, state).await })
             },
         };

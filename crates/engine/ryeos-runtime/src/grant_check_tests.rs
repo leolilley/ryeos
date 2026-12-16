@@ -203,7 +203,7 @@ fn entries_of_equal_specificity_admit_when_any_one_does() {
         vec![entry(LIST, Scope::Own), entry(LIST, Scope::Any)],
     );
     let proof = check(&caller, LIST, &owned_by(a())).unwrap();
-    assert_eq!(proof.clauses[0].scope, Scope::Any);
+    assert_eq!(proof.clauses()[0].scope, Scope::Any);
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn a_public_service_needs_nothing_and_every_clause_must_be_met() {
     let none = grant(None, vec![]);
     assert_eq!(
         Authorizer::new().check(&none, &AuthorizationPolicy::public(), &Target::undeclared()),
-        Ok(Proof::default())
+        Ok(Proof::empty())
     );
     let caller = grant(Some(a()), vec![entry(LIST, Scope::Any)]);
     let both = AuthorizationPolicy::require_all(&[LIST, RESET]);

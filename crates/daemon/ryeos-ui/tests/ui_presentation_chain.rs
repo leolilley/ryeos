@@ -110,6 +110,7 @@ async fn try_append(
             "events": rows,
         }),
         chain.ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         chain.state.clone(),
     )
     .await?;
@@ -202,6 +203,7 @@ async fn dispatch_prepared(
             "binding": prepared.admission().unwrap().request,
         }),
         chain.ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         chain.state.clone(),
     )
     .await
@@ -242,6 +244,7 @@ async fn current_session(chain: &Chain) -> (Value, BrowserSession) {
     let value = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         json!(null),
         chain.ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         chain.state.clone(),
     )
     .await
@@ -501,6 +504,7 @@ async fn transfer(chain: &Chain, request: Value) -> Value {
     (ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR.handler)(
         request,
         chain.ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         chain.state.clone(),
     )
     .await

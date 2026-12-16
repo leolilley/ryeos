@@ -28,6 +28,7 @@ use ryeos_app::state_store::{StopIntent, is_terminal_status};
 use ryeos_app::thread_lifecycle::ThreadFinalizeParams;
 use ryeos_engine::contracts::ThreadTerminalStatus;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use ryeos_state::objects::ThreadStatus;
 
 #[derive(serde::Deserialize)]
@@ -82,6 +83,7 @@ fn in_process_stop_refusal_error(
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let thread = state
@@ -441,10 +443,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/cancel",
     endpoint: "threads.cancel",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, proof, state).await.map_err(Into::into)
         })
     },
 };

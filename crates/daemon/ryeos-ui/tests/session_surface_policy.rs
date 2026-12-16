@@ -198,6 +198,7 @@ async fn a_dispatch_to_a_surface_the_class_no_longer_names_is_refused() {
             }
         }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         std::sync::Arc::new(state),
     )
     .await;

@@ -189,9 +189,8 @@ pub(crate) fn judge(
     needed: &[String],
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
-    let mut proof = Proof::default();
-    for target in std::iter::once(&acts.target).chain(&acts.more) {
-        let judged = judge_grant(
+    let judge_target = |target: &Target| {
+        judge_grant(
             authorizer,
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
@@ -199,8 +198,11 @@ pub(crate) fn judge(
             needed,
             target,
             acts.non_owner,
-        )?;
-        proof.clauses.extend(judged.clauses);
+        )
+    };
+    let mut proof = judge_target(&acts.target)?;
+    for target in &acts.more {
+        proof = proof.join(judge_target(target)?);
     }
     Ok(proof)
 }

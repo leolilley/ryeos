@@ -114,6 +114,7 @@ async fn a_non_operator_seat_with_no_project_lists_and_inspects_no_project_it_na
     let list = (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
         json!({ "kind": "knowledge", "project": format!("pid:v1:{}/named", "a".repeat(64)) }),
         seat_context().with_seat_reader(reader),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await;

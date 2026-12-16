@@ -184,6 +184,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
             "payload_digest": payload_digest, "events": events,
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -191,6 +192,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     let opened = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         request.clone(),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -231,6 +233,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     let retried = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
         request,
         ctx,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

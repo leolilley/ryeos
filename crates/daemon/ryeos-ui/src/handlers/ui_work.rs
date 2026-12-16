@@ -536,14 +536,14 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/list",
     endpoint: "ui.ryeos.work.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };
 
 pub const ATTENTION_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/attention",
     endpoint: "ui.ryeos.work.attention",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_attention(params, ctx, state).await })
     },
 };
@@ -552,7 +552,7 @@ pub const ACKNOWLEDGE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/acknowledge",
     endpoint: "ui.ryeos.work.acknowledge",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_acknowledge(params, ctx, state).await })
     },
 };
@@ -561,7 +561,7 @@ pub const APPROVAL_HISTORY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/approval-history",
     endpoint: "ui.ryeos.work.approval-history",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_approval_history(params, ctx, state).await })
     },
 };
@@ -570,7 +570,7 @@ pub const CANDIDATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/work/candidate",
     endpoint: "ui.ryeos.work.candidate",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_candidate(params, ctx, state).await })
     },
 };

@@ -113,6 +113,7 @@ async fn ending_a_session_clears_the_cookie_and_refuses_later_requests() {
     let response = (ryeos_ui::handlers::ui_session_end::DESCRIPTOR.handler)(
         serde_json::json!({}),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -138,6 +139,7 @@ async fn session_end_requires_a_browser_session() {
     let error = (ryeos_ui::handlers::ui_session_end::DESCRIPTOR.handler)(
         serde_json::json!({}),
         HandlerContext::new("fp:someone".into(), vec!["*".into()], true),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -154,6 +156,7 @@ async fn session_admin_requires_the_configured_operator() {
     let error = (ryeos_ui::handlers::ui_sessions_admin::LIST_DESCRIPTOR.handler)(
         serde_json::json!({}),
         stranger(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -163,6 +166,7 @@ async fn session_admin_requires_the_configured_operator() {
     let error = (ryeos_ui::handlers::ui_sessions_admin::REVOKE_DESCRIPTOR.handler)(
         serde_json::json!({ "session_id": session_id }),
         stranger(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await

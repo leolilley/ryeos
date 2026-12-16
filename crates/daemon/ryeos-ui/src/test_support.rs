@@ -413,6 +413,7 @@ async fn claim_presentation_in_session(
     let prepared = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
         request,
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -423,6 +424,7 @@ async fn claim_presentation_in_session(
             "thread_id":prepared["thread_id"], "chain_root_id":prepared["chain_root_id"]
         }),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await
@@ -445,6 +447,7 @@ async fn claim_presentation_in_session(
     let claimed = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
         serde_json::to_value(claim).unwrap(),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state.clone()),
     )
     .await

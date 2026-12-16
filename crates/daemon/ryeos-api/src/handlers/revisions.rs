@@ -244,7 +244,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/list",
     endpoint: "revisions.list",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
             list(req, ctx, state).await.map_err(Into::into)
@@ -256,7 +256,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:revisions/get",
     endpoint: "revisions.get",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
             get(req, ctx, state).await.map_err(Into::into)

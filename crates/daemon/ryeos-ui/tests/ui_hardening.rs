@@ -73,6 +73,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
             json!(null),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )
@@ -98,6 +99,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
             "limit": 16
         }),
         ctx.clone().with_seat_reader(reader),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -119,6 +121,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
                 "expected_kind": "surface"
             }),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )
@@ -137,6 +140,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         (ryeos_ui::handlers::ui_dimension::DESCRIPTOR.handler)(
             json!(null),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         ),
     )
@@ -153,6 +157,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
                 "include_effective": true
             }),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         ),
     )
@@ -183,6 +188,7 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
     let threads = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
         json!({"limit": 1}),
         ctx.clone(),
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await
@@ -199,6 +205,7 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
         let schedules = (ryeos_ui::handlers::ui_schedules::DESCRIPTOR.handler)(
             json!({}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await;
@@ -208,7 +215,13 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
         );
     }
 
-    let gc = (ryeos_ui::handlers::ui_gc::DESCRIPTOR.handler)(json!({}), ctx, state).await;
+    let gc = (ryeos_ui::handlers::ui_gc::DESCRIPTOR.handler)(
+        json!({}),
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state,
+    )
+    .await;
     assert!(gc.is_err(), "gc status must reject invalid sessions");
 }
 
@@ -224,6 +237,7 @@ async fn files_read_returns_lossy_utf8_for_invalid_bytes() {
         (ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR.handler)(
             json!({"root": "project", "path": "bad.bin"}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -251,6 +265,7 @@ async fn files_read_blocks_parent_traversal_outside_project_root() {
         (ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR.handler)(
             json!({"root": "project", "path": "../outside/secret.txt"}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -277,6 +292,7 @@ async fn files_read_blocks_symlink_escape_from_project_root() {
         (ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR.handler)(
             json!({"root": "project", "path": "secret-link"}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -297,6 +313,7 @@ async fn files_read_truncates_large_files() {
         (ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR.handler)(
             json!({"root": "project", "path": "large.txt"}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -322,6 +339,7 @@ async fn files_list_truncates_large_directories() {
         (ryeos_ui::handlers::ui_files::FILES_LIST_DESCRIPTOR.handler)(
             json!({"root": "project", "path": ""}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -353,6 +371,7 @@ async fn item_inspect_raw_is_bounded_and_lossy() {
                 "include_effective": false
             }),
             ctx,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -384,6 +403,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
             "include_shadowed": true
         }),
         ctx.with_seat_reader(reader),
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -461,6 +481,7 @@ async fn usage_observes_only_signed_subjects_owned_by_projectless_caller() {
         (ryeos_ui::handlers::ui_usage::USAGE_DESCRIPTOR.handler)(
             json!({}),
             context,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -551,6 +572,7 @@ async fn activity_returns_only_signed_subjects_owned_by_projectless_caller() {
         (ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR.handler)(
             json!({}),
             context,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -687,6 +709,7 @@ async fn activity_of_a_project_seat_excludes_collaborator_and_other_project_thre
         (ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR.handler)(
             json!({}),
             context,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )
@@ -819,6 +842,7 @@ async fn activity_reports_windowed_usage_for_seat_attributed_launches() {
         (ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR.handler)(
             json!({}),
             context,
+            ryeos_app::test_support::public_proof(),
             Arc::new(state),
         ),
     )

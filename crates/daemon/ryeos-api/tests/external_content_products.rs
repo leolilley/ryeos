@@ -607,6 +607,7 @@ async fn disabled_acquisition_policy_retains_one_shot_content_launch_coordinates
     let first = (descriptor.handler)(
         parameters.clone(),
         fixture.context.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::clone(&fixture.state),
     )
     .await;
@@ -626,6 +627,7 @@ async fn disabled_acquisition_policy_retains_one_shot_content_launch_coordinates
     let second = (descriptor.handler)(
         parameters,
         fixture.context.clone(),
+        ryeos_app::test_support::public_proof(),
         Arc::clone(&fixture.state),
     )
     .await;
@@ -659,6 +661,7 @@ async fn product_launch_scope_cannot_reserve_acquired_content_work() {
             "declaration_id": "runtime"
         }),
         context,
+        ryeos_app::test_support::public_proof(),
         Arc::clone(&fixture.state),
     )
     .await

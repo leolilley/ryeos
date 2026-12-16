@@ -185,7 +185,7 @@ pub const RECORD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:endorsements/record",
     endpoint: "endorsements.record",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: RecordRequest = crate::handler_error::parse_request(params)?;
             record(req, ctx, state).await.map_err(Into::into)
@@ -265,7 +265,7 @@ pub const REVOKE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:endorsements/revoke",
     endpoint: "endorsements.revoke",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: RevokeRequest = crate::handler_error::parse_request(params)?;
             revoke(req, ctx, state).await.map_err(Into::into)
@@ -368,7 +368,7 @@ pub const LIST: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:endorsements/list",
     endpoint: "endorsements.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
             list(req, ctx, state).await.map_err(Into::into)

@@ -79,7 +79,12 @@ async fn list(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> anyho
     let registry = build_service_registry();
     registry
         .get("credential-profiles.list")
-        .expect("list service registered")(params, ctx, state)
+        .expect("list service registered")(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state,
+    )
     .await
 }
 

@@ -172,7 +172,7 @@ async fn expect_not_found(
     state: Arc<AppState>,
     what: &str,
 ) {
-    match handler(params, ctx, state).await {
+    match handler(params, ctx, ryeos_app::test_support::public_proof(), state).await {
         Ok(value) => panic!("{what} must not be readable, got {value}"),
         Err(error) => assert!(
             matches!(
@@ -262,6 +262,7 @@ async fn project_authored_field_runs_source_lists_only_the_session_project() {
         let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
             serde_json::json!({ "limit": 1000 }),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await
@@ -316,6 +317,7 @@ async fn project_authored_field_sources_never_read_a_pinned_generation_thread() 
             let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
                 serde_json::json!({ "limit": 1000 }),
                 ctx.clone(),
+                ryeos_app::test_support::public_proof(),
                 state.clone(),
             )
             .await
@@ -438,6 +440,7 @@ async fn dispatch_project_threads(
             }
         }),
         context,
+        ryeos_app::test_support::public_proof(),
         state,
     )
     .await
@@ -499,6 +502,7 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
         let threads = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
             serde_json::json!({"limit": 10}),
             seat_ctx,
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -514,6 +518,7 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
         let work = (ryeos_ui::handlers::ui_work::DESCRIPTOR.handler)(
             serde_json::json!({"project": "current", "limit": 10}),
             ctx.clone(),
+            ryeos_app::test_support::public_proof(),
             state.clone(),
         )
         .await
@@ -529,6 +534,7 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
         let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
             serde_json::json!({"limit": 10}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await
@@ -589,6 +595,7 @@ async fn field_project_refuses_an_authored_project_path() {
         let error = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
             serde_json::json!({"project_path": "/"}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await
@@ -618,6 +625,7 @@ async fn field_definition_refuses_a_thread_of_another_project() {
                 "definition_ref": "directive:test/project-authority",
             }),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await
@@ -644,6 +652,7 @@ async fn field_execution_refuses_a_thread_of_another_project() {
         let error = (ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler)(
             serde_json::json!({"thread_id": "T-second", "max_depth": 8, "max_nodes": 64}),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await
@@ -675,6 +684,7 @@ async fn field_runs_with_an_item_ref_lists_only_the_session_project() {
                 "limit": 1000,
             }),
             ctx,
+            ryeos_app::test_support::public_proof(),
             state,
         )
         .await

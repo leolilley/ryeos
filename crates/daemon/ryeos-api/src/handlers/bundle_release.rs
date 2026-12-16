@@ -26,6 +26,7 @@ use ryeos_app::{
     state::AppState,
 };
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -218,6 +219,7 @@ struct AuthorityMeasureRequest {
 fn authority_measure_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -804,6 +806,7 @@ fn calibration_invocation_recipe_body(
 fn authority_calibrate_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -2795,6 +2798,7 @@ fn qualification_thread_id(envelope: &Value) -> anyhow::Result<String> {
 fn substrate_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -2993,6 +2997,7 @@ fn substrate_build_handler(
 fn substrate_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3103,6 +3108,7 @@ fn substrate_qualify_handler(
 fn core_seed_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3238,6 +3244,7 @@ fn core_seed_build_handler(
 fn core_seed_capture_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3375,6 +3382,7 @@ fn core_seed_capture_handler(
 fn core_seed_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3450,6 +3458,7 @@ fn core_seed_qualify_handler(
 fn input_inspect_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3497,6 +3506,7 @@ fn input_inspect_handler(
 fn core_seed_inspect_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3547,6 +3557,7 @@ fn core_seed_inspect_handler(
 fn generation_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3729,6 +3740,7 @@ fn generation_build_handler(
 fn generation_capture_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3912,6 +3924,7 @@ fn generation_capture_handler(
 fn generation_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4070,6 +4083,7 @@ fn contextual_proof<'a>(
 fn generation_finalize_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4107,6 +4121,7 @@ fn generation_finalize_handler(
 fn substrate_release_finalize_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4156,6 +4171,7 @@ fn substrate_release_finalize_handler(
 fn genesis_set_compose_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4212,6 +4228,7 @@ fn genesis_set_compose_handler(
 fn set_compose_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4366,6 +4383,7 @@ async fn dispatch_release_graph(
 fn submit_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4378,6 +4396,7 @@ fn submit_handler(
 fn bootstrap_handler(
     params: Value,
     context: HandlerContext,
+    _proof: Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4393,7 +4412,9 @@ macro_rules! descriptor {
             service_ref: $service,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            handler: |params, context, state| handler::<$request>(params, context, state, $variant),
+            handler: |params, context, _proof, state| {
+                handler::<$request>(params, context, state, $variant)
+            },
         };
     };
 }
@@ -4530,7 +4551,7 @@ pub const CATALOG_REMOTE_PUBLISH: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/catalog-remote-publish",
     endpoint: "bundle-release.catalog-remote-publish",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, context, state| {
+    handler: |params, context, _proof, state| {
         Box::pin(catalog_remote_publish_handler(params, context, state))
     },
 };
@@ -4649,9 +4670,14 @@ mod tests {
             // an operator refusal and not as a malformed request. This test
             // composition has no release authority adapter, so any attempt to
             // act would fail with a different error.
-            let refused = (descriptor.handler)(json!({}), intruder.clone(), Arc::clone(&state))
-                .await
-                .expect_err("a non-operator key must be refused");
+            let refused = (descriptor.handler)(
+                json!({}),
+                intruder.clone(),
+                ryeos_app::test_support::public_proof(),
+                Arc::clone(&state),
+            )
+            .await
+            .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
                 text.contains("operator_key_required"),
@@ -4746,9 +4772,14 @@ mod tests {
             "channel": "stable",
             "set_name": "first",
         });
-        let refused = (BOOTSTRAP.handler)(request, context, Arc::clone(&state))
-            .await
-            .expect_err("a second genesis must be refused");
+        let refused = (BOOTSTRAP.handler)(
+            request,
+            context,
+            ryeos_app::test_support::public_proof(),
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a second genesis must be refused");
         let text = format!("{refused:#}");
         assert!(
             text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
@@ -4799,9 +4830,14 @@ mod tests {
             "channel": "stable",
             "set_name": "first",
         });
-        let refused = (BOOTSTRAP.handler)(request, member, Arc::clone(&state))
-            .await
-            .expect_err("a non-operator key must be refused");
+        let refused = (BOOTSTRAP.handler)(
+            request,
+            member,
+            ryeos_app::test_support::public_proof(),
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
             text.contains("operator_key_required"),
@@ -4869,9 +4905,14 @@ mod tests {
             .expect("an operator-launched graph's callback is the operator");
         // The service passes the operator check and goes on to act; this
         // composition has no release authority adapter, so it stops there.
-        let proceeded = (STATUS.handler)(json!({}), operator_callback, Arc::clone(&state))
-            .await
-            .expect_err("no release authority adapter in this composition");
+        let proceeded = (STATUS.handler)(
+            json!({}),
+            operator_callback,
+            ryeos_app::test_support::public_proof(),
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("no release authority adapter in this composition");
         assert!(
             !format!("{proceeded:#}").contains("configured local operator"),
             "{proceeded:#}"
@@ -4887,9 +4928,14 @@ mod tests {
                 None,
             ),
         );
-        let refused = (STATUS.handler)(json!({}), other_callback, Arc::clone(&state))
-            .await
-            .expect_err("a non-operator-launched graph's callback is refused");
+        let refused = (STATUS.handler)(
+            json!({}),
+            other_callback,
+            ryeos_app::test_support::public_proof(),
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
             format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
@@ -4926,9 +4972,14 @@ mod tests {
         let mut missing = complete.clone();
         missing.as_object_mut().unwrap().remove("set_name");
         for params in [unknown, missing] {
-            let refused = (BOOTSTRAP.handler)(params, context.clone(), Arc::clone(&state))
-                .await
-                .expect_err("a malformed bootstrap request must be refused");
+            let refused = (BOOTSTRAP.handler)(
+                params,
+                context.clone(),
+                ryeos_app::test_support::public_proof(),
+                Arc::clone(&state),
+            )
+            .await
+            .expect_err("a malformed bootstrap request must be refused");
             assert!(
                 !format!("{refused:#}").contains("configured local operator"),
                 "the operator passed its check and the request was refused: {refused:#}"

@@ -189,4 +189,18 @@ pub mod test_support {
         open_live_state_with_repair_sink, release_shared_test_host, retire_live_state,
         seed_node_state, settle_refused_open, shared_test_host,
     };
+
+    /// The proof the service gate hands a handler of a service that requires
+    /// nothing, made by the real check. A test that calls a handler directly
+    /// has skipped the gate, so the handler gets the proof of no requirement;
+    /// a test of who the gate admits goes through the executor instead.
+    pub fn public_proof() -> ryeos_runtime::grant_check::Proof {
+        ryeos_runtime::authorizer::Authorizer::new()
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::default(),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::public(),
+                &ryeos_runtime::grant_check::Target::undeclared(),
+            )
+            .expect("a service that requires nothing admits every caller")
+    }
 }

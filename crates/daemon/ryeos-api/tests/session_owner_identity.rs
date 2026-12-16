@@ -57,6 +57,7 @@ async fn approvals(
         .expect("worker-executions.approvals is registered")(
         json!({"chain_root_id": root}),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::clone(state),
     )
     .await

@@ -37,7 +37,12 @@ fn operator(state: &AppState) -> HandlerContext {
 async fn read(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
     build_service_registry()
         .get("threads.usage.window")
-        .expect("window service registered")(params, ctx, state)
+        .expect("window service registered")(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state,
+    )
     .await
 }
 

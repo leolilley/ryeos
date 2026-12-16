@@ -75,6 +75,7 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
     let error = registry.get("remote.push").expect("remote.push registered")(
         json!({ "remote": "bare", "project": project.path() }),
         ctx,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
     .await

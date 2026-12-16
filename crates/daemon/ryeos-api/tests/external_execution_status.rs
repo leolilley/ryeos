@@ -30,7 +30,12 @@ fn local_operator(state: &AppState) -> HandlerContext {
 async fn status(state: Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
     build_service_registry()
         .get("external-execution.status")
-        .expect("status service registered")(params, ctx, state)
+        .expect("status service registered")(
+        params,
+        ctx,
+        ryeos_app::test_support::public_proof(),
+        state,
+    )
     .await
 }
 

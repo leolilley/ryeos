@@ -35,6 +35,7 @@ async fn session_current_returns_session_fields() {
     let result = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -65,6 +66,7 @@ async fn session_current_without_session_rejected() {
     let result = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         ctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await;
@@ -122,6 +124,7 @@ async fn session_current_reports_observation_only_posture() {
     let result = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         hctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -160,6 +163,7 @@ async fn session_current_returns_durable_user_principal_when_present() {
     let result = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         hctx,
+        ryeos_app::test_support::public_proof(),
         Arc::new(state),
     )
     .await
@@ -229,6 +233,7 @@ fn current_call(
     (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
         serde_json::json!(null),
         ctx,
+        ryeos_app::test_support::public_proof(),
         state.clone(),
     )
 }
