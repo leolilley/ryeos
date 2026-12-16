@@ -314,7 +314,7 @@ fn printable(relative: &str, size: u64) -> bool {
     if (lower.contains("/bundles/") && !registration) || lower.contains("/objects/") {
         return false;
     }
-    [".yaml", ".yml", ".json", ".toml", ".md"]
+    [".yaml", ".yml", ".json", ".jsonl", ".toml", ".md"]
         .iter()
         .any(|ext| lower.ends_with(ext))
 }
@@ -535,8 +535,112 @@ async fn record_a_node() {
         schedule_of("lab-every-hour", "interval", "3600".to_string()),
     )
     .await;
-    // Long enough for the first to come due, be dispatched and end.
-    tokio::time::sleep(Duration::from_secs(20)).await;
+    // A third schedule, of a tool the core bundle ships, on a project of its
+    // own that holds what that tool reads.
+    let doctor_project = tempfile::tempdir().expect("a folder for the doctor schedule's project");
+    let doctor_root = doctor_project
+        .path()
+        .canonicalize()
+        .expect("resolve the doctor project");
+    let doctor_source = doctor_root.join(".ryeos/fixtures/lab-doctor-probe");
+    std::fs::create_dir_all(doctor_source.join(".ryeos")).expect("create the doctor probe source");
+    std::fs::write(
+        doctor_root.join(".ryeos/manifest.source.yaml"),
+        "name: lab-doctor-project\nversion: \"0.1.0\"\n",
+    )
+    .expect("write the doctor project's manifest");
+    std::fs::write(
+        doctor_source.join(".ryeos/manifest.source.yaml"),
+        "name: lab-doctor-probe\nversion: \"0.1.0\"\n",
+    )
+    .expect("write the doctor probe's manifest");
+    let doctor_fire_at = ryeos_effect_contract::rfc3339::format_unix_millis(
+        lillux::time::timestamp_millis() + 6_000,
+    )
+    .unwrap_or_default();
+    act(
+        &rig,
+        &mut recorder,
+        "service:scheduler/register",
+        ".",
+        json!({
+            "schedule_id": "lab-doctor-once",
+            "item_ref": "tool:ryeos/core/node/doctor",
+            "ref_bindings": {},
+            "schedule_type": "at",
+            "expression": doctor_fire_at,
+            "params": {
+                "source": ".ryeos/fixtures/lab-doctor-probe",
+                "registry_roots": [rig.h.state_path.join(".ryeos/bundles/core").to_string_lossy()],
+            },
+            "timezone": "UTC",
+            "misfire_policy": "skip",
+            "overlap_policy": "skip",
+            "lateness_grace_secs": 60,
+            "enabled": true,
+            "project_root": doctor_root.to_string_lossy(),
+            "capabilities": [
+                "ryeos.execute.tool.ryeos/core/node/doctor",
+                ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY,
+            ],
+            "execution_policy": {
+                "schema_version": 2,
+                "ownership": "daemon_owned",
+                "recovery": "restart_recoverable",
+                "response": "accepted",
+                "target": {"kind": "here"},
+                "environment": {"kind": "none"},
+                "project": {
+                    "kind": "live_direct",
+                    "access": "read_only",
+                    "child_policy": {"kind": "inherit"}
+                }
+            },
+        }),
+    )
+    .await;
+    // Long enough for both one-shot schedules to come due, be dispatched and end.
+    tokio::time::sleep(Duration::from_secs(40)).await;
+
+    // What the node kept of each fire, and how it explains it.
+    for schedule_id in ["lab-fires-once", "lab-doctor-once", "lab-every-hour"] {
+        let fires = act(
+            &rig,
+            &mut recorder,
+            "service:scheduler/show_fires",
+            ".",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+        act(
+            &rig,
+            &mut recorder,
+            "service:scheduler/explain",
+            ".",
+            json!({"schedule_id": schedule_id}),
+        )
+        .await;
+        let fire_ids: Vec<String> = fires
+            .as_ref()
+            .and_then(|body| body["result"]["fires"].as_array())
+            .map(|fires| {
+                fires
+                    .iter()
+                    .filter_map(|fire| fire["fire_id"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for fire_id in fire_ids {
+            act(
+                &rig,
+                &mut recorder,
+                "service:scheduler/explain_fire",
+                ".",
+                json!({"fire_id": fire_id}),
+            )
+            .await;
+        }
+    }
 
     let run_list: Vec<Value> = runs
         .iter()
