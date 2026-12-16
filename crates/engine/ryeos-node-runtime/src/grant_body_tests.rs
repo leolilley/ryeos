@@ -67,6 +67,22 @@ fn an_issue_states_a_key_only_when_passed_on_and_evidence_only_on_admission() {
 }
 
 #[test]
+fn a_receivers_custody_is_stated_only_on_a_passed_on_grant() {
+    use ryeos_engine::trust::KeyCustody;
+    let issuer = test_identity();
+    Issuance::passed_on(issuer.clone(), &"a".repeat(64))
+        .with_receiver_custody(KeyCustody::File)
+        .validate()
+        .unwrap();
+    let mut admission = Issuance::genesis(issuer.clone());
+    admission.custody = Some(KeyCustody::File);
+    assert_eq!(admission.validate().unwrap_err().field, "issued.custody");
+    let unknown =
+        Issuance::passed_on(issuer, &"a".repeat(64)).with_receiver_custody(KeyCustody::Unknown);
+    assert_eq!(unknown.validate().unwrap_err().field, "issued.custody");
+}
+
+#[test]
 fn only_any_scope_with_no_narrowing_reaches_the_gate() {
     let mut content = GrantContent::for_tests("x", &["a.b".to_owned(), "c.d".to_owned()]);
     content.capabilities[1].scope = GrantScope::Own;

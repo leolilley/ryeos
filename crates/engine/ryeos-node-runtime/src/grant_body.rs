@@ -457,6 +457,7 @@ const ISSUED_KEYS: &[(&str, bool)] = &[
     ("issuer", true),
     ("key", false),
     ("evidence", false),
+    ("custody", false),
 ];
 
 /// Name the first missing or unknown key of a grant body before it is read
