@@ -396,7 +396,11 @@ async fn a_narrow_caller_cannot_reach_another_handler_through_a_planted_service(
         .post_execute(
             "service:remote/configure",
             project.path().to_str().unwrap(),
-            serde_json::json!({}),
+            serde_json::json!({
+                "remote": "never-written",
+                "url": "http://127.0.0.1:9",
+                "expect_fingerprint": "0".repeat(64),
+            }),
         )
         .await
         .expect("post service:remote/configure as a narrow caller");
@@ -404,6 +408,18 @@ async fn a_narrow_caller_cannot_reach_another_handler_through_a_planted_service(
         status,
         reqwest::StatusCode::FORBIDDEN,
         "the narrow caller holds no remote.configure capability: {body:#}"
+    );
+    // The gate refused before the handler ran: a handler that had been
+    // entered would have refused for its own reason (an unreachable remote)
+    // or written the pin record; neither happened.
+    assert!(
+        !ryeos_api::remote::config::remote_pin_path(&h.state_path, "never-written").exists(),
+        "a refused call must leave no effect"
+    );
+    assert!(
+        body.to_string()
+            .contains("ryeos.execute.service.remote/configure"),
+        "the refusal is the gate's, naming the capability it requires: {body:#}"
     );
 }
 

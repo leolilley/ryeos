@@ -108,6 +108,63 @@ fn no_service_names_an_owner_yet_so_own_does_not_admit_at_the_gate() {
     assert!(gate(Some(&grant), &[], &Target::undeclared()).is_err());
 }
 
+/// `launch/cancel` declares no owner and hands its proof on to the thread
+/// cancellation, so only a scope-any holder may reach it: a holder of its
+/// capability at scope own is refused, whatever the launch it names, and
+/// cannot use it to get past `threads/cancel`'s own-record rule.
+#[test]
+fn a_scope_own_holder_of_launch_cancel_is_refused_at_the_gate() {
+    let item: serde_yaml::Value = serde_yaml::from_str(
+        &std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../bundles/core/.ryeos/services/launch/cancel.yaml"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(item["owner"]["none"], serde_yaml::Value::Bool(true));
+    let required: Vec<String> = item["required_caps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|cap| cap.as_str().unwrap().to_owned())
+        .collect();
+    let own = |scope: Scope| CallerGrant {
+        identity: Some(pid('a')),
+        entries: required
+            .iter()
+            .map(|capability| GrantEntry {
+                capability: capability.clone(),
+                scope: scope.clone(),
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            })
+            .collect(),
+    };
+    let refused = judge_grant(
+        &Authorizer::new(),
+        Some(&own(Scope::Own)),
+        &[],
+        "service:launch/cancel",
+        &required,
+        &Target::undeclared(),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+    judge_grant(
+        &Authorizer::new(),
+        Some(&own(Scope::Any)),
+        &[],
+        "service:launch/cancel",
+        &required,
+        &Target::undeclared(),
+        None,
+    )
+    .expect("a scope-any holder reaches launch/cancel");
+}
+
 /// The gate has no mode: a stopped-node call is judged from the operator's
 /// stored grant as a live call is. The operator's stored grant (every
 /// capability at scope any) admits a stopped-node service; a caller with no
