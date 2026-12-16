@@ -115,7 +115,7 @@
        {
         "label": "件が待っています",
         "field": "lab.need_you",
-        "tone": "accent",
+        "tone": "warn",
         "detail": [
          {
           "field": "lab.first_ask"

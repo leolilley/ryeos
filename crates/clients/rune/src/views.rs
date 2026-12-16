@@ -973,7 +973,13 @@ fn hero_status_line(hero: &RyeosHeroVm) -> El {
         .label("Status");
     if let Some(numeral) = lead.map(|index| &hero.numerals[index]) {
         let mut words = row().items_center().gap(theme::LAB_STATUS_DOT_GAP);
-        if let Some(dot) = tone_dot(t.tone(numeral.tone), theme::LAB_STATUS_DOT) {
+        // A count in the warn tone is a count of what waits on the person.
+        let colour = if numeral.tone == RyeosTone::Warn {
+            Some(t.ask())
+        } else {
+            t.tone(numeral.tone)
+        };
+        if let Some(dot) = tone_dot(colour, theme::LAB_STATUS_DOT) {
             words = words.child(dot);
         }
         words = words.child(

@@ -81,6 +81,7 @@ impl ThemeFile {
 #[serde(deny_unknown_fields)]
 pub struct ThemeLook {
     pub ink: InkSteps,
+    pub solid: SolidSteps,
     pub surfaces: Surfaces,
     pub pictures: PictureTreatment,
     pub lettering: Lettering,
@@ -104,6 +105,25 @@ pub struct InkSteps {
     pub mute: f32,
 }
 
+/// The ground colour mixed toward ink, for what cannot be see-through: each
+/// is how far toward ink.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SolidSteps {
+    /// A control's fill, at rest, raised, and selected or under the pointer.
+    pub plane: f32,
+    pub plane_raised: f32,
+    pub plane_selected: f32,
+    /// The edge of a secondary button on a page.
+    pub line_strong: f32,
+    /// Secondary text on a page: a heading's line, labels.
+    pub muted: f32,
+    /// Text for what is absent or unavailable.
+    pub faint: f32,
+    /// The overlay sheet's fill.
+    pub sheet: f32,
+}
+
 /// How sheets, edges and rules are drawn, each an opacity.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +142,12 @@ pub struct Surfaces {
     pub control_border: f32,
     /// The edge of a secondary button: ink.
     pub control_border_strong: f32,
+    /// The switcher and the status islands: the ground colour, and their
+    /// edge in ink.
+    pub bar_fill: f32,
+    pub bar_border: f32,
+    /// The ground colour drawn over everything behind an overlay.
+    pub scrim_fill: f32,
 }
 
 /// How a picture is treated in each place.
@@ -203,6 +229,16 @@ impl ThemeLook {
             ("ink.dim", self.ink.dim),
             ("ink.faint", self.ink.faint),
             ("ink.mute", self.ink.mute),
+            ("solid.plane", self.solid.plane),
+            ("solid.plane_raised", self.solid.plane_raised),
+            ("solid.plane_selected", self.solid.plane_selected),
+            ("solid.line_strong", self.solid.line_strong),
+            ("solid.muted", self.solid.muted),
+            ("solid.faint", self.solid.faint),
+            ("solid.sheet", self.solid.sheet),
+            ("surfaces.bar_fill", self.surfaces.bar_fill),
+            ("surfaces.bar_border", self.surfaces.bar_border),
+            ("surfaces.scrim_fill", self.surfaces.scrim_fill),
             ("surfaces.sheet_fill", self.surfaces.sheet_fill),
             ("surfaces.sheet_border", self.surfaces.sheet_border),
             ("surfaces.sheet_focus", self.surfaces.sheet_focus),

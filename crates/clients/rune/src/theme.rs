@@ -142,6 +142,16 @@ pub struct Look {
     pub rule: f32,
     pub control_border: f32,
     pub control_border_strong: f32,
+    pub bar_fill: f32,
+    pub bar_border: f32,
+    pub scrim_fill: f32,
+    pub plane: f32,
+    pub plane_raised: f32,
+    pub plane_selected: f32,
+    pub line_strong: f32,
+    pub muted: f32,
+    pub faint: f32,
+    pub sheet_mix: f32,
     pub ground_opacity: f32,
     pub ground_blur: f32,
     pub ground_wash_top: f32,
@@ -182,6 +192,16 @@ impl Look {
         rule: RULE,
         control_border: CONTROL_BORDER,
         control_border_strong: CONTROL_BORDER_STRONG,
+        bar_fill: BAR_FILL,
+        bar_border: BAR_BORDER,
+        scrim_fill: SCRIM_FILL,
+        plane: PLANE,
+        plane_raised: PLANE_RAISED,
+        plane_selected: PLANE_SELECTED,
+        line_strong: LINE_STRONG,
+        muted: MUTED,
+        faint: FAINT,
+        sheet_mix: SHEET_MIX,
         ground_opacity: GROUND_OPACITY,
         ground_blur: GROUND_BLUR,
         ground_wash_top: GROUND_WASH_TOP,
@@ -219,6 +239,16 @@ impl Look {
             rule: look.surfaces.rule,
             control_border: look.surfaces.control_border,
             control_border_strong: look.surfaces.control_border_strong,
+            bar_fill: look.surfaces.bar_fill,
+            bar_border: look.surfaces.bar_border,
+            scrim_fill: look.surfaces.scrim_fill,
+            plane: look.solid.plane,
+            plane_raised: look.solid.plane_raised,
+            plane_selected: look.solid.plane_selected,
+            line_strong: look.solid.line_strong,
+            muted: look.solid.muted,
+            faint: look.solid.faint,
+            sheet_mix: look.solid.sheet,
             ground_opacity: look.pictures.behind_tiles.opacity,
             ground_blur: look.pictures.behind_tiles.blur,
             ground_wash_top: look.pictures.behind_tiles.wash_top,
@@ -572,14 +602,14 @@ impl Palette {
         let over = |opacity: f32| t.bg.mix(t.ink, opacity);
         Palette {
             bg: t.bg,
-            plane: over(0.04),
-            plane_raised: over(0.07),
-            plane_selected: over(0.12),
+            plane: over(t.look.plane),
+            plane_raised: over(t.look.plane_raised),
+            plane_selected: over(t.look.plane_selected),
             line: over(t.look.rule),
-            line_strong: over(0.22),
+            line_strong: over(t.look.line_strong),
             text: t.ink,
-            muted: over(0.62),
-            faint: over(0.46),
+            muted: over(t.look.muted),
+            faint: over(t.look.faint),
             accent: t.accent,
             accent_bright: t.accent,
             yellow: t.warn,
@@ -688,11 +718,20 @@ pub const BAR_BORDER: f32 = 0.10;
 pub const SCRIM_FILL: f32 = 0.62;
 /// The overlay sheet's fill: `bg` mixed this far toward `ink`.
 pub const SHEET_MIX: f32 = 0.035;
+/// The shell palette's solid steps: `bg` mixed this far toward `ink` for a
+/// control's fill (at rest, raised, selected), a strong edge, and muted and
+/// faint text.
+pub const PLANE: f32 = 0.04;
+pub const PLANE_RAISED: f32 = 0.07;
+pub const PLANE_SELECTED: f32 = 0.12;
+pub const LINE_STRONG: f32 = 0.22;
+pub const MUTED: f32 = 0.62;
+pub const FAINT: f32 = 0.46;
 
 impl Tokens {
     /// A sheet's solid fill: `bg` mixed toward `ink`.
     pub fn sheet_solid(&self) -> Color {
-        self.bg.mix(self.ink, SHEET_MIX)
+        self.bg.mix(self.ink, self.look.sheet_mix)
     }
 }
 

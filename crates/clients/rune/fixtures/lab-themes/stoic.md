@@ -39,6 +39,14 @@ look:
     dim: 0.45
     faint: 0.38
     mute: 0.30
+  solid:
+    plane: 0.04
+    plane_raised: 0.07
+    plane_selected: 0.12
+    line_strong: 0.22
+    muted: 0.62
+    faint: 0.46
+    sheet: 0.035
   surfaces:
     sheet_fill: 0.58
     sheet_border: 0.08
@@ -47,6 +55,9 @@ look:
     rule: 0.10
     control_border: 0.12
     control_border_strong: 0.18
+    bar_fill: 0.50
+    bar_border: 0.10
+    scrim_fill: 0.62
   pictures:
     behind_tiles:
       opacity: 0.70

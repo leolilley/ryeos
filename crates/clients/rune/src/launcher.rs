@@ -97,7 +97,7 @@ pub(crate) fn layer(dialog: &RyeosDialogVm, local: &Local) -> El {
         .center()
         .px(if local.narrow() { 8.0 } else { 18.0 })
         .py(if local.narrow() { 8.0 } else { 18.0 })
-        .fill(t.bg_at(theme::SCRIM_FILL))
+        .fill(t.bg_at(t.look.scrim_fill))
         .modal(true, move |app: &mut App| {
             app.ui(RyeosUiEvent::DismissDialog {
                 instance_key: close.clone(),

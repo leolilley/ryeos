@@ -419,8 +419,8 @@ fn system_bar(vm: &RyeosViewModel, local: &Local, edges: Edges) -> El {
         .py(3.0)
         .gap(6.0)
         .radius(theme::RADIUS_SWITCHER)
-        .fill(t.bg_at(theme::BAR_FILL))
-        .border(1.0, t.ink_at(theme::BAR_BORDER))
+        .fill(t.bg_at(t.look.bar_fill))
+        .border(1.0, t.ink_at(t.look.bar_border))
         .child(chips);
     // Clear of a status bar on either edge; with none at the bottom, clear of
     // the lone health dot in that corner.
@@ -564,8 +564,8 @@ fn switcher_band(vm: &RyeosViewModel, local: &Local) -> El {
                 .gap(2.0)
                 .center_y()
                 .radius(theme::radius_pill(theme::ISLAND_HEIGHT))
-                .fill(t.bg_at(theme::BAR_FILL))
-                .border(1.0, t.ink_at(theme::BAR_BORDER))
+                .fill(t.bg_at(t.look.bar_fill))
+                .border(1.0, t.ink_at(t.look.bar_border))
                 .child(tags)
                 .child(
                     col()
@@ -1374,8 +1374,8 @@ fn hidden_project_chip(vm: &RyeosViewModel) -> Option<El> {
             .px(12.0)
             .center_y()
             .radius(theme::radius_pill(theme::ISLAND_HEIGHT))
-            .fill(t.bg_at(theme::BAR_FILL))
-            .border(1.0, t.ink_at(theme::BAR_BORDER))
+            .fill(t.bg_at(t.look.bar_fill))
+            .border(1.0, t.ink_at(t.look.bar_border))
             .pin(
                 None,
                 None,
@@ -1407,8 +1407,8 @@ fn status_bar(vm: &RyeosViewModel, edges: Edges, narrow: bool) -> El {
             .gap(12.0)
             .center_y()
             .radius(theme::radius_pill(theme::ISLAND_HEIGHT))
-            .fill(t.bg_at(theme::BAR_FILL))
-            .border(1.0, t.ink_at(theme::BAR_BORDER))
+            .fill(t.bg_at(t.look.bar_fill))
+            .border(1.0, t.ink_at(t.look.bar_border))
     };
     let dot = |color: rune::Color| el().size(6.0, 6.0).radius(3.0).fill(color);
     let rule = || el().w(1.0).h(12.0).fill(t.ink_at(0.14));
@@ -1720,7 +1720,7 @@ fn dialog_layer(dialog: &RyeosDialogVm, local: &Local) -> El {
         .pt(if local.narrow() { 36.0 } else { 120.0 })
         .px(if local.narrow() { 8.0 } else { 18.0 })
         .pb(if local.narrow() { 8.0 } else { 18.0 })
-        .fill(t.bg_at(theme::SCRIM_FILL))
+        .fill(t.bg_at(t.look.scrim_fill))
         .modal(true, move |app: &mut App| {
             app.ui(RyeosUiEvent::CloseDialog {
                 instance_key: close.clone(),
