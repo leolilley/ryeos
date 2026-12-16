@@ -191,7 +191,7 @@ fn table_non_owner_status() -> StatusCode {
     )
     .expect("the authority answer table");
     let rows: serde_yaml::Value = serde_yaml::from_str(&table).expect("the table parses");
-    let row = rows
+    let row = rows["rows"]
         .as_sequence()
         .and_then(|rows| rows.iter().find(|row| row["id"] == "threads/cancel"))
         .expect("the table has a threads/cancel row");
