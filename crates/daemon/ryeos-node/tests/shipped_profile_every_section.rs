@@ -58,10 +58,7 @@ fn a_profile_with_one_section_removed_fails_naming_both() {
     let text = std::fs::read_to_string(&path).unwrap();
     let mut parsed: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
     let section = table.sections().next().unwrap().name();
-    parsed["policies"]
-        .as_mapping_mut()
-        .unwrap()
-        .remove(section);
+    parsed["policies"].as_mapping_mut().unwrap().remove(section);
     let reduced = serde_yaml::to_string(&parsed).unwrap();
     assert_eq!(
         missing_sections("standard.yaml", &reduced, &table),
