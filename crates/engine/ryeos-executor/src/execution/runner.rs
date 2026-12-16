@@ -3986,6 +3986,20 @@ fn prepares_mount_targets(
         && !private_copy
 }
 
+fn prepared_view_target(
+    relative: &str,
+    kind: ryeos_engine::external_content::ExternalContentKind,
+) -> ryeos_state::PreparedViewTarget {
+    match kind {
+        ryeos_engine::external_content::ExternalContentKind::Tree => {
+            ryeos_state::PreparedViewTarget::EmptyDirectory(relative.to_owned())
+        }
+        ryeos_engine::external_content::ExternalContentKind::File => {
+            ryeos_state::PreparedViewTarget::EmptyFile(relative.to_owned())
+        }
+    }
+}
+
 /// Mount attachment may not create entries beneath a bound source directory.
 /// The executor therefore prepares exact empty targets in its freshly owned
 /// sparse input root, before handing that root to isolation. No admitted bytes
@@ -5404,7 +5418,7 @@ pub(crate) fn prepare_process_inputs(
     let candidate_integration_private_root =
         root_selection == ProcessInputRootSelection::CandidateIntegrationPrivate;
 
-    let (path, lifeline, isolation_project_authority, isolation_live_access_authority) =
+    let (path, lifeline, mut isolation_project_authority, isolation_live_access_authority) =
         if live_private_root || pinned_read_only_private_root || candidate_integration_private_root
         {
             let (path, lifeline) = ryeos_app::temp_dir_guard::create_admitted_input_workspace(
@@ -5414,10 +5428,9 @@ pub(crate) fn prepare_process_inputs(
             (
                 path,
                 Some(lifeline),
-                // A candidate integration's view stays writable here: the
-                // isolation backend mounts a read-only project only with a
-                // retained materialization proof, which this scratch checkout
-                // does not carry. Its integrity is the inventory below,
+                // Starts as a writable scratch; a candidate integration's view
+                // is proved and handed to the wrapper read-only once its mount
+                // targets exist (below). Its integrity is also the inventory,
                 // compared once the process tree has settled.
                 ryeos_engine::isolation::IsolationProjectAuthority::EphemeralScratch,
                 None,
@@ -5441,6 +5454,9 @@ pub(crate) fn prepare_process_inputs(
         (private_copy || pinned_read_only_private_root || candidate_integration_private_root)
             .then(super::external_content::private_materialization_budget)
             .transpose()?;
+    // The checkout's own proof, kept for a candidate integration so its prepared
+    // view can be proved once the mount targets exist.
+    let mut candidate_checkout_proof = None;
     if pinned_read_only_private_root || candidate_integration_private_root {
         let snapshot_hash = pinned_read_only_generation
             .as_ref()
@@ -5474,6 +5490,9 @@ pub(crate) fn prepare_process_inputs(
             .as_ref()
             .expect("private pinned project root always has a lifeline")
             .retain_lease(generation_lease);
+        if candidate_integration_private_root {
+            candidate_checkout_proof = Some(source_materialization.clone());
+        }
         if let Some(capture_hash) = pinned_read_only_generation
             .as_ref()
             .and_then(|generation| generation.output_capture_hash.as_deref())
@@ -5565,6 +5584,7 @@ pub(crate) fn prepare_process_inputs(
             )?,
         )
     };
+    let mut prepared_view_targets = Vec::new();
     if prepares_mount_targets(
         live_private_root,
         pinned_read_only_private_root,
@@ -5578,6 +5598,7 @@ pub(crate) fn prepare_process_inputs(
         if let Some(external) = external.as_ref() {
             for (relative, kind) in external.project_mount_targets() {
                 prepare_sparse_input_mount_target(root, relative, kind)?;
+                prepared_view_targets.push(prepared_view_target(relative, kind));
             }
         }
         if source_placement == super::source_closure::SourceMountPlacement::Project
@@ -5589,6 +5610,10 @@ pub(crate) fn prepare_process_inputs(
                 &relative,
                 ryeos_engine::external_content::ExternalContentKind::Tree,
             )?;
+            prepared_view_targets.push(prepared_view_target(
+                &relative,
+                ryeos_engine::external_content::ExternalContentKind::Tree,
+            ));
         }
     }
     if let Some(budget) = budget.as_ref() {
@@ -5605,6 +5630,16 @@ pub(crate) fn prepare_process_inputs(
             .ok_or_else(|| anyhow::anyhow!("candidate integration view lost its owner"))?;
         install_integration_view_baseline(root, INTEGRATION_VIEW_BOUNDS)?;
     }
+    // The candidate's prepared view (the snapshot's files plus exactly the
+    // mount targets above) is proved read-only for the wrapper: a write fails
+    // at the process, and the exit comparison above stays as the second check.
+    let candidate_view_proof = candidate_checkout_proof
+        .map(|checkout| checkout.with_prepared_targets(&prepared_view_targets))
+        .transpose()
+        .context("prove the candidate integration's prepared view")?;
+    if candidate_view_proof.is_some() {
+        isolation_project_authority = ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly;
+    }
     // A sourced tool's private root is discarded with the process: inventory
     // it now so a write there is named when the process tree settles.
     if live_private_root {
@@ -5613,7 +5648,13 @@ pub(crate) fn prepare_process_inputs(
             .ok_or_else(|| anyhow::anyhow!("sparse input root lost its owner"))?;
         discarded_writes::install_baseline(root)?;
     }
-    let isolation_immutable_project = if isolation_project_authority
+    let isolation_immutable_project = if let Some(proof) = candidate_view_proof {
+        anyhow::ensure!(
+            proof.owns_path(&path)?,
+            "candidate integration view proof does not own its scratch root"
+        );
+        Some(proof)
+    } else if isolation_project_authority
         == ryeos_engine::isolation::IsolationProjectAuthority::ReadOnly
     {
         let proof = provenance.execution_input_materialization();
