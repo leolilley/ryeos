@@ -34,7 +34,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
   CARGO_INCREMENTAL: "0"
   VERDICT_CONTEXT: next-verdict (compile+policy)
 
@@ -61,12 +60,6 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
-
-      - name: Plain rustc
-        id: sccache
-        uses: ./.github/actions/sccache-or-plain
-        with:
-          off: "true"
 
       # Read the CI workflow's crate cache; never save one.
       - name: Restore cargo artifacts
