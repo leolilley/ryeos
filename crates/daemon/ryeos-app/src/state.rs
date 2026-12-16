@@ -449,12 +449,12 @@ pub mod test_support {
             &ryeos_runtime::grant_check::Target::undeclared(),
         ) {
             Ok(proof) => (descriptor.handler)(params, ctx, proof, state),
-            Err(refusal) => Box::pin(async move {
-                Err(anyhow::anyhow!(
-                    "the gate refused {}: {refusal}",
-                    descriptor.service_ref
-                ))
-            }),
+            Err(refusal) => {
+                let service_ref = descriptor.service_ref;
+                Box::pin(async move {
+                    Err(anyhow::anyhow!("the gate refused {service_ref}: {refusal}"))
+                })
+            }
         }
     }
 
