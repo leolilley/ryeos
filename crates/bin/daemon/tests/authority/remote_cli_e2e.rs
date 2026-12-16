@@ -168,12 +168,21 @@ async fn a_peer_that_never_admitted_this_node_refuses_a_bundle_install() -> Resu
         "a peer that never admitted this node accepted a bundle install: {}",
         printed(&refused)
     );
-    // Today the peer's 401 reaches the CLI wrapped in the origin's own 500
-    // `internal` answer; the test pins that the peer refused, not its code.
-    let stderr = String::from_utf8_lossy(&refused.stderr);
+    // The peer's 401 reaches the CLI as the typed `remote_http_error` with the peer's own status and,
+    // when the peer's body carries one, its own typed code: never the origin's 500 `internal`.
+    let stdout = String::from_utf8_lossy(&refused.stdout);
+    let value: Value = serde_json::from_str(stdout.trim_end())
+        .with_context(|| format!("the refusal printed no JSON error: {}", printed(&refused)))?;
+    let error = &value["error"];
     ensure!(
-        stderr.contains("/bundle/export returned 401 Unauthorized"),
-        "the refusal was not the peer's: {}",
+        error["code"] == "remote_http_error",
+        "the refusal was not typed as the peer's: {}",
+        printed(&refused)
+    );
+    let details = error["details"].to_string();
+    ensure!(
+        details.contains("401") && details.contains("/bundle/export"),
+        "the refusal does not carry the peer's status and url: {}",
         printed(&refused)
     );
     Ok(())
