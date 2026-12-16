@@ -9503,7 +9503,14 @@ fn integration_view_refusal_within(
 /// non-operator owner, so the reason lives in the operator-side diagnostics
 /// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
-    json!({ "code": "engine_error", "step": step })
+    typed_failure("engine_error", step)
+}
+
+/// The stored error of a failed thread: a code and the step that failed, never
+/// a cause chain, path or OS message. The reason goes to the diagnostics
+/// record through [`record_engine_error_diagnostics`].
+pub(crate) fn typed_failure(code: &str, step: &str) -> serde_json::Value {
+    json!({ "code": code, "step": step })
 }
 
 /// The reason a launch ended in `engine_error`: the error's cause chain,
@@ -9551,7 +9558,7 @@ fn bound_reason(reason: String) -> String {
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
 /// the failure path it describes.
-fn record_engine_error_diagnostics(
+pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
