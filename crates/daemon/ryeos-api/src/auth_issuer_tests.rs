@@ -72,6 +72,17 @@ fn grant(
     issued: Issuance,
     capabilities: &[(&str, GrantScope)],
 ) {
+    grant_requiring(state, key, issued, capabilities, Vec::new());
+}
+
+/// [`grant`] whose grant requires `conditions`.
+fn grant_requiring(
+    state: &AppState,
+    key: &SigningKey,
+    issued: Issuance,
+    capabilities: &[(&str, GrantScope)],
+    conditions: Vec<ryeos_node_runtime::condition::Condition>,
+) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
@@ -88,7 +99,7 @@ fn grant(
                     resources: None,
                 })
                 .collect(),
-            conditions: Vec::new(),
+            conditions,
         },
         "2026-01-01T00:00:00Z",
         &GrantTerms {
@@ -116,6 +127,20 @@ fn read_entry(state: &AppState, key: &SigningKey, nonce: &str) -> Judged {
 
 /// How `key`'s presented grant judges its `capability` entry now.
 fn entry(state: &AppState, key: &SigningKey, nonce: &str, capability: &str) -> Judged {
+    let principal = admit(state, key, nonce)
+        .unwrap_or_else(|error| panic!("{nonce}: the request is not admitted: {error}"));
+    principal
+        .caller_grant
+        .expect("a key acting in its own right carries its grant")
+        .entries
+        .into_iter()
+        .find(|entry| entry.capability == capability)
+        .unwrap_or_else(|| panic!("{nonce}: the grant has no {capability} entry"))
+        .conditions
+}
+
+/// One signed request from `key` over the network, as admission answers it.
+fn admit(state: &AppState, key: &SigningKey, nonce: &str) -> Result<Principal, RequestAuthError> {
     let uri: axum::http::Uri = "/execute".parse().unwrap();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -145,16 +170,7 @@ fn entry(state: &AppState, key: &SigningKey, nonce: &str, capability: &str) -> J
             .parse()
             .unwrap(),
     );
-    let principal = verify_request_arriving(state, Arrival::Network, "POST", &uri, &headers, b"{}")
-        .unwrap_or_else(|error| panic!("{nonce}: the request is not admitted: {error}"));
-    principal
-        .caller_grant
-        .expect("a key acting in its own right carries its grant")
-        .entries
-        .into_iter()
-        .find(|entry| entry.capability == capability)
-        .unwrap_or_else(|| panic!("{nonce}: the grant has no {capability} entry"))
-        .conditions
+    verify_request_arriving(state, Arrival::Network, "POST", &uri, &headers, b"{}")
 }
 
 fn not_holding(judged: &Judged, link: &PrincipalId) -> bool {
@@ -409,5 +425,171 @@ fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_
         }
         Err(other) => panic!("refused for another cause: {other}"),
         Ok(_) => panic!("admitted although the issuer's key cannot be resolved"),
+    }
+}
+
+/// The custody condition the tests' issuer holds `READ` under.
+fn custody_condition() -> ryeos_node_runtime::condition::Condition {
+    use ryeos_node_runtime::condition::KeyCustody;
+    ryeos_node_runtime::condition::Condition::Custody {
+        accepted: vec![KeyCustody::File, KeyCustody::HardwareStore],
+    }
+}
+
+/// `issuer` asks the node, through `authorize-key`, to pass `READ` on to
+/// `receiver`, stating the receiver's custody as `custody`.
+fn pass_read_on(
+    state: &std::sync::Arc<AppState>,
+    issuer: &SigningKey,
+    receiver: &SigningKey,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
+) -> crate::handler_error::HandlerResult<serde_json::Value> {
+    let context = crate::handler_context::HandlerContext::new(
+        fingerprint(issuer),
+        vec![READ.to_owned()],
+        true,
+    )
+    .with_signed_request_digest(Some("d".repeat(64)));
+    let request = crate::handlers::authorize_key::Request {
+        public_key: format!(
+            "ed25519:{}",
+            base64::engine::general_purpose::STANDARD.encode(receiver.verifying_key().as_bytes())
+        ),
+        label: "receiver".to_owned(),
+        scopes: vec![READ.to_owned()],
+        lifetime_secs: None,
+        custody,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(crate::handlers::authorize_key::handle(
+        request,
+        context,
+        state.clone(),
+    ))
+}
+
+#[test]
+fn a_holder_under_a_custody_condition_passes_it_on_with_the_receivers_custody_and_the_receiver_acts()
+ {
+    use ryeos_node_runtime::condition::KeyCustody;
+    let (issuer, receiver) = (
+        SigningKey::from_bytes(&[155u8; 32]),
+        SigningKey::from_bytes(&[156u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        vec![custody_condition()],
+    );
+    let state = std::sync::Arc::new(state);
+    pass_read_on(&state, &issuer, &receiver, Some(KeyCustody::HardwareStore)).unwrap();
+
+    let written = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint(&receiver),
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(written.content.conditions, vec![custody_condition()]);
+    assert_eq!(written.issued.custody, Some(KeyCustody::HardwareStore));
+    assert!(written.issued.was_passed_on_by(&fingerprint(&issuer)));
+    // The receiver meets the carried condition with the custody stated for
+    // it, and its issuer covers what it was passed.
+    assert_eq!(read_entry(&state, &receiver, "receiver-acts"), Judged::Met);
+}
+
+#[test]
+fn passing_on_under_a_custody_condition_without_the_receivers_custody_is_refused_at_write() {
+    let (issuer, receiver) = (
+        SigningKey::from_bytes(&[157u8; 32]),
+        SigningKey::from_bytes(&[158u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        vec![custody_condition()],
+    );
+    let state = std::sync::Arc::new(state);
+    match pass_read_on(&state, &issuer, &receiver, None).unwrap_err() {
+        crate::handler_error::HandlerError::Structured { code, status, .. } => {
+            assert_eq!(code, "grant_custody_missing");
+            assert_eq!(status, 400);
+        }
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+    assert!(
+        ryeos_node_runtime::identity::load_verified_authorized_key(
+            &fingerprint(&receiver),
+            &state.config.authorized_keys_dir,
+            &state.identity,
+        )
+        .unwrap()
+        .is_none(),
+        "a refused pass-on writes no grant"
+    );
+}
+
+#[test]
+fn a_receiver_whose_stated_custody_the_condition_does_not_accept_is_refused_when_it_acts() {
+    use ryeos_node_runtime::condition::KeyCustody;
+    let (issuer, browser, volume) = (
+        SigningKey::from_bytes(&[159u8; 32]),
+        SigningKey::from_bytes(&[160u8; 32]),
+        SigningKey::from_bytes(&[161u8; 32]),
+    );
+    let (_tmp, _store_owner, state) = node(&[&issuer, &browser, &volume]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        vec![custody_condition()],
+    );
+    let state = std::sync::Arc::new(state);
+    // Written as stated: a browser store is not among the accepted, and a key
+    // file on this node's volume is never met by a statement.
+    for (receiver, custody) in [
+        (&browser, KeyCustody::BrowserNonExtractable),
+        (&volume, KeyCustody::NodeVolumeFile),
+    ] {
+        pass_read_on(&state, &issuer, receiver, Some(custody)).unwrap();
+        match admit(&state, receiver, &format!("receiver-{custody:?}")) {
+            Err(RequestAuthError::Condition(unmet)) => {
+                assert_eq!(unmet.code(), "condition_unmet");
+                assert!(unmet.found.contains("stated at authorization"), "{unmet}");
+            }
+            Err(other) => panic!("refused for another cause: {other}"),
+            Ok(_) => panic!("admitted although its stated custody is not accepted"),
+        }
+    }
+}
+
+#[test]
+fn the_issuers_own_custody_is_still_judged_on_its_own_request() {
+    let issuer = SigningKey::from_bytes(&[162u8; 32]);
+    let (_tmp, _store_owner, state) = node(&[&issuer]);
+    grant_requiring(
+        &state,
+        &issuer,
+        admitted(&state, &issuer),
+        &[("*", GrantScope::Any)],
+        vec![custody_condition()],
+    );
+    match admit(&state, &issuer, "issuer-unstated") {
+        Err(RequestAuthError::Condition(unmet)) => {
+            assert!(unmet.found.contains("none stated"), "{unmet}")
+        }
+        Err(other) => panic!("refused for another cause: {other}"),
+        Ok(_) => panic!("the issuer acted with no custody stated for its own key"),
     }
 }

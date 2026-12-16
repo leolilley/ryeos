@@ -340,7 +340,8 @@ fn require_custody_agrees(
     stated: KeyCustody,
 ) -> Result<()> {
     let found =
-        match ryeos_node_runtime::condition::key_custody(app_root, node_fp, trust, holder_fp) {
+        match ryeos_node_runtime::condition::key_custody(app_root, node_fp, trust, holder_fp, None)
+        {
             Some((found, CustodyProof::FoundByNode)) => Some(found),
             _ => None,
         };

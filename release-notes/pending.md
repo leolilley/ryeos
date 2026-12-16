@@ -272,6 +272,18 @@ The full role's wildcard is passed on (`pass_on: true`): a holder of the full
 role may pass on what it holds, and no more. Rotating the operator key keeps
 the grant's roles and states the new key's custody, never the old one's.
 
+A grant passed on carries the conditions of the issuer's entries that give
+what it passes, so passing on never sheds one. When one of them asks where
+the holder's key is held (the full role's does), `authorize-key` and
+`authorize-client` take the receiving key's custody (`custody`: `file`,
+`hardware_store` or `browser_non_extractable`) and refuse without it
+(`grant_custody_missing`). The grant records the statement; admission reads it
+for that key, labelled "stated at authorization", the same way as a custody
+stated at genesis: `node_volume_file` is never met by it, and one the node's
+finding, its genesis or the key's pinned record contradicts is refused at the
+write (`grant_custody_conflict`) or, when a record pinned later disagrees, at
+use with `custody_conflict`.
+
 ## Cuts
 
 ### clean-cut

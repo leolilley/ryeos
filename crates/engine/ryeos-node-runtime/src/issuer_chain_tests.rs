@@ -245,10 +245,9 @@ fn a_grant_an_identity_passed_on_to_its_own_key_is_judged_against_its_other_gran
     assert_eq!(dead.len(), 2);
 }
 
-/// The shipped full role's wildcard carries a custody condition. What
-/// `authorize_key` asks the issuer to hold (the name at scope any, with no
-/// condition) is not covered by it: today a first holder under the full role
-/// cannot pass anything on. This records the answer as it stands.
+/// The shipped full role's wildcard carries a custody condition. A passed
+/// grant with no condition is wider than it and is not covered; one carrying
+/// the same condition is, which is what the issuer's entry passes on.
 #[test]
 fn a_custody_conditioned_wildcard_does_not_cover_a_passed_holding_with_no_condition() {
     use crate::condition::{Condition, KeyCustody};
@@ -277,4 +276,43 @@ fn a_custody_conditioned_wildcard_does_not_cover_a_passed_holding_with_no_condit
         issuer_holds(&a, &[full], &carrying),
         "a passed grant carrying the same condition is covered"
     );
+}
+
+#[test]
+fn the_conditions_passed_on_are_those_of_the_most_specific_shareable_entries() {
+    use crate::condition::{Condition, KeyCustody};
+    let custody = Condition::Custody {
+        accepted: vec![KeyCustody::File, KeyCustody::HardwareStore],
+    };
+    let local = Condition::LocalSocket {};
+    let full = Holding {
+        conditions: vec![custody.clone()],
+        ..holding("*", Scope::Any)
+    };
+    assert_eq!(
+        conditions_passed_on(std::slice::from_ref(&full), READ),
+        vec![custody.clone()]
+    );
+    // A more specific entry for the name governs it, with its own conditions.
+    let exact = Holding {
+        conditions: vec![local.clone()],
+        ..holding(READ, Scope::Any)
+    };
+    assert_eq!(
+        conditions_passed_on(&[full.clone(), exact.clone()], READ),
+        vec![local]
+    );
+    // An entry that may not be passed on gives nothing to carry.
+    let kept = Holding {
+        pass_on: false,
+        ..full.clone()
+    };
+    assert!(conditions_passed_on(&[kept], READ).is_empty());
+    // What it gives is covered: the passed holding carrying it is held.
+    let a = id('1');
+    let carrying = Holding {
+        conditions: conditions_passed_on(std::slice::from_ref(&full), READ),
+        ..holding(READ, Scope::Any)
+    };
+    assert!(issuer_holds(&a, &[full], &carrying));
 }

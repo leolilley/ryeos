@@ -125,7 +125,8 @@ fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
             &state,
             &report.node_key_fingerprint,
             &trust,
-            &report.user_key_fingerprint
+            &report.user_key_fingerprint,
+            None
         ),
         Some((
             KeyCustody::NodeVolumeFile,
@@ -189,6 +190,7 @@ fn a_supplied_key_with_its_custody_stated_holds_the_full_role_stated_at_genesis(
         &report.node_key_fingerprint,
         &trust,
         &report.user_key_fingerprint,
+        None,
     );
     assert_eq!(
         custody,
@@ -217,7 +219,8 @@ fn a_supplied_key_with_its_custody_stated_holds_the_full_role_stated_at_genesis(
             &state,
             &report.node_key_fingerprint,
             &trust,
-            &"c".repeat(64)
+            &"c".repeat(64),
+            None
         ),
         None
     );

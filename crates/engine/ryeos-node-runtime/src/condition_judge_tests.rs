@@ -168,9 +168,9 @@ fn a_custody_stated_at_genesis_is_labelled_so_and_never_counts_as_found() {
 
 #[test]
 fn genesis_and_a_pinned_record_that_disagree_are_refused_naming_both() {
-    use crate::condition::stated_custody;
+    use crate::condition::{NodeStatement, stated_custody};
     assert_eq!(
-        stated_custody(Some(KeyCustody::File), None),
+        stated_custody(Some((KeyCustody::File, NodeStatement::Genesis)), None),
         Some((KeyCustody::File, CustodyProof::StatedAtGenesis))
     );
     assert_eq!(
@@ -178,11 +178,17 @@ fn genesis_and_a_pinned_record_that_disagree_are_refused_naming_both() {
         Some((KeyCustody::HardwareStore, CustodyProof::StatedByDevice))
     );
     assert_eq!(
-        stated_custody(Some(KeyCustody::File), Some(KeyCustody::File)),
+        stated_custody(
+            Some((KeyCustody::File, NodeStatement::Genesis)),
+            Some(KeyCustody::File)
+        ),
         Some((KeyCustody::File, CustodyProof::StatedAtGenesis))
     );
     assert_eq!(stated_custody(None, None), None);
-    let conflict = stated_custody(Some(KeyCustody::File), Some(KeyCustody::HardwareStore));
+    let conflict = stated_custody(
+        Some((KeyCustody::File, NodeStatement::Genesis)),
+        Some(KeyCustody::HardwareStore),
+    );
     let custody = condition("fact: custody\naccepted: [file, hardware_store]");
     let error = refused(
         &custody,
@@ -197,6 +203,65 @@ fn genesis_and_a_pinned_record_that_disagree_are_refused_naming_both() {
         error
             .found
             .contains("the pinned record states hardware_store"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_custody_stated_at_authorization_is_labelled_so_and_never_counts_as_found() {
+    use crate::condition::{NodeStatement, stated_custody};
+    let custody = condition("fact: custody\naccepted: [file, hardware_store, node_volume_file]");
+    let at_authorization = |value| RequestFacts {
+        custody: stated_custody(Some((value, NodeStatement::Authorization)), None),
+        ..RequestFacts::default()
+    };
+    custody.judge(&at_authorization(KeyCustody::File)).unwrap();
+    custody
+        .judge(&at_authorization(KeyCustody::HardwareStore))
+        .unwrap();
+    let error = refused(&custody, &at_authorization(KeyCustody::NodeVolumeFile));
+    assert!(error.found.contains("stated at authorization"), "{error}");
+    assert!(error.found.contains("not found by the node"), "{error}");
+    let outside = refused(
+        &condition("fact: custody\naccepted: [hardware_store]"),
+        &at_authorization(KeyCustody::File),
+    );
+    assert_eq!(outside.code(), "condition_unmet");
+    assert!(
+        outside.found.contains("file (stated at authorization"),
+        "{outside}"
+    );
+}
+
+#[test]
+fn an_authorization_and_a_pinned_record_that_disagree_are_refused_naming_both() {
+    use crate::condition::{NodeStatement, stated_custody};
+    assert_eq!(
+        stated_custody(
+            Some((KeyCustody::File, NodeStatement::Authorization)),
+            Some(KeyCustody::File)
+        ),
+        Some((KeyCustody::File, CustodyProof::StatedAtAuthorization))
+    );
+    let error = refused(
+        &condition("fact: custody\naccepted: [file, hardware_store]"),
+        &RequestFacts {
+            custody: stated_custody(
+                Some((KeyCustody::HardwareStore, NodeStatement::Authorization)),
+                Some(KeyCustody::File),
+            ),
+            ..RequestFacts::default()
+        },
+    );
+    assert!(error.found.starts_with("custody_conflict"), "{error}");
+    assert!(
+        error
+            .found
+            .contains("its authorization states hardware_store"),
+        "{error}"
+    );
+    assert!(
+        error.found.contains("the pinned record states file"),
         "{error}"
     );
 }

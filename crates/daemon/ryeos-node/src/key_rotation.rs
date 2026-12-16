@@ -669,6 +669,7 @@ fn rotated_grant_content(
             &node_fingerprint,
             &trust,
             new_fingerprint,
+            None,
         )
         .with_context(|| {
             format!(

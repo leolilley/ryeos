@@ -92,12 +92,37 @@ pub enum CustodyProof {
     /// The key's holder stated it when it ran the node's first run, and the
     /// node's genesis record holds it; the node cannot check it.
     StatedAtGenesis,
-    /// Genesis and the key's pinned principal record state different
-    /// custodies. Nothing is accepted until one key replaces the other.
+    /// The issuer that passed the key's grant on stated it, and the grant
+    /// records it; the node cannot check it.
+    StatedAtAuthorization,
+    /// The node's own record of the key (its genesis or the grant that
+    /// passed something on to it) and the key's pinned principal record
+    /// state different custodies. Nothing is accepted until one key replaces
+    /// the other.
     Conflicting {
-        genesis: KeyCustody,
+        stated: KeyCustody,
+        at: NodeStatement,
         record: KeyCustody,
     },
+}
+
+/// Where the node itself recorded a custody someone stated for a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeStatement {
+    /// The node's genesis record, for a key it names as a holder's.
+    Genesis,
+    /// The grant passed on to the key, as its issuer stated it.
+    Authorization,
+}
+
+impl NodeStatement {
+    fn says(self) -> &'static str {
+        match self {
+            Self::Genesis => "genesis states",
+            Self::Authorization => "its authorization states",
+        }
+    }
 }
 
 impl CustodyProof {
@@ -108,7 +133,15 @@ impl CustodyProof {
             }
             Self::StatedByDevice => "stated by the device",
             Self::StatedAtGenesis => "stated at genesis",
-            Self::Conflicting { .. } => "stated differently at genesis and by the device",
+            Self::StatedAtAuthorization => "stated at authorization by its issuer",
+            Self::Conflicting {
+                at: NodeStatement::Genesis,
+                ..
+            } => "stated differently at genesis and by the device",
+            Self::Conflicting {
+                at: NodeStatement::Authorization,
+                ..
+            } => "stated differently at authorization and by the device",
         }
     }
 }
@@ -198,11 +231,12 @@ impl Condition {
                 match custody {
                     // Two statements that disagree are refused whatever is
                     // wanted, naming both.
-                    Some((_, CustodyProof::Conflicting { genesis, record })) => Err(unmet(
+                    Some((_, CustodyProof::Conflicting { stated, at, record })) => Err(unmet(
                         wanted,
                         format!(
-                            "custody_conflict (genesis states {}, the pinned record states {})",
-                            custody_word(*genesis),
+                            "custody_conflict ({} {}, the pinned record states {})",
+                            at.says(),
+                            custody_word(*stated),
                             custody_word(*record)
                         ),
                     )),
@@ -241,15 +275,18 @@ impl Condition {
 /// operator's key file under `app_root`, matched by the operator's public
 /// identity and the file's presence (no private key is read). Any other
 /// custody is stated: by the node's genesis record, for a key it names as a
-/// holder's, and by the key's principal record in `trust`. Where both state
-/// one and they differ, the answer is a conflict that no condition accepts;
-/// a genesis record that does not read is treated the same way. The live
-/// admission and a stopped-node call both work custody out here.
+/// holder's; by the issuer that passed the key's grant on (`authorized`,
+/// from that grant); and by the key's principal record in `trust`. The node's
+/// own record is genesis, else the grant. Where it and the pinned record both
+/// state one and they differ, the answer is a conflict that no condition
+/// accepts; a genesis record that does not read is treated the same way. The
+/// live admission and a stopped-node call both work custody out here.
 pub fn key_custody(
     app_root: &std::path::Path,
     node_fingerprint: &str,
     trust: &ryeos_engine::trust::TrustStore,
     fingerprint: &str,
+    authorized: Option<KeyCustody>,
 ) -> Option<(KeyCustody, CustodyProof)> {
     if fingerprint == node_fingerprint || operator_key_on_volume(app_root, fingerprint) {
         return Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode));
@@ -262,21 +299,29 @@ pub fn key_custody(
             return Some((KeyCustody::Unknown, CustodyProof::StatedAtGenesis));
         }
     };
-    stated_custody(genesis, record)
+    let node_side = genesis
+        .map(|custody| (custody, NodeStatement::Genesis))
+        .or(authorized.map(|custody| (custody, NodeStatement::Authorization)));
+    stated_custody(node_side, record)
 }
 
-/// The one answer two custody statements give: either alone, both when they
-/// agree, a conflict when they differ.
+/// The one answer two custody statements give, the node's own record's and
+/// the pinned record's: either alone, both when they agree, a conflict when
+/// they differ.
 pub fn stated_custody(
-    genesis: Option<KeyCustody>,
+    node_side: Option<(KeyCustody, NodeStatement)>,
     record: Option<KeyCustody>,
 ) -> Option<(KeyCustody, CustodyProof)> {
-    match (genesis, record) {
-        (Some(genesis), Some(record)) if genesis != record => Some((
+    let proof = |at| match at {
+        NodeStatement::Genesis => CustodyProof::StatedAtGenesis,
+        NodeStatement::Authorization => CustodyProof::StatedAtAuthorization,
+    };
+    match (node_side, record) {
+        (Some((stated, at)), Some(record)) if stated != record => Some((
             KeyCustody::Unknown,
-            CustodyProof::Conflicting { genesis, record },
+            CustodyProof::Conflicting { stated, at, record },
         )),
-        (Some(genesis), _) => Some((genesis, CustodyProof::StatedAtGenesis)),
+        (Some((stated, at)), _) => Some((stated, proof(at))),
         (None, Some(record)) => Some((record, CustodyProof::StatedByDevice)),
         (None, None) => None,
     }
