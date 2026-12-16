@@ -576,6 +576,45 @@ fn shipped_external_codex_profile_is_explicit_and_closed() {
     assert!(profile["credential_subject"].is_object());
 }
 
+/// Wait until no process holds `path` open. A file this test just wrote is
+/// executed next; a child forked by another test thread while the write was
+/// open keeps the descriptor until it execs, and executing the file in that
+/// window fails with ETXTBSY (exit 126 from a shell). Every other holder is
+/// named if one stays past the deadline.
+fn wait_until_no_process_holds_open(path: &Path) {
+    let target = path.canonicalize().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let mut holders = Vec::new();
+        for process in std::fs::read_dir("/proc").unwrap().flatten() {
+            let name = process.file_name();
+            let Some(pid) = name
+                .to_str()
+                .filter(|name| name.bytes().all(|b| b.is_ascii_digit()))
+            else {
+                continue;
+            };
+            let Ok(descriptors) = std::fs::read_dir(process.path().join("fd")) else {
+                continue;
+            };
+            if descriptors.flatten().any(|descriptor| {
+                std::fs::read_link(descriptor.path()).is_ok_and(|link| link == target)
+            }) {
+                holders.push(pid.to_owned());
+            }
+        }
+        if holders.is_empty() {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} is still held open by processes {holders:?}",
+            target.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 fn install_joined_runtime_files(runtime: &Path) {
     std::fs::create_dir_all(runtime.join("bin")).unwrap();
     let candidate = Path::new(env!(
@@ -590,6 +629,7 @@ fn install_joined_runtime_files(runtime: &Path) {
     ] {
         std::fs::copy(source, &destination).unwrap();
         std::fs::set_permissions(&destination, std::fs::Permissions::from_mode(0o700)).unwrap();
+        wait_until_no_process_holds_open(&destination);
     }
     lillux::platform::install_native_runtime_libraries(runtime, &[candidate, provider]).unwrap();
 }
@@ -4497,6 +4537,7 @@ async fn run_production_tls_candidate(
             std::fs::Permissions::from_mode(0o700),
         )
         .unwrap();
+        wait_until_no_process_holds_open(&runtime.path().join("bin/codex"));
     } else {
         install_joined_runtime_files(runtime.path());
     }
@@ -6317,8 +6358,9 @@ fn structured_service_refusal(error: &anyhow::Error) -> (&str, &serde_json::Valu
 /// Integrate qualified C through the writing wrapper. The wrapper holds
 /// nothing beyond the empty ceiling, so it is admitted and launches; it writes
 /// one file into its view and reads it back. The executor compares the view
-/// with what it prepared once the process tree has settled, and refuses the
-/// integration, typed candidate_integration_wrapper_wrote, naming the path.
+/// with what it prepared once the process tree has settled. The view is
+/// mounted read-only, so the write fails inside the wrapper (EROFS) and the
+/// integration fails with the wrapper's exit code.
 /// No integrated generation exists, so nothing can publish: HEAD stays B and
 /// publication still refuses the unintegrated bounded C.
 #[allow(clippy::too_many_arguments)]
@@ -6359,19 +6401,23 @@ async fn integrate_with_writing_wrapper_and_refuse(
         integration_terminal.outcome_code,
         integration_terminal.error,
     );
+    // The view is mounted read-only, so the wrapper's own write fails inside
+    // the process (EROFS) and the thread ends with the wrapper's exit code.
     assert_eq!(
         integration_terminal.outcome_code.as_deref(),
-        Some("candidate_integration_wrapper_wrote")
+        Some("exit:1"),
+        "the wrapper's write into its read-only view fails in the process: {:#?}",
+        integration_terminal.error,
     );
-    let error = integration_terminal
-        .error
-        .as_ref()
-        .expect("the refusal carries its typed error");
-    assert_eq!(error["code"], "candidate_integration_wrapper_wrote");
-    assert_eq!(error["path"], WRITING_INTEGRATION_PATH);
+    // A failed run may name the view it ran in, which is the candidate itself
+    // (nothing was written); it never names a new generation.
     assert!(
-        integration_terminal.result_project_snapshot_hash.is_none(),
-        "a refused integration freezes no generation"
+        integration_terminal
+            .result_project_snapshot_hash
+            .as_deref()
+            .is_none_or(|hash| hash == candidate_snapshot_hash),
+        "a refused integration freezes no new generation: {:?}",
+        integration_terminal.result_project_snapshot_hash,
     );
     // No integration completion and no publication reservation was recorded,
     // on the integration's own chain or on the worker's.
