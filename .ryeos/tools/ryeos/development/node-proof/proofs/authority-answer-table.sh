@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T05:23:35Z:20481f8b8374492ee09e34e67586fe32ac6e49bf0b69da09839f72bec1c6fd0e:JweU/wcheAlcvkSOLxXShp48yhDswqYF/BOJVz+n8z8ethgrE8g/mQZyMftwZDLG1TSg4e1yst50pwZZuBStDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:48:17Z:5a2af33fdb5897c3df72e394c1ae8eaffd3fd6feb9f244cfc2442dd82c03c69d:qxldFC6pueKNaRjp/UmSj4r9FAJWsYw9OMgl17d9zQIUsKxWwwNS1RV9onLJvLE8EEB/GLWuddDbIKt8lssrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -45,7 +45,10 @@
 #
 # Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
 # NODE_PROOF_LOGS. Writes its transcript to
-# $NODE_PROOF_LOGS/authority-answer-table.txt.
+# $NODE_PROOF_LOGS/authority-answer-table.txt, or to the file
+# ANSWER_TABLE_TRANSCRIPT names there. When ANSWER_TABLE_FULL_KEY names the
+# private key file of another holder of the full role, g01_full signs with it
+# instead of the operator's key.
 
 set -euo pipefail
 export LC_ALL=C
@@ -58,7 +61,9 @@ logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
 table="$repo/crates/daemon/ryeos-ui/tests/authority_answer_table.yaml"
-transcript="$logs/authority-answer-table.txt"
+transcript="$logs/${ANSWER_TABLE_TRANSCRIPT:-authority-answer-table.txt}"
+full_key="${ANSWER_TABLE_FULL_KEY:-}"
+[[ -z "$full_key" || -f "$full_key" ]] || { printf 'no key file at %s\n' "$full_key" >&2; exit 2; }
 : >"$transcript"
 
 note() { printf '%s\n' "$*" | tee -a "$transcript"; }
@@ -89,6 +94,7 @@ gate_rows=(remote/doctor sync/jobs/list external-content/stranded)
 note "authority answer table: rows replayed on a real node"
 note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
 note "node: $bind ($app_root)"
+note "full holder for g01_full: ${full_key:-the operator key init made}"
 
 python3 -I -c 'import yaml' 2>/dev/null || { note "FAIL python3 has no yaml module"; exit 1; }
 
@@ -306,6 +312,7 @@ call() { # SHAPE SERVICE PARAMS_JSON
     esac
     local env=(RYEOS_APP_ROOT="$app_root")
     [[ -n "$key" ]] && env+=(RYEOS_CLIENT_KEY="$work/$key.pem")
+    [[ "$shape" == g01_full && -n "$full_key" ]] && env+=(RYEOS_CLIENT_KEY="$full_key")
     [[ -n "$url" ]] && env+=(RYEOSD_URL="$url")
     env "${env[@]}" timeout 120 "$ryeos" execute "service:$service" --no-project --no-stream \
         --input "$params" >"$work/call.out" 2>"$work/call.err" </dev/null || rc=$?
