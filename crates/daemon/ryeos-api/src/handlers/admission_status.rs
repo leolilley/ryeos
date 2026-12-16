@@ -89,7 +89,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:admission/status",
     endpoint: "admission.status",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await

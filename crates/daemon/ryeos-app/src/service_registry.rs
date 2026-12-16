@@ -29,6 +29,7 @@ pub enum ServiceAvailability {
 }
 
 use crate::handler_context::HandlerContext;
+use ryeos_runtime::grant_check::Proof;
 
 /// Type-erased async service handler function.
 ///
@@ -38,6 +39,7 @@ type HandlerFn = Arc<
     dyn Fn(
             Value,
             HandlerContext,
+            Proof,
             Arc<AppState>,
         ) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>>
         + Send
@@ -47,9 +49,15 @@ type HandlerFn = Arc<
 /// Raw fn-pointer form used by per-handler `DESCRIPTOR` constants.
 ///
 /// Plain `fn` (not `Arc<dyn Fn>`) so each handler module can declare a
-/// `pub const DESCRIPTOR: ServiceDescriptor` at module scope.
-pub type RawHandlerFn =
-    fn(Value, HandlerContext, Arc<AppState>) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
+/// `pub const DESCRIPTOR: ServiceDescriptor` at module scope. The [`Proof`]
+/// is the one the gate produced for this call; a handler cannot be reached
+/// without one.
+pub type RawHandlerFn = fn(
+    Value,
+    HandlerContext,
+    Proof,
+    Arc<AppState>,
+) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
 
 /// Single source of truth for a daemon-supported service.
 ///

@@ -5080,7 +5080,7 @@ pub const PREPARE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREPARE_SERVICE,
     endpoint: "worker-placements.prepare",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementPrepareRequest = crate::handler_error::parse_request(params)?;
             prepare(req, ctx, state).await.map_err(Into::into)
@@ -5092,7 +5092,7 @@ pub const PREFLIGHT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_PREFLIGHT_SERVICE,
     endpoint: "worker-placements.preflight",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementPreflightRequest = crate::handler_error::parse_request(params)?;
             preflight(req, ctx, state).await.map_err(Into::into)
@@ -5104,7 +5104,7 @@ pub const ADOPT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ADOPT_SERVICE,
     endpoint: "worker-placements.adopt",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementAdoptRequest = crate::handler_error::parse_request(params)?;
             adopt(req, ctx, state).await.map_err(Into::into)
@@ -5116,7 +5116,7 @@ pub const ABORT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: WORKER_PLACEMENT_ABORT_SERVICE,
     endpoint: "worker-placements.abort",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: WorkerPlacementAbortRequest = crate::handler_error::parse_request(params)?;
             abort(req, ctx, state).await.map_err(Into::into)

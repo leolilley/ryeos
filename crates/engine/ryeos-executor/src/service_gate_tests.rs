@@ -54,7 +54,7 @@ fn the_gate_admits_own_on_the_callers_object_and_refuses_it_on_anothers() {
     let a = pid('a');
     let grant = holding_own(a.clone());
     let proof = gate(Some(&grant), &[], &owned_by(a)).unwrap();
-    assert_eq!(proof.clauses[0].scope, Scope::Own);
+    assert_eq!(proof.clauses()[0].scope, Scope::Own);
 
     let refused = gate(Some(&grant), &[], &owned_by(pid('b'))).unwrap_err();
     assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);

@@ -515,6 +515,7 @@ mod tests {
         fn fake_handler(
             _params: serde_json::Value,
             _ctx: ryeos_app::handler_context::HandlerContext,
+            _proof: ryeos_runtime::grant_check::Proof,
             _state: std::sync::Arc<ryeos_app::state::AppState>,
         ) -> std::pin::Pin<
             Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>,

@@ -330,7 +330,7 @@ pub const ACTIVITY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/activity",
     endpoint: "ui.ryeos.node.activity",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { handle_activity(params, ctx, state).await })
     },
 };

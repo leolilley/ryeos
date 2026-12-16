@@ -89,7 +89,7 @@ async fn dispatch_source(
     view_ref: &str,
     params: Value,
 ) -> anyhow::Result<Value> {
-    (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
         json!({
             "producer": producer,
             "binding": {
@@ -281,7 +281,7 @@ async fn a_field_the_service_tier_withholds_stays_withheld_through_dispatch() {
     // Positive control: the configured operator's own call of the handler,
     // which no tier shapes, holds the fields the tier withholds from a seat.
     let operator = ryeos_ui::test_support::local_operator_context(&state, vec!["*".into()]);
-    let raw = (ryeos_ui::handlers::ui_gc::DESCRIPTOR.handler)(json!({}), operator, state.clone())
+    let raw = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_gc::DESCRIPTOR, json!({}), operator, state.clone())
         .await
         .unwrap_or_else(|error| panic!("gc handler: {}", refusal_text(&error)));
     assert!(raw.get("state").is_some(), "{raw}");

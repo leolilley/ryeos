@@ -110,7 +110,7 @@ async fn ending_a_session_clears_the_cookie_and_refuses_later_requests() {
     let session_id = activated_session(&state);
     let ctx = ryeos_ui::test_support::session_handler_context(&session_id, Vec::new());
 
-    let response = (ryeos_ui::handlers::ui_session_end::DESCRIPTOR.handler)(
+    let response = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_end::DESCRIPTOR, 
         serde_json::json!({}),
         ctx,
         Arc::new(state.clone()),
@@ -135,7 +135,7 @@ async fn ending_a_session_clears_the_cookie_and_refuses_later_requests() {
 #[tokio::test]
 async fn session_end_requires_a_browser_session() {
     let (_tmp, _owner, state) = build_test_state();
-    let error = (ryeos_ui::handlers::ui_session_end::DESCRIPTOR.handler)(
+    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_session_end::DESCRIPTOR, 
         serde_json::json!({}),
         HandlerContext::new("fp:someone".into(), vec!["*".into()], true),
         Arc::new(state),
@@ -151,7 +151,7 @@ async fn session_admin_requires_the_configured_operator() {
     let session_id = activated_session(&state);
     let stranger = || HandlerContext::new("fp:stranger".into(), vec!["*".into()], true);
 
-    let error = (ryeos_ui::handlers::ui_sessions_admin::LIST_DESCRIPTOR.handler)(
+    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_sessions_admin::LIST_DESCRIPTOR, 
         serde_json::json!({}),
         stranger(),
         Arc::new(state.clone()),
@@ -160,7 +160,7 @@ async fn session_admin_requires_the_configured_operator() {
     .expect_err("list is operator-only");
     assert!(format!("{error:#}").contains("configured local operator"));
 
-    let error = (ryeos_ui::handlers::ui_sessions_admin::REVOKE_DESCRIPTOR.handler)(
+    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_sessions_admin::REVOKE_DESCRIPTOR, 
         serde_json::json!({ "session_id": session_id }),
         stranger(),
         Arc::new(state.clone()),

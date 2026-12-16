@@ -166,7 +166,8 @@ async fn arbitrary_event_targets_are_rejected() {
 
     let ctx = ryeos_ui::test_support::session_handler_context(&session_id, vec!["ui.read".into()]);
 
-    let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "target": { "kind": "ref", "ref": "custom.event" },
             "params": { "key": "val" }
@@ -204,7 +205,8 @@ async fn legacy_client_authority_flags_are_rejected() {
         ],
     );
 
-    let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "target": { "kind": "ref", "ref": "service:commands/submit" },
         }),
@@ -253,7 +255,8 @@ async fn session_cookie_required() {
 
     let ctx = HandlerContext::anonymous();
 
-    let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "binding": {
                 "binding_attachment_id": "attachment-fixture",
@@ -306,7 +309,8 @@ async fn session_local_invocation_publishes_to_session_bus() {
         .session_bus
         .subscribe(&session_id);
 
-    let result = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let result = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {
@@ -352,7 +356,8 @@ async fn session_local_invocation_publishes_to_session_bus() {
     // another principal dispatches the same affordance and is refused.
     let (_other_session, other_ctx, other_producer, other_coordinate) =
         test_state::live_shipped_presentation(&state).await;
-    let refused = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let refused = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": other_producer,
             "binding": {
@@ -420,7 +425,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     }
     .derive_identity()
     .unwrap();
-    (ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR,
         serde_json::json!({
             "presentation_id": producer.presentation_id,
             "thread_id": producer.thread_id,
@@ -462,7 +468,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     // A browser cookie is not a key: called outside the compiled dispatch,
     // the core thread list reads it no thread, and a browser path is no
     // parameter of it at all.
-    let node_rows = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
+    let node_rows = ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::threads_list::DESCRIPTOR,
         serde_json::json!({ "limit": 100, "sort": "watch" }),
         ctx.clone(),
         state.clone(),
@@ -471,7 +478,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     .expect("a cookie reads an empty thread list");
     assert_eq!(node_rows["rows"], serde_json::json!([]));
 
-    let project_rows = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
+    let project_rows = ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::threads_list::DESCRIPTOR,
         serde_json::json!({
             "project_path": state.config.app_root,
             "limit": 100,
@@ -484,7 +492,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     .expect_err("a browser path is not a thread list parameter");
     assert!(format!("{project_rows:#}").contains("project_path"));
 
-    let listed = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let listed = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {
@@ -518,7 +527,7 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
         1
     );
 
-    let replayed = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let replayed = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
         serde_json::json!({
             "producer": producer,
             "binding": {
@@ -553,7 +562,8 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
 
     // The default channel is the folded timeline of the same chain: items,
     // not raw events.
-    let folded = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let folded = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {
@@ -648,7 +658,8 @@ async fn a_crafted_call_outside_the_surface_ceiling_is_refused_at_dispatch() {
         } else {
             serde_json::json!({ "kind": "source_parameters", "params": {} })
         };
-        let refused = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+        let refused = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
             serde_json::json!({
                 "producer": producer,
                 "binding": {

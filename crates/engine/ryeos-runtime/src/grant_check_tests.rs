@@ -308,7 +308,7 @@ fn a_public_service_needs_nothing_and_every_clause_must_be_met() {
     let none = grant(None, vec![]);
     assert_eq!(
         Authorizer::new().check(&none, &AuthorizationPolicy::public(), &Target::undeclared()),
-        Ok(Proof::default())
+        Ok(Proof::empty())
     );
     let caller = grant(Some(a()), vec![entry(LIST, Scope::Any)]);
     let both = AuthorizationPolicy::require_all(&[LIST, RESET]);

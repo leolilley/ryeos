@@ -176,7 +176,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     }
     .derive_identity()
     .unwrap();
-    (ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR, 
         json!({
             "presentation_id": producer.presentation_id, "thread_id": producer.thread_id,
             "producer_incarnation": producer.producer_incarnation, "operation_id": operation_id,
@@ -188,7 +188,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     )
     .await
     .expect("acknowledge real prepared operation before admission");
-    let opened = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let opened = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
         request.clone(),
         ctx.clone(),
         state.clone(),
@@ -228,7 +228,7 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
             .status,
         "running"
     );
-    let retried = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let retried = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR, 
         request,
         ctx,
         state.clone(),
