@@ -74,7 +74,13 @@ const ENVIRONMENT_NAMED_FIELDS: &[&str] = &[
     "worker_ref",
     "external_content",
     "configuration.executable_search",
+    "configuration.process_environment",
 ];
+
+/// The one delivered secret the fixture environment adds: the shipped
+/// environment declares the delivered-secret credential contract but names no
+/// secret, so a node can only start the session once an environment names one.
+const SECRET_NAME: &str = "OPENCODE_DOUBLE_TOKEN";
 
 /// The double's one session id.
 const SESSION_ID: &str = "ses_double00000000000000000001";
@@ -116,6 +122,8 @@ fn fixture_environment_body() -> Result<String> {
     document["worker_ref"] = Yaml::from(WORKER_REF);
     document["external_content"] = Yaml::Sequence(Vec::new());
     document["configuration"]["executable_search"] = Yaml::Sequence(Vec::new());
+    document["configuration"]["process_environment"][SECRET_NAME] =
+        serde_yaml::from_str(&format!("{{kind: delivered_secret, name: {SECRET_NAME}}}"))?;
     Ok(serde_yaml::to_string(&document)?)
 }
 
@@ -245,7 +253,7 @@ fn plant_opencode_double(state_path: &Path, fixture: &FastFixture, control: &Pat
     )?;
     let store = open_daemon_state(state_path)?;
     store.create_credential_profile(NewCredentialProfile {
-        activation: CredentialActivation::Ceremony,
+        activation: CredentialActivation::delivered_secret([SECRET_NAME])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &owner_principal,
         owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
@@ -258,23 +266,38 @@ fn plant_opencode_double(state_path: &Path, fixture: &FastFixture, control: &Pat
             .principal,
         home_id: BUNDLE_NAME,
     })?;
-    let lock_id = "credential-enrollment:opencode-session-double";
-    store.acquire_credential_profile(CREDENTIAL_PROFILE_ID, &owner_principal, lock_id)?;
-    let login_id = "credential-login:opencode-session-double";
-    let epoch = store.begin_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
-        lillux::time::timestamp_millis() + 60_000,
+    plant_vault_secret(state_path, fixture, &owner_principal)
+}
+
+/// The vault holds the one secret and its name ceiling admits the operator as
+/// its only recipient and writer.
+fn plant_vault_secret(state_path: &Path, fixture: &FastFixture, operator: &str) -> Result<()> {
+    let vault_dir = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault");
+    let secret_key = lillux::vault::VaultSecretKey::generate();
+    lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &secret_key)?;
+    let public_key = secret_key.public_key();
+    lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &public_key)?;
+    ryeos_app::vault::write_sealed_secrets(
+        &ryeos_app::vault::default_sealed_store_path(state_path),
+        &public_key,
+        &std::collections::HashMap::from([(SECRET_NAME.to_owned(), "double-token".to_owned())]),
     )?;
-    store.complete_credential_enrollment(
-        CREDENTIAL_PROFILE_ID,
-        lock_id,
-        login_id,
-        epoch,
-        &json!({"email": "double@example.test", "type": "chatgpt"}),
+    let only_operator = json!({"principals": [operator], "capabilities": []});
+    let body = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "names": [{
+            "name": SECRET_NAME,
+            "recipients": only_operator,
+            "writers": only_operator,
+        }],
+    }))?;
+    std::fs::write(
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
+        lillux::signature::sign_content(&body, &fixture.node, "#", None),
     )?;
-    store.release_credential_profile(CREDENTIAL_PROFILE_ID, lock_id)?;
     Ok(())
 }
 
@@ -792,6 +815,16 @@ fn fixtures_differ_from_the_shipped_items_only_in_named_fields() -> Result<()> {
         Yaml::from("worker:opencode-session-double/hosted")
     );
     assert_eq!(environment["external_content"], Yaml::Sequence(Vec::new()));
+    // The environment keeps every shipped process variable and adds only the
+    // one delivered secret.
+    let mut shipped_variables =
+        shipped_document(SHIPPED_ENVIRONMENT)?["configuration"]["process_environment"].clone();
+    shipped_variables[SECRET_NAME] =
+        serde_yaml::from_str(&format!("{{kind: delivered_secret, name: {SECRET_NAME}}}"))?;
+    assert_eq!(
+        environment["configuration"]["process_environment"],
+        shipped_variables
+    );
     assert_eq!(
         environment["configuration"]["executable_search"],
         Yaml::Sequence(Vec::new())
