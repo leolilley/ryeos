@@ -9557,6 +9557,11 @@ fn bound_reason(reason: String) -> String {
     format!("{}...", &reason[..end])
 }
 
+/// Record a reason given as text (redacted and bounded) for `step`.
+pub(crate) fn record_reason_text(state: &AppState, thread_id: &str, step: &str, reason: &str) {
+    record_failure_reason(state, thread_id, step, redacted_reason(reason));
+}
+
 /// [`record_engine_error_diagnostics`] for an `anyhow` error.
 fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, error: &anyhow::Error) {
     let cause: &(dyn std::error::Error + 'static) = error.as_ref();

@@ -2907,22 +2907,28 @@ pub(crate) async fn dispatch_method(
             {
                 return Err(map_method_error(kind, method_name, error));
             }
-            return Err(DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!(
+            return Err(method_run_failed(
+                state,
+                &thread_id,
+                kind,
+                method_name,
+                &format!(
                     "exit_code={}, stderr={}",
                     result.exit_code,
                     result.stderr.trim()
                 ),
-            });
+            ));
         }
 
         let batch_result = decode_method_runtime_result(runtime_protocol, &result.stdout)
-            .map_err(|e| DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!("failed to parse MethodCallResult: {e}"),
+            .map_err(|e| {
+                method_run_failed(
+                    state,
+                    &thread_id,
+                    kind,
+                    method_name,
+                    &format!("failed to parse MethodCallResult: {e}"),
+                )
             })?;
 
         // The runtime must echo back the dispatched kind/method. A mismatch
@@ -3217,6 +3223,27 @@ fn map_method_error(
             method: method.to_string(),
             reason,
         },
+    }
+}
+
+/// The fixed `reason` of a method run that failed in the process (an exit
+/// status, unreadable output). The detail goes to the thread's diagnostics
+/// record, not to the caller.
+const METHOD_RUN_FAILED_REASON: &str =
+    "the method run failed at step `run`; the reason is in the thread's diagnostics";
+
+fn method_run_failed(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    kind: &str,
+    method: &str,
+    detail: &str,
+) -> DispatchError {
+    crate::execution::runner::record_reason_text(state, thread_id, "run", detail);
+    DispatchError::MethodFailed {
+        kind: kind.to_string(),
+        method: method.to_string(),
+        reason: METHOD_RUN_FAILED_REASON.to_owned(),
     }
 }
 
