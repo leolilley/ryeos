@@ -72,12 +72,6 @@ pub(crate) fn untagged_ed25519_key(
         .map_err(|error| parse_refusal(&error, refusals))
 }
 
-/// A trust store's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &lillux::crypto::VerifyingKey) -> anyhow::Result<PublicKey> {
-    PublicKey::from_ed25519(*key)
-        .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
-}
-
 /// Verify raw signature bytes over `message`.
 pub(crate) fn verify_bytes(
     key: &PublicKey,

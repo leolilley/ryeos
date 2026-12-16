@@ -67,8 +67,9 @@ impl Signer for NodeIdentitySigner {
         self.identity.fingerprint()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.identity.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        lillux::crypto::PublicKey::from_ed25519(*self.identity.verifying_key())
+            .expect("a verifying key derived from a signing key is a valid public key")
     }
 }
 

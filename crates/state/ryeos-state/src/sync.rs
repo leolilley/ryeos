@@ -74,9 +74,9 @@ pub struct AdmittedChainWriterTransition {
     pub target_chain_head_hash: String,
     /// Exact currently configured source-node key. This is transport/admission
     /// evidence, not a new trust-store member and not durable chain authority.
-    pub source_node_verifying_key: lillux::crypto::VerifyingKey,
+    pub source_node_verifying_key: lillux::crypto::PublicKey,
     /// Exact local target-node key that must match the publishing signer.
-    pub target_node_verifying_key: lillux::crypto::VerifyingKey,
+    pub target_node_verifying_key: lillux::crypto::PublicKey,
 }
 
 impl AdmittedChainWriterTransition {

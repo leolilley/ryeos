@@ -68,7 +68,7 @@ impl ReceivedProductEvidence {
         Ok(())
     }
 
-    pub fn origin_key(&self) -> anyhow::Result<lillux::crypto::VerifyingKey> {
+    pub fn origin_key(&self) -> anyhow::Result<lillux::crypto::PublicKey> {
         lillux::crypto::PublicKey::from_raw(
             lillux::crypto::KeyAlgorithm::Ed25519,
             &self.origin_verifying_key,
@@ -98,7 +98,7 @@ impl ReceivedProductEvidence {
 
     pub fn verify_attestation(
         attestation: &Attestation,
-        receiver_key: &lillux::crypto::VerifyingKey,
+        receiver_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         let evidence = Self::from_attestation(attestation)?;
@@ -150,7 +150,7 @@ pub fn verify_admitted_product_guarded(
     guard: &CasMutationGuard,
     limits: ObjectClosureLimits,
     admission: &Attestation,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
     owner_principal: &str,
 ) -> anyhow::Result<VerifiedAdmittedProduct> {
     authority.ensure_guard(guard)?;
@@ -193,7 +193,7 @@ pub fn verify_received_product_guarded(
     guard: &CasMutationGuard,
     limits: ObjectClosureLimits,
     acceptance: &Attestation,
-    receiver_key: &lillux::crypto::VerifyingKey,
+    receiver_key: &lillux::crypto::PublicKey,
     owner_principal: &str,
 ) -> anyhow::Result<VerifiedReceivedProduct> {
     authority.ensure_guard(guard)?;
@@ -293,7 +293,7 @@ fn bound_evidence(value: &Value) -> anyhow::Result<()> {
 
 fn verify_origin_admission(
     admission: &Attestation,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<()> {
     // Attestation is the existing generic admission envelope/decoder. Its
     // evidence has no additional product authority and is not reinterpreted
@@ -370,8 +370,9 @@ mod tests {
             &self.1
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
 

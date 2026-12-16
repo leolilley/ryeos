@@ -117,7 +117,7 @@ impl Attestation {
     /// Verification checks both the Ed25519 signature and the issuer/key
     /// binding: the verifying key fingerprint must equal the raw
     /// fingerprint inside `issuer`.
-    pub fn verify_with_key(&self, key: &lillux::crypto::VerifyingKey) -> anyhow::Result<()> {
+    pub fn verify_with_key(&self, key: &lillux::crypto::PublicKey) -> anyhow::Result<()> {
         self.validate()?;
 
         let expected = self.issuer_fingerprint()?;
@@ -137,7 +137,7 @@ impl Attestation {
         let canonical = lillux::canonical_json(&unsigned)
             .context("failed to canonicalize unsigned attestation")?;
         crate::keys::verify_bytes(
-            &crate::keys::from_trusted(key)?,
+            key,
             canonical.as_bytes(),
             &sig_bytes,
             "signature verification failed",
@@ -381,8 +381,9 @@ mod tests {
             }
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
 
@@ -396,8 +397,9 @@ mod tests {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
 

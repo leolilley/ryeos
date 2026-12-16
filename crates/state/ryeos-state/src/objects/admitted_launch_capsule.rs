@@ -1902,7 +1902,7 @@ impl AdmittedLaunchCapsule {
         &self,
         cas: &lillux::CasStore,
         large_store: &crate::large_object_store::LargeObjectStore,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<super::AdmittedExecutionRealization> {
         self.verify_retained_execution_realization_by(cas, large_store, |attestation| {
             attestation.verify_with_key(verifying_key)
