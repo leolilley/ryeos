@@ -180,6 +180,37 @@ pub fn issuer_holds(
     })
 }
 
+/// The conditions a grant passing `name` on at scope any must carry so the
+/// issuer, holding `issuer_holdings`, covers it: every condition of the
+/// issuer's most specific matching entries that may be passed on. Passing a
+/// capability on never sheds a condition, so these ride on the passed grant
+/// and are judged against the receiver's own facts when it acts.
+pub fn conditions_passed_on(issuer_holdings: &[Holding], name: &str) -> Vec<Condition> {
+    let matching: Vec<&Holding> = issuer_holdings
+        .iter()
+        .filter(|held| held.pass_on && cap_matches(&held.capability, name))
+        .collect();
+    let Some(top) = matching
+        .iter()
+        .map(|held| specificity(&held.capability))
+        .max()
+    else {
+        return Vec::new();
+    };
+    let mut carried = Vec::new();
+    for held in matching
+        .iter()
+        .filter(|held| specificity(&held.capability) == top)
+    {
+        for condition in &held.conditions {
+            if !carried.contains(condition) {
+                carried.push(condition.clone());
+            }
+        }
+    }
+    carried
+}
+
 /// The holdings `identity` holds now, across its live grants, with every
 /// passed-on holding judged against its own issuer in turn. A passed-on
 /// holding that is not live is dropped from the result and listed in the

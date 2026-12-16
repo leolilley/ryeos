@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-14T03:52:31Z:23ee345a80c42429931023442c3bcf25bb361acbf6e8ce0a5ec4454b7bd1f614:MGcF1b7vDV10LoP9J2rQsPuBmERuvNcWri2J3crgFe/xLYWVRe8e9proz4/N/lPJgir5A1mKnJ98Cg6jlBS7Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:b657013c72ae2762d4a06572703799a74a69bf9c64682560eccbba6ae8d74611:BfJBEDdPxzUv5uyU1Vc5pPNRuIMCX/6qTs0DMQB7HQ1v0DDPp9JbYzcho0nrc+qgrYUUtFzPKXOaAEJjGWE0AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -64,7 +64,7 @@ list_scope="ryeos.execute.service.threads/list"
 issue_scope="ryeos.execute.service.identity/authorize-key"
 other_scope="ryeos.execute.service.vault/list"
 op_grant() { # NAME SCOPES_CSV
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --public-key "$(public_key_b64 "$1")" \
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
         --scopes "$2" --label "issuer-live-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
         || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
 }
@@ -80,7 +80,7 @@ done
 note "filler grants: $filler"
 
 pass_on_to_b() { # SCOPE
-    as_key a identity/authorize-key "$(python3 -I -c 'import json,sys; print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "issuer-live-b", "scopes": [sys.argv[2]]}))' "$(public_key_b64 b)" "$1")"
+    as_key a identity/authorize-key "$(python3 -I -c 'import json,sys; print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "issuer-live-b", "scopes": [sys.argv[2]], "custody": "file"}))' "$(public_key_b64 b)" "$1")"
 }
 expect_prefix "A passes threads/list on to B" "200 " "$(pass_on_to_b "$list_scope")"
 expect_prefix "B lists threads while A holds threads/list" "200 " "$(as_key b threads/list '{}')"
@@ -95,7 +95,7 @@ op_grant a "$issue_scope,$list_scope"
 expect_prefix "B lists threads again once A holds threads/list again" "200 " "$(as_key b threads/list '{}')"
 
 make_key c
-got="$(as_key a identity/authorize-key "$(python3 -I -c 'import json,sys; print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "issuer-live-c", "scopes": [sys.argv[2]]}))' "$(public_key_b64 c)" "$other_scope")")"
+got="$(as_key a identity/authorize-key "$(python3 -I -c 'import json,sys; print(json.dumps({"public_key": "ed25519:" + sys.argv[1], "label": "issuer-live-c", "scopes": [sys.argv[2]], "custody": "file"}))' "$(public_key_b64 c)" "$other_scope")")"
 [[ "$got" == 403\ * ]] \
     && pass "A may not pass on vault/list, which it does not hold: ${got:0:300}" \
     || fail_check "A passing on vault/list: '${got:0:300}'"

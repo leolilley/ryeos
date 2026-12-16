@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-12T04:58:44Z:3deb1dcdb6b902854b77df88082f5fdb2740248a342891933dacd5c1969f05cc:L/jBeQwbhbXQh2006+dC02/6s6EcJWP2Eboy53h0LGGoHzDOF9G8lJ7zBJE/LIVW4f857Rmg4RgXrreTIMubAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:211ca543fc729c95adf72f7b38eb938f439945035f0b347ceb14362458178890:kqjC0f3jW6+Yw7IqiOibw6BMrvAlx8usXy3x4QhkBsPzJLo48eCRYWPYu/q1t3yhDauU6WtZItbCxWl9DslIDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -116,7 +116,7 @@ expect() {
 
 for key in local plain; do
     make_key "$key"
-    op authorize-client --public-key "$(public_key_b64 "$key")" \
+    op authorize-client --custody file --public-key "$(public_key_b64 "$key")" \
         --scopes "ryeos.execute.service.$service" --label "local-socket-$key" \
         >"$work/$key.grant.json" 2>"$work/$key.grant.err" \
         || { note "FAIL authorizing $key: $(tail -c 400 "$work/$key.grant.err")"; exit 1; }

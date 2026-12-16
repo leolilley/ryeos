@@ -111,7 +111,8 @@ async fn a_non_operator_seat_with_no_project_lists_and_inspects_no_project_it_na
     let state = Arc::new(state);
 
     let reader = ryeos_ui::seat_auth::seat_thread_reader(&seat).expect("the seat's reader");
-    let list = (ryeos_api::handlers::items_list::DESCRIPTOR.handler)(
+    let list = ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::items_list::DESCRIPTOR,
         json!({ "kind": "knowledge", "project": format!("pid:v1:{}/named", "a".repeat(64)) }),
         seat_context().with_seat_reader(reader),
         state.clone(),

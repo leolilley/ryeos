@@ -35,6 +35,11 @@ pub struct Request {
     /// from the node's authorization policy. Above it: refused.
     #[serde(default)]
     pub lifetime_secs: Option<u64>,
+    /// Where the receiving key's private half is held, as the caller states
+    /// it. Required when a capability passed on asks where the holder's key
+    /// is held; recorded on the grant.
+    #[serde(default)]
+    pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 #[derive(serde::Serialize)]
@@ -151,19 +156,26 @@ pub async fn handle(
     }
 
     // 7b. The grant is passed on: the caller must hold each scope now as the
-    //     check will judge it at use.
-    super::grant_terms::require_caller_holds(&state, &ctx, &normalized)?;
+    //     check will judge it at use. The grant carries the conditions of the
+    //     caller's entries, and the receiving key's custody as stated.
+    let carried = super::grant_terms::require_caller_holds(&state, &ctx, &normalized)?;
+    let custody =
+        super::grant_terms::receiver_custody(&state, &fingerprint, &carried, req.custody)?;
 
     // 8. Create the authorized-key TOML. Online delegation is deliberately
     // create-only: an API caller may not replace or reclassify an existing
     // local-client, remote-node, remote-principal, or bootstrap grant.
     let now = lillux::time::iso8601_now();
+    let mut issued = super::grant_terms::caller_passed_on(&state, &ctx)?;
+    if let Some(custody) = custody {
+        issued = issued.with_receiver_custody(custody);
+    }
     let terms = super::grant_terms::issuance_terms(
         &state,
         ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient,
         req.lifetime_secs,
         super::grant_terms::caller_authorized_by(&ctx),
-        super::grant_terms::caller_passed_on(&state, &ctx)?,
+        issued,
     )?;
     let holder = super::grant_terms::identity_of(&state, &fingerprint)?;
     // Grants live where the authenticator reads them.
@@ -173,11 +185,14 @@ pub async fn handle(
         &auth_dir,
         &fingerprint,
         &key_b64,
-        &ryeos_node_runtime::identity::GrantContent::direct_any(
-            holder,
-            req.label.as_str(),
-            &normalized,
-        ),
+        &ryeos_node_runtime::identity::GrantContent {
+            conditions: carried,
+            ..ryeos_node_runtime::identity::GrantContent::direct_any(
+                holder,
+                req.label.as_str(),
+                &normalized,
+            )
+        },
         &now,
         &terms,
         state.identity.signing_key(),
@@ -212,7 +227,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/authorize-key",
     endpoint: "identity.authorize-key",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -338,6 +353,7 @@ mod tests {
                 label: "grantee".to_string(),
                 scopes: vec![scope],
                 lifetime_secs: None,
+                custody: None,
             },
             ctx,
             state.clone(),
@@ -372,6 +388,7 @@ mod tests {
                 label: "grantee".to_string(),
                 scopes: vec![scope.to_string()],
                 lifetime_secs,
+                custody: None,
             },
             fingerprint,
         )
@@ -470,6 +487,7 @@ mod tests {
             label: "operator".to_string(),
             scopes: vec![scope.to_string()],
             lifetime_secs: None,
+            custody: None,
         };
         match handle(request, caller(&state, scope), state.clone())
             .await

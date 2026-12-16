@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-11T16:37:16Z:53efeef284ee6b40f165f135c9ddc018f72828a6c822c1c27f941811214db878:9ONmDI3WGJYDHAHpLZ3ZKPgofAZxTi+tlfCv5tdwBzw6uzeiEU7I1plnzmC1ENdUtDo22nrkKf3Lf33UrDdzDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:20481f8b8374492ee09e34e67586fe32ac6e49bf0b69da09839f72bec1c6fd0e:JweU/wcheAlcvkSOLxXShp48yhDswqYF/BOJVz+n8z8ethgrE8g/mQZyMftwZDLG1TSg4e1yst50pwZZuBStDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -122,7 +122,7 @@ op() { RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" "$@" </dev/null; }
 grant() { # NAME SCOPES_CSV [extra authorize-client flags...]
     local name="$1" scopes="$2"
     shift 2
-    op authorize-client --public-key "$(public_key_b64 "$name")" --scopes "$scopes" \
+    op authorize-client --custody file --public-key "$(public_key_b64 "$name")" --scopes "$scopes" \
         --label "answer-table-$name" "$@" >"$work/$name.grant.json" 2>"$work/$name.grant.err" \
         || { note "FAIL grant for $name: $(tail -c 400 "$work/$name.grant.err")"; return 1; }
 }

@@ -9,7 +9,6 @@ use ryeos_api::test_support as test_state;
 
 use std::sync::Arc;
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
@@ -45,10 +44,7 @@ async fn call(
     ctx: HandlerContext,
     params: Value,
 ) -> anyhow::Result<Value> {
-    build_service_registry()
-        .get(endpoint)
-        .unwrap_or_else(|| panic!("{endpoint} registered"))(params, ctx, state)
-    .await
+    ryeos_api::test_support::call_endpoint(endpoint, params, ctx, state).await
 }
 
 fn is_operator_refusal(error: &anyhow::Error) -> bool {

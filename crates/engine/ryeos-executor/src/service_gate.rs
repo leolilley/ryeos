@@ -189,9 +189,9 @@ pub(crate) fn judge(
     needed: &[String],
     acts: &Acts,
 ) -> Result<Proof, DispatchError> {
-    let mut proof = Proof::default();
+    let mut proofs = Vec::new();
     for target in std::iter::once(&acts.target).chain(&acts.more) {
-        let judged = judge_grant(
+        proofs.push(judge_grant(
             authorizer,
             ctx.caller_grant.as_ref(),
             &ctx.caller_scopes,
@@ -199,10 +199,9 @@ pub(crate) fn judge(
             needed,
             target,
             acts.non_owner,
-        )?;
-        proof.clauses.extend(judged.clauses);
+        )?);
     }
-    Ok(proof)
+    Ok(Proof::join(proofs))
 }
 
 /// [`judge`] over the context's two authority fields, so the gate's rule is

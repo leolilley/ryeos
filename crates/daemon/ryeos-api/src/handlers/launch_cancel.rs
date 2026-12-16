@@ -28,6 +28,7 @@ fn planning_outcome(launch_id: String, status: &str, outcome_code: Option<String
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     ctx.require_verified()?;
@@ -49,10 +50,12 @@ pub async fn handle(
             // `launch.cancel` is the sole public authority checked here. The
             // owner-bound planning lookup above resolves the canonical thread,
             // then this delegation reuses the thread cancellation state
-            // machine without requiring a second `threads.cancel` capability.
+            // machine under the proof this call's own gate made, without
+            // requiring a second `threads.cancel` capability.
             crate::handlers::threads_cancel::handle(
                 crate::handlers::threads_cancel::Request { thread_id },
                 ctx,
+                proof,
                 state,
             )
             .await
@@ -72,10 +75,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:launch/cancel",
     endpoint: "launch.cancel",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };
