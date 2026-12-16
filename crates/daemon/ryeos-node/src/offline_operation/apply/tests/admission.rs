@@ -33,7 +33,7 @@ fn the_first_holders_grant_admits_its_local_signer_for_an_offline_operation() {
 fn a_grant_holding_only_the_role_is_refused_naming_the_missing_capability() {
     let fx = fixture();
     let mut content = crate::init::genesis::first_holder_content(
-        &ryeos_node_runtime::grant_body::test_identity(),
+        &operator_identity(fx.path(), &fx.operator),
         "full",
         None,
     );
@@ -68,7 +68,7 @@ fn a_local_signer_holding_only_the_wildcard_is_refused() {
 fn a_local_signer_whose_custody_the_grant_does_not_accept_is_refused_condition_unmet() {
     let fx = fixture();
     let mut content = crate::init::genesis::first_holder_content(
-        &ryeos_node_runtime::grant_body::test_identity(),
+        &operator_identity(fx.path(), &fx.operator),
         "full",
         None,
     );
@@ -76,6 +76,94 @@ fn a_local_signer_whose_custody_the_grant_does_not_accept_is_refused_condition_u
         accepted: vec![ryeos_node_runtime::condition::KeyCustody::HardwareStore],
     }];
     regrant_operator(&fx, &content);
+    fx.drop_request(&fx.sign(fx.restart_body()));
+    fx.run();
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
+}
+
+#[test]
+fn a_genesis_grant_whose_key_now_acts_for_another_identity_is_refused() {
+    let fx = fixture();
+    // The registry resolves the operator's key to its own principal; this
+    // genesis grant names another.
+    let content = crate::init::genesis::first_holder_content(
+        &ryeos_node_runtime::grant_body::test_identity(),
+        "full",
+        None,
+    );
+    assert_ne!(operator_identity(fx.path(), &fx.operator), content.identity);
+    regrant_operator(&fx, &content);
+    fx.drop_request(&fx.sign(fx.restart_body()));
+    let report = fx.run();
+    assert!(report.applied.is_empty());
+    let refusals = fx.refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].body.reason, RefusalReason::ScopeNotGranted);
+    assert!(
+        refusals[0].body.detail.contains("genesis_holder_moved"),
+        "{}",
+        refusals[0].body.detail
+    );
+}
+
+/// Overwrite every signer record so the node's trust registry does not load.
+fn break_the_registry(fx: &Fixture) {
+    let signers = ryeos_engine::trust::signers_dir(fx.path());
+    for entry in std::fs::read_dir(&signers).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            std::fs::write(&path, b"not a signer record").unwrap();
+        }
+    }
+    assert!(ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).is_err());
+}
+
+#[test]
+fn with_an_unloadable_registry_the_first_holders_direct_entries_still_admit() {
+    let fx = fixture();
+    break_the_registry(&fx);
+    // The grant's custody condition is met from the custody its genesis
+    // issuance states, with no registry to read.
+    fx.drop_request(&fx.sign(fx.restart_body()));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", fx.refusals());
+}
+
+#[test]
+fn with_an_unloadable_registry_a_grant_without_the_direct_entry_is_refused() {
+    let fx = fixture();
+    let mut content = crate::init::genesis::first_holder_content(
+        &operator_identity(fx.path(), &fx.operator),
+        "full",
+        None,
+    );
+    content.capabilities.clear();
+    regrant_operator(&fx, &content);
+    break_the_registry(&fx);
+    fx.drop_request(&fx.sign(fx.restart_body()));
+    fx.run();
+    let refusals = fx.refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert!(
+        refusals[0].body.detail.contains("capability_missing"),
+        "{}",
+        refusals[0].body.detail
+    );
+}
+
+#[test]
+fn with_an_unloadable_registry_an_unmet_condition_is_still_refused() {
+    let fx = fixture();
+    let mut content = crate::init::genesis::first_holder_content(
+        &operator_identity(fx.path(), &fx.operator),
+        "full",
+        None,
+    );
+    content.conditions = vec![ryeos_node_runtime::condition::Condition::Custody {
+        accepted: vec![ryeos_node_runtime::condition::KeyCustody::HardwareStore],
+    }];
+    regrant_operator(&fx, &content);
+    break_the_registry(&fx);
     fx.drop_request(&fx.sign(fx.restart_body()));
     fx.run();
     assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);

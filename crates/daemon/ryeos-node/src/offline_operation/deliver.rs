@@ -501,7 +501,10 @@ mod tests {
             &directory,
             &operator.verifying_key(),
             &crate::init::genesis::first_holder_content(
-                &ryeos_node_runtime::grant_body::test_identity(),
+                &ryeos_node_runtime::operator_identity::test_support::holder_identity(
+                    root.path(),
+                    &operator.verifying_key(),
+                ),
                 "full",
                 None,
             ),

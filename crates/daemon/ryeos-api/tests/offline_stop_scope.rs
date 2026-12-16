@@ -64,7 +64,10 @@ fn rig() -> Rig {
             &directory,
             &operator.verifying_key(),
             &ryeos_node::init::genesis::first_holder_content(
-                &ryeos_node_runtime::grant_body::test_identity(),
+                &ryeos_node_runtime::operator_identity::test_support::holder_identity(
+                    &state.config.app_root,
+                    &operator.verifying_key(),
+                ),
                 "full",
                 None,
             ),

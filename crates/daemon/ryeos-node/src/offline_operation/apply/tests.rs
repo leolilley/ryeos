@@ -83,7 +83,7 @@ fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &Signi
                 role: "node-own".to_owned(),
             },
             holders: vec![GenesisHolder {
-                identity: ryeos_node_runtime::grant_body::test_identity(),
+                identity: operator_identity(app_root, operator),
                 key: format!("fp:{}", fingerprint(operator)),
                 role: "full".to_owned(),
                 custody: ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
@@ -93,6 +93,18 @@ fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &Signi
     .unwrap();
 }
 
+/// The identity the node's registry resolves the operator's key to, which
+/// its genesis and its first grant name.
+fn operator_identity(
+    app_root: &Path,
+    operator: &SigningKey,
+) -> ryeos_state::principal_id::PrincipalId {
+    ryeos_node_runtime::operator_identity::test_support::holder_identity(
+        app_root,
+        &operator.verifying_key(),
+    )
+}
+
 fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
     let directory = authorized_keys_dir(app_root);
     std::fs::create_dir_all(&directory).unwrap();
@@ -100,7 +112,7 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &S
         &directory,
         &operator.verifying_key(),
         &crate::init::genesis::first_holder_content(
-            &ryeos_node_runtime::grant_body::test_identity(),
+            &operator_identity(app_root, operator),
             "full",
             Some(&full_role_rule()),
         ),

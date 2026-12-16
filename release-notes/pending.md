@@ -222,7 +222,7 @@ first holder's grant, written at `ryeos init` or by `ryeos node reset
 authorization`, names every offline operation directly beside its role, so
 the operator and every `--holder` key can run them; a grant holding only a
 role or only `*` is refused, naming the missing capability, and an unmet
-condition is refused `condition_unmet`. A local signer names no grant digest
+condition is refused `condition_unmet`. A grant written at genesis whose key now acts for another identity is refused `genesis_holder_moved`, as on the running daemon. When the trust registry does not load, an offline operation is still judged by the signer's grant alone (a warning is logged), so a broken registry can be repaired. A local signer names no grant digest
 and is judged by its grant as it stands when the request is applied. Every
 grant entry now states `pass_on`; the operations only a local signer may run
 are kept (`pass_on = false`), `policy-apply` among them, and are refused to

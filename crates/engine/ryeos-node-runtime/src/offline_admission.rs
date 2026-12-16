@@ -19,7 +19,7 @@ use ryeos_state::principal_id::PrincipalId;
 
 use crate::condition::{ConditionUnmet, RequestFacts, judge_all, key_custody, names_custody};
 use crate::grant_body::IssueKind;
-use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
+use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant, refuse_moved_genesis_holder};
 use crate::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
 use crate::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
 use crate::role::Role;
@@ -47,14 +47,33 @@ pub fn judge_offline_signer(
     grant: &VerifiedAuthorizedKeyGrant,
     scope: &str,
 ) -> Result<(), OfflineRefusal> {
-    // A registry that does not read gives no stated facts and resolves no
-    // identity: what it could have given is missing, never assumed.
-    let trust = TrustStore::load_node_registry(app_root).unwrap_or_else(|_| TrustStore::empty());
+    // Offline operations repair the registry too, so one that does not read
+    // stops nothing here: it gives no stated facts and resolves no identity,
+    // and the signer is judged by its grant's direct entries and conditions
+    // alone. What the registry could have given is missing, never assumed.
+    let trust = TrustStore::load_node_registry(app_root).unwrap_or_else(|error| {
+        tracing::warn!(
+            error = %error,
+            "the trust registry does not load; the offline signer is judged by its grant alone"
+        );
+        TrustStore::empty()
+    });
     let fingerprint = &grant.fingerprint;
     let identity = trust
         .owner_for(fingerprint)
         .ok()
         .map(|owner| owner.principal);
+    // A genesis grant stands for the identity it names, offline as live.
+    refuse_moved_genesis_holder(
+        fingerprint,
+        &grant.content,
+        &grant.issued,
+        identity.as_ref(),
+    )
+    .map_err(|refusal| OfflineRefusal::Refused {
+        code: refusal.code(),
+        detail: refusal.to_string(),
+    })?;
     let facts = RequestFacts {
         custody: names_custody(&grant.content.conditions)
             .then(|| {

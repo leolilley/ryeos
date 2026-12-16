@@ -195,6 +195,21 @@ pub mod test_support {
         std::fs::write(&path, serde_json::to_vec_pretty(&genesis).unwrap()).unwrap();
     }
 
+    /// The identity a genesis grant for `key` names: the one this node's
+    /// registry resolves the key to, as `ryeos init` writes it; the fixture
+    /// identity where the registry resolves none.
+    pub fn holder_identity(
+        app_root: &Path,
+        key: &VerifyingKey,
+    ) -> ryeos_state::principal_id::PrincipalId {
+        let fingerprint = lillux::sha256_hex(key.as_bytes());
+        ryeos_engine::trust::TrustStore::load_node_registry(app_root)
+            .ok()
+            .and_then(|trust| trust.owner_for(&fingerprint).ok())
+            .map(|owner| owner.principal)
+            .unwrap_or_else(crate::grant_body::test_identity)
+    }
+
     /// Write the genesis and registry record for `operator`.
     pub fn write_operator_records(app_root: &Path, node: &NodeIdentity, operator: &NodeIdentity) {
         write_operator_records_for_key(app_root, node.signing_key(), operator.signing_key());
