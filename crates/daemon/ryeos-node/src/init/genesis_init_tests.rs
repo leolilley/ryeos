@@ -56,6 +56,7 @@ fn ceremony(supplied: SuppliedOperatorKey) -> InitOperatorCeremony {
         profile: InitOperatorProfile::default(),
         entropy_contribution: None,
         supplied_key: Some(supplied),
+        holders: Vec::new(),
     }
 }
 
@@ -266,6 +267,7 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
             node_key: &node,
             holder_key: &operator.verifying_key(),
             holder_custody: KeyCustody::NodeVolumeFile,
+            extra_holders: &[],
         })
     };
     let unknown = ryeos_node_runtime::node_policy::generation::GenesisRoles {
@@ -316,4 +318,157 @@ fn every_shipped_profile_names_genesis_roles_its_own_bundles_install() {
         }
     }
     assert_eq!(seen, 16, "every shipped profile is read");
+}
+
+fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, SigningKey) {
+    use lillux::crypto::EncodePublicKey as _;
+    let key = SigningKey::from_bytes(&[seed; 32]);
+    let path = dir.join(name);
+    fs::write(
+        &path,
+        key.verifying_key()
+            .to_public_key_pem(Default::default())
+            .unwrap(),
+    )
+    .unwrap();
+    (path, key)
+}
+
+fn holders_ceremony(holders: Vec<genesis::GenesisHolderKey>) -> InitOperatorCeremony {
+    InitOperatorCeremony {
+        profile: InitOperatorProfile::default(),
+        entropy_contribution: None,
+        supplied_key: None,
+        holders,
+    }
+}
+
+#[test]
+fn a_first_init_naming_a_second_holder_writes_a_full_grant_for_each_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let keys = tempfile::tempdir().unwrap();
+    let (path, second) = public_key_file(keys.path(), "second.pem", 0x51);
+    let holder =
+        genesis::GenesisHolderKey::read(&format!("{}=hardware_store", path.display()), &state)
+            .unwrap();
+    let report =
+        run_init_with_operator_ceremony(&make_opts(&state), holders_ceremony(vec![holder]), |_| {
+            Ok(())
+        })
+        .expect("init with a second holder");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+        .unwrap()
+        .unwrap();
+    assert_eq!(genesis.holders.len(), 2);
+    let second_fp = compute_fingerprint(&second.verifying_key());
+    let entry = &genesis.holders[1];
+    assert_eq!(entry.key, format!("fp:{second_fp}"));
+    assert_eq!(entry.role, "full");
+    assert_eq!(entry.custody, KeyCustody::HardwareStore);
+    // The second holder is its key's own identity, not the first holder's.
+    assert_eq!(
+        entry.identity,
+        ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(&second_fp)
+            .unwrap()
+            .principal
+    );
+    assert_ne!(entry.identity, genesis.holders[0].identity);
+    let dir = state.join(".ryeos/node/auth/authorized_keys");
+    let identity = ryeos_node_runtime::identity::NodeIdentity::from_signing_key(node).unwrap();
+    for fingerprint in [&report.user_key_fingerprint, &second_fp] {
+        let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
+            fingerprint,
+            &dir,
+            &identity,
+        )
+        .unwrap()
+        .expect("a genesis grant for each holder");
+        assert_eq!(grant.content.roles, ["full"]);
+    }
+}
+
+#[test]
+fn a_holder_key_file_that_is_not_an_ed25519_public_key_is_refused() {
+    let state = tempfile::tempdir().unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    let read = |path: &Path, custody: &str| {
+        genesis::GenesisHolderKey::read(&format!("{}={custody}", path.display()), state.path())
+    };
+    let garbage = keys.path().join("garbage.pem");
+    fs::write(
+        &garbage,
+        "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n",
+    )
+    .unwrap();
+    let error = read(&garbage, "file").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_invalid", "{error:#}");
+    // A private key file is not a public key.
+    let private = keys.path().join("private.pem");
+    lillux::crypto::create_signing_key(&private).unwrap();
+    let error = read(&private, "file").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_invalid", "{error:#}");
+    let (good, _) = public_key_file(keys.path(), "good.pem", 0x52);
+    let error = read(&good, "unknown").unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_custody_missing", "{error:#}");
+    let error = read(&good, "node_volume_file").unwrap_err();
+    assert_eq!(
+        code(&error),
+        "genesis_custody_conflicts_with_node",
+        "{error:#}"
+    );
+    let error = genesis::GenesisHolderKey::read("relative.pem=file", state.path()).unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_key_path_invalid", "{error:#}");
+    read(&good, "file").expect("an SPKI Ed25519 public key with a custody");
+}
+
+#[test]
+fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
+    let keys = tempfile::tempdir().unwrap();
+    let (path, _) = public_key_file(keys.path(), "twice.pem", 0x53);
+    let spec = format!("{}=file", path.display());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let twice = vec![
+        genesis::GenesisHolderKey::read(&spec, &state).unwrap(),
+        genesis::GenesisHolderKey::read(&spec, &state).unwrap(),
+    ];
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), holders_ceremony(twice), |_| Ok(()))
+            .unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
+
+    // The first holder's own key named again as a holder.
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let held = tempfile::tempdir().unwrap();
+    let operator_path = held_key(held.path());
+    let operator = lillux::crypto::load_signing_key(&operator_path).unwrap();
+    let (again, _) = {
+        use lillux::crypto::EncodePublicKey as _;
+        let path = keys.path().join("operator-public.pem");
+        fs::write(
+            &path,
+            operator
+                .verifying_key()
+                .to_public_key_pem(Default::default())
+                .unwrap(),
+        )
+        .unwrap();
+        (path, ())
+    };
+    let mut ceremony = holders_ceremony(vec![
+        genesis::GenesisHolderKey::read(&format!("{}=file", again.display()), &state).unwrap(),
+    ]);
+    ceremony.supplied_key = Some(
+        SuppliedOperatorKey::read(&operator_path, &state)
+            .unwrap()
+            .with_custody(KeyCustody::File),
+    );
+    let error =
+        run_init_with_operator_ceremony(&make_opts(&state), ceremony, |_| Ok(())).unwrap_err();
+    assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
 }

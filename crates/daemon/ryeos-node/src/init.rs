@@ -188,6 +188,9 @@ pub struct InitOperatorCeremony {
     /// and is dropped with the ceremony; it is never written into the app
     /// root.
     pub supplied_key: Option<SuppliedOperatorKey>,
+    /// More identities the genesis names as holders, each by a public key
+    /// and the custody stated for it (`ryeos init --holder`).
+    pub holders: Vec<genesis::GenesisHolderKey>,
 }
 
 /// An operator key read from a path outside the app root. The key material
@@ -263,6 +266,7 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .field("profile", &self.profile)
             .field("entropy_contribution", &"[REDACTED]")
             .field("supplied_key", &self.supplied_key)
+            .field("holders", &self.holders)
             .finish()
     }
 }
@@ -1193,6 +1197,10 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let extra_holders = ceremony
+        .as_mut()
+        .map(|ceremony| std::mem::take(&mut ceremony.holders))
+        .unwrap_or_default();
     // The custody genesis states for the operator's key: the init-made key
     // is a file on the node's volume; a supplied key's custody is what the
     // operator states for it, and stating none is refused.
@@ -1983,6 +1991,7 @@ fn run_init_under_lock_on_storage(
             node_key: &node_key,
             holder_key: &user_vk,
             holder_custody,
+            extra_holders: &extra_holders,
         })?;
     }
 

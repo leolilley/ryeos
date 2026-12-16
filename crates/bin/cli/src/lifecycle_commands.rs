@@ -2673,6 +2673,14 @@ struct InitArgs {
     #[arg(long, requires = "operator_key")]
     operator_custody: Option<String>,
 
+    /// Another identity to hold the first grant, as
+    /// `<public key file>=<custody>`: an absolute path outside the app root
+    /// to the Ed25519 public key (SPKI PEM) of that identity's key, and
+    /// where that key is held (`file` or `hardware_store`). Repeatable. Read
+    /// only by a first initialization.
+    #[arg(long = "holder", action = clap::ArgAction::Append)]
+    holders: Vec<String>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     json: bool,
@@ -2757,7 +2765,13 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             }
         })
         .transpose()?;
+    let holders = args
+        .holders
+        .iter()
+        .map(|spec| ryeos_node::init::genesis::GenesisHolderKey::read(spec, &opts.app_root))
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let interactive = supplied_key.is_none()
+        && holders.is_empty()
         && !args.json
         && !args.non_interactive
         && console.capabilities().interactive();
@@ -2789,11 +2803,13 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             "initializing node state",
         )?
     };
-    let ceremony = supplied_key.map(|key| ryeos_node::InitOperatorCeremony {
-        profile: ryeos_node::InitOperatorProfile::default(),
-        entropy_contribution: None,
-        supplied_key: Some(key),
-    });
+    let ceremony =
+        (supplied_key.is_some() || !holders.is_empty()).then(|| ryeos_node::InitOperatorCeremony {
+            profile: ryeos_node::InitOperatorProfile::default(),
+            entropy_contribution: None,
+            supplied_key,
+            holders,
+        });
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
         Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
         None => ryeos_node::run_init_with_progress(&opts, observe),

@@ -256,6 +256,18 @@ principal record state different custodies, the key's custody is refused
 with `custody_conflict`, naming both. A real change of custody is a new key
 with its own pinned record, the old one retired.
 
+More identities may hold the first grant: `ryeos init --holder <public key
+file>=<custody>` (repeatable) names another identity by the Ed25519 public key
+(SPKI PEM, from outside the app root) of its key, with the custody stated for
+that key (`file` or `hardware_store`). The identity is that key's own; the
+genesis names it and its grant holds the first holder's role. A file that is
+not such a key is refused (`genesis_holder_key_invalid`), as is a key named
+twice or equal to the node's or the first holder's
+(`genesis_holder_duplicate`). A grant written at genesis stands for the
+identity genesis named: if a principal record pinned later puts its key under
+another identity, the grant is refused (`genesis_holder_moved`) rather than
+carried over; grant that identity's key what it should hold by an act.
+
 The full role's wildcard is passed on (`pass_on: true`): a holder of the full
 role may pass on what it holds, and no more. Rotating the operator key keeps
 the grant's roles and states the new key's custody, never the old one's.

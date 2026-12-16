@@ -167,6 +167,8 @@ pub(super) struct FirstGenesis<'a> {
     pub holder_key: &'a VerifyingKey,
     /// Where that identity said its key is held.
     pub holder_custody: KeyCustody,
+    /// More identities to name as holders (`ryeos init --holder`).
+    pub extra_holders: &'a [GenesisHolderKey],
 }
 
 /// Write the node's genesis and the grants it names. Runs on a first
@@ -192,14 +194,34 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
         }
     }
     let node_fp = compute_fingerprint(&first.node_key.verifying_key());
-    let holder_fp = compute_fingerprint(first.holder_key);
-    require_custody_agrees(
-        first.app_root,
-        &node_fp,
-        first.trust,
-        &holder_fp,
-        first.holder_custody,
-    )?;
+    let mut holders = vec![(*first.holder_key, first.holder_custody)];
+    holders.extend(
+        first
+            .extra_holders
+            .iter()
+            .map(|holder| (holder.key, holder.custody)),
+    );
+    let mut seen = vec![node_fp.clone()];
+    let mut entries = Vec::with_capacity(holders.len());
+    for (key, custody) in &holders {
+        let holder_fp = compute_fingerprint(key);
+        if seen.contains(&holder_fp) {
+            bail!(
+                "genesis_holder_duplicate: the key fp:{holder_fp} is named twice, or is the node's \
+                 own key; each holder is one identity's key"
+            );
+        }
+        seen.push(holder_fp.clone());
+        require_custody_agrees(first.app_root, &node_fp, first.trust, &holder_fp, *custody)?;
+        // A key with no pinned record is its own identity, the one a record
+        // it later roots would incept.
+        entries.push(GenesisHolder {
+            identity: identity_of_key(first.trust, &holder_fp)?,
+            key: format!("fp:{holder_fp}"),
+            role: roles.first_holder.clone(),
+            custody: *custody,
+        });
+    }
     let genesis = NodeGenesis {
         schema: NODE_GENESIS_SCHEMA.to_owned(),
         node: GenesisNode {
@@ -207,12 +229,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             key: format!("fp:{node_fp}"),
             role: roles.node.clone(),
         },
-        holders: vec![GenesisHolder {
-            identity: identity_of_key(first.trust, &holder_fp)?,
-            key: format!("fp:{holder_fp}"),
-            role: roles.first_holder.clone(),
-            custody: first.holder_custody,
-        }],
+        holders: entries,
     };
     write_node_genesis(first.app_root, first.node_key, &genesis)?;
     write_genesis_grants(
@@ -221,9 +238,92 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
         &genesis,
-        std::slice::from_ref(first.holder_key),
+        &holders.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         first.node_key,
     )
+}
+
+/// One more holder named at first init: a public key read from a file
+/// outside the app root, and the custody stated for it.
+pub struct GenesisHolderKey {
+    pub key: VerifyingKey,
+    pub custody: KeyCustody,
+}
+
+impl std::fmt::Debug for GenesisHolderKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GenesisHolderKey")
+            .field("fingerprint", &compute_fingerprint(&self.key))
+            .field("custody", &self.custody)
+            .finish()
+    }
+}
+
+/// The largest public key file read.
+const MAX_HOLDER_KEY_BYTES: u64 = 16 * 1024;
+
+impl GenesisHolderKey {
+    /// Read `<public key file>=<custody>`. The file is an absolute path
+    /// outside `app_root` to an Ed25519 public key in the SPKI PEM form
+    /// `ryeos key` writes; anything else is refused.
+    pub fn read(spec: &str, app_root: &Path) -> Result<Self> {
+        let (path, word) = spec.rsplit_once('=').context(
+            "genesis_holder_custody_missing: --holder takes `<public key file>=<custody>`",
+        )?;
+        let custody = parse_key_custody(word)?;
+        if custody == KeyCustody::NodeVolumeFile {
+            bail!(
+                "genesis_custody_conflicts_with_node: a --holder key is held off the node; \
+                 node_volume_file is only found by the node"
+            );
+        }
+        let path = Path::new(path);
+        if !path.is_absolute() {
+            bail!("genesis_holder_key_path_invalid: --holder must name an absolute path");
+        }
+        let real = std::fs::canonicalize(path).with_context(|| {
+            format!(
+                "genesis_holder_key_path_invalid: resolve {}",
+                path.display()
+            )
+        })?;
+        if let Ok(root) = std::fs::canonicalize(app_root)
+            && real.starts_with(&root)
+        {
+            bail!(
+                "genesis_holder_key_path_invalid: the holder key {} is inside the app root {}",
+                path.display(),
+                root.display()
+            );
+        }
+        let bytes = lillux::read_regular_file_bounded_no_follow(path, MAX_HOLDER_KEY_BYTES)
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "genesis_holder_key_path_invalid: read {}: {error}",
+                    path.display()
+                )
+            })?;
+        Ok(Self {
+            key: parse_holder_public_key(&bytes)?,
+            custody,
+        })
+    }
+}
+
+/// An Ed25519 public key in SPKI PEM, refused unless it decodes exactly and
+/// is not a weak (small-order) key.
+fn parse_holder_public_key(bytes: &[u8]) -> Result<VerifyingKey> {
+    use lillux::crypto::DecodePublicKey as _;
+    let pem = std::str::from_utf8(bytes)
+        .map_err(|_| anyhow::anyhow!("genesis_holder_key_invalid: the key file is not text"))?;
+    let key = VerifyingKey::from_public_key_pem(pem).map_err(|error| {
+        anyhow::anyhow!("genesis_holder_key_invalid: not an Ed25519 SPKI public key PEM: {error}")
+    })?;
+    if key.is_weak() {
+        bail!("genesis_holder_key_invalid: the key is a small-order Ed25519 point");
+    }
+    Ok(key)
 }
 
 /// Refuse a stated custody that differs from what the node finds for the
