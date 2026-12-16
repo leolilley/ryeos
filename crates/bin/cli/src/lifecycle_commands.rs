@@ -4132,6 +4132,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         checks.push(process_quarantine_check(&config.app_root));
         checks.push(stranded_job_scopes_check(&config.app_root));
         checks.push(detached_birth_refusal_check(&config.app_root));
+        checks.push(crate::doctor_restart_skipped::check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
         checks.push(node_journal_check(&config.app_root));
