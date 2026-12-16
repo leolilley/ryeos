@@ -987,7 +987,8 @@ mod tests {
         assert_eq!(refused.code(), "config_root_ambiguous");
         assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!refused.retryable());
-        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+        // The path stays in the node log; the refusal names the cause only.
+        assert!(!refused.to_string().contains("/node/.ryeos"), "{refused}");
 
         let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
         assert!(matches!(other, DispatchError::Internal(_)), "{other}");

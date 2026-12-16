@@ -60,7 +60,7 @@ use super::process_attachment::{
 
 #[cfg(all(test, target_os = "linux"))]
 mod detached_input_checkout_tests;
-mod discarded_writes;
+pub(crate) mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -7338,11 +7338,19 @@ pub async fn run_and_wait(
             .unwrap_or_default();
         guard.fail_thread_with_error(outcome_code, failure);
         guard.cleanup();
-        anyhow::bail!(
-            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
-            running.thread_id,
-            named.join(", ")
-        );
+        // The refusal names the caller's own project paths and carries its
+        // code; it is typed so the wire keeps both.
+        return Err(anyhow::Error::new(
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: outcome_code.to_owned(),
+                message: format!(
+                    "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+                    running.thread_id,
+                    named.join(", ")
+                ),
+                binding: None,
+            },
+        ));
     }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);

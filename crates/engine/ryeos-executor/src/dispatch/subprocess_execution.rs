@@ -1604,7 +1604,11 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
             .chain()
             .find_map(|cause| match cause.downcast_ref::<DispatchError>() {
                 Some(DispatchError::LaunchPolicyForbidden { code, message, .. })
-                    if code == crate::execution::runner::LIVE_PROJECT_UNAVAILABLE_CODE =>
+                    if code == crate::execution::runner::LIVE_PROJECT_UNAVAILABLE_CODE
+                        || code
+                            == crate::execution::runner::discarded_writes::SOURCED_RUN_DISCARDED_WRITES
+                        || code
+                            == crate::execution::runner::discarded_writes::SOURCED_RUN_WRITE_CHECK_UNOBSERVED =>
                 {
                     Some((code.clone(), message.clone()))
                 }
