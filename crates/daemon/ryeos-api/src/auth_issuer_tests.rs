@@ -97,6 +97,7 @@ fn grant_requiring(
                     name: (*name).to_owned(),
                     scope: scope.clone(),
                     resources: None,
+                    pass_on: true,
                 })
                 .collect(),
             conditions,
@@ -591,5 +592,60 @@ fn the_issuers_own_custody_is_still_judged_on_its_own_request() {
         }
         Err(other) => panic!("refused for another cause: {other}"),
         Ok(_) => panic!("the issuer acted with no custody stated for its own key"),
+    }
+}
+
+/// Write `key`'s grant for `OTHER`, never expiring, issued as `issued`.
+fn never_expiring(state: &AppState, key: &SigningKey, issued: Issuance) {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &fingerprint(key),
+        &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        &GrantContent {
+            identity: identity(state, key),
+            label: "issuer-test".to_owned(),
+            roles: Vec::new(),
+            capabilities: vec![GrantCapability::any(OTHER)],
+            conditions: Vec::new(),
+        },
+        "2026-01-01T00:00:00Z",
+        &GrantTerms {
+            expires_at: GrantExpiry::None,
+            issued,
+            ..GrantTerms::for_tests()
+        },
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_first_holder_admitted_at_genesis_acts_on_a_grant_that_never_expires() {
+    let holder = SigningKey::from_bytes(&[171u8; 32]);
+    let (_tmp, _store, state) = node(&[&holder]);
+    let node_identity = ryeos_node_runtime::identity::identity_of_key(
+        &state.engine.trust_store,
+        state.identity.fingerprint(),
+    )
+    .unwrap();
+    never_expiring(&state, &holder, Issuance::genesis(node_identity));
+    admit(&state, &holder, "genesis-holder").expect("a genesis holder is admitted");
+
+    // Any other grant without an end is still refused: only the configured
+    // operator's or a genesis holder's may have none.
+    never_expiring(&state, &holder, admitted(&state, &holder));
+    match admit(&state, &holder, "admitted-holder") {
+        Err(RequestAuthError::Grant(AuthorizedKeyError::NeverExpiresNotOperator { .. })) => {}
+        other => panic!("expected grant_never_expires_not_operator, got {other:?}"),
+    }
+    never_expiring(
+        &state,
+        &holder,
+        Issuance::genesis(ryeos_node_runtime::grant_body::test_identity()),
+    );
+    match admit(&state, &holder, "foreign-genesis") {
+        Err(RequestAuthError::Grant(AuthorizedKeyError::NeverExpiresNotOperator { .. })) => {}
+        other => panic!("expected grant_never_expires_not_operator, got {other:?}"),
     }
 }

@@ -814,6 +814,11 @@ covers = ["ryeos-engine", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/**", "crates/state/ryeos-state/src/signer.rs"]
 authority = true
 
+[tests.two_identities_e2e]
+covers = ["ryeos-api", "ryeos-executor", "ryeos-runtime"]
+paths = ["crates/engine/ryeos-executor/src/service_gate.rs", "crates/engine/ryeos-runtime/src/grant_check.rs"]
+authority = true
+
 [tests.ui_live_rebind_e2e]
 covers = ["ryeos-api", "ryeos-client-base", "ryeos-ui"]
 paths = ["crates/daemon/ryeos-api/src/auth.rs", "crates/kernel/lillux/src/crypto/**", "crates/kernel/lillux/src/signature.rs"]
@@ -897,6 +902,7 @@ paths = [
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
+    "crates/engine/ryeos-engine/tests/project_mount_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",

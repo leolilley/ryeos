@@ -58,6 +58,15 @@ pub struct GrantCapability {
     /// kind the service's owner declaration names. Absent means no narrowing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<Vec<String>>,
+    /// Whether the holder may pass this capability on. Every grant written
+    /// states it; one written before the field existed reads as `true`, as
+    /// such a capability could be passed on then.
+    #[serde(default = "passed_on_by_default")]
+    pub pass_on: bool,
+}
+
+fn passed_on_by_default() -> bool {
+    true
 }
 
 impl GrantCapability {
@@ -67,7 +76,14 @@ impl GrantCapability {
             name: name.into(),
             scope: GrantScope::Any,
             resources: None,
+            pass_on: true,
         }
+    }
+
+    /// This capability, kept by its holder: it may not be passed on.
+    pub fn kept(mut self) -> Self {
+        self.pass_on = false;
+        self
     }
 }
 
@@ -174,6 +190,15 @@ impl Issuance {
         } else {
             Self::admission(test_identity(), granted_by)
         }
+    }
+
+    /// Whether this is a grant the node issued at genesis (or an
+    /// authorization reset) for one of its first holders: an admission by
+    /// `node_identity` under the genesis evidence.
+    pub fn is_genesis_by(&self, node_identity: &PrincipalId) -> bool {
+        self.kind == IssueKind::Admission
+            && self.issuer == *node_identity
+            && self.evidence.as_deref() == Some(GENESIS_EVIDENCE)
     }
 
     /// Whether the key `key` (bare hex or `fp:<hex>`) passed this grant on.
@@ -454,7 +479,12 @@ const BODY_KEYS: &[(&str, bool)] = &[
     ("issued", true),
     ("authorized_by", true),
 ];
-const CAPABILITY_KEYS: &[(&str, bool)] = &[("name", true), ("scope", true), ("resources", false)];
+const CAPABILITY_KEYS: &[(&str, bool)] = &[
+    ("name", true),
+    ("scope", true),
+    ("resources", false),
+    ("pass_on", false),
+];
 const ISSUED_KEYS: &[(&str, bool)] = &[
     ("kind", true),
     ("issuer", true),
