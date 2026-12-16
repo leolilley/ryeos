@@ -3151,8 +3151,13 @@ pub(crate) fn finalize_method_thread_with_params(
 pub(crate) fn finalize_child_link_failure_if_current(
     state: &AppState,
     thread_id: &str,
-    error: Value,
+    code: &str,
+    reason: &str,
 ) -> anyhow::Result<ryeos_app::thread_lifecycle::FinalizeCreatedUnattachedOutcome> {
+    // The stored error names a code and a step only; the redacted reason goes
+    // to the thread's diagnostics record.
+    crate::execution::runner::record_reason_text(state, thread_id, "link", reason);
+    let error = crate::execution::runner::typed_failure(code, "link");
     let mut params = finalize_params(thread_id, "failed", Some(error));
     params.outcome_code = Some("child_link_failed".to_string());
     state
@@ -3179,10 +3184,8 @@ pub(crate) fn settle_child_after_failed_admission(
     if let Err(cleanup_error) = finalize_child_link_failure_if_current(
         state,
         thread_id,
-        json!({
-            "code": "child_link_failed",
-            "reason": format!("{error:#}"),
-        }),
+        "child_link_failed",
+        &format!("{error:#}"),
     ) {
         tracing::error!(
             thread_id,
