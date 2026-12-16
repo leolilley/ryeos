@@ -309,6 +309,10 @@ operator key states the new key's there. A node set up before this keeps a
 genesis grant that names the holder's custody, and nothing passed on from it
 can be used: set the node up again (clean cut).
 
+A grant that never expires is honoured for the configured operator and for a
+first holder the node admitted at genesis (`ryeos init --holder`); any other
+is still refused with `grant_never_expires_not_operator`.
+
 ## Cuts
 
 ### clean-cut
