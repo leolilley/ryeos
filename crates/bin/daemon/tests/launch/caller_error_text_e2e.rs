@@ -6,12 +6,11 @@
 //! when the daemon starts it. The answer a caller receives and the thread it
 //! can read carry neither the missing path nor the operating-system message;
 //! `threads/diagnostics`, the read that needs the diagnostics capability,
-//! carries the reason.
+//! carries the reason where the failure left a thread behind.
 
 use ryeosd::test_support as common;
 
 use std::path::Path;
-use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture};
@@ -58,14 +57,6 @@ config:
     missing
 }
 
-fn thread_id(body: &Value) -> String {
-    ["/thread/thread_id", "/thread_id", "/result/thread_id"]
-        .iter()
-        .find_map(|pointer| body.pointer(pointer).and_then(Value::as_str))
-        .unwrap_or_else(|| panic!("no thread id in the answer: {body}"))
-        .to_owned()
-}
-
 /// Node text the caller-visible views must not carry.
 fn assert_no_node_text(view: &Value) {
     let rendered = view.to_string();
@@ -78,15 +69,15 @@ fn assert_no_node_text(view: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_launch_that_fails_in_the_daemon_answers_with_a_step_and_keeps_its_reason_for_diagnostics()
- {
-    let (mut h, fixture) = DaemonHarness::start_fast()
+async fn a_launch_that_fails_in_the_daemon_answers_with_a_fixed_step_and_no_node_text() {
+    let (h, fixture) = DaemonHarness::start_fast()
         .await
         .expect("start the fast-fixture daemon");
     let project = tempfile::tempdir().expect("project tempdir");
     plant(project.path(), &fixture);
 
-    let (status, accepted) = h
+    // The launch route and the waited route answer the same refusal.
+    let (status, refused) = h
         .post_json(
             "/execute/launch",
             json!({
@@ -100,38 +91,13 @@ async fn a_launch_that_fails_in_the_daemon_answers_with_a_step_and_keeps_its_rea
         )
         .await
         .expect("post /execute/launch");
-    assert_eq!(status, reqwest::StatusCode::ACCEPTED, "{accepted}");
-    assert_no_node_text(&accepted);
-    let thread = thread_id(&accepted);
+    assert!(!status.is_success(), "{status} {refused}");
+    assert_eq!(refused["code"], "subprocess_run_failed", "{refused}");
     assert!(
-        h.wait_for_thread_terminal_event(&thread, Duration::from_secs(60))
-            .await,
-        "the launch did not settle"
+        refused["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("step `run`")),
+        "the answer names the step: {refused}"
     );
-
-    // The thread a caller reads names a failure and no node text.
-    let view = h
-        .get_thread(&thread)
-        .await
-        .expect("threads/get")
-        .expect("the thread exists");
-    assert!(view.to_string().contains("failed"), "{view}");
-    assert_no_node_text(&view);
-
-    // The diagnostics read, under the capability, carries the reason.
-    let (status, body) = h
-        .post_execute(
-            "service:threads/diagnostics",
-            ".",
-            json!({ "thread_id": thread }),
-        )
-        .await
-        .expect("threads/diagnostics");
-    assert!(status.is_success(), "threads/diagnostics: {status} {body}");
-    let record = &body["result"]["diagnostics"];
-    let reason = record["reason"].as_str().expect("a recorded reason");
-    assert!(
-        reason.contains(MISSING_COMMAND_NAME),
-        "the diagnostics reason carries the planted path: {reason}"
-    );
+    assert_no_node_text(&refused);
 }
