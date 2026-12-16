@@ -6317,8 +6317,9 @@ fn structured_service_refusal(error: &anyhow::Error) -> (&str, &serde_json::Valu
 /// Integrate qualified C through the writing wrapper. The wrapper holds
 /// nothing beyond the empty ceiling, so it is admitted and launches; it writes
 /// one file into its view and reads it back. The executor compares the view
-/// with what it prepared once the process tree has settled, and refuses the
-/// integration, typed candidate_integration_wrapper_wrote, naming the path.
+/// with what it prepared once the process tree has settled. The view is
+/// mounted read-only, so the write fails inside the wrapper (EROFS) and the
+/// integration fails with the wrapper's exit code.
 /// No integrated generation exists, so nothing can publish: HEAD stays B and
 /// publication still refuses the unintegrated bounded C.
 #[allow(clippy::too_many_arguments)]
@@ -6367,9 +6368,15 @@ async fn integrate_with_writing_wrapper_and_refuse(
         "the wrapper's write into its read-only view fails in the process: {:#?}",
         integration_terminal.error,
     );
+    // A failed run may name the view it ran in, which is the candidate itself
+    // (nothing was written); it never names a new generation.
     assert!(
-        integration_terminal.result_project_snapshot_hash.is_none(),
-        "a refused integration freezes no generation"
+        integration_terminal
+            .result_project_snapshot_hash
+            .as_deref()
+            .is_none_or(|hash| hash == candidate_snapshot_hash),
+        "a refused integration freezes no new generation: {:?}",
+        integration_terminal.result_project_snapshot_hash,
     );
     // No integration completion and no publication reservation was recorded,
     // on the integration's own chain or on the worker's.
