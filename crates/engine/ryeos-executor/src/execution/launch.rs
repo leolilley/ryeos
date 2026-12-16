@@ -9107,10 +9107,14 @@ async fn run_claimed_thread_row_inner(
                     }
                     .await;
                     if let Err(error) = &resumed {
-                        next_failure.error = Some(json!({
-                            "code": "launch_failure",
-                            "message": format!("{error:#}"),
-                        }));
+                        super::runner::record_reason_text(
+                            state,
+                            &thread_id,
+                            "resume",
+                            &format!("{error:#}"),
+                        );
+                        next_failure.error =
+                            Some(super::runner::typed_failure("launch_failure", "resume"));
                     }
                     if resumed.is_ok() {
                         next_lifecycle.disarm();
