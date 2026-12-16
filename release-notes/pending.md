@@ -519,7 +519,7 @@ Operator steps:
 - With the node stopped, move `<app>/.ryeos/node/schedules/*.yaml` aside and start the node. Its maintenance schedules are written again from its policy. Register each other schedule again with `ryeos scheduler register`; a project's schedules come back on its next sync.
 
 ### version crates/bin/daemon/src/maintenance_schedule.rs::MANAGED_SPEC_VERSION
-The node's own maintenance schedules are written at the schedule source's spec version (3, above) instead of a version of their own, and name the node's identity as their owner.
+The node's own maintenance schedules are written at the schedule source's spec version (3, above) instead of a version of their own, and name the node's identity as their owner. Pausing or resuming one is judged like any other schedule: the caller needs `ryeos.execute.service.scheduler/pause` or `/resume` at a scope that reaches the node's identity (scope any for a person's grant), and any other caller is answered as for a schedule that does not exist. Before, any verified caller could pause or resume it.
 
 Detector: none: the node writes these schedules again from its policy at start
 Operator steps:
