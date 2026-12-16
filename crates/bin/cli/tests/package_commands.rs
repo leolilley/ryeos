@@ -143,7 +143,7 @@ fn a_tampered_item_is_refused_naming_it_not_skipped() {
         CliError::CommandItemUnverified { item, .. } => assert_eq!(item, "demo-bad"),
         other => panic!("expected CommandItemUnverified, got {other:?}"),
     }
-    assert_eq!(error.code(), Some("command_item_unverified"));
+    assert_eq!(error.code(), "command_item_unverified");
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn an_item_not_declaring_bootstrap_needs_a_node() {
             CliError::CommandNeedsNode { item } => assert_eq!(item, name),
             other => panic!("expected CommandNeedsNode for {name}, got {other:?}"),
         }
-        assert_eq!(error.code(), Some("command_needs_node"));
+        assert_eq!(error.code(), "command_needs_node");
     }
 }
 

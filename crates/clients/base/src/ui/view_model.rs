@@ -2021,6 +2021,7 @@ fn bound_view_vm_keyed(
             &binding.affordances,
             position.as_deref(),
             core.runtime.now_ms,
+            crate::signature_wording::SignatureWording::shipped_ref(),
         );
         hero.view_ref = view_ref.to_string();
         return RyeosViewVm::Hero {
