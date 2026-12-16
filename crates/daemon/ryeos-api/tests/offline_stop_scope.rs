@@ -56,6 +56,26 @@ fn rig() -> Rig {
             .unwrap()
             .signing_key()
             .clone();
+    // The operator holds the grant genesis gives a first holder.
+    {
+        let directory = authorized_keys_dir(&state.config.app_root);
+        std::fs::create_dir_all(&directory).expect("authorized keys directory");
+        ryeos_node::init::genesis::write_genesis_grant(
+            &directory,
+            &operator.verifying_key(),
+            &ryeos_node::init::genesis::first_holder_content(
+                &ryeos_node_runtime::grant_body::test_identity(),
+                "full",
+                None,
+            ),
+            Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
+            &ryeos_node_runtime::grant_body::test_identity(),
+            &lillux::crypto::load_signing_key(&state.config.node_signing_key_path).unwrap(),
+            "2026-01-01T00:00:00Z",
+            None,
+        )
+        .expect("the operator's first grant");
+    }
     let stopped = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&stopped);
     state

@@ -51,6 +51,26 @@ impl StoppedNode {
             &operator,
         );
         std::fs::create_dir_all(runtime.state()).expect("state directory");
+        // The operator holds the grant genesis gives a first holder.
+        {
+            let directory = ryeos_node::offline_operation::authorized_keys_dir(root.path());
+            std::fs::create_dir_all(&directory).expect("authorized keys directory");
+            ryeos_node::init::genesis::write_genesis_grant(
+                &directory,
+                &operator.verifying_key(),
+                &ryeos_node::init::genesis::first_holder_content(
+                    &ryeos_node_runtime::grant_body::test_identity(),
+                    "full",
+                    None,
+                ),
+                Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
+                &ryeos_node_runtime::grant_body::test_identity(),
+                identity.signing_key(),
+                "2026-01-01T00:00:00Z",
+                None,
+            )
+            .expect("the operator's first grant");
+        }
         Self {
             root,
             identity,

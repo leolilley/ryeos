@@ -78,11 +78,7 @@ fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &Signi
         &NodeGenesis {
             schema: NODE_GENESIS_SCHEMA.to_owned(),
             node: GenesisNode {
-                identity: ryeos_state::principal_id::PrincipalId::solo(&format!(
-                    "fp:{}",
-                    node.fingerprint()
-                ))
-                .unwrap(),
+                identity: ryeos_node_runtime::grant_body::test_identity(),
                 key: format!("fp:{}", node.fingerprint()),
                 role: "node-own".to_owned(),
             },
