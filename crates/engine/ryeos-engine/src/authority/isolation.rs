@@ -7729,7 +7729,7 @@ fn withheld_endpoint_spellings(endpoint: &Path) -> Result<Vec<PathBuf>, EngineEr
 /// grant comes out of `resolve_readable_mounts` and is mounted read-only, and a
 /// write grant comes out of `resolve_writable_mount` and is mounted writable.
 /// A qualification probe runs a real process against it; the returned handle
-owns the descriptor the mount names.
+/// owns the descriptor the mount names.
 #[cfg(any(test, feature = "test-support"))]
 pub fn project_mount_for_probe(
     proof: &ryeos_state::PinnedProjectMaterialization,
