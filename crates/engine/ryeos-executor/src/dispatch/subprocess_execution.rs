@@ -1259,6 +1259,7 @@ async fn dispatch_tool_subprocess(
         request.parent_execution_context.as_ref(),
         handler_context.as_ref(),
     );
+    let thread_id_for_error = request.pre_minted_thread_id.clone();
     let params = crate::execution::runner::ExecutionParams {
         resolved,
         acting_principal: request.acting_principal.to_string(),
@@ -1298,7 +1299,14 @@ async fn dispatch_tool_subprocess(
             launch_handoff,
         ))
         .await
-        .map_err(|error| map_runner_error(item_ref_for_error.clone(), error))?;
+        .map_err(|error| {
+            settle_runner_error(
+                state,
+                thread_id_for_error.as_deref(),
+                item_ref_for_error.clone(),
+                error,
+            )
+        })?;
         Ok(json!({
             "thread": result.running_thread,
             "detached": true,
@@ -1310,7 +1318,14 @@ async fn dispatch_tool_subprocess(
             launch_handoff,
         ))
         .await
-        .map_err(|error| map_runner_error(item_ref_for_error, error))?;
+        .map_err(|error| {
+            settle_runner_error(
+                state,
+                thread_id_for_error.as_deref(),
+                item_ref_for_error,
+                error,
+            )
+        })?;
         match outcome {
             crate::execution::runner::WaitOutcome::Executed(result) => {
                 let mut envelope = json!({
@@ -1524,7 +1539,7 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
         })
 }
 
-fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
+fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
     // The runner reads declared secrets only after admission verification;
     // their refusal keeps its public class rather than a subprocess failure.
     if let Some(vault_error) = error
@@ -1568,7 +1583,7 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             }
         };
     }
-    if let Some(refusal) = typed_interpreter_refusal(&error) {
+    if let Some(refusal) = typed_interpreter_refusal(error) {
         return refusal;
     }
     // A live project authority the tool could never see keeps its stable
@@ -1600,14 +1615,43 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             remediation: eligibility.remediation.clone(),
         };
     }
-    // `anyhow::Error::to_string` renders only the outermost context. Spawn
-    // ownership deliberately wraps typed engine/Lillux failures (for example
-    // as `spawn item`), so using it here erased the only actionable refusal
-    // before the authenticated caller or retained terminal response could see
-    // it. Preserve the bounded cause chain while keeping the public dispatch
-    // envelope finite.
-    let detail = ryeos_runtime::workload_client::bounded_error_message(&format!("{error:#}"));
-    DispatchError::SubprocessRunFailed { item_ref, detail }
+    // The generic answer names the item and the step only. The cause chain
+    // (paths, OS messages, Lillux text) goes to the thread's diagnostics
+    // record through `settle_runner_error`, which a caller holding the
+    // diagnostics capability reads.
+    DispatchError::SubprocessRunFailed {
+        item_ref,
+        detail: SUBPROCESS_RUN_FAILED_DETAIL.to_owned(),
+    }
+}
+
+/// The fixed text of a generic subprocess failure.
+const SUBPROCESS_RUN_FAILED_DETAIL: &str =
+    "the run failed at step `run`; the reason is in the thread's diagnostics";
+
+/// [`map_runner_error`], and for the generic fallback the redacted cause
+/// chain goes to the thread's diagnostics record (or the node log when the
+/// run failed before a thread id was fixed).
+fn settle_runner_error(
+    state: &ryeos_app::state::AppState,
+    thread_id: Option<&str>,
+    item_ref: String,
+    error: anyhow::Error,
+) -> DispatchError {
+    let mapped = map_runner_error(item_ref, &error);
+    if matches!(mapped, DispatchError::SubprocessRunFailed { .. }) {
+        let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+        match thread_id {
+            Some(thread_id) => crate::execution::runner::record_engine_error_diagnostics(
+                state, thread_id, "run", cause,
+            ),
+            None => tracing::warn!(
+                error = %format!("{error:#}"),
+                "subprocess run failed before a thread was recorded"
+            ),
+        }
+    }
+    mapped
 }
 
 /// Static control: no production `DispatchRequest`/`DispatchLaunchOptions`
@@ -1720,7 +1764,7 @@ mod runner_error_tests {
         })
         .context("capture direct executable identity")
         .context("spawn item");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::LaunchPolicyForbidden { code, message, .. } = mapped else {
             panic!("an inadmissible interpreter must keep its policy code: {mapped:?}");
         };
@@ -1735,7 +1779,7 @@ mod runner_error_tests {
             binary: "python3".to_owned(),
         })
         .context("plan build failed");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::LaunchResourceNotFound { code, .. } = mapped else {
             panic!("a missing interpreter must keep its own code: {mapped:?}");
         };
@@ -1743,14 +1787,15 @@ mod runner_error_tests {
     }
 
     #[test]
-    fn ordinary_spawn_failure_preserves_its_bounded_cause_chain() {
+    fn ordinary_spawn_failure_answers_with_a_fixed_text_and_no_cause_chain() {
         let error = anyhow::anyhow!("lillux refused exact mount authority").context("spawn item");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::SubprocessRunFailed { item_ref, detail } = mapped else {
             panic!("ordinary spawn failure must retain the subprocess error class");
         };
         assert_eq!(item_ref, "tool:test/run");
-        assert_eq!(detail, "spawn item: lillux refused exact mount authority");
+        assert_eq!(detail, SUBPROCESS_RUN_FAILED_DETAIL);
+        assert!(!detail.contains("lillux"), "{detail}");
     }
 
     #[test]
@@ -1808,7 +1853,7 @@ mod runner_error_tests {
             names: vec!["API_TOKEN".to_owned()],
         })
         .context("authorize declared secrets for the admitted waiting root");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::RequiredSecretMissing {
             item_ref, env_var, ..
         } = mapped
@@ -2037,7 +2082,7 @@ mod realization_member_refusal_codes {
             ),
         ] {
             let error = anyhow::Error::new(refusal).context("spawn item");
-            let mapped = map_runner_error("tool:fixture/member".to_owned(), error);
+            let mapped = map_runner_error("tool:fixture/member".to_owned(), &error);
             assert_eq!(mapped.code(), code);
         }
     }
