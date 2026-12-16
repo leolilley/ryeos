@@ -122,6 +122,7 @@ mod tests {
                 signer_fingerprint: "fp:0123456789abcdef".into(),
                 signer_name: None,
                 text: "8 directives answer here".into(),
+                line: "signed by key 01234567 · 8 directives answer here".into(),
             }),
             view_ref: "view:test/hero".into(),
             record: serde_json::Value::Null,
@@ -140,7 +141,7 @@ mod tests {
                 "3 Running  ·  — Tokens today (W-69)",
                 "",
                 "▸ [Enter] Enter   [i] Inspect (not registered)",
-                "signed by 01234567 · 8 directives answer here",
+                "signed by key 01234567 · 8 directives answer here",
             ]
         );
     }
