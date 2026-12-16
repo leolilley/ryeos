@@ -48,8 +48,9 @@ fn receiver_local_qualification_retains_and_authenticates_origin_receipt_chain()
         fn fingerprint(&self) -> &str {
             &self.1
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
     let origin_key = lillux::crypto::SigningKey::from_bytes(&[17; 32]);

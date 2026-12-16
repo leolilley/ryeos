@@ -381,8 +381,9 @@ mod tests {
             }
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
 
@@ -396,8 +397,9 @@ mod tests {
             &self.fingerprint
         }
 
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.signing_key.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
+                .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
 

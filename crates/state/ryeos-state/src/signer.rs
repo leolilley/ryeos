@@ -18,7 +18,7 @@ pub trait Signer: Send + Sync {
     /// Return the public key corresponding to the private signing authority.
     /// Authoritative writers use this to prove both fingerprint consistency
     /// and membership in the StateDb-owned trust store before publication.
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey;
+    fn verifying_key(&self) -> lillux::crypto::PublicKey;
 }
 
 /// Prove that a prospective authoritative writer owns the exact key admitted
@@ -29,7 +29,7 @@ pub fn ensure_signer_trusted(
     trust_store: &crate::refs::TrustStore,
 ) -> anyhow::Result<()> {
     let verifying_key = signer.verifying_key();
-    let actual_fingerprint = lillux::crypto::fingerprint(&verifying_key);
+    let actual_fingerprint = verifying_key.fingerprint().to_hex();
     if signer.fingerprint() != actual_fingerprint {
         anyhow::bail!(
             "signer fingerprint/key mismatch: declared {}, actual {}",
@@ -40,7 +40,7 @@ pub fn ensure_signer_trusted(
     let trusted = trust_store
         .get(signer.fingerprint())
         .ok_or_else(|| anyhow::anyhow!("signer {} is not trusted", signer.fingerprint()))?;
-    if trusted.as_bytes() != verifying_key.as_bytes() {
+    if trusted.as_bytes().as_slice() != verifying_key.raw_bytes() {
         anyhow::bail!(
             "signer key does not match trusted key for {}",
             signer.fingerprint()
@@ -101,8 +101,9 @@ impl Signer for TestSigner {
         &self.fingerprint
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        self.signing_key.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        lillux::crypto::PublicKey::from_ed25519(self.signing_key.verifying_key())
+            .expect("a verifying key derived from a signing key is a valid public key")
     }
 }
 

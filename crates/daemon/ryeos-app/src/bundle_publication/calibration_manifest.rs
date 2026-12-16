@@ -344,8 +344,9 @@ impl Signer for NodeSigner<'_> {
         self.0.signing_key().sign(data).to_bytes().to_vec()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.0.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        lillux::crypto::PublicKey::from_ed25519(*self.0.verifying_key())
+            .expect("a verifying key derived from a signing key is a valid public key")
     }
 }
 
