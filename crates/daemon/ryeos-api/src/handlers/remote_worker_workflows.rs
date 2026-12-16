@@ -3093,7 +3093,7 @@ pub const START_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/start",
     endpoint: "remote-worker-workflows.start",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: StartRequest = crate::handler_error::parse_request(params.clone())?;
             start(req, params, ctx, state).await
@@ -3105,7 +3105,7 @@ pub const QUERY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/query",
     endpoint: "remote-worker-workflows.query",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: QueryRequest = crate::handler_error::parse_request(params)?;
             query(req, ctx, state).await
@@ -3117,7 +3117,7 @@ pub const RESUME_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote-worker-workflows/resume",
     endpoint: "remote-worker-workflows.resume",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ResumeRequest = crate::handler_error::parse_request(params)?;
             resume(req, ctx, state).await

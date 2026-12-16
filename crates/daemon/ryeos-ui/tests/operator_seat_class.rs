@@ -35,7 +35,8 @@ async fn dispatch(
     payload: Value,
 ) -> anyhow::Result<Value> {
     let (_id, ctx, producer, coordinate) = seat;
-    (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         json!({
             "producer": producer,
             "binding": {

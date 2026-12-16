@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use lillux::crypto::SigningKey;
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::disclosure::{DisclosureClass, ServiceDisclosure};
@@ -127,10 +126,7 @@ fn member_context(subject: &SigningKey) -> HandlerContext {
 }
 
 async fn list(state: &Arc<AppState>, ctx: HandlerContext, params: Value) -> anyhow::Result<Value> {
-    build_service_registry()
-        .get("identity.grants.list")
-        .expect("grants list registered")(params, ctx, state.clone())
-    .await
+    ryeos_api::test_support::call_endpoint("identity.grants.list", params, ctx, state.clone()).await
 }
 
 fn fingerprints(answer: &Value) -> Vec<String> {

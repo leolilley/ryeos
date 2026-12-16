@@ -450,6 +450,7 @@ composed_value_contract:
     fn noop_handler(
         _params: serde_json::Value,
         _context: ryeos_app::handler_context::HandlerContext,
+        _proof: ryeos_runtime::grant_check::Proof,
         _state: Arc<ryeos_app::state::AppState>,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>,

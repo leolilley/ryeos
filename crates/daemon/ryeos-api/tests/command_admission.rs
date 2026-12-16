@@ -60,6 +60,7 @@ fn request(tokens: &[&str]) -> Request {
 fn echo(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     _state: Arc<ryeos_app::state::AppState>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -348,10 +349,11 @@ async fn rejected_accepted_launch_retains_coordinate_and_refuses_duplicate_deliv
     fn count(
         params: Value,
         context: HandlerContext,
+        proof: ryeos_runtime::grant_check::Proof,
         state: Arc<ryeos_app::state::AppState>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Value>> + Send>> {
         CONTACTS.fetch_add(1, Ordering::SeqCst);
-        echo(params, context, state)
+        echo(params, context, proof, state)
     }
     let (_root, _store_owner, mut state, context) = setup(&["execute"]);
     let mut services = ServiceRegistry::new();

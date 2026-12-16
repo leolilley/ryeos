@@ -951,17 +951,16 @@ pub async fn qualify_activated_runtime(
     let (launch, launch_runtime) =
         launch_on_retained_runtime("content-qualification-launch", move |runtime| {
             runtime
-                .block_on(
-                    (ryeos_api::handlers::product_qualification_launch::CONTENT_DESCRIPTOR.handler)(
-                        serde_json::json!({
-                            "launch_id": launch_id_for_launch,
-                            "activation_ref": CONTENT_ACTIVATION_REF,
-                            "declaration_id": CONTENT_DECLARATION_ID,
-                        }),
-                        launch_context,
-                        launch_state,
-                    ),
-                )
+                .block_on(ryeos_app::state::test_support::call_service(
+                    &ryeos_api::handlers::product_qualification_launch::CONTENT_DESCRIPTOR,
+                    serde_json::json!({
+                        "launch_id": launch_id_for_launch,
+                        "activation_ref": CONTENT_ACTIVATION_REF,
+                        "declaration_id": CONTENT_DECLARATION_ID,
+                    }),
+                    launch_context,
+                    launch_state,
+                ))
                 .unwrap_or_else(|error| panic!("content qualification launch refused: {error:?}"))
         });
     let verifier_thread_id = launch["thread_id"]

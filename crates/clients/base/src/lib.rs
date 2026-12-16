@@ -11,6 +11,7 @@ pub mod ids;
 pub mod layout;
 pub mod layout_table;
 pub mod presentation;
+pub mod signature_wording;
 pub mod surface;
 pub mod text_surface;
 pub mod theme;

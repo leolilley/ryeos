@@ -268,9 +268,43 @@ pub struct ClauseProof {
 
 /// Why the check admitted: one proof per required clause, empty for a
 /// public service.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+///
+/// Only [`Authorizer::check`] makes one and [`Proof::join`] combines the proofs
+/// of one call's targets; it has no `Default` and does not serialize, so no
+/// other code can make or read one back in from data. A service handler
+/// receives the proof the gate produced as a required argument.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proof {
-    pub clauses: Vec<ClauseProof>,
+    clauses: Vec<ClauseProof>,
+}
+
+impl Proof {
+    /// The proof of a policy that requires nothing.
+    fn empty() -> Self {
+        Self {
+            clauses: Vec::new(),
+        }
+    }
+
+    /// The proofs of one call's targets, as one proof.
+    pub fn join(proofs: impl IntoIterator<Item = Proof>) -> Self {
+        Self {
+            clauses: proofs.into_iter().flat_map(|proof| proof.clauses).collect(),
+        }
+    }
+
+    /// What admitted each required clause.
+    pub fn clauses(&self) -> &[ClauseProof] {
+        &self.clauses
+    }
+
+    /// The scope that admitted `required`, when a clause met it.
+    pub fn scope_of(&self, required: &str) -> Option<&Scope> {
+        self.clauses
+            .iter()
+            .find(|clause| clause.required == required)
+            .map(|clause| &clause.scope)
+    }
 }
 
 /// Why the grant does not allow a required capability.
@@ -382,9 +416,9 @@ impl Authorizer {
         target: &Target,
     ) -> Result<Proof, Refusal> {
         let AuthorizationPolicy::Protected { all_of } = policy else {
-            return Ok(Proof::default());
+            return Ok(Proof::empty());
         };
-        let mut proof = Proof::default();
+        let mut proof = Proof::empty();
         for clause in all_of {
             let mut refusal: Option<Refusal> = None;
             let mut admitted = None;
