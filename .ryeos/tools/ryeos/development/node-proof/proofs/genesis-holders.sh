@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T05:48:17Z:542176596ec85ed76375db5dee7b73a1695ed93955bf2649cb86e1f0b01d8146:v2H+zpF+F4zW23v7HQwCDcr3utpiv4eb822oJJNzAKeg1+fdV/befDp6G0j1WTLLKMH1mmXCvZWm+pz/d26vAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T08:19:15Z:87fe55b0cfde36020203a7482e0f08abc5662c0d5705cc3b2b6d459bc10aae60:9/u7Es3HoiTFHecb0ufGL6kapvLWFO8A6oLvkAGDmdgl+Ek8vdsdqqYIF5nKx8DA9R7GaFyve/GWzYhT7Y5HBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -114,7 +114,7 @@ print("node", body["node"]["role"])
 # replay HOLDER PORT: a fresh node, its genesis checked, then the table
 # replayed with HOLDER as the full-role shape (`operator` is the key init made).
 replay() {
-    local holder="$1" port="$2" app_root names full_key=""
+    local holder="$1" port="$2" app_root names full_key="" expected=""
     if ! app_root="$(node_up "holders-$holder" "$port")"; then
         fail_check "$holder: node with two genesis holders did not come up"
         return
@@ -133,10 +133,15 @@ replay() {
         && pass "$holder: the second holder's grant was written at init" \
         || fail_check "$holder: no grant for the second holder after init"
 
-    [[ "$holder" == operator ]] || full_key="$work/$holder.pem"
+    if [[ "$holder" != operator ]]; then
+        full_key="$work/$holder.pem"
+        expected="$work/expected-$holder.tsv"
+        second_holder_differences >"$expected"
+    fi
     if NODE_PROOF_1_BIND="$bind_host:$port" NODE_PROOF_1_APP_ROOT="$app_root" \
         NODE_PROOF_1_WORK="$work/holders-$holder" NODE_PROOF_RYEOS="$ryeos" \
-        ANSWER_TABLE_FULL_KEY="$full_key" ANSWER_TABLE_TRANSCRIPT="genesis-holders-$holder.txt" \
+        ANSWER_TABLE_FULL_KEY="$full_key" ANSWER_TABLE_EXPECTED="$expected" \
+        ANSWER_TABLE_TRANSCRIPT="genesis-holders-$holder.txt" \
         "$here/authority-answer-table.sh" >"$work/replay-$holder.out" 2>&1; then
         pass "$holder: the answer table replayed with $holder as the full role equals the table"
     else
@@ -145,6 +150,28 @@ replay() {
     if [[ "$holder" == holder ]]; then
         pass_on "$app_root" "$port"
     fi
+}
+
+# second_holder_differences: the full-role rows a second genesis holder is
+# refused although the table records the operator's admit. Each is refused by
+# a check inside the handler that asks for the node's operator key, not by the
+# gate; the last column names the check and the row that deletes it. A line
+# goes when that check does; the replay fails if a listed row admits early.
+second_holder_differences() {
+    printf '%s\t%s\t%s\t%s\n' remote/doctor g01_full refuse:operator_key_required \
+        'ryeos-api handlers/remote_doctor.rs DESCRIPTOR handler: require_admitted_operator; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' sync/jobs/list g01_full refuse:operator_key_required \
+        'ryeos-api handlers/sync_jobs_list.rs handle_for_operator: require_admitted_operator; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' external-content/stranded g01_full refuse:local_operator_required \
+        'ryeos-app operator_external_content/stranded.rs active_project_bindings: require_local_configured_operator; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' ui/ryeos-ui/node/machines g01_full refuse:service_refused/the_service_refused_the_request \
+        'ryeos-ui handlers/ui_machines.rs handle_machines: seat_auth require_seat_caller; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' ui/sessions/list g01_full refuse:service_refused/the_service_refused_the_request \
+        'ryeos-ui handlers/ui_sessions_admin.rs list: require_local_configured_operator; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' external-execution/status g01_full refuse:service_refused/the_service_refused_the_request \
+        'ryeos-api handlers/external_execution_status.rs status: require_local_configured_operator; deleted by AR-22c'
+    printf '%s\t%s\t%s\t%s\n' projects/list g01_full refuse:service_refused/the_service_refused_the_request \
+        'ryeos-ui handlers/ui_projects.rs handle_projects_list: seat_auth require_seat_caller; deleted by AR-22c'
 }
 
 # pass_on APP_ROOT PORT: `holder` authorises a third key for one capability.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T05:48:17Z:5a2af33fdb5897c3df72e394c1ae8eaffd3fd6feb9f244cfc2442dd82c03c69d:qxldFC6pueKNaRjp/UmSj4r9FAJWsYw9OMgl17d9zQIUsKxWwwNS1RV9onLJvLE8EEB/GLWuddDbIKt8lssrBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T08:19:15Z:0b2c1c98608a214b0a77acbe2f0aadfd53d2a35588e1dcf3275aee471d644dfa:xH4YZ7uYvz1AV6mC+1rs0C8N++gr3Kl6+dwCZqU/E9cOIQJBux5DIRkvgWbIpHrf68LA7JNEwBj0PghUbmCIBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -48,7 +48,11 @@
 # $NODE_PROOF_LOGS/authority-answer-table.txt, or to the file
 # ANSWER_TABLE_TRANSCRIPT names there. When ANSWER_TABLE_FULL_KEY names the
 # private key file of another holder of the full role, g01_full signs with it
-# instead of the operator's key.
+# instead of the operator's key. When ANSWER_TABLE_EXPECTED names a file of
+# tab-separated lines `service shape live why`, a call answering `live` where
+# the table records another answer is an expected difference, noted with its
+# why; the same call answering as the table records fails, since the listed
+# difference has gone and the list must lose that line.
 
 set -euo pipefail
 export LC_ALL=C
@@ -64,6 +68,16 @@ table="$repo/crates/daemon/ryeos-ui/tests/authority_answer_table.yaml"
 transcript="$logs/${ANSWER_TABLE_TRANSCRIPT:-authority-answer-table.txt}"
 full_key="${ANSWER_TABLE_FULL_KEY:-}"
 [[ -z "$full_key" || -f "$full_key" ]] || { printf 'no key file at %s\n' "$full_key" >&2; exit 2; }
+expected_file="${ANSWER_TABLE_EXPECTED:-}"
+[[ -z "$expected_file" || -f "$expected_file" ]] || { printf 'no expected-differences file at %s\n' "$expected_file" >&2; exit 2; }
+declare -A expected_live=() expected_why=()
+if [[ -n "$expected_file" ]]; then
+    while IFS=$'\t' read -r e_service e_shape e_live e_why; do
+        [[ -z "$e_service" || "$e_service" == \#* ]] && continue
+        expected_live["$e_service $e_shape"]="$e_live"
+        expected_why["$e_service $e_shape"]="$e_why"
+    done <"$expected_file"
+fi
 : >"$transcript"
 
 note() { printf '%s\n' "$*" | tee -a "$transcript"; }
@@ -375,7 +389,15 @@ for service in "${rows[@]}"; do
         want="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["today"][sys.argv[3]])' "$work/rows.json" "$service" "$shape")"
         got="$(call "$shape" "$service" "$params")"
         checked=$((checked + 1))
-        if [[ "$got" == "$want" ]]; then
+        listed="${expected_live["$service $shape"]:-}"
+        if [[ -n "$listed" && "$got" == "$want" ]]; then
+            note "FAIL $service $shape: answers $got as the table records, but it is listed as an expected difference (${expected_why["$service $shape"]}); remove the line"
+            failed=1
+            row_failed=1
+        elif [[ -n "$listed" && "$got" == "$listed" ]]; then
+            note "EXPECTED $service $shape: recorded $want, live $got: ${expected_why["$service $shape"]}"
+            per_shape[$shape]=$((${per_shape[$shape]:-0} + 1))
+        elif [[ "$got" == "$want" ]]; then
             note "PASS $service $shape: $got"
             per_shape[$shape]=$((${per_shape[$shape]:-0} + 1))
         else
