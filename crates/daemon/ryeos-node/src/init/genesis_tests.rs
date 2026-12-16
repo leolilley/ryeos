@@ -207,7 +207,7 @@ fn a_first_holders_rule_is_the_custody_condition_its_role_names() {
     let none = role("capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n");
     assert_eq!(first_holder_custody_rule(&none).unwrap(), None);
     let two = role(
-        "capabilities:\n  - name: a.b\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: c.d\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
+        "capabilities:\n  - name: ryeos.execute.service.health/status\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [file]\n  - name: ryeos.execute.service.vault/list\n    scope: any\n    conditions:\n      - fact: custody\n        accepted: [hardware_store]\nexpiry_required: false\n",
     );
     let error = first_holder_custody_rule(&two).unwrap_err();
     assert_eq!(code(&error), "profile_genesis_role_custody_ambiguous");
