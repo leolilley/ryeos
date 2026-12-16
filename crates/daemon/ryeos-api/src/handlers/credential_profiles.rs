@@ -644,7 +644,7 @@ pub const CREATE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/create",
     endpoint: "credential-profiles.create",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: CreateRequest = crate::handler_error::parse_request(params)?;
             create(req, ctx, state).await.map_err(Into::into)
@@ -656,7 +656,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/get",
     endpoint: "credential-profiles.get",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
             get(req, ctx, state).await.map_err(Into::into)
@@ -668,7 +668,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/list",
     endpoint: "credential-profiles.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
             list(req, ctx, state).await.map_err(Into::into)
@@ -680,7 +680,7 @@ pub const REVOKE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/revoke",
     endpoint: "credential-profiles.revoke",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: RevokeRequest = crate::handler_error::parse_request(params)?;
             revoke(req, ctx, state).await.map_err(Into::into)
@@ -692,7 +692,7 @@ pub const CONFIRM_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/confirm",
     endpoint: "credential-profiles.confirm",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ConfirmRequest = crate::handler_error::parse_request(params)?;
             confirm(req, ctx, state).await.map_err(Into::into)
@@ -704,7 +704,7 @@ pub const ABANDON_LOGIN_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/abandon-login",
     endpoint: "credential-profiles.abandon-login",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: AbandonLoginRequest = crate::handler_error::parse_request(params)?;
             abandon_login(req, ctx, state).await.map_err(Into::into)
@@ -716,7 +716,7 @@ pub const DELETE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:credential-profiles/delete",
     endpoint: "credential-profiles.delete",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: DeleteRequest = crate::handler_error::parse_request(params)?;
             delete(req, ctx, state).await.map_err(Into::into)

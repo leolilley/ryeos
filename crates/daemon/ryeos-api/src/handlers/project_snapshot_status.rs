@@ -50,7 +50,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:project/snapshot-status",
     endpoint: "project.snapshot-status",
     availability: ServiceAvailability::Both,
-    handler: |params, caller, state| {
+    handler: |params, caller, _proof, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;
             handle(request, caller, state).await

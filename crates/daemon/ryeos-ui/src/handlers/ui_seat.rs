@@ -3181,14 +3181,14 @@ pub static OPEN_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/open",
     endpoint: "ui.seat.open",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_open(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_open(params, ctx, state)),
 };
 
 pub static APPEND_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/append",
     endpoint: "ui.seat.append",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_append(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_append(params, ctx, state)),
 };
 
 /// Transfer testimony has its own authenticated paired publication owner.
@@ -3197,28 +3197,30 @@ pub static TRANSFER_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/transfer",
     endpoint: "ui.seat.transfer",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(transfer_ingress::handle_transfer(params, ctx, state)),
+    handler: |params, ctx, _proof, state| {
+        Box::pin(transfer_ingress::handle_transfer(params, ctx, state))
+    },
 };
 
 pub static REPLAY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/replay",
     endpoint: "ui.seat.replay",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_receipt_lookup(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_receipt_lookup(params, ctx, state)),
 };
 
 pub static CLOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/close",
     endpoint: "ui.seat.close",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_close(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_close(params, ctx, state)),
 };
 
 pub static TOUCH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/touch",
     endpoint: "ui.seat.touch",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| Box::pin(handle_touch(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_touch(params, ctx, state)),
 };
 
 #[cfg(test)]

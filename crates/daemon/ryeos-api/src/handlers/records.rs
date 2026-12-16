@@ -1025,7 +1025,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/get",
     endpoint: "records.get",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: GetRequest = crate::handler_error::parse_request(params)?;
             get(req, ctx, state).await.map_err(Into::into)
@@ -1037,7 +1037,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/list",
     endpoint: "records.list",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = crate::handler_error::parse_request(params)?;
             list(req, ctx, state).await.map_err(Into::into)
@@ -1049,7 +1049,7 @@ pub const KINDS_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:records/kinds",
     endpoint: "records.kinds",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: KindsRequest = if params.is_null() {
                 KindsRequest::default()

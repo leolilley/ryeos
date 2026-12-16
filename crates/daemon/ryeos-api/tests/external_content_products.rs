@@ -604,7 +604,8 @@ async fn disabled_acquisition_policy_retains_one_shot_content_launch_coordinates
         "declaration_id": "runtime"
     });
     let descriptor = product_qualification_launch::CONTENT_DESCRIPTOR;
-    let first = (descriptor.handler)(
+    let first = ryeos_app::state::test_support::call_service(
+        &descriptor,
         parameters.clone(),
         fixture.context.clone(),
         Arc::clone(&fixture.state),
@@ -623,7 +624,8 @@ async fn disabled_acquisition_policy_retains_one_shot_content_launch_coordinates
         .expect("accepted content coordinate must remain owner-queryable");
     assert_eq!(status.status, "failed");
     assert!(status.thread_id.is_none());
-    let second = (descriptor.handler)(
+    let second = ryeos_app::state::test_support::call_service(
+        &descriptor,
         parameters,
         fixture.context.clone(),
         Arc::clone(&fixture.state),
@@ -652,7 +654,8 @@ async fn product_launch_scope_cannot_reserve_acquired_content_work() {
         scope != "ryeos.execute.service.external-content/launch-content-qualification"
     });
     let launch_id = format!("L-{}", "c".repeat(32));
-    let error = (product_qualification_launch::CONTENT_DESCRIPTOR.handler)(
+    let error = ryeos_app::state::test_support::call_service(
+        &product_qualification_launch::CONTENT_DESCRIPTOR,
         json!({
             "launch_id": launch_id,
             "activation_ref": "config:fixture/missing-activation",
@@ -663,7 +666,7 @@ async fn product_launch_scope_cannot_reserve_acquired_content_work() {
     )
     .await
     .unwrap_err();
-    assert!(format!("{error:#}").contains("missing required capability"));
+    assert!(format!("{error:#}").contains("missing a required capability"));
     assert!(
         fixture
             .state

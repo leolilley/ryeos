@@ -44,7 +44,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/project-status",
     endpoint: "remote.project-status",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             // The node key acts for this service, so it is the operator's
             // alone; judged before the request is read.

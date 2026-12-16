@@ -193,7 +193,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     // has no static capability requirement. The handler independently requires
     // its exact synthetic occurrence principal; an ordinary /execute principal
     // cannot authorize attachment even if it can resolve the service item.
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -205,7 +205,7 @@ pub const EXCHANGE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/channel-exchange",
     endpoint: "external-execution.channel-exchange",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ExchangeRequest = crate::handler_error::parse_request(params)?;
             handle_exchange(req, ctx, state).await

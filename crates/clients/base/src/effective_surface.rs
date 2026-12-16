@@ -52,7 +52,9 @@ pub enum EffectiveSurfaceError {
     #[error("expected kind=surface, got `{0}`")]
     WrongKind(String),
 
-    #[error("surface refused: signer not trusted")]
+    /// The sentence a person reads is the signed entry's `signer_not_trusted`;
+    /// the typed text is the code.
+    #[error("surface_signer_not_trusted")]
     Untrusted,
 
     #[error("surface spec did not match contract: {0}")]
@@ -60,6 +62,21 @@ pub enum EffectiveSurfaceError {
 
     #[error("invalid response shape: {0}")]
     Shape(String),
+}
+
+impl EffectiveSurfaceError {
+    /// The sentence drawn for this refusal, worded by the signed signature
+    /// entry. The refusals that name a check keep their typed text.
+    pub fn sentence(
+        &self,
+        wording: &crate::signature_wording::SignatureWording,
+        fingerprint: &str,
+    ) -> String {
+        match self {
+            Self::Untrusted => wording.signer_not_trusted_line(fingerprint),
+            other => other.to_string(),
+        }
+    }
 }
 
 impl EffectiveSurface {

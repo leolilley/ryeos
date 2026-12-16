@@ -563,7 +563,7 @@ pub const CAPTURE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/capture-product",
     endpoint: "external-content.capture-product",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { capture(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -574,7 +574,7 @@ pub const PRODUCE_RUNTIME_SNAPSHOT_DESCRIPTOR: ServiceDescriptor = ServiceDescri
     service_ref: "service:external-content/produce-runtime-snapshot",
     endpoint: "external-content.produce-runtime-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             produce_runtime_snapshot(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -585,7 +585,7 @@ pub const CONTINUE_RUNTIME_SNAPSHOT_CREATE_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/continue-runtime-snapshot-create",
     endpoint: "external-content.continue-runtime-snapshot-create",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             continue_runtime_snapshot_create(
                 crate::handler_error::parse_request(params)?,
@@ -601,7 +601,7 @@ pub const BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = ServiceDescri
     service_ref: "service:external-content/bootstrap-runtime-source",
     endpoint: "external-content.bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             bootstrap_runtime_source(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -612,7 +612,7 @@ pub const GET_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = ServiceDe
     service_ref: "service:external-content/bootstrap-runtime-source-operation",
     endpoint: "external-content.bootstrap-runtime-source-operation",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_bootstrap_runtime_source(crate::handler_error::parse_request(params)?, ctx, state)
                 .await
@@ -624,7 +624,7 @@ pub const OBSERVE_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/observe-bootstrap-runtime-source",
     endpoint: "external-content.observe-bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             observe_bootstrap_runtime_source(
                 crate::handler_error::parse_request(params)?,
@@ -640,7 +640,7 @@ pub const TERMINATE_BOOTSTRAP_RUNTIME_SOURCE_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/terminate-bootstrap-runtime-source",
     endpoint: "external-content.terminate-bootstrap-runtime-source",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             terminate_bootstrap_runtime_source(
                 crate::handler_error::parse_request(params)?,
@@ -657,7 +657,7 @@ pub const GET_BOOTSTRAP_RUNTIME_SOURCE_TERMINATION_DESCRIPTOR: ServiceDescriptor
         service_ref: "service:external-content/bootstrap-runtime-source-termination",
         endpoint: "external-content.bootstrap-runtime-source-termination",
         availability: ServiceAvailability::DaemonOnly,
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 get_bootstrap_runtime_source_termination(
                     crate::handler_error::parse_request(params)?,
@@ -673,7 +673,7 @@ pub const GET_RUNTIME_SNAPSHOT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor
     service_ref: "service:external-content/runtime-snapshot",
     endpoint: "external-content.runtime-snapshot",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_runtime_snapshot(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -684,7 +684,7 @@ pub const OBSERVE_RUNTIME_SNAPSHOT_READINESS_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/observe-runtime-snapshot-readiness",
     endpoint: "external-content.observe-runtime-snapshot-readiness",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             observe_runtime_snapshot_readiness(
                 crate::handler_error::parse_request(params)?,
@@ -700,7 +700,7 @@ pub const CREATE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/create-runtime-snapshot-qualification",
     endpoint: "external-content.create-runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             create_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -716,7 +716,7 @@ pub const VERIFY_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/verify-runtime-snapshot-qualification",
     endpoint: "external-content.verify-runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             verify_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -733,7 +733,7 @@ pub const OBSERVE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor =
         service_ref: "service:external-content/observe-runtime-snapshot-qualification",
         endpoint: "external-content.observe-runtime-snapshot-qualification",
         availability: ServiceAvailability::DaemonOnly,
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 observe_runtime_snapshot_qualification(
                     crate::handler_error::parse_request(params)?,
@@ -749,7 +749,7 @@ pub const RUN_PRODUCT_QUALIFICATION_WORKER_DESCRIPTOR: ServiceDescriptor = Servi
     service_ref: "service:external-content/run-product-qualification-worker",
     endpoint: "external-content.run-product-qualification-worker",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             run_product_qualification_worker(
                 crate::handler_error::parse_request(params)?,
@@ -766,7 +766,7 @@ pub const TERMINATE_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor
         service_ref: "service:external-content/terminate-runtime-snapshot-qualification",
         endpoint: "external-content.terminate-runtime-snapshot-qualification",
         availability: ServiceAvailability::DaemonOnly,
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 terminate_runtime_snapshot_qualification(
                     crate::handler_error::parse_request(params)?,
@@ -782,7 +782,7 @@ pub const GET_RUNTIME_SNAPSHOT_QUALIFICATION_DESCRIPTOR: ServiceDescriptor = Ser
     service_ref: "service:external-content/runtime-snapshot-qualification",
     endpoint: "external-content.runtime-snapshot-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             get_runtime_snapshot_qualification(
                 crate::handler_error::parse_request(params)?,
@@ -799,7 +799,7 @@ pub const GET_RUNTIME_SNAPSHOT_QUALIFICATION_TERMINATION_DESCRIPTOR: ServiceDesc
         service_ref: "service:external-content/runtime-snapshot-qualification-termination",
         endpoint: "external-content.runtime-snapshot-qualification-termination",
         availability: ServiceAvailability::DaemonOnly,
-        handler: |params, ctx, state| {
+        handler: |params, ctx, _proof, state| {
             Box::pin(async move {
                 get_runtime_snapshot_qualification_termination(
                     crate::handler_error::parse_request(params)?,
@@ -815,7 +815,7 @@ pub const GET_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/product",
     endpoint: "external-content.product",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move { get(crate::handler_error::parse_request(params)?, ctx, state).await })
     },
 };
@@ -824,7 +824,7 @@ pub const COMPOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/compose-product",
     endpoint: "external-content.compose-product",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { compose(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -1034,7 +1034,7 @@ pub const QUALIFY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/qualify-product",
     endpoint: "external-content.qualify-product",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(
             async move { qualify(crate::handler_error::parse_request(params)?, ctx, state).await },
         )
@@ -1045,7 +1045,7 @@ pub const QUALIFY_CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/qualify-content",
     endpoint: "external-content.qualify-content",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             qualify_content(crate::handler_error::parse_request(params)?, ctx, state).await
         })
@@ -1056,7 +1056,7 @@ pub const DERIVE_CONSUMER_QUALIFICATION_CONTEXT_DESCRIPTOR: ServiceDescriptor = 
     service_ref: "service:external-content/derive-consumer-qualification-context",
     endpoint: "external-content.derive-consumer-qualification-context",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             derive_consumer_qualification_context(
                 crate::handler_error::parse_request(params)?,

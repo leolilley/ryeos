@@ -3,7 +3,6 @@ use ryeos_api::test_support as test_state;
 use std::sync::Arc;
 
 use ryeos_api::handlers::bundle_verify::{DESCRIPTOR, Request};
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use serde_json::{Value, json};
@@ -64,7 +63,13 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     let contexts = [
-        HandlerContext::anonymous(),
+        // The gate admits any holder of the capability; the handler's own
+        // operator check is what refuses a caller that was never verified.
+        {
+            let mut unverified = HandlerContext::anonymous();
+            unverified.scopes = vec![CAP.into()];
+            unverified
+        },
         HandlerContext::new_with_authority(
             local.principal_id(),
             vec![CAP.into()],
@@ -87,11 +92,11 @@ async fn node_path_inspection_refuses_unauthenticated_remote_and_wrong_local_cal
             None,
         ),
     ];
-    let registry = build_service_registry();
     for context in contexts {
         // Deliberately invalid: authority must be rejected before the source
         // path is interpreted, rather than leaking a filesystem diagnostic.
-        let error = registry.get("bundle.verify").unwrap()(
+        let error = ryeos_app::state::test_support::call_service(
+            &ryeos_api::handlers::bundle_verify::DESCRIPTOR,
             json!({"source":"relative"}),
             context,
             state.clone(),
@@ -120,8 +125,8 @@ async fn configured_local_operator_reaches_strict_request_validation() {
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     );
-    let registry = build_service_registry();
-    let error = registry.get("bundle.verify").unwrap()(
+    let error = ryeos_app::state::test_support::call_service(
+        &ryeos_api::handlers::bundle_verify::DESCRIPTOR,
         json!({"source":"relative"}),
         context,
         Arc::new(state),

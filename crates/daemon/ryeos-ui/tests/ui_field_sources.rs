@@ -66,14 +66,16 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
     let attachment = surface_attachment(&state, &session_id);
     let state = Arc::new(state);
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async move {
-        let arbitrary_project = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
+        let arbitrary_project = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_project::DESCRIPTOR,
             serde_json::json!({"project_path": "/must/not/be/accepted"}),
             ctx.clone(),
             state.clone(),
         )
         .await;
         assert!(arbitrary_project.is_err());
-        let project = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
+        let project = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_project::DESCRIPTOR,
             serde_json::json!({}),
             ctx.clone(),
             state.clone(),
@@ -94,7 +96,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
             assert!(format!("{error:#}").contains("parser kind schema not registered"));
         }
 
-        let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let runs = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({
                 "limit": 10,
                 "facets": {"opaque.test_key": "not-present"}
@@ -108,7 +111,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         assert_eq!(runs["source"], "runs");
         assert!(runs["entities"].is_array());
 
-        let item_scoped_runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let item_scoped_runs = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({"item_ref": "graph:test/item", "limit": 1}),
             ctx.clone(),
             state.clone(),
@@ -119,7 +123,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
         assert_eq!(item_scoped_runs["subject"]["id"], "graph:test/item");
         assert!(item_scoped_runs["subject"].get("definition_ref").is_none());
 
-        let combined_scoped_runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let combined_scoped_runs = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({
                 "item_ref": "graph:test/item",
                 "definition_ref": "graph:test/definition",
@@ -135,7 +140,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
             combined_scoped_runs["subject"]["definition_ref"],
             "graph:test/definition"
         );
-        let digest_scoped_runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let digest_scoped_runs = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({"effective_definition_digest": "a".repeat(64), "limit": 1}),
             ctx.clone(),
             state.clone(),
@@ -148,7 +154,8 @@ async fn exercise_field_sources(state: ryeos_app::state::AppState, project_avail
             "a".repeat(64)
         );
 
-        let execution = (ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler)(
+        let execution = ryeos_app::state::test_support::call_service(
+            &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
             serde_json::json!({}),
             ctx,
             state,
