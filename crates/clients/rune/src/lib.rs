@@ -1,4 +1,4 @@
-//! Ryeos in Rune: the browser (and later native) renderer over the shared
+//! RyeOS in Rune: the browser (and later native) renderer over the shared
 //! client runtime.
 //!
 //! One state and one loop. The core owns meaning and the runtime owns the
@@ -973,7 +973,7 @@ pub fn spec(fonts: &'static [&'static [u8]]) -> AppSpec<App> {
         poll: Some(poll),
         on_key: Some(on_key),
         families: ("Inter", "IBM Plex Mono"),
-        ..AppSpec::new("Ryeos", (1280.0, 800.0), App::new, view)
+        ..AppSpec::new("RyeOS", (1280.0, 800.0), App::new, view)
     }
 }
 
@@ -1018,7 +1018,7 @@ fn fixture_app(
         poll: Some(poll),
         on_key: Some(on_key),
         families,
-        ..AppSpec::new("Ryeos fixture", (1280.0, 800.0), App::new, view)
+        ..AppSpec::new("RyeOS fixture", (1280.0, 800.0), App::new, view)
     })
     .init(move || {
         let mut app = App::fixture(core, dress);

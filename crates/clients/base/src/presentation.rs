@@ -294,7 +294,7 @@ mod tests {
     fn declaration() -> SharedPresentationSpec {
         serde_json::from_value(json!({
             "schema": 2,
-            "title": "Ryeos",
+            "title": "RyeOS",
             "launcher": "launch",
             "dialogs": [{"id": "launch", "title": "Launch", "view": "view:ryeos/launcher"}],
             "capabilities": {"sources": [], "affordances": []}

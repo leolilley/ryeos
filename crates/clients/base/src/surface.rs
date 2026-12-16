@@ -1,4 +1,4 @@
-//! SurfaceSpec — declarative UI contract for the ryeos RyeOs.
+//! SurfaceSpec — declarative UI contract for the RyeOS RyeOs.
 //!
 //! A surface is a non-executable Rye item describing the dynamic-tiling
 //! tab collections (tiling recipes and nested initial layouts),
@@ -724,7 +724,7 @@ pub fn builtin_default() -> SurfaceSpec {
         title: None,
         version: "1.0.0".into(),
         extends: None,
-        description: Some("Default ryeos RyeOs — dynamic tiling view set".into()),
+        description: Some("Default RyeOS RyeOs — dynamic tiling view set".into()),
         launch_entry: false,
         tiling: TilingSpec::default(),
         tiles: Vec::new(),

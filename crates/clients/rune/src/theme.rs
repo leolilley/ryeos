@@ -1,4 +1,4 @@
-//! The ryeos look: the colour, opacity, surface, radius, gap and type tokens,
+//! The RyeOS look: the colour, opacity, surface, radius, gap and type tokens,
 //! the colours of the theme in force (served by the daemon as signed theme
 //! items; the embedded boot theme draws until they arrive), and the shell
 //! palette derived from them.

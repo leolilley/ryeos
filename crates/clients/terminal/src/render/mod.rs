@@ -662,7 +662,7 @@ mod tests {
         let text = surface_text(&long);
         assert!(text.contains("KEY"), "{text}");
         assert!(text.contains("● rye"), "{text}");
-        assert!(!text.contains("Ryeos"), "{text}");
+        assert!(!text.contains("RyeOS"), "{text}");
 
         vm.presentation.chrome.status_bar.segments[0].value = "3".into();
         vm.presentation.chrome.status_bar.segments[0].label = Some("need you".into());

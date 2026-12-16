@@ -1,4 +1,4 @@
-//! The ryeos shell over an in-memory presentation, for drawing checks without
+//! The RyeOS shell over an in-memory presentation, for drawing checks without
 //! a node or a seat:
 //!
 //!     cargo run -p ryeos-client-rune --example fixture -- --snap shell.png --size 1280x800

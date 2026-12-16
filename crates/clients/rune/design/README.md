@@ -4,7 +4,7 @@ This is an isolated, interactive HTML/CSS design prototype, not the installed
 renderer and not execution evidence. All statuses, conversations, changes and
 projects are synthetic. It makes no network or daemon calls.
 
-The study preserves ryeos's Gruvbox palette and explores typography, tile
+The study preserves RyeOS's Gruvbox palette and explores typography, tile
 chrome, optional navigation slots, view set tabs, contextual input and the
 launcher. Overview/Development and the launcher can be opened; other controls
 are appearance specimens. No production implementation is claimed.

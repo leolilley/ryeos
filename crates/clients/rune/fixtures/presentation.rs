@@ -1,4 +1,4 @@
-//! An in-memory ryeos presentation for drawing and interaction checks without
+//! An in-memory RyeOS presentation for drawing and interaction checks without
 //! a node or a seat. A scene is a checked-in data file (`fixtures/scenes/`):
 //! the session and binding facts, the Surface with the views it mounts, the
 //! clock, the viewport, the UI steps that leave the shell as a person would,

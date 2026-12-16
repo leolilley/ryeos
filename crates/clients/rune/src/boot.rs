@@ -143,7 +143,7 @@ fn start(slot: Rc<RefCell<Option<Outcome>>>, wake: WakeFn) {
     // The native window launches through the CLI's mint; until it exists the
     // headless host only renders fixtures.
     *slot.borrow_mut() = Some(Outcome::Failed(
-        "this build renders fixtures only; open ryeos in the browser".to_owned(),
+        "this build renders fixtures only; open RyeOS in the browser".to_owned(),
     ));
     wake();
 }
@@ -433,7 +433,7 @@ fn install(
             ryeos_client_runtime::platform::web::send_outliving_page(path, &body);
         }
         Err(reason) => ryeos_client_runtime::platform::web::console_note(&format!(
-            "Ryeos: the seat was not given back as the page closed: {reason}"
+            "RyeOS: the seat was not given back as the page closed: {reason}"
         )),
     })
     .ok();
