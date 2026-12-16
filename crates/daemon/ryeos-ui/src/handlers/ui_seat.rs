@@ -1350,10 +1350,10 @@ fn producer_response(
 }
 
 /// The seat thread `thread_id` that `membership`, a presentation membership of
-/// `session` the daemon bound, names, when its signed launcher is the
-/// session's key. Both halves are required: another session of the same key
-/// holds no membership naming this thread, and a membership never makes a
-/// thread another key launched this session's seat.
+/// `session` the daemon bound, names, when the identity stamped on its birth
+/// is the identity the session's key acts for. Both halves are required:
+/// another session holds no membership naming this thread, and a membership
+/// never makes a thread another identity owns this session's seat.
 fn require_owned_seat(
     state: &AppState,
     session: &BrowserSession,
@@ -1373,7 +1373,12 @@ fn require_owned_seat(
             "thread {thread_id} is not a seat session"
         )));
     }
-    if detail.requested_by.as_deref() != Some(seat_launcher(session)) {
+    let identity = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        seat_launcher(session),
+    )?;
+    let owner = ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, thread_id)?;
+    if owner.as_ref() != Some(&identity) {
         return Err(HandlerError::NotFound);
     }
     Ok(detail)

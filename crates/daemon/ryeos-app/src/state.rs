@@ -522,14 +522,17 @@ pub mod test_support {
         write_barrier: crate::write_barrier::WriteBarrier,
         controller_lifetime: Arc<ryeos_node_runtime::state_lock::StateLockLease>,
     ) -> Result<AppState> {
-        let engine = Arc::new(ryeos_engine::engine::Engine::new(
-            ryeos_engine::kind_registry::KindRegistry::empty(),
-            ryeos_engine::parsers::ParserDispatcher::new(
-                ryeos_engine::parsers::ParserRegistry::empty(),
-                Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
-            ),
-            Vec::new(),
-        ));
+        let engine = Arc::new(
+            ryeos_engine::engine::Engine::new(
+                ryeos_engine::kind_registry::KindRegistry::empty(),
+                ryeos_engine::parsers::ParserDispatcher::new(
+                    ryeos_engine::parsers::ParserRegistry::empty(),
+                    Arc::new(ryeos_engine::handlers::HandlerRegistry::empty()),
+                ),
+                Vec::new(),
+            )
+            .with_trust_store(ryeos_engine::trust::TrustStore::empty().with_succession_chain(&[])),
+        );
         let kind_profiles = Arc::new(crate::kind_profiles::KindProfileRegistry::build(None));
         let events = Arc::new(crate::event_store_service::EventStoreService::new(
             state_store.clone(),

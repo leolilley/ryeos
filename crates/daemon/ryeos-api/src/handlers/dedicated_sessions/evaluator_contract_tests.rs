@@ -105,7 +105,8 @@ config_schema: {type: object, properties: {}, additionalProperties: false}
                 "dev publisher",
             ),
             trusted_signer(key.verifying_key(), "evaluator fixture"),
-        ]);
+        ])
+        .with_succession_chain(&[]);
         let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];
         kind_roots.extend(
             workflow

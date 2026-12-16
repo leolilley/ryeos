@@ -572,7 +572,7 @@ pub async fn handle_particular_surface_resume(
         }
         for ((saved,proof),candidate) in saved_sets.iter().zip(&mut proofs).zip(&candidates) {
             proof.receipt.resolved.resolved_selection_work=saved.context.work.as_ref().map(|work|
-                resolve_particular_work(&state,caller.principal_id(),candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
+                resolve_particular_work(&state,&caller,candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
                     .and_then(|value|serde_json::from_value(value).map_err(Into::into))).transpose()?;
         }
         let receipt=crate::browser_session::SavedSurfaceRequestIdentity {
@@ -1159,7 +1159,7 @@ pub async fn handle_particular_view_set_resume(
         .map(|work| {
             resolve_particular_work(
                 &state,
-                caller.principal_id(),
+                &caller,
                 canonical_project.as_deref(),
                 &work.chain_root_id,
             )
@@ -1379,7 +1379,7 @@ pub async fn handle_particular_view_set_resume(
             .map(|work| {
                 resolve_particular_work(
                     &state,
-                    caller.principal_id(),
+                    &caller,
                     canonical_project.as_deref(),
                     &work.chain_root_id,
                 )
@@ -1467,10 +1467,11 @@ pub async fn handle_particular_view_set_resume(
 
 fn resolve_particular_work(
     state: &AppState,
-    principal_id: &str,
+    caller: &crate::seat_auth::SeatCaller,
     project_root: Option<&Path>,
     chain_root_id: &str,
 ) -> Result<Value> {
+    let identity = caller.require_identity(state)?;
     let lineage = state.threads.continuation_lineage(chain_root_id)?;
     let root = lineage.first().ok_or(HandlerError::NotFound)?;
     let head = lineage.last().ok_or(HandlerError::NotFound)?;
@@ -1481,8 +1482,16 @@ fn resolve_particular_work(
         return Err(HandlerError::NotFound.into());
     }
     for placement in &lineage {
+        // Particular work is the caller's when every placement of the chain
+        // is owned by the identity the caller acts for.
         if placement.thread.chain_root_id != chain_root_id
-            || placement.thread.requested_by.as_deref() != Some(principal_id)
+            || ryeos_app::record_owner::thread_owner(
+                state,
+                chain_root_id,
+                &placement.thread.thread_id,
+            )?
+            .as_ref()
+                != Some(&identity)
         {
             return Err(HandlerError::NotFound.into());
         }
@@ -2815,5 +2824,115 @@ mod tests {
         );
         assert_eq!(value["exists"], false);
         assert_eq!(value["root"], "/definitely/missing/ryeos/project");
+    }
+    fn work_thread(id: &str, key: &str) -> ryeos_app::state_store::NewThreadRecord {
+        let hash = "a".repeat(64);
+        ryeos_app::state_store::NewThreadRecord {
+            thread_id: id.to_owned(),
+            chain_root_id: id.to_owned(),
+            kind: "directive".to_owned(),
+            item_ref: "directive:test/work".to_owned(),
+            executor_ref: "native:test".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(key.to_owned()),
+            backend_kind: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+                retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:test/work".to_owned(),
+                item_content_hash: hash.clone(),
+                item_signer_fingerprint: Some(hash.clone()),
+                item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: hash,
+                resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                    node_policy:
+                        ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(key.trim_start_matches("fp:"))
+                .ok()
+                .map(|owner| owner.principal),
+        }
+    }
+
+    #[test]
+    fn particular_work_is_resolved_for_the_identity_that_owns_it_and_no_other() {
+        const ALPHA: &str = "fp:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+        const BETA: &str = "fp:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&work_thread("T-alpha-work", ALPHA))
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+            principal_id: key.to_owned(),
+        };
+        let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
+            .expect("the owning identity resolves its work");
+        assert_eq!(own["chain_root"], "T-alpha-work");
+        // Another identity's work is NotFound.
+        let refused = resolve_particular_work(&state, &operator(BETA), None, "T-alpha-work")
+            .expect_err("not this caller's work");
+        assert!(
+            matches!(
+                refused.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{refused:#}"
+        );
+    }
+    /// Work is the identity's, not one key's: a second key of the person who
+    /// owns it resolves it, another person's key is NotFound, and a node that
+    /// cannot say which identity a key acts for answers the typed 503.
+    #[test]
+    fn particular_work_follows_the_person_across_keys_and_refuses_when_owner_lookup_is_unavailable()
+    {
+        let (trust, [key_a, key_b, key_c]) = person_registry();
+        let owner = trust.owner_for(&key_a).unwrap().principal;
+        let (_dir, _owner, mut state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&{
+                let mut record = work_thread("T-person-work", &key_a);
+                record.owner = Some(owner);
+                record
+            })
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+            principal_id: key.to_owned(),
+        };
+        std::sync::Arc::make_mut(&mut state.engine).trust_store = trust;
+        let by_c = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect("the person's second key resolves the work");
+        assert_eq!(by_c["chain_root"], "T-person-work");
+        let by_b = resolve_particular_work(&state, &operator(&key_b), None, "T-person-work")
+            .expect_err("another person's key");
+        assert!(
+            matches!(
+                by_b.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{by_b:#}"
+        );
+        // A node with no succession graph cannot say who the key acts for.
+        std::sync::Arc::make_mut(&mut state.engine).trust_store =
+            ryeos_engine::trust::TrustStore::empty();
+        let unavailable = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect_err("owner lookup unavailable");
+        match unavailable.downcast_ref::<HandlerError>() {
+            Some(HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(*status, 503);
+                assert_eq!(code, "owner_resolution_unavailable");
+            }
+            other => panic!("expected the typed 503, got {other:?}"),
+        }
     }
 }

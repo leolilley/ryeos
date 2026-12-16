@@ -2753,7 +2753,22 @@ impl DaemonSelectedComposition {
             "native custody remains held; exiting with status 70 while original owners remain resident");
         let killed = self.kill_retained_process_groups_before_exit();
         tracing::error!(%killed, "best-effort process group kill before exit 70");
-        let detail = format!("{custody}; {killed}");
+        // Name what still holds the Store: the retained close failure carries the
+        // refusal that lists the owners, and a Store not yet handed to a close
+        // lists them itself.
+        let holders = if let Some(failure) = &self.native_store_close_failure {
+            format!("; {failure}")
+        } else if let Some(store) = &self.live_state_store_custody {
+            let owners = store.service_owner_summary();
+            if owners.is_empty() {
+                String::new()
+            } else {
+                format!("; live Store service owners: {owners}")
+            }
+        } else {
+            String::new()
+        };
+        let detail = format!("{custody}; {killed}{holders}");
         if let Some(lifecycle) = self.lifecycle_exit.as_mut() {
             if !self.operator_target_retirement_entered && !lifecycle.recorded {
                 lifecycle.record(reason, Some(&detail));
@@ -3646,6 +3661,22 @@ fn check_service_catalog_entry(
     if let Err(message) = ryeosd::service_owner_check::check_service_owner(
         desc.service_ref,
         &verified.resolved.metadata.extra,
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
+    let Some(schema) = engine.kinds.get(&verified.resolved.kind) else {
+        let message = format!(
+            "service_field_unreadable: {}: no kind schema `{}` to read its fields from",
+            desc.service_ref, verified.resolved.kind
+        );
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    };
+    if let Err(message) = ryeosd::service_owner_check::check_service_fields(
+        desc.service_ref,
+        &verified.resolved.source_path,
+        &schema.composed_value_contract,
     ) {
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
@@ -9934,6 +9965,9 @@ mod structured_service_body_tests {
 mod recovery_tests;
 
 #[cfg(test)]
+mod exit_custody_tests;
+
+#[cfg(test)]
 mod selected_composition_tests {
     use super::*;
     use ryeos_executor::{SelectedInstallationRefusal, SelectedInvocationAttachment};
@@ -9984,7 +10018,7 @@ mod selected_composition_tests {
         composition.close_after_run();
     }
 
-    fn fixture(
+    pub(super) fn fixture(
         root: &std::path::Path,
     ) -> (DaemonSelectedComposition, SelectedInvocationAttachment) {
         let (barrier, attachment) =
