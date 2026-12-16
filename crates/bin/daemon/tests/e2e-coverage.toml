@@ -881,6 +881,8 @@ paths = [
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
+    "crates/bin/daemon/tests/opencode_server_double.py",
+    "crates/bin/daemon/tests/opencode_session_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
