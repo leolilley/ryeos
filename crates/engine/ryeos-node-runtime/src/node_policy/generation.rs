@@ -259,7 +259,21 @@ pub const POLICY_GENERATION_RESET_COMMAND: &str = "ryeos node reset policy-gener
 pub struct NodeInitProfile {
     pub schema: u32,
     pub exact_bundles: Vec<String>,
+    /// The role items the first grants name. Read only by a first
+    /// initialization; absent is refused there, typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genesis_roles: Option<GenesisRoles>,
     pub policies: BTreeMap<String, Value>,
+}
+
+/// Which installed role item each first grant names: the role the identity
+/// that runs first run takes, and the role the node's own key takes. The
+/// person is named by genesis, not by the profile.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GenesisRoles {
+    pub first_holder: String,
+    pub node: String,
 }
 
 impl NodeInitProfile {
