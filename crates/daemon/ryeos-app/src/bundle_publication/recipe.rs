@@ -110,7 +110,7 @@ impl AuthorizeSubstrateBuildRecipeRequest {
             "maximum_file_bytes":65536,"maximum_total_bytes":65536});
         let body = json!({
             "category":ryeos_bundle::RELEASE_EXECUTION_NAMESPACE, "version":"1.0.0",
-            "description":"Receipt-only captured product contract for one measured ryeos substrate release.",
+            "description":"Receipt-only captured product contract for one measured RyeOS substrate release.",
             "recipe_purpose":"bundle_release_v1",
             "release_recipe_authorization": {
                 "catalog_namespace":self.catalog_namespace,
