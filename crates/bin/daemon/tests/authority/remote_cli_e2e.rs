@@ -14,7 +14,9 @@ use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
 use serde_json::Value;
 
-use super::remote_delegation_e2e::{fingerprint, hosted_node_key, start_pair_with};
+use super::remote_delegation_e2e::{
+    HOSTED_REMOTE, fingerprint, hosted_node_key, start_pair_admitting, start_pair_with,
+};
 
 /// A remote name the pair's fixture does not write.
 const CLI_REMOTE: &str = "by-cli";
@@ -76,8 +78,7 @@ async fn the_cli_pins_a_live_peer_and_reads_its_status() -> Result<()> {
         "remote configure",
     )?;
     let vault = configured
-        .pointer("/result/vault_fingerprint")
-        .or_else(|| configured.get("vault_fingerprint"))
+        .get("vault_fingerprint")
         .and_then(Value::as_str)
         .with_context(|| format!("configure returned no vault fingerprint: {configured}"))?;
     ensure!(!vault.is_empty(), "empty vault fingerprint: {configured}");
@@ -86,12 +87,66 @@ async fn the_cli_pins_a_live_peer_and_reads_its_status() -> Result<()> {
         &ryeos(&pair.origin, &["remote", "status", CLI_REMOTE]),
         "remote status",
     )?;
-    let matches = status
-        .pointer("/result/remote/configured_vault_matches")
-        .or_else(|| status.pointer("/remote/configured_vault_matches"));
     ensure!(
-        matches == Some(&Value::Bool(true)),
+        status.pointer("/remote/configured_vault_matches") == Some(&Value::Bool(true)),
         "the live peer's vault fingerprint is not the pinned one: {status}"
     );
+    Ok(())
+}
+
+/// A wrong expected fingerprint is refused by the real verb and pins nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_refuses_a_peer_whose_fingerprint_is_not_the_expected_one() -> Result<()> {
+    let pair = start_pair_with(None, &[]).await?;
+    let url = format!("http://{}", pair.hosted.bind);
+    let wrong = fingerprint(&common::fast_fixture::user_signing_key());
+    let refused = ryeos(
+        &pair.origin,
+        &[
+            "remote",
+            "configure",
+            "by-cli-wrong",
+            "--url",
+            &url,
+            "--expect-fingerprint",
+            &wrong,
+        ],
+    );
+    ensure!(
+        !refused.status.success(),
+        "a wrong expected fingerprint was accepted: {}",
+        printed(&refused)
+    );
+    let status = ryeos(&pair.origin, &["remote", "status", "by-cli-wrong"]);
+    ensure!(
+        !status.status.success(),
+        "a refused configure left a pin behind: {}",
+        printed(&status)
+    );
+    Ok(())
+}
+
+/// A peer that never admitted this node refuses the verb that needs the
+/// relation, with the refusal the peer gave and not a transport error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_never_admitted_this_node_refuses_remote_delegate() -> Result<()> {
+    let pair = start_pair_admitting(None, &[], false).await?;
+    let refused = ryeos(
+        &pair.origin,
+        &[
+            "remote",
+            "delegate",
+            "--remote",
+            HOSTED_REMOTE,
+            "--scopes",
+            "ryeos.execute.service.vault/list",
+        ],
+    );
+    ensure!(
+        !refused.status.success(),
+        "a peer that never admitted this node accepted a delegation: {}",
+        printed(&refused)
+    );
+    println!("never-admitted refusal: {}", printed(&refused));
     Ok(())
 }
