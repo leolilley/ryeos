@@ -1,0 +1,139 @@
+name: Next verdict
+
+# A verdict for every commit on next: compile plus the cheap policy checks and a
+# secret scan, posted as the commit status `next-verdict (compile+policy)`.
+#
+# Why its own file: ci.yml's push run shares one concurrency group on next, so a
+# merge that lands while it runs replaces the pending run and some commits never
+# get a verdict. This workflow's group is per sha and never cancels.
+#
+# It is NOT a test verdict. Its success never stands in for the push run of
+# ci.yml, which stays the only test verdict for next (check-run.py, flakes and
+# attributions keep reading that run).
+#
+# Cost: one job of at most 20 minutes per merge. There is no cap on parallel
+# runs per sha group; `timeout-minutes: 20` and the merge rate are the bound.
+# If merges ever burst, these jobs queue on the account's runner limit beside
+# the merge gates, and every gate waits longer.
+#
+# The compile arguments are read from .github/merge-check-cargo-args, the one
+# place the merge check also takes them from, so the two cannot drift.
+on:
+  push:
+    branches:
+      - next
+
+concurrency:
+  group: next-verdict-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  statuses: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+  CARGO_INCREMENTAL: "0"
+  VERDICT_CONTEXT: next-verdict (compile+policy)
+
+jobs:
+  verdict:
+    name: next verdict (compile+policy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository history
+        id: checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install system dependencies
+        id: deps
+        run: |
+          ./.ryeos/tools/ryeos/development/runner-host/lib/apt-install.sh libcap-dev libxkbcommon-dev binutils xz-utils pkg-config libssl-dev ca-certificates openssl python3 python3-yaml
+
+      - name: Install Rust toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@fa04a1451ff1842e2626ccb99004d0195b455a88 # master, pinned
+        with:
+          toolchain: 1.95.0
+          components: rustfmt, clippy
+
+      - name: Plain rustc
+        id: sccache
+        uses: ./.github/actions/sccache-or-plain
+        with:
+          off: "true"
+
+      # Read the CI workflow's crate cache; never save one.
+      - name: Restore cargo artifacts
+        id: cache
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: workspace-crates-v1
+          cache-workspace-crates: false
+          save-if: false
+
+      - name: Prepare the runner
+        id: prepare
+        run: ./scripts/ci/prepare-runner.sh
+
+      - name: Secret scan of the pushed commits
+        id: secrets
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks_8.24.3_linux_x64.tar.gz"
+          install_dir="$RUNNER_TEMP/gitleaks-8.24.3"
+          curl --fail --location --proto '=https' --tlsv1.2 \
+            --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          printf '%s  %s\n' \
+            9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c \
+            "$archive" | sha256sum --check -
+          mkdir -p "$install_dir"
+          tar -xzf "$archive" -C "$install_dir" gitleaks
+          # An all-zero or unknown before (a new ref, a rewrite) scans the pushed commit alone: never skip the scan.
+          if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            range="${AFTER}^!"
+          else
+            range="${BEFORE}..${AFTER}"
+          fi
+          echo "scanning $range"
+          "$install_dir/gitleaks" git --redact --verbose --exit-code=2 --config .gitleaks.toml --log-opts="$range"
+
+      - name: Policy checks
+        id: policy
+        run: |
+          set -euo pipefail
+          python3 -B tests/development/ignored_tests.py
+          python3 -I .ryeos/tools/ryeos/development/repository-validation/lib/classify-merge-gate.py --check-e2e-coverage
+      - name: Compile the workspace
+        id: compile
+        run: |
+          set -euo pipefail
+          read -r -a args < .github/merge-check-cargo-args
+          cargo check "${args[@]}"
+
+      # Runs whatever happened above; a cancelled or timed-out job posts error.
+      - name: Post the commit status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+          STEPS_JSON: ${{ toJSON(steps) }}
+        run: |
+          failed="$(printf '%s' "$STEPS_JSON" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(",".join(k for k,v in s.items() if v.get("outcome")=="failure"))')"
+          case "$JOB_STATUS" in
+            success) state=success; desc="compile and policy passed (not a test verdict)";;
+            failure) state=failure; desc="failed at: ${failed:-unknown} (not a test verdict)";;
+            *) state=error; desc="run ${JOB_STATUS}; no verdict (not a test verdict)";;
+          esac
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$state" -f context="$VERDICT_CONTEXT" -f description="$desc" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
