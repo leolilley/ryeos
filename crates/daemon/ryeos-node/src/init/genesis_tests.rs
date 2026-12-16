@@ -150,7 +150,10 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         .unwrap()
         .expect("a grant for every holder");
         assert_eq!(grant.content.roles, ["full"]);
-        assert!(grant.content.capabilities.is_empty());
+        assert_eq!(
+            grant.content.capabilities,
+            super::first_holder_offline_capabilities()
+        );
         assert_eq!(grant.content.conditions, vec![rule.clone()]);
         assert_eq!(
             grant.issued,
