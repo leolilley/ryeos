@@ -153,10 +153,11 @@ fn a_scope_own_holder_of_launch_cancel_is_refused_at_the_gate() {
     )
     .unwrap_err();
     assert_eq!(refused.http_status(), StatusCode::FORBIDDEN);
+    // A scope-any holder reaches it through the scopes the gate carries.
     judge_grant(
         &Authorizer::new(),
-        Some(&own(Scope::Any)),
-        &[],
+        None,
+        &required,
         "service:launch/cancel",
         &required,
         &Target::undeclared(),
