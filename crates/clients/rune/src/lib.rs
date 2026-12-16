@@ -463,6 +463,10 @@ impl App {
         }
         let mut model = self.core()?.envelope(Vec::new()).view_model;
         (self.dress)(&mut model);
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.phase, Phase::Fixture(_)) {
+            fixture_ground(&mut model);
+        }
         let model = std::rc::Rc::new(model);
         *self.model.borrow_mut() = Some(model.clone());
         Some(model)
@@ -803,6 +807,13 @@ fn setup(app: &mut App, waker: rune::runtime::Waker) {
     app.boot.start(waker);
 }
 
+/// Lab: a fixture starts the picture store and nothing else; it has no node
+/// to boot against.
+#[cfg(not(target_arch = "wasm32"))]
+fn fixture_setup(app: &mut App, waker: rune::runtime::Waker) {
+    app.local.pictures.start(waker);
+}
+
 fn poll(app: &mut App, seconds: f64, tx: &mut Tx) -> bool {
     // A display change alters the pixel ratio without a new layout size.
     if let Some((width, height)) = app.local.viewport {
@@ -835,6 +846,24 @@ fn sync_pictures(app: &mut App) -> bool {
         .local
         .pictures
         .newly_wanted(hashes.iter().map(String::as_str));
+    // Lab: a fixture has no node to fetch from, so its pictures are read from
+    // the folder `RYEOS_FIXTURE_ART_DIR` names, one `<sha256>.png` or `.webp` each.
+    #[cfg(not(target_arch = "wasm32"))]
+    if !wanted.is_empty()
+        && matches!(app.phase, Phase::Fixture(_))
+        && let Ok(dir) = std::env::var("RYEOS_FIXTURE_ART_DIR")
+        && let Some((arrived, wake)) = app.local.pictures.arrived_sink()
+    {
+        for hash in &wanted {
+            // Native Rune decodes PNG, not the bundle's WebP, so a PNG copy
+            // of the picture is read first when the folder has one.
+            let outcome = std::fs::read(format!("{dir}/{hash}.png"))
+                .or_else(|_| std::fs::read(format!("{dir}/{hash}.webp")))
+                .map_err(|error| error.to_string());
+            arrived.borrow_mut().push((hash.clone(), outcome));
+        }
+        wake();
+    }
     if !wanted.is_empty()
         && let Phase::Running(running) = &app.phase
         && let Some((arrived, wake)) = app.local.pictures.arrived_sink()
@@ -842,6 +871,31 @@ fn sync_pictures(app: &mut App) -> bool {
         running.fetch_pictures(wanted, arrived, wake);
     }
     changed
+}
+
+/// Lab: the ground a fixture draws. `RYEOS_FIXTURE_GROUND_SHA` is the hash of
+/// a picture in `RYEOS_FIXTURE_ART_DIR`; it becomes the active Surface's
+/// ground in the theme in force, as a node would have granted it.
+#[cfg(not(target_arch = "wasm32"))]
+fn fixture_ground(model: &mut RyeosViewModel) {
+    use ryeos_client_base::ui::view_model::{GROUND_ORIGIN_THEME, RyeosGroundVm};
+    let Ok(sha256) = std::env::var("RYEOS_FIXTURE_GROUND_SHA") else {
+        return;
+    };
+    let Some(theme_ref) = theme::current_theme_ref() else {
+        return;
+    };
+    model.presentation.theme.grounds.insert(
+        theme_ref,
+        RyeosGroundVm {
+            picture: Some(ryeos_client_base::art::ArtRef {
+                sha256,
+                media_type: "image/webp".to_string(),
+            }),
+            picture_state: None,
+            origin: GROUND_ORIGIN_THEME.to_string(),
+        },
+    );
 }
 
 fn advance(app: &mut App, _seconds: f64, tx: &mut Tx) -> bool {
@@ -1015,6 +1069,7 @@ fn fixture_app(
 ) -> rune::App<App> {
     rune::App::new(AppSpec {
         fonts,
+        setup: Some(fixture_setup),
         poll: Some(poll),
         on_key: Some(on_key),
         families,

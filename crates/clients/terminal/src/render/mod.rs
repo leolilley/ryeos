@@ -1156,11 +1156,15 @@ max_seat_append_bytes:64*1024,
             line: "next · local and 1 remote".into(),
             numerals: vec![
                 RyeosHeroNumeralVm {
+                    tone: Default::default(),
+                    detail: String::new(),
                     label: "Running".into(),
                     value: "3".into(),
                     state: RyeosHeroNumeralState::Present,
                 },
                 RyeosHeroNumeralVm {
+                    tone: Default::default(),
+                    detail: String::new(),
                     label: "Spend today".into(),
                     value: "—".into(),
                     state: RyeosHeroNumeralState::Unavailable {

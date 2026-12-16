@@ -86,11 +86,15 @@ mod tests {
             line: "next · local and 1 remote".into(),
             numerals: vec![
                 RyeosHeroNumeralVm {
+                    tone: Default::default(),
+                    detail: String::new(),
                     label: "Running".into(),
                     value: "3".into(),
                     state: RyeosHeroNumeralState::Present,
                 },
                 RyeosHeroNumeralVm {
+                    tone: Default::default(),
+                    detail: String::new(),
                     label: "Tokens today".into(),
                     value: "—".into(),
                     state: RyeosHeroNumeralState::Unavailable {

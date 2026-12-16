@@ -1,0 +1,267 @@
+{
+ "format": 1,
+ "scene": "lab-home-lines",
+ "provenance": "synthetic",
+ "clock_ms": 1794494400000,
+ "session": {
+  "session_id": "S-fixture",
+  "project_path": "/home/fixture/ryeos-next",
+  "thread_id": "fixture-seat",
+  "chain_root_id": "fixture-chain"
+ },
+ "viewport": {
+  "width": 0,
+  "height": 0,
+  "device_pixel_ratio": 1.0
+ },
+ "surface": {
+  "root_ref": "surface:ryeos/ui/base-observe",
+  "title": "Home",
+  "current": "last",
+  "definition": {
+   "name": "home",
+   "title": "Home",
+   "version": "1.0.0",
+   "tiling": {
+    "mode": "master_stack",
+    "master": {
+     "side": "left",
+     "arrange": "vertical",
+     "ratio": 0.6,
+     "count": 1
+    },
+    "stack": {
+     "arrange": "vertical"
+    },
+    "insert": "end"
+   },
+   "tiles": [],
+   "views": {
+    "view:lab/home/hero": {
+     "name": "lab-home-hero",
+     "title": "Home",
+     "version": "1.0.0",
+     "description": "Home's heading with fewer lines: name, one sentence, one line led by what needs you.",
+     "widget": "hero",
+     "sources": {
+      "default": {
+       "ref": "service:projects/list",
+       "collection": "projects"
+      }
+     },
+     "affordances": [
+      {
+       "id": "enter",
+       "label": "Enter",
+       "primary": true,
+       "key": "enter",
+       "enabled_when": {
+        "field": "registered",
+        "equals": true
+       },
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:projects/open",
+        "args": {
+         "placement": {
+          "kind": "new_surface"
+         },
+         "local_id": "{record.local_id}",
+         "selection": {
+          "kind": "authored",
+          "surface_ref": "surface:ryeos/ui/project"
+         }
+        },
+        "notice": "Opened {result.project.name}."
+       }
+      },
+      {
+       "id": "ask",
+       "label": "Ask ryeos",
+       "key": "a",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/threads/new",
+        "args": {
+         "project": "{record.local_id}"
+        }
+       }
+      },
+      {
+       "id": "open-with",
+       "label": "Open with",
+       "key": "o",
+       "invoke": {
+        "plane": "rye",
+        "ref": "service:lab/project/open-with",
+        "args": {
+         "project": "{record.local_id}"
+        }
+       }
+      }
+     ],
+     "hero": {
+      "title": [
+       {
+        "field": "name"
+       }
+      ],
+      "line": [
+       {
+        "field": "lab.sentence"
+       }
+      ],
+      "numerals": [
+       {
+        "label": "need you",
+        "field": "lab.need_you",
+        "tone": "accent",
+        "detail": [
+         {
+          "field": "lab.first_ask"
+         }
+        ]
+       },
+       {
+        "label": "running",
+        "field": "lab.running"
+       },
+       {
+        "label": "today",
+        "field": "lab.spend_today",
+        "format": "amount"
+       }
+      ],
+      "actions": [
+       "enter",
+       "ask",
+       "open-with"
+      ],
+      "provenance": {
+       "signer": "signer",
+       "parts": [
+        {
+         "field": "lab.answers"
+        }
+       ]
+      },
+      "units": {
+       "usd": {
+        "symbol": "$"
+       }
+      }
+     }
+    }
+   },
+   "view_sets": [
+    {
+     "schema": 2,
+     "id": "overview",
+     "title": "Overview",
+     "root": {
+      "type": "group",
+      "views": [
+       "view:lab/home/hero"
+      ],
+      "active": 0
+     },
+     "presentation": "page"
+    }
+   ]
+  }
+ },
+ "shared": {
+  "binding_attachment_id": "shared-attachment",
+  "binding_generation": 2,
+  "binding_digest": "shared-binding",
+  "root_ref": "config:fixture/presentation",
+  "root_generation": "shared-generation",
+  "project_path": "/home/fixture/ryeos-next",
+  "subject": {
+   "kind": "unregistered_project"
+  },
+  "posture": "observation_only",
+  "seat_project": {
+   "state": "projectless"
+  },
+  "named_items": [],
+  "binding_request_bounds": {
+   "max_request_bytes": 4096,
+   "max_input_bytes": 1024,
+   "max_seat_append_bytes": 65536
+  },
+  "presentation": {
+   "definition": {
+    "kind": "shared_presentation",
+    "config": {
+     "category": "ui",
+     "shared_presentation": {
+      "schema": 2,
+      "title": "Fixture",
+      "launcher": "launcher",
+      "dialogs": [
+       {
+        "id": "launcher",
+        "title": "Launch",
+        "view": "view:ryeos/ui/launcher"
+       }
+      ],
+      "capabilities": {
+       "sources": [],
+       "affordances": []
+      }
+     }
+    }
+   },
+   "views": {
+    "view:ryeos/ui/launcher": {
+     "from_bundle": "views/ryeos/ui/launcher.yaml"
+    }
+   }
+  }
+ },
+ "steps": [],
+ "sources": [
+  {
+   "view": "view:lab/home/hero",
+   "channel": "default",
+   "service": "service:projects/list",
+   "params": {},
+   "response": {
+    "version": 1,
+    "projects": [
+     {
+      "local_id": "prj_ryeos",
+      "name": "ryeos",
+      "root": "/home/fixture/ryeos-next",
+      "added_at": "2026-11-12T07:03:00Z",
+      "tags": [],
+      "exists": true,
+      "current": true,
+      "registered": true,
+      "signer": {
+       "fingerprint": "82970d668dcc39d3",
+       "name": "leo",
+       "trusted": true
+      },
+      "lab": {
+       "schema": "lab.read.project.home/v1",
+       "summary": "next \u00b7 local and 1 remote \u00b7 last activity 2 min ago",
+       "sentence": "On rye and one remote. Last active 2 minutes ago.",
+       "running": 3,
+       "need_you": 2,
+       "first_ask": "Write a file outside the workspace",
+       "spend_today": {
+        "unit": "usd",
+        "value": "4.18"
+       },
+       "tokens_today": 1200000,
+       "answers": "8 directives answer here, from one root"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "dress": "page"
+}

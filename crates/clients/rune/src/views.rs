@@ -664,7 +664,9 @@ fn hero_view(
                 .mt(h.title_to_line),
         );
     }
-    if !hero.numerals.is_empty() {
+    if !hero.numerals.is_empty() && theme::lab_heading_line() {
+        block = block.child(hero_status_line(hero));
+    } else if !hero.numerals.is_empty() {
         let mut figures = row().gap(h.numeral_gap).mt(h.line_to_numerals);
         for numeral in &hero.numerals {
             let ink = match numeral.state {
@@ -947,6 +949,61 @@ fn virtual_list(
             .scroll_edge_fade(L.px.timeline.fade);
     }
     body.child(scroll.child(rows))
+}
+
+/// Lab: a heading's numbers as one line. The first number that carries a tone
+/// leads, with its dot and the words that follow it; the others sit small
+/// after it. With no toned number every number sits small.
+fn hero_status_line(hero: &RyeosHeroVm) -> El {
+    let p = Palette::get();
+    let t = Tokens::get();
+    let h = L.px.hero;
+    let written = |numeral: &ryeos_client_base::ui::hero::RyeosHeroNumeralVm| {
+        format!("{} {}", numeral.value, numeral.label)
+    };
+    let lead = hero
+        .numerals
+        .iter()
+        .position(|numeral| numeral.tone != RyeosTone::Neutral);
+    let mut line = row()
+        .items_center()
+        .gap(theme::LAB_STATUS_GAP)
+        .mt(h.line_to_numerals)
+        .role("group")
+        .label("Status");
+    if let Some(numeral) = lead.map(|index| &hero.numerals[index]) {
+        let mut words = row().items_center().gap(theme::LAB_STATUS_DOT_GAP);
+        if let Some(dot) = tone_dot(t.tone(numeral.tone), theme::LAB_STATUS_DOT) {
+            words = words.child(dot);
+        }
+        words = words.child(
+            text(written(numeral))
+                .font(theme::medium(theme::ui(h.line)))
+                .color(p.text),
+        );
+        if !numeral.detail.is_empty() {
+            words = words.child(
+                text(numeral.detail.clone())
+                    .font(theme::ui(h.line))
+                    .color(p.muted)
+                    .truncate(),
+            );
+        }
+        line = line.child(words);
+    }
+    for (index, numeral) in hero.numerals.iter().enumerate() {
+        if Some(index) == lead {
+            continue;
+        }
+        let mut figure = text(written(numeral))
+            .font(theme::ui(h.small))
+            .color(p.muted);
+        if let RyeosHeroNumeralState::Unavailable { reason, .. } = &numeral.state {
+            figure = figure.label(format!("{}: {reason}", numeral.label));
+        }
+        line = line.child(figure);
+    }
+    line
 }
 
 /// A tone's dot: the tone's colour, or nothing at all.

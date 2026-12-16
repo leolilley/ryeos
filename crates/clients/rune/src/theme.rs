@@ -254,6 +254,20 @@ impl Tokens {
     }
 }
 
+// ---- Lab: the heading's numbers as one line ----
+
+/// Lab: whether a heading draws its numbers as one line led by the toned one
+/// (`RYEOS_LAB_HEADING=line`) or as large figures (the default).
+pub fn lab_heading_line() -> bool {
+    static LINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LINE.get_or_init(|| std::env::var("RYEOS_LAB_HEADING").is_ok_and(|v| v == "line"))
+}
+/// Lab: the gap between the parts of that line, the dot's size, and the gap
+/// between the dot and its words.
+pub const LAB_STATUS_GAP: f32 = 22.0;
+pub const LAB_STATUS_DOT: f32 = 8.0;
+pub const LAB_STATUS_DOT_GAP: f32 = 10.0;
+
 // ---- Type ----
 
 /// The launcher's find line.

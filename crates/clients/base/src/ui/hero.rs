@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::content::field_path;
+use super::view_model::RyeosTone;
 
 /// At most this many numerals and actions on one hero.
 pub const HERO_MAX_NUMERALS: usize = 4;
@@ -99,6 +100,19 @@ pub struct HeroNumeral {
     /// The client makes no request for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<HeroUnavailable>,
+    /// Lab: the colour role this number carries while it is present and not
+    /// zero. A renderer that draws the numbers as one line leads with the
+    /// first toned one.
+    #[serde(default, skip_serializing_if = "tone_is_neutral")]
+    pub tone: RyeosTone,
+    /// Lab: words drawn after a toned number when the numbers are drawn as
+    /// one line: the first thing the count is of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detail: Vec<HeroPart>,
+}
+
+fn tone_is_neutral(tone: &RyeosTone) -> bool {
+    *tone == RyeosTone::Neutral
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,6 +201,13 @@ pub struct RyeosHeroNumeralVm {
     pub label: String,
     pub value: String,
     pub state: RyeosHeroNumeralState,
+    /// Lab: the number's colour role; neutral when the number is absent or
+    /// zero.
+    #[serde(default, skip_serializing_if = "tone_is_neutral")]
+    pub tone: RyeosTone,
+    /// Lab: the words after a toned number; empty when it has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,7 +313,7 @@ pub fn build_hero(
         numerals: spec
             .numerals
             .iter()
-            .map(|numeral| build_numeral(numeral, &spec.units, record))
+            .map(|numeral| build_numeral(numeral, &spec.units, record, now_ms))
             .collect(),
         actions: spec
             .actions
@@ -347,21 +368,24 @@ fn build_numeral(
     numeral: &HeroNumeral,
     units: &BTreeMap<String, HeroUnit>,
     record: &Value,
+    now_ms: u64,
 ) -> RyeosHeroNumeralVm {
-    let absent = || RyeosHeroNumeralVm {
+    let plain = |value: String, state: RyeosHeroNumeralState| RyeosHeroNumeralVm {
         label: numeral.label.clone(),
-        value: HERO_ABSENT.into(),
-        state: RyeosHeroNumeralState::Absent,
+        value,
+        state,
+        tone: RyeosTone::Neutral,
+        detail: String::new(),
     };
+    let absent = || plain(HERO_ABSENT.into(), RyeosHeroNumeralState::Absent);
     if let Some(unavailable) = &numeral.unavailable {
-        return RyeosHeroNumeralVm {
-            label: numeral.label.clone(),
-            value: HERO_ABSENT.into(),
-            state: RyeosHeroNumeralState::Unavailable {
+        return plain(
+            HERO_ABSENT.into(),
+            RyeosHeroNumeralState::Unavailable {
                 producer: unavailable.producer.clone(),
                 reason: unavailable.reason.clone(),
             },
-        };
+        );
     }
     let Some(value) = numeral
         .field
@@ -375,13 +399,23 @@ fn build_numeral(
         HeroNumberFormat::CountCompact => whole_number(value).map(compact),
         HeroNumberFormat::Amount => amount(value, units),
     };
-    match written {
-        Some(value) => RyeosHeroNumeralVm {
-            label: numeral.label.clone(),
-            value,
-            state: RyeosHeroNumeralState::Present,
+    let Some(written) = written else {
+        return absent();
+    };
+    // A count of nothing carries no tone: the colour says there is something.
+    let toned = numeral.tone != RyeosTone::Neutral && whole_number(value) != Some(0);
+    RyeosHeroNumeralVm {
+        tone: if toned {
+            numeral.tone
+        } else {
+            RyeosTone::Neutral
         },
-        None => absent(),
+        detail: if toned {
+            join_parts(&numeral.detail, record, now_ms)
+        } else {
+            String::new()
+        },
+        ..plain(written, RyeosHeroNumeralState::Present)
     }
 }
 
