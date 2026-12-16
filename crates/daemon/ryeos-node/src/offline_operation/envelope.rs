@@ -252,7 +252,7 @@ impl Envelope<'_> {
         if !remote {
             // A signer on this machine is judged against its grant as it
             // stands; it names no grant and no origin site.
-            if body.signer_grant_digest.is_some() {
+            if body.signer_grant_digest.is_some() || body.signer_origin_site_id.is_some() {
                 return refuse(
                     RefusalReason::OriginMismatch,
                     "a signer on this node's own machine names no grant digest or origin site",

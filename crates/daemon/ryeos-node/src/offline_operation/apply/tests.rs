@@ -689,10 +689,9 @@ fn a_grant_without_the_exact_registry_scope_is_refused() {
 #[test]
 fn an_authority_bearing_operation_is_not_delegable_by_default() {
     let fx = fixture();
-    let scope = "ryeos.offline.node.policy-apply";
+    let scope = "ryeos.offline.node.reset.policy-generation";
     let (key, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
-    let mut body = fx.remote_body(&key, &grant, SITE, "node.policy-apply");
-    body.arguments = json!({ "section": "external_content" });
+    let body = fx.remote_body(&key, &grant, SITE, "node.reset.policy-generation");
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
     assert_eq!(fx.only_refusal(), RefusalReason::NotDelegable);
@@ -1152,7 +1151,7 @@ fn trust_revoke_of_a_signer_with_no_grant_ends_nothing() {
 }
 
 #[test]
-fn trust_retire_ends_own_grant_and_keeps_delegates() {
+fn trust_retire_ends_own_grant_keeps_delegates_and_their_pass_on_stops() {
     let fx = fixture();
     let signer = lillux::crypto::generate_signing_key();
     let delegate = lillux::crypto::generate_signing_key();
@@ -1181,8 +1180,9 @@ fn trust_retire_ends_own_grant_and_keeps_delegates() {
         1,
         "{receipt}"
     );
-    // The delegate still acts: its grant is current and it can apply an
-    // operation its scope covers.
+    // The delegate's grant stays: retiring a key ends its own grant only.
+    // What the delegate was passed on stops with its issuer's grant, as at
+    // the running daemon, so it can no longer apply the operation.
     assert!(matches!(
         grant_state(&fx, &delegate_fp),
         Some(ryeos_node_runtime::identity::GrantFileState::Current(_))
@@ -1195,11 +1195,8 @@ fn trust_retire_ends_own_grant_and_keeps_delegates() {
     );
     body.arguments = json!({});
     fx.drop_request(&SignedRequest::sign(body, &delegate).unwrap());
-    assert_eq!(
-        fx.run().applied.len(),
-        1,
-        "the delegate still applies its operation"
-    );
+    assert!(fx.run().applied.is_empty());
+    assert_eq!(fx.only_refusal(), RefusalReason::ScopeNotGranted);
 }
 
 fn delegate_grant_digest(fx: &Fixture, key_fp: &str) -> String {
@@ -1575,6 +1572,8 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
         "site:origin-b",
         WildcardPolicy::Reject,
     );
+    // The operator's own first grant is discarded too, and written again.
+    let operator_grant = delegate_grant_digest(&fx, &fingerprint(&fx.operator));
     let request = reset_request(&fx);
     let digest = request.digest().unwrap();
     fx.drop_request(&request);
@@ -1593,7 +1592,7 @@ fn the_authorization_reset_lists_every_discarded_grant_in_its_receipt() {
         .unwrap();
     let mut listed = receipt.body.discarded_grant_digests.clone();
     listed.sort();
-    let mut want = vec![grant_a, grant_b];
+    let mut want = vec![grant_a, grant_b, operator_grant];
     want.sort();
     assert_eq!(listed, want);
     // Only the local operator's grant remains.

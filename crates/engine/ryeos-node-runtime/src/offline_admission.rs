@@ -72,8 +72,14 @@ pub fn judge_offline_signer(
     };
     judge_all(&grant.content.conditions, &facts).map_err(OfflineRefusal::Condition)?;
 
+    // Only a direct entry naming a scope exactly holds an offline operation:
+    // neither a role nor a wildcard reaches one.
     let mut direct = grant.clone();
     direct.content.roles.clear();
+    direct
+        .content
+        .capabilities
+        .retain(|capability| !capability.name.contains('*'));
     let mut caller =
         crate::role_gate::caller_grant_from(&direct.content, identity, &facts, |name| {
             Err(no_role_offline(name))
