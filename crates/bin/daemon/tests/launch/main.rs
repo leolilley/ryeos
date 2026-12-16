@@ -24,6 +24,7 @@ mod mcp_key_grant_e2e;
 mod native_async_cancellation_e2e;
 mod native_resume_after_restart_e2e;
 mod not_executed_spawn_e2e;
+mod opencode_session_e2e;
 mod overlay_seal_unrepresentable_e2e;
 mod required_caps_e2e;
 mod vault_name_ceiling_e2e;
