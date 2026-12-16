@@ -3,7 +3,6 @@ use ryeos_api::test_support as test_state;
 use std::sync::Arc;
 
 use ryeos_api::handlers::project_snapshot_status::{DESCRIPTOR, Request};
-use ryeos_api::registry::build_service_registry;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use serde_json::{Value, json};
@@ -151,9 +150,9 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
         ),
     ];
     let state = Arc::new(state);
-    let registry = build_service_registry();
     for caller in contexts {
-        let error = registry.get(DESCRIPTOR.endpoint).unwrap()(
+        let error = ryeos_app::state::test_support::call_service(
+            &DESCRIPTOR,
             json!({"project_path":"relative","time_budget_ms":0}),
             caller,
             state.clone(),
@@ -170,7 +169,8 @@ async fn unauthorized_callers_are_refused_before_project_path_observation() {
             "{error}"
         );
     }
-    let error = registry.get(DESCRIPTOR.endpoint).unwrap()(
+    let error = ryeos_app::state::test_support::call_service(
+        &DESCRIPTOR,
         json!({"project_path":"relative","time_budget_ms":0}),
         local,
         state,
@@ -202,8 +202,8 @@ async fn local_operator_status_reuses_principal_head_comparison_without_creating
         .storage_component();
     let expected_acting_key = caller.fingerprint.clone();
     let state = Arc::new(state);
-    let registry = build_service_registry();
-    let result = registry.get(DESCRIPTOR.endpoint).unwrap()(
+    let result = ryeos_app::state::test_support::call_service(
+        &DESCRIPTOR,
         json!({"project_path":project.path(),"time_budget_ms":0}),
         caller,
         state.clone(),

@@ -12,7 +12,6 @@
 //! Operator-only services: a key that is not the operator is refused before
 //! the request is read and before any path is touched.
 
-use ryeos_api::registry::build_service_registry;
 use ryeos_api::test_support as test_state;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::live_project_path::LIVE_PROJECT_NOT_REGISTERED_TO_CALLER;
@@ -64,11 +63,7 @@ async fn call(
     ctx: HandlerContext,
     params: Value,
 ) -> anyhow::Result<Value> {
-    let registry = build_service_registry();
-    registry
-        .get(endpoint)
-        .unwrap_or_else(|| panic!("{endpoint} registered"))(params, ctx, state)
-    .await
+    ryeos_api::test_support::call_endpoint(endpoint, params, ctx, state).await
 }
 
 fn is_not_operator_refusal(error: &anyhow::Error) -> bool {

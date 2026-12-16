@@ -4,7 +4,6 @@
 //! shipped profile hands these capabilities to any key.
 
 use ryeos_api::handlers::remote_push::{OUTBOUND_PRINCIPAL_NODE_OPERATOR_ONLY, OutboundPrincipal};
-use ryeos_api::registry::build_service_registry;
 use ryeos_api::test_support as test_state;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
@@ -70,11 +69,7 @@ async fn call(
     ctx: HandlerContext,
     params: Value,
 ) -> anyhow::Result<Value> {
-    let registry = build_service_registry();
-    registry
-        .get(endpoint)
-        .unwrap_or_else(|| panic!("{endpoint} registered"))(params, ctx, state)
-    .await
+    ryeos_api::test_support::call_endpoint(endpoint, params, ctx, state).await
 }
 
 fn is_not_operator_refusal(error: &anyhow::Error) -> bool {
