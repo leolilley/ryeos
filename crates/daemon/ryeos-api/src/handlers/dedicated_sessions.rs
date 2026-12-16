@@ -12497,6 +12497,9 @@ mod ceiling_preflight_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/writing_callee_finding_tests.rs"]
+mod writing_callee_finding_tests;
 
 #[cfg(test)]
 mod tests {
