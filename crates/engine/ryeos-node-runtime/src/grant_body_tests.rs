@@ -40,6 +40,7 @@ fn named_owners_must_name_someone() {
         name: "ryeos.execute.service.vault/list".to_owned(),
         scope: GrantScope::NamedOwners(Vec::new()),
         resources: None,
+        pass_on: true,
     }])
     .unwrap_err();
     assert_eq!(error.field, "capabilities[0].scope.named_owners");
@@ -103,4 +104,23 @@ fn only_an_admission_may_name_a_role() {
     content.roles = vec!["full".to_owned()];
     assert!(!passes_on_no_role(&passed, &content));
     assert!(passes_on_no_role(&admitted, &content));
+}
+
+#[test]
+fn pass_on_is_written_either_way_and_an_older_entry_without_it_reads_as_passable() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct One {
+        capabilities: Vec<GrantCapability>,
+    }
+    let written = toml::to_string(&One {
+        capabilities: vec![
+            GrantCapability::any("a.b"),
+            GrantCapability::any("c.d").kept(),
+        ],
+    })
+    .unwrap();
+    assert!(written.contains("pass_on = true"), "{written}");
+    assert!(written.contains("pass_on = false"), "{written}");
+    let older: One = toml::from_str("[[capabilities]]\nname = \"a.b\"\nscope = \"any\"\n").unwrap();
+    assert!(older.capabilities[0].pass_on);
 }

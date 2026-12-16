@@ -6,21 +6,23 @@
 //! reads the caller first. The service item declares the thread's owner and
 //! the answer for a caller outside the owner's scope.
 //!
-//! The node runs four keys: P1 (the operator), P2 (a second key that P1's
-//! pinned principal record adds, so it speaks for the same identity, granted
-//! the cancel capability at scope own), Q (a key of another identity, also at
-//! scope own) and C (a third key of P1's identity, at scope any). A scope-any
-//! key of another identity is not tried: the cancel handler still carries its
-//! own owner check, which answers such a caller before the gate's scope-any
-//! answer can be told apart. P1 launches a
-//! thread and it finishes. On a real daemon:
+//! The node runs six keys. P1 (the operator) and Q's key R, each at scope any,
+//! launch one thread each, so one thread belongs to identity P and one to
+//! identity Q. P2 (a second key of P's pinned record) and Q (the key Q's
+//! record is rooted at) hold the cancel capability at scope own; C (a third
+//! key of P) holds it at scope any. On a real daemon:
 //!
-//! 1. P2, at scope own of the thread's owner, is admitted;
-//! 2. Q, at scope own of another identity, is answered with the refusal the
-//!    item records, exactly as for a thread id that does not exist;
-//! 3. C, at scope any, is admitted and gets the answer P2 got: a finished
-//!    thread is not cancellable, answered 400 `method_invalid_arg`, an answer
-//!    only a caller the gate admitted reaches.
+//! 1. P2 acts on P's thread and Q acts on Q's thread: each is admitted (a
+//!    finished thread is not cancellable, answered 400 `method_invalid_arg`,
+//!    an answer only a caller the gate admitted reaches);
+//! 2. P2 is refused Q's thread and Q is refused P's, each exactly as for a
+//!    thread id that does not exist, with the refusal the authority answer
+//!    table records for another identity (the item's own record agrees);
+//! 3. C, at scope any of P, gets the answer P2 got on P's thread.
+//!
+//! A scope-any key of another identity is not tried: the cancel handler
+//! still carries its own owner check, which answers such a caller before the
+//! gate's scope-any answer can be told apart.
 
 use ryeosd::test_support as common;
 
@@ -79,46 +81,58 @@ struct World {
     h: DaemonHarness,
     p1: SigningKey,
     p2: SigningKey,
-    q: SigningKey,
     c: SigningKey,
+    q: SigningKey,
+    r: SigningKey,
 }
 
 async fn start() -> World {
-    let (p2, q, c) = (key_of(0x81), key_of(0x82), key_of(0x83));
+    let (p2, c, q, r) = (key_of(0x81), key_of(0x83), key_of(0x82), key_of(0x84));
+    let launch_cap = "ryeos.execute.tool.twoidfix/echo";
     let planted = [
-        (p2.clone(), GrantScope::Own),
-        (q.clone(), GrantScope::Own),
-        (c.clone(), GrantScope::Any),
+        (p2.clone(), GrantScope::Own, vec![CANCEL_CAP]),
+        (c.clone(), GrantScope::Any, vec![CANCEL_CAP]),
+        (q.clone(), GrantScope::Own, vec![CANCEL_CAP]),
+        (r.clone(), GrantScope::Any, vec![launch_cap]),
     ];
-    let (p2_pin, c_pin) = (p2.clone(), c.clone());
-    let plant =
-        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
-            plant_bundle(state_path, fixture)?;
-            for (key, scope) in &planted {
-                write_authorized_key_with_capabilities(
-                    state_path,
-                    key,
-                    &fixture.node,
-                    &[GrantCapability {
-                        scope: scope.clone(),
-                        ..GrantCapability::any(CANCEL_CAP)
-                    }],
-                )?;
-            }
-            ryeos_engine::trust::pin_principal_record_for_tests(
-                state_path,
-                &fixture.node,
-                &fixture.user,
-                &[&p2_pin, &c_pin],
-            )
-            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
-            Ok(())
-        };
+    let (p2_pin, c_pin, q_root, r_pin) = (p2.clone(), c.clone(), q.clone(), r.clone());
+    let plant = move |state_path: &Path,
+                      _user: &Path,
+                      fixture: &FastFixture|
+          -> anyhow::Result<()> {
+        plant_bundle(state_path, fixture)?;
+        for (key, scope, names) in &planted {
+            let capabilities: Vec<GrantCapability> = names
+                .iter()
+                .map(|name| GrantCapability {
+                    scope: scope.clone(),
+                    ..GrantCapability::any(*name)
+                })
+                .collect();
+            write_authorized_key_with_capabilities(state_path, key, &fixture.node, &capabilities)?;
+        }
+        // P's record adds P2 and C; Q's record, rooted at Q, adds R.
+        ryeos_engine::trust::pin_principal_record_for_tests(
+            state_path,
+            &fixture.node,
+            &fixture.user,
+            &[&p2_pin, &c_pin],
+        )
+        .map_err(|error| anyhow::anyhow!("pin P's record: {error}"))?;
+        ryeos_engine::trust::pin_principal_record_for_tests(
+            state_path,
+            &fixture.node,
+            &q_root,
+            &[&r_pin],
+        )
+        .map_err(|error| anyhow::anyhow!("pin Q's record: {error}"))?;
+        Ok(())
+    };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
-        .expect("start a daemon with a second key of the operator's record and two identities");
+        .expect("start a daemon with two identities of two keys each");
     let p1 = h.user_key.clone().expect("fast fixture operator key");
-    World { h, p1, p2, q, c }
+    World { h, p1, p2, c, q, r }
 }
 
 async fn send(w: &World, key: &SigningKey, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
@@ -140,11 +154,11 @@ async fn send(w: &World, key: &SigningKey, path: &str, bytes: Vec<u8>) -> (Statu
     (status, value)
 }
 
-/// P1 launches the echo tool outside any project and waits for it.
-async fn launch_as_operator(w: &World) -> String {
+/// `key` launches the echo tool outside any project and waits for it.
+async fn launch_as(w: &World, key: &SigningKey) -> String {
     let (status, body) = send(
         w,
-        &w.p1,
+        key,
         "/execute",
         serde_json::to_vec(&json!({
             "item_ref": TOOL_REF,
@@ -167,9 +181,29 @@ async fn cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Va
     send(w, key, &format!("/threads/{thread_id}/cancel"), Vec::new()).await
 }
 
-/// The status the cancel item records for a caller its owner scope does not
-/// reach, read from the shipped item and never written here.
-fn recorded_non_owner_status() -> StatusCode {
+/// The status the authority answer table records for a caller of another
+/// identity on `threads/cancel` (cell `after.g04_other`, `stopped:<code>`),
+/// read from the table file and never written here.
+fn table_non_owner_status() -> StatusCode {
+    let table = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../daemon/ryeos-ui/tests/authority_answer_table.yaml"),
+    )
+    .expect("the authority answer table");
+    let rows: serde_yaml::Value = serde_yaml::from_str(&table).expect("the table parses");
+    let row = rows["rows"]
+        .as_sequence()
+        .and_then(|rows| rows.iter().find(|row| row["id"] == "threads/cancel"))
+        .expect("the table has a threads/cancel row");
+    let cell = row["after"]["g04_other"]
+        .as_str()
+        .expect("the g04_other cell");
+    status_of(cell.strip_prefix("stopped:").expect("a stopped cell"))
+}
+
+/// The refusal the shipped cancel item records for a caller its owner scope
+/// does not reach.
+fn item_non_owner_status() -> StatusCode {
     let item = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../bundles/core/.ryeos/services/threads/cancel.yaml"),
@@ -178,40 +212,54 @@ fn recorded_non_owner_status() -> StatusCode {
     let item: serde_yaml::Value =
         serde_yaml::from_str(&lillux::signature::strip_signature_lines(&item))
             .expect("the cancel item parses");
-    match item["non_owner_refusal"].as_str() {
-        Some("not_found") => StatusCode::NOT_FOUND,
-        other => panic!("the test knows no status for the recorded refusal {other:?}"),
+    status_of(
+        item["non_owner_refusal"]
+            .as_str()
+            .expect("the item records a non-owner refusal"),
+    )
+}
+
+fn status_of(code: &str) -> StatusCode {
+    match code {
+        "not_found" => StatusCode::NOT_FOUND,
+        other => panic!("the test knows no status for the refusal `{other}`"),
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_scope_own_key_of_the_owner_and_a_scope_any_key_are_admitted_and_another_identity_is_not()
-{
-    let w = start().await;
-    let thread = launch_as_operator(&w).await;
-
-    // Another identity at scope own is answered as for a thread that does not
-    // exist, measured against a real call on an absent id.
-    let (status, body) = cancel(&w, &w.q, &thread).await;
-    let (absent_status, absent_body) = cancel(&w, &w.q, ABSENT_THREAD).await;
-    assert_eq!(status, recorded_non_owner_status(), "Q: {body:#}");
+/// `key`'s call on another identity's thread answers as its call on a thread
+/// that does not exist.
+async fn assert_refused_as_absent(w: &World, key: &SigningKey, thread: &str, what: &str) {
+    let (status, body) = cancel(w, key, thread).await;
+    let (absent_status, absent_body) = cancel(w, key, ABSENT_THREAD).await;
+    assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
+    assert_eq!(status, item_non_owner_status(), "{what}: {body:#}");
     assert_eq!(
-        (status, body.to_string().replace(&thread, ABSENT_THREAD)),
+        (status, body.to_string().replace(thread, ABSENT_THREAD)),
         (absent_status, absent_body.to_string()),
-        "Q's answer on P's thread is its answer on a thread that does not exist"
+        "{what}: the answer on another identity's thread is the answer on one that does not exist"
     );
+}
 
-    // A second key of the owner, at scope own, is admitted: it reaches the
-    // handler, which answers that a finished thread cannot be cancelled.
-    let (own_status, own_body) = cancel(&w, &w.p2, &thread).await;
-    assert_eq!(own_status, StatusCode::BAD_REQUEST, "P2: {own_body:#}");
-    assert_eq!(own_body["code"], "method_invalid_arg", "P2: {own_body:#}");
+async fn assert_admitted(w: &World, key: &SigningKey, thread: &str, what: &str) -> String {
+    let (status, body) = cancel(w, key, thread).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body:#}");
+    assert_eq!(body["code"], "method_invalid_arg", "{what}: {body:#}");
+    body.to_string()
+}
 
-    // A key at scope any is admitted and gets the same answer.
-    let (any_status, any_body) = cancel(&w, &w.c, &thread).await;
-    assert_eq!(
-        (any_status, any_body.to_string()),
-        (own_status, own_body.to_string()),
-        "C at scope any gets the answer P2 got"
-    );
+#[tokio::test(flavor = "multi_thread")]
+async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_others() {
+    let w = start().await;
+    let p_thread = launch_as(&w, &w.p1).await;
+    let q_thread = launch_as(&w, &w.r).await;
+
+    let own = assert_admitted(&w, &w.p2, &p_thread, "P2 on P's thread").await;
+    assert_admitted(&w, &w.q, &q_thread, "Q on Q's thread").await;
+
+    assert_refused_as_absent(&w, &w.p2, &q_thread, "P2 on Q's thread").await;
+    assert_refused_as_absent(&w, &w.q, &p_thread, "Q on P's thread").await;
+
+    // A key at scope any of P is admitted on P's thread and gets P2's answer.
+    let any = assert_admitted(&w, &w.c, &p_thread, "C on P's thread").await;
+    assert_eq!(any, own, "C at scope any gets the answer P2 got");
 }
