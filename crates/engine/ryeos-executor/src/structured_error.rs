@@ -199,6 +199,11 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                 remediation: Some(remediation.clone()),
                 ..Self::generic(public_error.code(), public_error.to_string())
             },
+            DispatchError::SubprocessRunFailed { item_ref, step, .. } => Self {
+                item_ref: Some(item_ref.clone()),
+                details: Some(serde_json::json!({ "step": step })),
+                ..Self::generic(public_error.code(), public_error.to_string())
+            },
             DispatchError::AmbiguousItemFormats {
                 item_ref,
                 space,
