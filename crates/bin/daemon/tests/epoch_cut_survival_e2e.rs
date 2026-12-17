@@ -320,6 +320,8 @@ struct Survivors {
     vault_files: Vec<(String, String)>,
     vault_names: Vec<String>,
     endorsements: usize,
+    signers: String,
+    endorsement_index: String,
     accounting_db: Option<String>,
     journal: Vec<String>,
 }
@@ -366,6 +368,8 @@ fn survivors(h: &DaemonHarness) -> Result<Survivors> {
         vault_files,
         vault_names,
         endorsements: registry.endorsement_index().len(),
+        signers: format!("{:?}", registry.signer_entries()),
+        endorsement_index: format!("{:?}", registry.endorsement_index()),
         accounting_db,
         journal,
     })
@@ -429,6 +433,19 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
     register_project(&mut h, &fixture.user, project.path()).await;
     let recorded = endorse_note(&h, &fixture.user, &digest).await;
     assert_eq!(recorded["result"]["newly_recorded"], true, "{recorded:#}");
+    // A row in the Operational store of the predecessor version.
+    let (status, created) = service(
+        &h,
+        "service:credential-profiles/create",
+        json!({ "profile_id": "survivor-profile", "activation": { "kind": "ceremony" } }),
+    )
+    .await;
+    assert_eq!(status, 200, "{created:#}");
+    let (_, listed) = service(&h, "service:credential-profiles/list", json!({})).await;
+    assert!(
+        listed.to_string().contains("survivor-profile"),
+        "the old Operational row exists before the cut: {listed:#}"
+    );
     let old_thread = run_old_thread(&h).await?;
     h.stop_gracefully().await?;
 
@@ -498,6 +515,15 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
         runtime.join(marker).is_file() && runtime.join(operational).is_file(),
         "the first start after the cut must create a fresh Operational store"
     );
+    let (_, listed) = service(&h, "service:credential-profiles/list", json!({})).await;
+    assert!(
+        !listed.to_string().contains("survivor-profile"),
+        "the old Operational row is gone after the cut: {listed:#}"
+    );
+    assert!(
+        aside.path().join(operational).is_file(),
+        "the set-aside store still holds the old row"
+    );
     anyhow::ensure!(
         h.get_thread(&old_thread).await?.is_none(),
         "the thread of the superseded epoch is gone after the cut"
@@ -508,6 +534,14 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
     assert_eq!(after.vault_files, before.vault_files);
     assert_eq!(after.vault_names, before.vault_names);
     assert_eq!(after.endorsements, before.endorsements);
+    assert_eq!(
+        after.signers, before.signers,
+        "trusted signers are unchanged"
+    );
+    assert_eq!(
+        after.endorsement_index, before.endorsement_index,
+        "the endorsement index is unchanged"
+    );
     assert!(
         after.journal.starts_with(&before.journal),
         "the journal keeps every record: {:?} then {:?}",
