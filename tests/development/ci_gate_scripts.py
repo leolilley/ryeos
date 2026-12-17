@@ -101,6 +101,9 @@ class Classifier(unittest.TestCase):
             packages = classify_mod.add_timeline_packages([path], [])
             self.assertEqual([p["package"] for p in packages], ["ryeos-app", "ryeos-ui"], mode)
         self.assertEqual(classify_mod.add_timeline_packages(["crates/x.rs"], []), [])
+        guard_only = [{"package": "ryeos-app", "manifest": None, "args": ["--test", "some_guard"]}]
+        widened = classify_mod.add_timeline_packages([path], guard_only)
+        self.assertEqual({p["package"]: p["args"] for p in widened}, {"ryeos-app": [], "ryeos-ui": []})
 
     def test_other_bundle_is_full(self):
         root = self.repo({"bundles/other/x.yaml": "k"})

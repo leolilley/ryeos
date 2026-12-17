@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-17T21:23:27Z:97bdec82f34edd8d40ca1a86e1b5a20e3c1090ba214e2e0835df826ba6ee471a:i9OiweLrhcevFAEQOSGsgWfmJhnzFZLl2d4VjZidH0bqRGnot+0GIr4Q9mGJ1ocf8cQ9VfB92FINc0F3mlcPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T21:23:44Z:07e5b78c6bd2b12b1b5ac0c15573914376e69cedbca54e0cc4e29ade355a281d:gtnTjJZ38PdQ6IPRC6NHV1trKm5nymX7K+LPLH8Sz2iLXjVRAw2DOyxL1zLEAPrwcxWysi25krlpy7Xf3MGDAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -601,14 +601,18 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
 def add_timeline_packages(paths: list[str], packages: list[dict]) -> list[dict]:
     """Add the packages whose tests read the timeline config when it changed.
 
-    A package already selected keeps its entry, whatever mode the rest of the
-    diff picks.
+    Each runs whole: a package already selected only for its source guards
+    (`--test ...` arguments) would skip the library test that pins the
+    timeline's event types, so its arguments are cleared. This holds whatever
+    mode the rest of the diff picks.
     """
     if not any(p.startswith(TIMELINE_CONFIG_PREFIX) for p in paths):
         return packages
-    have = {p["package"] for p in packages}
+    by_name = {p["package"]: p for p in packages}
     for name in TIMELINE_PACKAGES:
-        if name not in have:
+        if name in by_name:
+            by_name[name]["args"] = []
+        else:
             packages.append({"package": name, "manifest": None, "args": []})
     return sorted(packages, key=lambda p: p["package"])
 
