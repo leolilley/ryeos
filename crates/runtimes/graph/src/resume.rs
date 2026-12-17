@@ -56,7 +56,10 @@ pub struct ResumeState {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckpointPayload {
-    schema_version: u32,
+    /// Read from the raw document before this type is parsed; kept so the
+    /// closed payload still names the field.
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
     definition_ref: String,
     effective_definition_digest: String,
     expression_language: String,
