@@ -11,6 +11,14 @@
 //! only a holder of the diagnostics capability can reach goes in `ALLOWED`
 //! with the file and line of the check that keeps it out; an entry with no
 //! check fails the guard.
+//!
+//! The guard knows the error bindings by name (`BINDINGS`: `error`, `err`,
+//! `e`, `cause`, `join_err`, `source`, `failure`) and the constructors by name
+//! (`GUARDED`). An error held under another name, or reached through a
+//! constructor not listed, is not seen: a new binding name or guarded
+//! constructor is added to those lists in the change that introduces it. A
+//! launch-policy refusal's project paths stay project-relative, as the
+//! sourced-run write refusal names them.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +32,7 @@ const GUARDED: &[&str] = &[
     "HostAccessRefusal::new(",
     "typed_failure(",
     "rebind_refusal(",
+    "LaunchPolicyForbidden",
 ];
 
 /// Names an error is bound to in the guarded sites.
@@ -33,16 +42,8 @@ const BINDINGS: &[&str] = &[
 
 /// A guarded site reachable only with the diagnostics capability: the file,
 /// the constructor, and `path:line` of the capability check that keeps every
-/// other caller out.
-const ALLOWED: &[(&str, &str, &str)] = &[
-    // A rebind of a thread's model binding is refused for every caller but one
-    // the rebind check admits, before any of these refusals can be built.
-    (
-        "crates/engine/ryeos-executor/src/execution/launch.rs",
-        "rebind_refusal(",
-        "crates/daemon/ryeos-api/src/handlers/models_options.rs:963",
-    ),
-];
+/// other caller out. Nothing is allowed today.
+const ALLOWED: &[(&str, &str, &str)] = &[];
 
 fn is_ident_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'

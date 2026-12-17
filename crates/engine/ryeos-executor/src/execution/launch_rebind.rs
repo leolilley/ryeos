@@ -52,6 +52,17 @@ pub(crate) fn rebind_refusal(
     }
 }
 
+/// A refusal of the rebind whose cause is node text: the answer names the code
+/// only, and the cause goes to the node log.
+pub(crate) fn rebind_refused_by(
+    code: &str,
+    cause: &dyn std::fmt::Display,
+    names: &BTreeSet<String>,
+) -> DispatchError {
+    tracing::warn!(code, error = %cause, "rebind refused");
+    rebind_refusal(code, format!("the rebind was refused ({code})"), names)
+}
+
 /// What a rebound successor changed, for the daemon's audit of the rebind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReboundLaunch {

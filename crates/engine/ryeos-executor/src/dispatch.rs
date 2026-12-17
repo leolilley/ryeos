@@ -4457,9 +4457,13 @@ async fn dispatch_inner(
         );
         state
             .authorizer
-            .authorize(
-                &ctx.caller_scopes,
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
+                &ryeos_runtime::grant_check::Target::caller_owned(ctx.caller_grant.as_ref()),
             )
             .map_err(|_| DispatchError::LaunchPolicyForbidden {
                 code: "ref_binding_unauthorized".to_owned(),
