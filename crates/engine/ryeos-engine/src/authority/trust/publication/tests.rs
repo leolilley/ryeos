@@ -1,4 +1,4 @@
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 use crate::authority::trust::{SignerRecord, SignerScope, compute_fingerprint};
@@ -6,15 +6,15 @@ use crate::authority::trust::{SignerRecord, SignerScope, compute_fingerprint};
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fp(key: &SigningKey) -> String {
+fn fp(key: &Ed25519SigningKey) -> String {
     compute_fingerprint(&key.verifying_key())
 }
 
-fn signer(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
+fn signer(key: &Ed25519SigningKey, role: SignerRole, status: SignerStatus) -> SignerRecord {
     let scope = match role {
         SignerRole::Operator => SignerScope::operator_default(),
         _ => SignerScope::authoring_default(),
@@ -26,8 +26,8 @@ fn signer(key: &SigningKey, role: SignerRole, status: SignerStatus) -> SignerRec
 
 struct Node {
     root: tempfile::TempDir,
-    node: SigningKey,
-    operator: SigningKey,
+    node: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl Node {

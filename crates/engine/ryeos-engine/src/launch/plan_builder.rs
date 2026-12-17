@@ -372,7 +372,7 @@ pub fn verify_retained_signed_bundle_manifest_bytes(
     signed_bytes: &[u8],
     expected_name: &str,
     expected_signer: &str,
-    verifier: &lillux::crypto::VerifyingKey,
+    verifier: &lillux::crypto::PublicKey,
 ) -> Result<SignedBundleManifestIdentity, EngineError> {
     if signed_bytes.len() as u64 > crate::config_loading::MAX_BUNDLE_MANIFEST_BYTES {
         return Err(EngineError::Internal(
@@ -1669,7 +1669,7 @@ mod tests {
     use crate::kind_registry::KindRegistry;
     use crate::resolution::TrustClass as ResolutionTrustClass;
     use crate::trust::{TrustStore, TrustedSigner};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use serde_json::json;
     use std::fs;
     use std::path::Path;
@@ -1975,8 +1975,8 @@ mod tests {
         }])
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
     fn sign_yaml(yaml: &str) -> String {
@@ -2658,8 +2658,8 @@ config:
             format!("pid:v1:{}/registered-project", "a".repeat(64))
                 .parse()
                 .unwrap();
-        let author = SigningKey::from_bytes(&[43u8; 32]);
-        let node_key = SigningKey::from_bytes(&[44u8; 32]).verifying_key();
+        let author = Ed25519SigningKey::from_seed(&[43u8; 32]);
+        let node_key = Ed25519SigningKey::from_seed(&[44u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
             &author.verifying_key(),
             "project-author",
@@ -3516,7 +3516,7 @@ config:
         let project_dir = tempdir();
         let kinds_dir = tempdir();
 
-        let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let verifying_key = signing_key.verifying_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
         let ts = TrustStore::from_signers(vec![TrustedSigner {

@@ -11,7 +11,7 @@
 
 use base64::Engine as _;
 use lillux::Sha256Digest;
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer as _};
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +100,10 @@ pub struct SignedPrincipalInception {
 
 impl SignedPrincipalInception {
     /// The body for `root` stating `custody`, signed by `root`.
-    pub fn sign(root: &SigningKey, custody: KeyCustody) -> Result<Self, PrincipalRecordRefusal> {
+    pub fn sign(
+        root: &Ed25519SigningKey,
+        custody: KeyCustody,
+    ) -> Result<Self, PrincipalRecordRefusal> {
         let public = format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(root.verifying_key().to_bytes())
@@ -130,7 +133,7 @@ impl SignedPrincipalInception {
     /// Sign `body` as it stands with `root`.
     pub fn sign_body(
         body: PrincipalInceptionBody,
-        root: &SigningKey,
+        root: &Ed25519SigningKey,
     ) -> Result<Self, PrincipalRecordRefusal> {
         let bytes = body.signing_text()?.into_bytes();
         Ok(Self {

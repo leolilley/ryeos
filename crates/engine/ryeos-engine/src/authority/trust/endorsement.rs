@@ -42,7 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -584,7 +584,10 @@ pub struct SignedEndorsement {
 
 impl SignedEndorsement {
     /// Sign a body with the endorser's own key.
-    pub fn sign(body: EndorsementBody, key: &SigningKey) -> Result<Self, EndorsementRefusal> {
+    pub fn sign(
+        body: EndorsementBody,
+        key: &Ed25519SigningKey,
+    ) -> Result<Self, EndorsementRefusal> {
         let signature = key.sign(&body.signing_bytes()?);
         Ok(Self::with_signature(
             body,
@@ -603,15 +606,14 @@ impl SignedEndorsement {
 
     /// Verify the signature under `key`, which must be the key the body's
     /// endorser fingerprint names.
-    pub fn verify(&self, key: &VerifyingKey) -> Result<(), EndorsementRefusal> {
+    pub fn verify(&self, key: &PublicKey) -> Result<(), EndorsementRefusal> {
         let bad = || EndorsementRefusal::BadSignature {
             endorser: self.body.endorser.clone(),
         };
         if lillux::signature::compute_fingerprint(key) != self.body.endorser_fingerprint()? {
             return Err(bad());
         }
-        let key = super::keys::from_trusted(key).map_err(|_| bad())?;
-        super::keys::verify_base64(&key, &self.body.signing_bytes()?, &self.signature)
+        super::keys::verify_base64(key, &self.body.signing_bytes()?, &self.signature)
             .map_err(|_| bad())
     }
 }
@@ -651,7 +653,7 @@ pub struct EndorsementLedger {
     pub tombstones: Vec<EndorsementTombstone>,
 }
 
-fn node_fingerprint_of(node_key: &VerifyingKey) -> String {
+fn node_fingerprint_of(node_key: &PublicKey) -> String {
     lillux::signature::compute_fingerprint(node_key)
 }
 
@@ -660,7 +662,7 @@ impl EndorsementLedger {
     /// directory is an empty ledger. A document that is unsigned, signed by
     /// another key, edited, misnamed or malformed is a typed refusal: a
     /// ledger that cannot be trusted must not let an endorsement apply.
-    pub fn load(app_root: &Path, node_key: &VerifyingKey) -> Result<Self, TrustError> {
+    pub fn load(app_root: &Path, node_key: &PublicKey) -> Result<Self, TrustError> {
         let root = endorsements_dir(app_root);
         super::recover_interrupted_replacements(&root)?;
         let refusal = |path: &Path, reason: String| TrustError::EndorsementRecordInvalid {
@@ -768,7 +770,7 @@ impl EndorsementLedger {
     /// The ledger head: a digest over every recorded endorsement and
     /// tombstone, bound to the node. It moves with each acceptance and each
     /// revocation, which is what an endorsement signs against.
-    pub fn head(&self, node_key: &VerifyingKey) -> String {
+    pub fn head(&self, node_key: &PublicKey) -> String {
         let mut text = format!(
             "ryeos/endorsement-ledger/v1:{}\n",
             node_fingerprint_of(node_key)
@@ -952,7 +954,7 @@ impl EndorsementIndex {
     /// carries a valid signature under a key in `key_of`.
     pub fn from_snapshot(
         snapshot: &EndorsementSnapshot,
-        key_of: impl Fn(&str) -> Option<VerifyingKey>,
+        key_of: impl Fn(&str) -> Option<PublicKey>,
     ) -> Result<Self, String> {
         let mut entries = Vec::new();
         for stored in &snapshot.endorsements {
@@ -1145,7 +1147,7 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), EndorsementRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     let _lock = directory.lock_exclusive().map_err(store_error)?;
@@ -1197,7 +1199,7 @@ pub struct Recorded {
 /// holding it.
 pub fn record_endorsement(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     trust: &TrustStore,
     signed: SignedEndorsement,
     now: u64,
@@ -1324,7 +1326,7 @@ pub struct Revoked {
 /// is not revoked. The caller serializes recording and revoking.
 pub fn revoke_endorsement(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     trust: &TrustStore,
     endorsement_digest: &str,
     revoked_by: &str,

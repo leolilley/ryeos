@@ -41,7 +41,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use lillux::Sha256Digest;
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_state::principal_id::{PRINCIPAL_ID_V1_PREFIX, PrincipalId};
 use serde::{Deserialize, Serialize};
 
@@ -229,7 +229,7 @@ struct RawStore {
     tombstoned: BTreeSet<String>,
 }
 
-fn read_raw(app_root: &Path, node_key: &VerifyingKey) -> Result<RawStore, PrincipalPinRefusal> {
+fn read_raw(app_root: &Path, node_key: &PublicKey) -> Result<RawStore, PrincipalPinRefusal> {
     let root = principal_pins_dir(app_root);
     // A pin or tombstone write a crash interrupted is finished or rolled back
     // first, so its recovery record is not read as a stray document.
@@ -408,7 +408,7 @@ fn assemble(
 /// refusal: a store that cannot be trusted must not let a record apply.
 pub fn load_principal_pins(
     app_root: &Path,
-    node_verifying_key: &VerifyingKey,
+    node_verifying_key: &PublicKey,
 ) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
     let facts = super::PrincipalOwnerFacts::load(app_root, node_verifying_key)
         .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
@@ -446,7 +446,7 @@ fn write_node_signed(
     directory: &lillux::PinnedDirectory,
     name: &str,
     body: &str,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<(), PrincipalPinRefusal> {
     let signed = lillux::signature::sign_content(body, node_key, "#", None);
     write_bytes(directory, name, signed.as_bytes())
@@ -460,11 +460,15 @@ fn write_node_signed(
 #[cfg(any(test, feature = "test-support"))]
 pub fn pin_principal_record_for_tests(
     app_root: &Path,
-    node_key: &SigningKey,
-    root: &SigningKey,
-    added: &[&SigningKey],
+    node_key: &Ed25519SigningKey,
+    root: &Ed25519SigningKey,
+    added: &[&Ed25519SigningKey],
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
-    let events: Vec<(super::PrincipalEventKind, &SigningKey, &SigningKey)> = added
+    let events: Vec<(
+        super::PrincipalEventKind,
+        &Ed25519SigningKey,
+        &Ed25519SigningKey,
+    )> = added
         .iter()
         .map(|key| (super::PrincipalEventKind::AddKey, root, *key))
         .collect();
@@ -484,7 +488,7 @@ pub fn pin_principal_record_for_tests(
 /// or a different history.
 pub fn write_principal_pin(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
@@ -572,7 +576,7 @@ pub fn write_principal_pin(
 /// the same id stays dead.
 pub fn revoke_principal_pin(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     principal: &str,
     reason: &str,
     request_digest: &str,
@@ -696,8 +700,8 @@ mod tests {
     }
     use crate::authority::trust::principal_record::principal_record_for_tests;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     fn digest(n: u8) -> String {
@@ -707,7 +711,9 @@ mod tests {
     const ADD: PrincipalEventKind = PrincipalEventKind::AddKey;
     const REVOKE: PrincipalEventKind = PrincipalEventKind::RevokeKey;
 
-    fn root_with(events: &[(PrincipalEventKind, &SigningKey, &SigningKey)]) -> PrincipalRecord {
+    fn root_with(
+        events: &[(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)],
+    ) -> PrincipalRecord {
         principal_record_for_tests(&key(1), events)
     }
 
@@ -715,7 +721,7 @@ mod tests {
         hex_of_principal(&record.principal).unwrap().to_owned()
     }
 
-    fn node() -> SigningKey {
+    fn node() -> Ed25519SigningKey {
         key(9)
     }
 

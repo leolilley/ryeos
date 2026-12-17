@@ -262,7 +262,7 @@ fn empty_native_prefix_errors() {
 
 #[test]
 fn signed_manifest_ref_requires_cryptographic_proof() {
-    let key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_bytes(&[41; 32]);
     let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
     let manifest_hash = "ab".repeat(32);
     let signed = lillux::signature::sign_content(

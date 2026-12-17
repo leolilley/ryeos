@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 
 mod acting_operator;
 mod bundle_lane;
@@ -157,8 +157,8 @@ impl PublisherTrustDoc {
         Ok(())
     }
 
-    /// Decode the `ed25519:<base64>` public key into a `VerifyingKey`.
-    pub fn decode_verifying_key(&self) -> Result<VerifyingKey, EngineError> {
+    /// Decode the `ed25519:<base64>` public key into a `PublicKey`.
+    pub fn decode_verifying_key(&self) -> Result<PublicKey, EngineError> {
         // A publisher trust document names no signer role, and the key it
         // carries is a publisher's, so it is judged under the publisher row.
         let key =
@@ -174,9 +174,7 @@ impl PublisherTrustDoc {
                     keys::KeyRead::Invalid(d) => format!("invalid Ed25519 public key: {d}"),
                 })
             })?;
-        key.as_ed25519()
-            .copied()
-            .ok_or_else(|| EngineError::Internal("invalid Ed25519 public key".to_string()))
+        Ok(key)
     }
 
     /// Render to TOML text suitable for writing to disk.
@@ -243,7 +241,7 @@ pub fn require_document_signer(
 #[derive(Debug, Clone)]
 pub struct TrustedSigner {
     pub fingerprint: String,
-    pub verifying_key: VerifyingKey,
+    pub verifying_key: PublicKey,
     pub label: Option<String>,
 }
 
@@ -325,7 +323,7 @@ pub struct TrustStore {
     records: BTreeMap<String, SignerRecord>,
     /// The node key, the implicit root of trust. Absent for in-memory
     /// stores built from raw signers.
-    node_key: Option<VerifyingKey>,
+    node_key: Option<PublicKey>,
     /// Scopes of signers that arrived without a registry record (the signer
     /// list a runtime receives in its launch envelope).
     entry_scopes: HashMap<String, SignerScope>,
@@ -463,9 +461,6 @@ impl TrustStore {
                     })
                 },
             )?;
-            let key = *key
-                .as_ed25519()
-                .ok_or_else(|| refusal("public_key is not an Ed25519 key".to_string()))?;
             if compute_fingerprint(&key) != entry.fingerprint {
                 return Err(refusal(
                     "public_key does not hash to the declared fingerprint".to_string(),
@@ -519,7 +514,7 @@ impl TrustStore {
     /// [`TrustStore::signer_entries`], which carries neither.
     pub fn with_added_signer(
         &self,
-        key: &VerifyingKey,
+        key: &PublicKey,
         label: &str,
         scope: SignerScope,
     ) -> Result<Self, TrustError> {
@@ -590,7 +585,7 @@ impl TrustStore {
 
     /// Build a store from the node key and verified registry records.
     pub fn from_registry(
-        node_key: VerifyingKey,
+        node_key: PublicKey,
         records: Vec<SignerRecord>,
     ) -> Result<Self, TrustError> {
         let node_fingerprint = compute_fingerprint(&node_key);
@@ -1162,7 +1157,7 @@ impl TrustStore {
     }
 
     /// The node key, the root of trust, when the store has one.
-    pub fn node_verifying_key(&self) -> Option<&VerifyingKey> {
+    pub fn node_verifying_key(&self) -> Option<&PublicKey> {
         self.node_key.as_ref()
     }
 
@@ -1426,7 +1421,7 @@ fn append_fingerprint_field(bytes: &mut Vec<u8>, field: &[u8]) {
 /// Compute the SHA-256 hex fingerprint of an Ed25519 public key.
 ///
 /// This matches the fingerprint computation in `crates/bin/daemon/src/identity.rs`.
-pub fn compute_fingerprint(key: &VerifyingKey) -> String {
+pub fn compute_fingerprint(key: &PublicKey) -> String {
     lillux::signature::compute_fingerprint(key)
 }
 
@@ -1464,7 +1459,7 @@ pub fn verify_node_signed_document(
     content: &str,
     header: &SignatureHeader,
     envelope: &SignatureEnvelope,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<(), EngineError> {
     let node_fingerprint = compute_fingerprint(node_key);
     if header.signer_fingerprint != node_fingerprint {
@@ -1581,11 +1576,8 @@ pub fn verify_item_signature_with_hash(
     match trust_store.get(fingerprint) {
         Some(signer) => {
             // Verify: signature is over the content_hash hex string
-            keys::from_trusted(&signer.verifying_key)
-                .map_err(|reason| EngineError::SignatureVerificationFailed {
-                    canonical_ref: String::new(),
-                    reason: format!("signer key refused: {reason}"),
-                })?
+            signer
+                .verifying_key
                 .verify(header.content_hash.as_bytes(), &signature)
                 .map_err(|error| EngineError::SignatureVerificationFailed {
                     canonical_ref: String::new(),
@@ -1782,7 +1774,7 @@ mod tests {
     use super::*;
     use crate::contracts::SignatureEnvelope;
     use lillux::crypto::Signature;
-    use lillux::crypto::{Signer, SigningKey};
+    use lillux::crypto::{Ed25519SigningKey, Signer};
 
     fn sha256_hex(data: &[u8]) -> String {
         lillux::cas::sha256_hex(data)
@@ -1813,23 +1805,23 @@ mod tests {
     }
 
     /// Generate a signing key pair and return (signing_key, verifying_key, fingerprint).
-    fn gen_key() -> (SigningKey, VerifyingKey, String) {
-        let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+    fn gen_key() -> (Ed25519SigningKey, PublicKey, String) {
+        let signing_key = Ed25519SigningKey::from_seed(&[42u8; 32]);
         let verifying_key = signing_key.verifying_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         (signing_key, verifying_key, fingerprint)
     }
 
     /// Generate a second, distinct key pair.
-    fn gen_key2() -> (SigningKey, VerifyingKey, String) {
-        let signing_key = SigningKey::from_bytes(&[99u8; 32]);
+    fn gen_key2() -> (Ed25519SigningKey, PublicKey, String) {
+        let signing_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
         let verifying_key = signing_key.verifying_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         (signing_key, verifying_key, fingerprint)
     }
 
-    fn gen_key3() -> (SigningKey, VerifyingKey, String) {
-        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+    fn gen_key3() -> (Ed25519SigningKey, PublicKey, String) {
+        let signing_key = Ed25519SigningKey::from_seed(&[7u8; 32]);
         let verifying_key = signing_key.verifying_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         (signing_key, verifying_key, fingerprint)
@@ -1838,7 +1830,7 @@ mod tests {
     /// Build a properly signed file content string.
     fn build_signed_content(
         body: &str,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
         fingerprint: &str,
         envelope: &SignatureEnvelope,
     ) -> String {
@@ -1858,7 +1850,7 @@ mod tests {
     /// Build a properly signed file with shebang.
     fn build_signed_content_with_shebang(
         body: &str,
-        signing_key: &SigningKey,
+        signing_key: &Ed25519SigningKey,
         fingerprint: &str,
         shebang: &str,
     ) -> String {
@@ -1879,7 +1871,7 @@ mod tests {
     }
 
     fn record_for(
-        vk: &VerifyingKey,
+        vk: &PublicKey,
         role: SignerRole,
         spaces: Vec<SignerSpace>,
         kinds: &[&str],
@@ -1935,7 +1927,7 @@ mod tests {
     static NO_STATED_PROJECT: LogicalProject =
         LogicalProject::Absent(LogicalProjectAbsence::NotStated);
 
-    fn publisher_record(vk: &VerifyingKey, status: SignerStatus) -> SignerRecord {
+    fn publisher_record(vk: &PublicKey, status: SignerStatus) -> SignerRecord {
         record_for(
             vk,
             SignerRole::Publisher,
@@ -1946,7 +1938,7 @@ mod tests {
         )
     }
 
-    fn write_identity(app_root: &Path, node_vk: &VerifyingKey) {
+    fn write_identity(app_root: &Path, node_vk: &PublicKey) {
         let dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let doc = serde_json::json!({
@@ -1960,7 +1952,7 @@ mod tests {
         std::fs::write(dir.join("public-identity.json"), doc.to_string()).unwrap();
     }
 
-    fn write_record(app_root: &Path, record: &SignerRecord, signer: &SigningKey) -> PathBuf {
+    fn write_record(app_root: &Path, record: &SignerRecord, signer: &Ed25519SigningKey) -> PathBuf {
         let dir = signers_dir(app_root);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(record.file_name());
@@ -1969,7 +1961,7 @@ mod tests {
     }
 
     fn signed_with_header(
-        sk: &SigningKey,
+        sk: &Ed25519SigningKey,
         fp: &str,
     ) -> (String, SignatureEnvelope, SignatureHeader) {
         let envelope = hash_prefix_envelope();
@@ -2165,7 +2157,7 @@ mod tests {
     fn a_v1_record_without_project_entries_reads_and_one_with_entries_is_refused_alone() {
         let (node_sk, node_vk, _) = gen_key();
         let (_, publisher_vk, _) = gen_key2();
-        let author_vk = SigningKey::from_bytes(&[77; 32]).verifying_key();
+        let author_vk = Ed25519SigningKey::from_seed(&[77; 32]).verifying_key();
         let root = tempfile::tempdir().unwrap();
         write_identity(root.path(), &node_vk);
         let mut unscoped = publisher_record(&publisher_vk, SignerStatus::Active);
@@ -2504,7 +2496,7 @@ mod tests {
         // name, never a bundle name.
         let (author_sk, author_vk, author_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let publisher_sk = SigningKey::from_bytes(&[11u8; 32]);
+        let publisher_sk = Ed25519SigningKey::from_seed(&[11u8; 32]);
         let publisher_vk = publisher_sk.verifying_key();
         let publisher_fp = compute_fingerprint(&publisher_vk);
         let core_project = format!("{PROJECT_OWNER}/core");
@@ -2560,7 +2552,7 @@ mod tests {
     fn own_scope_verification_follows_retired_verifies_and_revoked_does_not() {
         let (root_sk, root_vk, root_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let successor_vk = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        let successor_vk = Ed25519SigningKey::from_seed(&[7u8; 32]).verifying_key();
         let successor_fp = compute_fingerprint(&successor_vk);
         let succeeded = TrustEvent {
             schema: "x".into(),
@@ -2694,7 +2686,7 @@ mod tests {
         use crate::authority::trust::{PrincipalEventKind, principal_record_vouching_for_tests};
         let (author_sk, author_vk, author_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let root = SigningKey::from_bytes(&[5u8; 32]);
+        let root = Ed25519SigningKey::from_seed(&[5u8; 32]);
         let item = signed_with_header(&author_sk, &author_fp);
         let vouched = if vouch_item {
             vec![item.2.content_hash.clone()]
@@ -2774,7 +2766,7 @@ mod tests {
     fn an_own_scoped_author_verifies_its_persons_project_again_once_the_record_adds_it() {
         let (author_sk, author_vk, author_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let person = SigningKey::from_bytes(&[5u8; 32]);
+        let person = Ed25519SigningKey::from_seed(&[5u8; 32]);
         let person_record =
             crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]);
         let person_principal = person_record.principal.clone();
@@ -2830,11 +2822,18 @@ mod tests {
     /// three fingerprints (active, retired publisher, retired author).
     fn store_with_retired_signers(
         held: BTreeSet<String>,
-    ) -> (TrustStore, String, String, String, SigningKey, SigningKey) {
+    ) -> (
+        TrustStore,
+        String,
+        String,
+        String,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (_, active_vk, active_fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let publisher_sk = SigningKey::from_bytes(&[91; 32]);
-        let author_sk = SigningKey::from_bytes(&[92; 32]);
+        let publisher_sk = Ed25519SigningKey::from_seed(&[91; 32]);
+        let author_sk = Ed25519SigningKey::from_seed(&[92; 32]);
         let publisher_fp = compute_fingerprint(&publisher_sk.verifying_key());
         let author_fp = compute_fingerprint(&author_sk.verifying_key());
         let store = TrustStore::from_registry(
@@ -3010,7 +3009,7 @@ mod tests {
             crate::item_resolution::parse_signature_header(&later, &envelope).unwrap();
 
         let (_, node_vk, _) = gen_key2();
-        let author_sk = SigningKey::from_bytes(&[92; 32]);
+        let author_sk = Ed25519SigningKey::from_seed(&[92; 32]);
         let author_fp = compute_fingerprint(&author_sk.verifying_key());
         let author_item = build_signed_content("print('a')\n", &author_sk, &author_fp, &envelope);
         let author_header =
@@ -3073,7 +3072,7 @@ mod tests {
     }
 
     /// An active entry for `key` that tests turn into a retired one.
-    fn entry_for_key(key: &VerifyingKey) -> TrustedSignerEntry {
+    fn entry_for_key(key: &PublicKey) -> TrustedSignerEntry {
         TrustedSignerEntry {
             fingerprint: compute_fingerprint(key),
             public_key: format!(
@@ -3112,7 +3111,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap()
-        .verifying_key();
+        .public_key();
         let mut entry = entry_for_key(&dev);
         assert!(is_known_public(&entry.fingerprint));
         entry.retired = Some(RetiredEntry {
@@ -3664,7 +3663,7 @@ mod tests {
 
     // ── Signature verification tests ────────────────────────────────
 
-    fn unscoped_store(vk: VerifyingKey, fp: &str) -> TrustStore {
+    fn unscoped_store(vk: PublicKey, fp: &str) -> TrustStore {
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp.to_string(),
             verifying_key: vk,
@@ -3775,7 +3774,7 @@ mod tests {
 
     /// A store whose only project signer is `root` with an `own:demo` scope,
     /// with the principal that `own:` binds to.
-    fn own_demo_store(root: &VerifyingKey) -> (TrustStore, PrincipalId) {
+    fn own_demo_store(root: &PublicKey) -> (TrustStore, PrincipalId) {
         let (_, node_vk, _) = gen_key2();
         let store = TrustStore::from_registry(
             node_vk,
@@ -3803,7 +3802,7 @@ mod tests {
     fn member_key_project_item_without_signer_record_is_not_trusted_project() {
         let (_, root_vk, _) = gen_key();
         let (store, _) = own_demo_store(&root_vk);
-        let member_sk = SigningKey::from_bytes(&[23u8; 32]);
+        let member_sk = Ed25519SigningKey::from_seed(&[23u8; 32]);
         let member_fp = compute_fingerprint(&member_sk.verifying_key());
         let member_principal = store.owner_for(&member_fp).unwrap().principal;
         let own_project =
@@ -3829,7 +3828,7 @@ mod tests {
     fn a_key_added_by_record_to_a_scoped_principal_resolves_untrusted_project_and_mints_nothing() {
         let (root_sk, root_vk, _) = gen_key();
         let (store, principal) = own_demo_store(&root_vk);
-        let added_sk = SigningKey::from_bytes(&[29u8; 32]);
+        let added_sk = Ed25519SigningKey::from_seed(&[29u8; 32]);
         let added_fp = compute_fingerprint(&added_sk.verifying_key());
         let store =
             store.with_pinned_record_for_tests(principal_pin_for_tests(&root_sk, &[&added_sk]));

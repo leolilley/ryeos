@@ -18,7 +18,7 @@
 //! the index, which may lag a retire by at most its validity.
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::{Deserialize, Serialize};
 
 use super::publication::{is_publication_hash, is_publication_id};
@@ -216,7 +216,10 @@ pub struct ServedIndex {
 
 impl ServedIndex {
     /// Sign a body with the node key.
-    pub fn sign(body: PublicationIndexBody, node_key: &SigningKey) -> Result<Self, IndexRefusal> {
+    pub fn sign(
+        body: PublicationIndexBody,
+        node_key: &Ed25519SigningKey,
+    ) -> Result<Self, IndexRefusal> {
         body.validate_shape()?;
         let body_hash = body.body_hash()?;
         let signature = node_key.sign(body.signing_text(&body_hash).as_bytes());
@@ -230,7 +233,7 @@ impl ServedIndex {
     /// What a puller checks: the shape, the pinned node's fingerprint, the
     /// body hash, the node signature, and that the index is valid at `now_secs`
     /// within the stated skew.
-    pub fn verify(&self, node_key: &VerifyingKey, now_secs: u64) -> Result<(), IndexRefusal> {
+    pub fn verify(&self, node_key: &PublicKey, now_secs: u64) -> Result<(), IndexRefusal> {
         self.body.validate_shape()?;
         if self.body.node_fingerprint != lillux::signature::compute_fingerprint(node_key) {
             return Err(IndexRefusal::BadSignature);
@@ -314,11 +317,11 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
 
-    fn node() -> SigningKey {
-        SigningKey::from_bytes(&[9; 32])
+    fn node() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[9; 32])
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
         lillux::signature::compute_fingerprint(&key.verifying_key())
     }
 
@@ -362,7 +365,7 @@ mod tests {
     fn a_signed_index_verifies_under_the_pinned_node_key_and_not_under_another() {
         let index = served();
         index.verify(&node().verifying_key(), NOW + 10).unwrap();
-        let other = SigningKey::from_bytes(&[8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[8; 32]);
         assert_eq!(
             index.verify(&other.verifying_key(), NOW + 10).unwrap_err(),
             IndexRefusal::BadSignature
@@ -374,7 +377,7 @@ mod tests {
     /// another: the body names the pinned node, the signature is not its.
     #[test]
     fn an_index_naming_the_pinned_node_but_signed_by_another_key_is_refused() {
-        let other = SigningKey::from_bytes(&[8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[8; 32]);
         let forged = ServedIndex::sign(body(vec![entry("demo", "1.0.0", 1)]), &other).unwrap();
         assert_eq!(
             forged.body.node_fingerprint,
