@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-16T05:23:35Z:0edd1c77fcb5136a6df6de7d7dee2b697beed3a6d92250e021df378e5c308b0f:J0/asi2lBMmRJcMTA865ltcwSQv5B/UerJCJ8hlhpifYx9OZABUruyRBYfQVTYskKhGQHc13Kw2F+2+81hVLAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:10:28Z:a1a11eed6ec76b7825619507f0fb812e208fc4b211833befa66708d789d2d75b:0zSgmh6+9sJbI8TnlzaglTqTz/Xaq4Sln0Eghx8CdoSR5YmtKIusPddodVKAv81wv1wHKBcUIPiEVTr6C0dlBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
 #
 # Two members on one node read none of each other's things (IH-3, runner
 # proof). On node 1 (member profile, hosted host class), members A and B are
-# admitted by token with the real claim verb into a class the operator
-# installs with policy-apply. Members cannot launch on a hosted node, so
-# threads and results come from two operator-issued launchers L1 and L2
-# (`ryeos authorize-key`, no class). The proof shows, surface by surface:
+# admitted by token with the real claim verb for a node role `member` the
+# proof installs. Members hold no launch capability, so threads and results
+# come from two operator-issued launchers L1 and L2 (`ryeos authorize-key`). The proof shows, surface by surface:
 #
 #   projects   each member's project/status answers on its own registered
 #              checkout; the other member's answer there is byte-identical to
@@ -68,13 +67,10 @@ for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname
 done
 note "node: $bind ($app_root)"
 
-# The class: what a member may call, and nothing that launches.
+# The role: what a member may call, and nothing that launches.
 scopes="ryeos.execute.service.project/owner,ryeos.execute.service.project/status,ryeos.execute.service.publication/list,ryeos.execute.service.revisions/list,ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result,ryeos.execute.service.vault/list,ryeos.execute.service.vault/set"
-member_policy "$scopes" >"$work/membership.json"
-"$here/../lib/policy-restart.sh" --ryeos "$ryeos" --app-root "$app_root" \
-    --work "${NODE_PROOF_1_WORK:-$(cd "$app_root/.." && pwd)}" \
-    --section membership --source "$work/membership.json" >"$work/apply.json"
-note "membership applied: $(cat "$work/apply.json")"
+member_role "$scopes"
+note "role member installed: $scopes"
 
 make_key a
 make_key b

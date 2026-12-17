@@ -333,6 +333,33 @@ impl std::fmt::Display for SelfEnrolmentRefusal {
 
 impl std::error::Error for SelfEnrolmentRefusal {}
 
+/// One concrete capability of each launch kind. A scope pattern that
+/// matches any of them can launch work.
+const LAUNCH_CAPABILITY_PROBES: [&str; 3] = [
+    "ryeos.execute.directive.x",
+    "ryeos.execute.graph.x",
+    "ryeos.execute.tool.x",
+];
+
+/// The capability namespaces of the launch kinds. A scope pattern inside
+/// one of them names a launch capability, literal or wildcard.
+const LAUNCH_CAPABILITY_NAMESPACES: [&str; 3] = [
+    "ryeos.execute.directive.",
+    "ryeos.execute.graph.",
+    "ryeos.execute.tool.",
+];
+
+/// Whether `scope`, a literal capability or a pattern, names a launch
+/// capability or covers one.
+pub fn names_launch_capability(scope: &str) -> bool {
+    LAUNCH_CAPABILITY_NAMESPACES
+        .iter()
+        .any(|namespace| scope.starts_with(namespace))
+        || LAUNCH_CAPABILITY_PROBES
+            .iter()
+            .any(|probe| ryeos_runtime::authorizer::cap_matches(scope, probe))
+}
+
 /// Judge `scopes` against what each names and the node's facts.
 fn check_scopes(
     scopes: &[String],
@@ -346,9 +373,7 @@ fn check_scopes(
                 scope: scope.clone(),
             });
         }
-        if facts.host_class == HOSTED_HOST_CLASS
-            && super::membership::names_launch_capability(scope)
-        {
+        if facts.host_class == HOSTED_HOST_CLASS && names_launch_capability(scope) {
             return Err(SelfEnrolmentRefusal::ScopeBeyondHostFloor {
                 scope: scope.clone(),
                 host_class: facts.host_class.to_owned(),

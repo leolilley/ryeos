@@ -14,7 +14,7 @@ pub const DAEMON_IDENTITY_PROOF_DOMAIN: &str = "ryeos-daemon-identity-proof-v1";
 
 /// The closed list of registered signing domains, all distinct.
 pub const SIGNING_DOMAINS: &[&str] = &[
-    "ryeos-admission-claim-v3",
+    "ryeos-admission-claim-v4",
     "ryeos-daemon-identity-proof-v1",
     "ryeos-endorsement-v2",
     "ryeos-forwarded-request-v1",

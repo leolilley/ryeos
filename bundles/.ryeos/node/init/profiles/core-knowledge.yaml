@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T04:36:39Z:ad1969e7ca952fe3dd7daa93968770152ca73e5722eef6edda59a24ed1fb9f4c:rRqKJbQTq4vGSDxNGNMoUW3ITT2Jl6V2jW02RQ8LnqKzH/wmsq5vQOz6kwff/0y+uvbUDYxRyVYiDjkygxeVCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T17:05:00Z:ae369aed65e5013673824ea25f276760b935a0ea946419f01a7ac1c55fad9442:vkRpMW0Cox1vOSiJVgmANWKtwrs6dU4rXdmiw4hXiB/M0zWZo1pbVEGEhB7kw6KFzOkOWF9WHdeWmsDVxvz4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the knowledge bundle.
 schema: 1
 exact_bundles:
@@ -296,9 +296,6 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []
