@@ -396,6 +396,10 @@ paths = ["crates/daemon/ryeos-app/src/federated_follow.rs", "crates/daemon/ryeos
 covers = ["ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
 paths = ["crates/engine/ryeos-engine/src/runtime/**"]
 
+[tests.graph_replay_report_e2e]
+covers = ["ryeos-cli", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime"]
+paths = ["bundles/graph/.ryeos/config/ryeos/graph/replay-report.yaml", "bundles/graph/.ryeos/services/graph/replay-report.yaml", "crates/daemon/ryeos-app/src/graph_replay_report/**"]
+
 [tests.graph_segment_continuation_e2e]
 covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/recovery_execution_gate.rs", "crates/daemon/ryeos-app/src/recovery_nudge.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/**"]

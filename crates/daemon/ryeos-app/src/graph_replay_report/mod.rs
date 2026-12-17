@@ -22,6 +22,12 @@ use serde::Deserialize;
 pub const THRESHOLD_MISSING: &str = "replay_report_threshold_missing";
 /// Refusal code for a threshold of fewer than two runs.
 pub const THRESHOLD_BELOW_TWO: &str = "replay_report_threshold_below_two";
+/// Refusal code for a scan bound the signed configuration does not carry or
+/// that is zero.
+pub const BOUND_MISSING: &str = "replay_report_bound_missing";
+/// Refusal code for a per-graph window smaller than the threshold: the
+/// threshold could never be met.
+pub const WINDOW_BELOW_THRESHOLD: &str = "replay_report_window_below_threshold";
 /// Refusal code for a configuration that does not parse.
 pub const CONFIG_UNREADABLE: &str = "replay_report_config_unreadable";
 
@@ -42,12 +48,18 @@ impl std::fmt::Display for ConfigRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayReportConfig {
     never_replayed_after_runs: u32,
+    max_runs_per_graph: u32,
+    max_threads_scanned: u32,
 }
 
 #[derive(Debug, Deserialize)]
 struct RawConfig {
     #[serde(default)]
     never_replayed_after_runs: Option<u64>,
+    #[serde(default)]
+    max_runs_per_graph: Option<u64>,
+    #[serde(default)]
+    max_threads_scanned: Option<u64>,
 }
 
 impl ReplayReportConfig {
@@ -76,9 +88,43 @@ impl ReplayReportConfig {
             code: CONFIG_UNREADABLE,
             message: format!("`never_replayed_after_runs` ({runs}) is too large"),
         })?;
+        let bound = |name: &str, value: Option<u64>| -> Result<u32, ConfigRefusal> {
+            match value {
+                None | Some(0) => Err(ConfigRefusal {
+                    code: BOUND_MISSING,
+                    message: format!("`{name}` is not set or is zero; there is no default"),
+                }),
+                Some(value) => u32::try_from(value).map_err(|_| ConfigRefusal {
+                    code: CONFIG_UNREADABLE,
+                    message: format!("`{name}` ({value}) is too large"),
+                }),
+            }
+        };
+        let max_runs_per_graph = bound("max_runs_per_graph", raw.max_runs_per_graph)?;
+        let max_threads_scanned = bound("max_threads_scanned", raw.max_threads_scanned)?;
+        if max_runs_per_graph < never_replayed_after_runs {
+            return Err(ConfigRefusal {
+                code: WINDOW_BELOW_THRESHOLD,
+                message: format!(
+                    "`max_runs_per_graph` ({max_runs_per_graph}) is smaller than `never_replayed_after_runs` ({never_replayed_after_runs}), so no node could ever be reported"
+                ),
+            });
+        }
         Ok(Self {
             never_replayed_after_runs,
+            max_runs_per_graph,
+            max_threads_scanned,
         })
+    }
+
+    /// The newest runs of one graph the judgement considers.
+    pub fn max_runs_per_graph(&self) -> usize {
+        self.max_runs_per_graph as usize
+    }
+
+    /// The newest threads the scan looks at, over every graph.
+    pub fn max_threads_scanned(&self) -> usize {
+        self.max_threads_scanned as usize
     }
 
     /// How many observed runs in a row must all have missed.
@@ -157,6 +203,8 @@ pub fn judge(
         misses: window.len(),
     })
 }
+
+pub mod read;
 
 #[cfg(test)]
 mod tests;
