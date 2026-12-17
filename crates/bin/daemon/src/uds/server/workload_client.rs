@@ -480,7 +480,11 @@ fn require_capability(
 ) -> Result<()> {
     state
         .authorizer
-        .authorize(grants, &AuthorizationPolicy::require(required))
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(grants),
+            &AuthorizationPolicy::require(required),
+        )
+        .map(|_| ())
         .map_err(|error| anyhow!("{label} does not authorize `{required}`: {error}"))
 }
 

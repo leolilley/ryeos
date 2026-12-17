@@ -223,7 +223,10 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         let policy = AuthorizationPolicy::require_all(&[&child_execute_cap]);
         if state
             .authorizer
-            .authorize(&cap.effective_caps, &policy)
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
+                &policy,
+            )
             .is_err()
         {
             bail!(
@@ -241,7 +244,10 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
             let policy = AuthorizationPolicy::require_all(&[&required]);
             if state
                 .authorizer
-                .authorize(&cap.effective_caps, &policy)
+                .check_thread(
+                    &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
+                    &policy,
+                )
                 .is_err()
             {
                 bail!(

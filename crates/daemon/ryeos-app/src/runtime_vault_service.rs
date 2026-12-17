@@ -279,7 +279,11 @@ fn authorize_runtime_vault(
 ) -> anyhow::Result<()> {
     let required = runtime_vault_cap(op, bundle_id, namespace);
     authorizer
-        .authorize(effective_caps, &AuthorizationPolicy::require(&required))
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
+            &AuthorizationPolicy::require(&required),
+        )
+        .map(|_| ())
         .with_context(|| {
             format!(
                 "missing required capability: {required} — runtime-vault access is runtime \

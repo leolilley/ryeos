@@ -1793,14 +1793,7 @@ async fn admit_execution_with_publication(
                 .as_ref()
                 .and_then(|grant| {
                     grant.issuer_broken(&required_cap, |pattern| {
-                        state
-                            .authorizer
-                            .check(
-                                &CallerGrant::carried(&[pattern.to_owned()]),
-                                &policy,
-                                &Target::undeclared(),
-                            )
-                            .is_ok()
+                        ryeos_runtime::grant_check::name_covers(pattern, &required_cap)
                     })
                 })
                 .map(|refusal| issuer_broken_error(&required_cap, &refusal))

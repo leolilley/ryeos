@@ -447,8 +447,8 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
             &request.event_kind,
         );
         authorizer
-            .authorize(
-                &scopes,
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&scopes),
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(&required),
             )
             .with_context(|| {
