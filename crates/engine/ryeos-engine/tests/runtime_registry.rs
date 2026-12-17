@@ -24,7 +24,7 @@ fn signing_key() -> Ed25519SigningKey {
 
 fn trust_store() -> TrustStore {
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
@@ -697,7 +697,7 @@ metadata:
   rules: {}
 "##;
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("fake_kind.kind-schema.yaml"), signed).unwrap();
@@ -769,7 +769,7 @@ metadata:
   rules: {}
 "##;
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     let signed = lillux::signature::sign_content(schema_body, &sk, "#", None);
     fs::write(kinds_dir.join("no_exec_kind.kind-schema.yaml"), signed).unwrap();

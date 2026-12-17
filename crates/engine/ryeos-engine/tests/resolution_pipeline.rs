@@ -70,7 +70,7 @@ fn signing_key() -> Ed25519SigningKey {
 
 fn trust_store() -> TrustStore {
     let sk = signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     let fp = compute_fingerprint(&vk);
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: fp,
@@ -645,9 +645,9 @@ fn retired_publisher_resolves_only_held_content() {
     let kinds = KindRegistry::load_base(&[kinds_dir], &trust_store()).unwrap();
 
     let publisher = Ed25519SigningKey::from_seed(&[11u8; 32]);
-    let publisher_vk = publisher.verifying_key();
+    let publisher_vk = publisher.public_key();
     let publisher_fp = compute_fingerprint(&publisher_vk);
-    let node_vk = Ed25519SigningKey::from_seed(&[12u8; 32]).verifying_key();
+    let node_vk = Ed25519SigningKey::from_seed(&[12u8; 32]).public_key();
     let mut record = SignerRecord::new(
         &publisher_vk,
         "retired publisher",
