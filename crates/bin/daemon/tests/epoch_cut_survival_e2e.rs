@@ -371,6 +371,49 @@ fn survivors(h: &DaemonHarness) -> Result<Survivors> {
     })
 }
 
+/// Run a core tool to its end under the current epoch; returns its thread id.
+async fn run_old_thread(h: &DaemonHarness) -> Result<String> {
+    let (status, body) = h
+        .post_json(
+            "/execute/launch",
+            json!({
+                "item_ref": "tool:ryeos/core/identity/public_key",
+                "launch_id": "L-0123456789abcdef0123456789abc162",
+                "ref_bindings": {},
+                "project_path": null,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+                    ryeos_app::execution_policy::ExecutionResponse::Accepted,
+                ),
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::ACCEPTED,
+        "launch before the cut: {status} {body}"
+    );
+    let thread_id = body["thread_id"]
+        .as_str()
+        .context("no thread id")?
+        .to_owned();
+    let timer = lillux::time::MonotonicTimer::start();
+    loop {
+        let thread = h.get_thread(&thread_id).await?;
+        let terminal = thread
+            .as_ref()
+            .and_then(|thread| thread["thread"]["status"].as_str())
+            .is_some_and(|s| matches!(s, "completed" | "failed" | "cancelled" | "killed"));
+        if terminal {
+            return Ok(thread_id);
+        }
+        anyhow::ensure!(
+            timer.elapsed() < lillux::time::Duration::from_secs(60),
+            "the thread before the cut never ended: {thread:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal() -> Result<()> {
     let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> Result<()> {
@@ -386,6 +429,7 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
     register_project(&mut h, &fixture.user, project.path()).await;
     let recorded = endorse_note(&h, &fixture.user, &digest).await;
     assert_eq!(recorded["result"]["newly_recorded"], true, "{recorded:#}");
+    let old_thread = run_old_thread(&h).await?;
     h.stop_gracefully().await?;
 
     let before = survivors(&h)?;
@@ -453,6 +497,10 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
     anyhow::ensure!(
         runtime.join(marker).is_file() && runtime.join(operational).is_file(),
         "the first start after the cut must create a fresh Operational store"
+    );
+    anyhow::ensure!(
+        h.get_thread(&old_thread).await?.is_none(),
+        "the thread of the superseded epoch is gone after the cut"
     );
     h.stop_gracefully().await?;
     let after = survivors(&h)?;
