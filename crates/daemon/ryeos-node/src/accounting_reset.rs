@@ -977,7 +977,7 @@ mod tests {
         let operator_fp = fp(&fixture.operator);
         let lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
             ensure!(fingerprint == operator_fp, "not this node's operator");
-            Ok(operator_key)
+            Ok(operator_key.clone())
         };
         let established = verify(
             canonical.as_bytes(),

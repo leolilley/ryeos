@@ -2525,7 +2525,7 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
         }
         trust_store
             .get(signer.strip_prefix("fp:").unwrap_or(signer))
-            .map(|trusted| trusted.verifying_key)
+            .map(|trusted| trusted.verifying_key.clone())
     };
     let bootstrap = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
         app_root: ctx.app_root,

@@ -3960,7 +3960,7 @@ pub(crate) fn install_rotated_operator_genesis(
         .and_then(|value| value.as_str().map(str::to_owned))
         .and_then(|value| value.strip_prefix("ed25519:").map(str::to_owned))
         .ok_or_else(|| anyhow!("the rotated operator genesis carries no Ed25519 signature"))?;
-    let signature = Signature::from_slice(
+    let signature = lillux::crypto::KeySignature::from_bytes(
         &base64::engine::general_purpose::STANDARD
             .decode(signature)
             .context("decode the rotated operator genesis signature")?,
