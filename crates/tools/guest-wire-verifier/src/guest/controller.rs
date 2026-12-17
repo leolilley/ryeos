@@ -187,9 +187,7 @@ impl Controller {
         bootstrap.validate()?;
         ensure!(
             bootstrap.owner_public_key
-                == ryeos_state::external_execution::encode_channel_public_key(
-                    &key.verifying_key()
-                )?,
+                == ryeos_state::external_execution::encode_channel_public_key(&key.public_key())?,
             "controller key differs from the sealed bootstrap owner key"
         );
         Ok(Self {

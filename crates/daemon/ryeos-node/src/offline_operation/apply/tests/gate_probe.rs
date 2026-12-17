@@ -50,7 +50,7 @@ fn outcome(fx: &Fixture) -> String {
     }
 }
 
-fn local_client_grant(fx: &Fixture, key: &SigningKey) -> String {
+fn local_client_grant(fx: &Fixture, key: &Ed25519SigningKey) -> String {
     let fp = fingerprint(key);
     let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
     let directory = authorized_keys_dir(fx.path());
@@ -74,7 +74,7 @@ fn local_client_grant(fx: &Fixture, key: &SigningKey) -> String {
     lillux::sha256_hex(&std::fs::read(directory.join(format!("{fp}.toml"))).unwrap())
 }
 
-fn remote_node_grant(fx: &Fixture, key: &SigningKey) -> String {
+fn remote_node_grant(fx: &Fixture, key: &Ed25519SigningKey) -> String {
     let fp = fingerprint(key);
     let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
@@ -158,7 +158,7 @@ fn the_envelopes_signer_admission_answers_as_the_gate_table_records() {
 }
 
 /// A handler's test that the node's operator signed the request it applies.
-fn operator_case(fx: &Fixture, signer: &SigningKey, grant_digest: Option<String>) -> String {
+fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey, grant_digest: Option<String>) -> String {
     let mut body = fx.restart_body();
     body.signer_fingerprint = fingerprint(signer);
     body.signer_grant_digest = grant_digest;

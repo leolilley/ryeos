@@ -2086,7 +2086,7 @@ mod tests {
         let client = Ed25519SigningKey::from_seed(&[42; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&client.public_key());
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(client.public_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(client.public_key().raw_bytes());
         let directory = tempfile::tempdir().unwrap();
         for wildcard in [WildcardPolicy::Reject, WildcardPolicy::AllowBootstrap] {
             let error = write_authorized_key_toml(
@@ -2127,7 +2127,7 @@ mod tests {
         let client = Ed25519SigningKey::from_seed(&[42; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&client.public_key());
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(client.public_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(client.public_key().raw_bytes());
         let directory = tempfile::tempdir().unwrap();
         let error = write_authorized_key_toml(
             directory.path(),
@@ -2192,8 +2192,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
@@ -2214,8 +2214,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
@@ -2239,8 +2239,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
@@ -2263,8 +2263,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let result = write_authorized_key_toml(
             dir.path(),
@@ -2290,8 +2290,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let path = write_authorized_key_toml(
             dir.path(),
@@ -2398,7 +2398,7 @@ mod tests {
         let node = NodeIdentity::from_signing_key(test_signing_key()).unwrap();
         let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
 
         let (path, dropped, transition) = reconcile_authorized_key_toml_scopes(
             dir.path(),
@@ -2450,7 +2450,7 @@ mod tests {
         let node = NodeIdentity::from_signing_key(test_signing_key()).unwrap();
         let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let invoke = |origin, wildcard| {
             reconcile_authorized_key_toml_scopes(
                 dir.path(),
@@ -2478,8 +2478,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let key = test_signing_key();
         let vk = key.public_key();
-        let fp = lillux::sha256_hex(vk.as_bytes());
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let fp = lillux::sha256_hex(vk.raw_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         let path = write_authorized_key_toml(
             dir.path(),
             &fp,
@@ -2507,7 +2507,7 @@ mod tests {
         let node = std::sync::Arc::new(NodeIdentity::from_signing_key(test_signing_key()).unwrap());
         let client = test_signing_key().public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let mut joins = Vec::new();
         for scope in ["ryeos.execute.service.alpha", "ryeos.execute.service.beta"] {
             let directory = dir.path().to_path_buf();
@@ -2557,7 +2557,7 @@ mod tests {
         let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[72_u8; 32]);
         let client = client_key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         let path = write_authorized_remote_node_key_toml(
             dir.path(),
             &fingerprint,
@@ -2622,7 +2622,7 @@ mod tests {
         let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[74_u8; 32]);
         let client = client_key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
-        let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
+        let public_key = base64::engine::general_purpose::STANDARD.encode(client.raw_bytes());
         reconcile_authorized_key_toml_scopes(
             dir.path(),
             &fingerprint,
@@ -2729,7 +2729,7 @@ mod tests {
         let grantee = Ed25519SigningKey::from_seed(&[62; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&grantee.public_key());
         let public_key =
-            base64::engine::general_purpose::STANDARD.encode(grantee.public_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(grantee.public_key().raw_bytes());
         GrantFixture {
             auth_dir: dir.path().join("authorized_keys"),
             _dir: dir,
@@ -2894,7 +2894,7 @@ mod tests {
         let other = Ed25519SigningKey::from_seed(&[63; 32]);
         let other_fp = lillux::signature::compute_fingerprint(&other.public_key());
         let other_key =
-            base64::engine::general_purpose::STANDARD.encode(other.public_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(other.public_key().raw_bytes());
         for (fp, key) in [(&fx.fingerprint, &fx.public_key), (&other_fp, &other_key)] {
             create_authorized_key_toml(
                 &fx.auth_dir,
@@ -3285,7 +3285,7 @@ mod tests {
             create_authorized_key_toml(
                 &fx.auth_dir,
                 &fingerprint,
-                &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+                &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
                 &crate::grant_body::GrantContent::for_tests(
                     "delegate",
                     &["ryeos.execute.service.vault/list".to_owned()],

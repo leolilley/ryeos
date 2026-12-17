@@ -378,7 +378,7 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
         guest_input_identity: guest_input_identity.clone(),
         guest_inputs: projection.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &inputs.controller_key.verifying_key(),
+            &inputs.controller_key.public_key(),
         )?,
         bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),
         attachment_deadline_ms,
@@ -475,8 +475,8 @@ pub fn prepare(inputs: &FixtureInputs<'_>) -> Result<Prepared> {
         activation_request_digest: activation_request_digest.clone(),
         supervisor_runtime_hash: supervisor_runtime_hash.clone(),
         guest_runtime_manifest_hash: inputs.probe_manifest_hash.into(),
-        owner_public_key_hex: hex::encode(inputs.controller_key.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(inputs.root_key.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(inputs.controller_key.public_key().to_bytes()),
+        controller_public_key_hex: hex::encode(inputs.root_key.public_key().to_bytes()),
         attachment_deadline_ms,
     };
     let signed_assignment = ryeos_external_execution_contract::canonical_json(

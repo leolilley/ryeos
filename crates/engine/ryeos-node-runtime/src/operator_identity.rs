@@ -212,7 +212,7 @@ pub mod test_support {
         let verifying = operator_key.public_key();
         write_genesis(
             app_root,
-            &lillux::sha256_hex(verifying.as_bytes()),
+            &lillux::sha256_hex(verifying.raw_bytes()),
             operator_key,
         );
         ryeos_engine::test_support::pin_signer_with_node_key(

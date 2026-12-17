@@ -256,7 +256,7 @@ impl OriginalRelayMailbox {
         request.validate_for_bootstrap(&self.bootstrap)?;
         ensure!(
             request.supervisor_public_key
-                == encode_channel_public_key(&supervisor_signing_key.verifying_key())?,
+                == encode_channel_public_key(&supervisor_signing_key.public_key())?,
             "external relay attachment changed its original supervisor key"
         );
         let request_bytes = request.canonical_bytes()?;

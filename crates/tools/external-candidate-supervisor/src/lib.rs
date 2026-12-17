@@ -146,7 +146,7 @@ pub fn attach_external_execution_channel_exact(
     ensure!(
         supervisor_public_key
             == ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor_signing_key.verifying_key(),
+                &supervisor_signing_key.public_key(),
             )?,
         "external attachment request changed its retained supervisor key"
     );
@@ -185,7 +185,7 @@ pub fn reconnect_external_execution_channel(
     bootstrap.validate_attached_binding(
         binding,
         &ryeos_state::external_execution::encode_channel_public_key(
-            &supervisor_signing_key.verifying_key(),
+            &supervisor_signing_key.public_key(),
         )?,
     )?;
     attached_channel(bootstrap, build_client(bootstrap, network_inputs)?)
@@ -537,7 +537,7 @@ mod tests {
            guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([52_u8; 32]),
@@ -746,13 +746,13 @@ mod tests {
             "program" => binding.candidate_program_digest = "5".repeat(64),
             "owner_key" => {
                 binding.owner_public_key = encode_channel_public_key(
-                    &lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]).verifying_key(),
+                    &lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]).public_key(),
                 )
                 .unwrap();
             }
             "supervisor_key" => {
                 binding.supervisor_public_key = encode_channel_public_key(
-                    &lillux::crypto::Ed25519SigningKey::from_seed(&[62; 32]).verifying_key(),
+                    &lillux::crypto::Ed25519SigningKey::from_seed(&[62; 32]).public_key(),
                 )
                 .unwrap();
             }
@@ -1067,8 +1067,7 @@ mod tests {
                     assert_eq!(
                         attach.supervisor_public_key,
                         encode_channel_public_key(
-                            &lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32])
-                                .verifying_key()
+                            &lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]).public_key()
                         )
                         .unwrap()
                     );
@@ -1128,7 +1127,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             binding.supervisor_public_key,
-            encode_channel_public_key(&recovered.supervisor_signing_key().verifying_key()).unwrap()
+            encode_channel_public_key(&recovered.supervisor_signing_key().public_key()).unwrap()
         );
         retire(&host, recovered.record_binding(binding).unwrap().close());
         assert_eq!(server.join().unwrap(), 2);
@@ -1365,7 +1364,7 @@ mod tests {
             candidate_program_digest: bootstrap.candidate_program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
             owner_public_key: bootstrap.owner_public_key.clone(),
-            supervisor_public_key: encode_channel_public_key(&supervisor.verifying_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms
                 + i64::from(bootstrap.execution_timeout_seconds) * 1_000,

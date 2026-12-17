@@ -138,7 +138,7 @@ fn supervisor_bootstrap(
         guest_input_identity: inputs.identity_digest()?,
         guest_inputs: inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).public_key(),
         )?,
         bootstrap_capability: STANDARD.encode([42_u8; 32]),
         attachment_deadline_ms: lillux::time::timestamp_millis() + 60_000,
@@ -194,8 +194,8 @@ fn signed_native_assignment(
         activation_request_digest: assignment.activation_request_digest.into(),
         supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
         guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-        owner_public_key_hex: hex::encode(owner.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(owner.public_key().to_bytes()),
+        controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
         attachment_deadline_ms: assignment.attachment_deadline_ms,
     };
     let signed = sign_guest_occurrence_assignment(document, &root)?;

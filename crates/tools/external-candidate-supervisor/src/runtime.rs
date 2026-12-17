@@ -1866,7 +1866,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([7_u8; 32]),
@@ -1910,7 +1910,7 @@ mod tests {
             candidate_program_digest: bootstrap.candidate_program.digest().unwrap(),
             channel_nonce: "f".repeat(64),
             owner_public_key: bootstrap.owner_public_key.clone(),
-            supervisor_public_key: encode_channel_public_key(&supervisor.verifying_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms + 30_000,
             expires_at_ms: issued_at_ms + 60_000,
@@ -3001,7 +3001,7 @@ mod tests {
                 let key = match state.journal.as_ref().unwrap() {
                     RetainedSupervisorJournal::Prepared(prepared) => {
                         ryeos_state::external_execution::encode_channel_public_key(
-                            &prepared.supervisor_signing_key().verifying_key(),
+                            &prepared.supervisor_signing_key().public_key(),
                         )
                         .unwrap()
                     }

@@ -71,7 +71,7 @@ impl Node {
         crate::identity::write_authorized_key_toml(
             &self.auth,
             &fingerprint(key),
-            &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
             &content,
             "2026-01-01T00:00:00Z",
             &GrantTerms {

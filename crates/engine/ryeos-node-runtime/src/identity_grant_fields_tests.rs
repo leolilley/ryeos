@@ -26,7 +26,7 @@ fn fixture() -> Fixture {
         auth_dir,
         node,
         fingerprint: lillux::signature::compute_fingerprint(&client),
-        public_key: base64::engine::general_purpose::STANDARD.encode(client.as_bytes()),
+        public_key: base64::engine::general_purpose::STANDARD.encode(client.raw_bytes()),
     }
 }
 

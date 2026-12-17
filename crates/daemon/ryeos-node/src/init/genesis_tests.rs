@@ -1,10 +1,10 @@
 use super::*;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fp(key: &SigningKey) -> String {
+fn fp(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
         ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
@@ -17,7 +17,10 @@ fn identity(digit: char) -> PrincipalId {
         .unwrap()
 }
 
-fn genesis(node: &SigningKey, holders: &[(&SigningKey, char, KeyCustody)]) -> NodeGenesis {
+fn genesis(
+    node: &Ed25519SigningKey,
+    holders: &[(&Ed25519SigningKey, char, KeyCustody)],
+) -> NodeGenesis {
     NodeGenesis {
         schema: NODE_GENESIS_SCHEMA.to_owned(),
         node: GenesisNode {
