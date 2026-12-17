@@ -3577,6 +3577,55 @@ fn caller_capability_not_covered_error(
     }
 }
 
+/// Judge each ref binding's execute capability by the one check of the
+/// acting key's live grant, at the owner the launch runs as. A refusal names
+/// the binding under `ref_binding_unauthorized`.
+fn admit_ref_binding_capabilities(
+    params: &BuildAndLaunchParams<'_>,
+    thread_id: &str,
+    prepared: &super::launch_preparation::PreparedRuntimeLaunch,
+) -> Result<(), BuildAndLaunchError> {
+    for (name, record) in &prepared.binding_records {
+        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.canonical_ref)
+            .map_err(|error| {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "ref binding `{name}` records a ref that does not parse: {error}"
+                ))
+            })?;
+        let required = ryeos_runtime::authorizer::canonical_cap(
+            &canonical.kind,
+            &canonical.bare_id,
+            "execute",
+        );
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            &[thread_id],
+            std::slice::from_ref(&required),
+        )
+        .map_err(|refusal| match refusal {
+            ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+                BuildAndLaunchError::LaunchPreparation(Box::new(
+                    DispatchError::LaunchPolicyForbidden {
+                        code: "ref_binding_unauthorized".to_owned(),
+                        message: format!(
+                            "ref binding `{name}` is not authorized: {code}: {message}"
+                        ),
+                        binding: Some(name.clone()),
+                    },
+                ))
+            }
+            ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "judge ref binding `{name}`: {reason}"
+                ))
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// The launch gate shared by both spawn families and method threads: the one
 /// check of the acting key's live grant over the inputs the path built with
 /// [`ryeos_app::launch_authority::LaunchInputs::for_launch`] (the launch's
@@ -5513,6 +5562,10 @@ async fn prepare_managed_launch_authority_in_mode(
     .map_err(BuildAndLaunchError::from)?;
     super::launch_preparation::require_prepared_project_result(&prepared_launch, params.provenance)
         .map_err(BuildAndLaunchError::from)?;
+    // Every ref binding's execute capability is judged by the one check of
+    // the acting key's live grant, on every path that reaches a managed
+    // launch, a recovered or continued one included.
+    admit_ref_binding_capabilities(params, thread_id, &prepared_launch)?;
     // The launch's own sealed external-effect authority (its provider calls)
     // must fit under the ceiling it will run under, judged here, before
     // anything is sealed or spawned.
@@ -5545,7 +5598,11 @@ async fn prepare_managed_launch_authority_in_mode(
     let evidence_publication = super::persistent_session::prepare_or_verify_evidence_attachments(
         params.state,
         &selected_runtime.yaml.launch_contract.evidence_attachments,
-        &params.resolved.plan_context.requested_by,
+        &super::persistent_session::LaunchAuthority {
+            acting_principal: params.acting_principal,
+            handler_context: params.handler_context,
+            threads: &[thread_id],
+        },
         params.parameters,
         &mut prepared_launch,
         admitted_capsule.is_some(),

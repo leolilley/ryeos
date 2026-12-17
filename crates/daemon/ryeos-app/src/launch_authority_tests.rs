@@ -440,3 +440,156 @@ fn a_launch_asking_for_a_host_that_enforces_tool_limits_is_refused_where_none_do
     };
     admit_launch(&state, &inputs(&holder, &[CAPABILITY], Some(facts))).unwrap();
 }
+
+/// What a launch needs beyond its item (a ref binding's execute capability,
+/// a runtime's declared ones, an evidence attachment's scan) is judged by the
+/// one check of the acting key's live grant: held admits, missing refuses,
+/// and an entry that is withdrawn or whose condition is unmet refuses too. A
+/// name the launch's own list would set aside as runtime-minted is judged
+/// all the same.
+#[test]
+fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
+    let (_root, _store, state) = state();
+    let scan = ryeos_bundle::runtime_authority::bundle_event_cap(
+        &ryeos_bundle::manifest::BundleEventOperation::Scan,
+        "test-bundle",
+        "test-event",
+    );
+    assert!(
+        delegated_capabilities(std::slice::from_ref(&scan)).is_empty(),
+        "the scan capability is one the launch's own list sets aside"
+    );
+    let needs = |capability: &str| vec![capability.to_owned()];
+
+    let holder = grant(
+        &state,
+        31,
+        &direct(&[CAPABILITY, scan.as_str()]),
+        &GrantTerms::for_tests(),
+    );
+    let acting = format!("fp:{holder}");
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(CAPABILITY)).unwrap();
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(&scan)).unwrap();
+
+    let lacking = grant(&state, 32, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &format!("fp:{lacking}"),
+            None,
+            &[],
+            &needs(&scan)
+        )),
+        "capability_missing"
+    );
+
+    let stored = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &holder,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    ryeos_node_runtime::grant_revocation::write_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(&state.config.authorized_keys_dir),
+        &holder,
+        &stored.source_file_hash,
+        "fp:operator",
+        "test",
+        &state.identity,
+    )
+    .unwrap();
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &acting,
+            None,
+            &[],
+            &needs(CAPABILITY)
+        )),
+        "grant_revoked"
+    );
+
+    let mut conditioned = direct(&[CAPABILITY]);
+    conditioned.conditions = vec![Condition::LocalSocket {}];
+    let conditioned = grant(&state, 33, &conditioned, &GrantTerms::for_tests());
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &format!("fp:{conditioned}"),
+            None,
+            &[],
+            &needs(CAPABILITY)
+        )),
+        "condition_unmet"
+    );
+}
+
+/// A forwarded schedule's forwarding node is judged at each fire by the one
+/// check on its own live grant: admitted while it holds the forwarded-operator
+/// attestation capability, refused typed once its grant lacks it or is
+/// withdrawn.
+#[test]
+fn a_forwarding_nodes_attestation_is_judged_by_its_live_grant() {
+    use ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE;
+    use ryeos_scheduler_contract::{
+        ScheduleExecution, ScheduleExecutionAuthority, ScheduledAuthorityRefusal,
+        ScheduledAuthorityRefusalKind,
+    };
+    let (_root, _store, state) = state();
+    let attesting = grant(
+        &state,
+        34,
+        &direct(&[FORWARDED_OPERATOR_ATTESTATION_SCOPE]),
+        &GrantTerms::for_tests(),
+    );
+    let lacking = grant(&state, 35, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let execution = |forwarder: &str| ScheduleExecution {
+        owner: ryeos_node_runtime::grant_body::test_identity(),
+        authority: ScheduleExecutionAuthority::Authenticated {
+            principal_id: format!("fp:{}", "9".repeat(64)),
+            principal_class:
+                ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::RemotePrincipal,
+            effective_origin_site_id: "site:test".to_owned(),
+            grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: "00".repeat(32),
+                forwarding: Some(
+                    ryeos_engine::principal_contract::ForwardingAuthorityEvidence {
+                        source_node_fingerprint: forwarder.to_owned(),
+                        source_node_grant_hash: "11".repeat(32),
+                        delegation_digest: None,
+                        delegation_not_after: None,
+                    },
+                ),
+            },
+            registration_request_hash: "88".repeat(32),
+        },
+        capabilities: vec![CAPABILITY.to_owned()],
+        policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+            ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+        ),
+        limits: None,
+        max_fires: None,
+        expires_at: None,
+        sealed_project: None,
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    crate::scheduled_execution_authority::check_forwarding_attestation(
+        &parts,
+        &execution(&attesting),
+    )
+    .unwrap();
+    for forwarder in [lacking.as_str(), &"7".repeat(64)] {
+        let error = crate::scheduled_execution_authority::check_forwarding_attestation(
+            &parts,
+            &execution(forwarder),
+        )
+        .expect_err("a forwarding node without the capability is refused");
+        let refusal = ScheduledAuthorityRefusal::find(&error)
+            .unwrap_or_else(|| panic!("untyped refusal: {error:#}"));
+        assert_eq!(
+            refusal.kind,
+            ScheduledAuthorityRefusalKind::ForwardingAttestationNotCovered
+        );
+    }
+}

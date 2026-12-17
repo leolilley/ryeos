@@ -1805,12 +1805,6 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
-  function: check_authenticated_grants
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: check_live_grant
   term: delegated_capabilities(
   calls: 1
@@ -2038,30 +2032,12 @@ sites:
   calls: 1
   callee: TrustStore::speaks_for
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
-  function: enforce_runtime_caps
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/external_guest_runtime_product.rs
   function: stage_current_guest_owner_runtime_product
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/launch_preparation.rs
-  function: prepare_runtime_launch_inputs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
-  function: prepare_or_verify_evidence_attachments
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: AR-4c
 - file: crates/engine/ryeos-executor/src/execution/project_source.rs
   function: prepare_external_product_consumer
   term: require_admitted_operator(

@@ -475,10 +475,11 @@ async fn dispatch_managed_subprocess(
 
     if request.original_root_kind == ROOT_KIND_RUNTIME {
         enforce_runtime_caps(
-            &state.authorizer,
+            state,
+            acting_principal,
+            handler_context.as_ref(),
             &runtime_ref,
             &verified_runtime.yaml.required_caps,
-            &ctx.caller_scopes,
         )?;
     }
 
@@ -1263,10 +1264,11 @@ async fn dispatch_tool_subprocess(
         ryeos_app::service_registry::extract_required_caps(&resolved.resolved_item.metadata.extra);
     if !required_caps.is_empty() {
         enforce_runtime_caps(
-            &state.authorizer,
+            state,
+            request.acting_principal,
+            handler_context.as_ref(),
             &item_ref_for_error,
             &required_caps,
-            &ctx.caller_scopes,
         )?;
     }
 

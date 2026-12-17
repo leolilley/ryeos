@@ -23,7 +23,6 @@ use ryeos_handler_protocol::{
     LaunchDiagnosticScalarWire, LaunchPrepareError, LaunchPrepareErrorClass, LaunchPrepareRequest,
     LaunchPrepareResponse, LaunchPreparedItemWire, LaunchSecretOriginWire, TrustClassWire,
 };
-use ryeos_runtime::authorizer::{AuthorizationPolicy, canonical_cap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1610,7 +1609,6 @@ fn prepare_runtime_launch_inputs(
     )?;
     validate_ref_bindings(&effective_ref_bindings)?;
 
-    let scopes = principal_scopes(request.principal);
     let mut binding_wires = BTreeMap::new();
     let mut binding_records = BTreeMap::new();
     let mut binding_resolutions = BTreeMap::new();
@@ -1625,16 +1623,6 @@ fn prepare_runtime_launch_inputs(
                     "invalid_ref_binding",
                     format!("ref binding `{name}` is not a canonical ref"),
                     LaunchPrepareErrorClass::Caller,
-                    Some(name.clone()),
-                )
-            })?;
-        let required_cap = canonical_cap(&canonical.kind, &canonical.bare_id, "execute");
-        ryeos_runtime::authorizer::Authorizer::new()
-            .authorize(&scopes, &AuthorizationPolicy::require(&required_cap))
-            .map_err(|_| {
-                launch_policy_forbidden(
-                    "ref_binding_unauthorized",
-                    format!("ref binding `{name}` is not authorized"),
                     Some(name.clone()),
                 )
             })?;
@@ -4202,13 +4190,6 @@ fn json_depth(value: &Value) -> usize {
         Value::Array(values) => 1 + values.iter().map(json_depth).max().unwrap_or(0),
         Value::Object(values) => 1 + values.values().map(json_depth).max().unwrap_or(0),
         _ => 1,
-    }
-}
-
-pub(crate) fn principal_scopes(principal: &EffectivePrincipal) -> Vec<String> {
-    match principal {
-        EffectivePrincipal::Local(principal) => principal.scopes.clone(),
-        EffectivePrincipal::Delegated(principal) => principal.delegated_scopes.clone(),
     }
 }
 

@@ -524,6 +524,25 @@ pub fn issuer_key_identity(
     }
 }
 
+/// Admit `capabilities` for a launch acting for `acting_principal` by the one
+/// check of its live grant, judged at the owner the launch runs as (the stamp
+/// of the first recorded thread of `threads`, else the acting identity), with
+/// the live request's facts when `handler_context` came from a signed
+/// request. Unlike [`LaunchInputs::for_launch`], every capability given is
+/// judged: none is set aside as a runtime-minted name.
+pub fn admit_launch_capabilities(
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&crate::handler_context::HandlerContext>,
+    threads: &[&str],
+    capabilities: &[String],
+) -> Result<(), LaunchRefusal> {
+    let mut inputs =
+        LaunchInputs::for_launch(state, acting_principal, handler_context, None, &[], threads);
+    inputs.capabilities = capabilities.to_vec();
+    admit_launch(state, &inputs)
+}
+
 /// Admit a process a running job starts through its callback capability (a
 /// dedicated session worker, a local model worker stream) by the one check.
 /// The key judged is the one the job acts for, read from the job's own

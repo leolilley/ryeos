@@ -31,26 +31,38 @@ pub(super) fn require_terminal_executor_id(
     Ok(())
 }
 
-/// Enforce runtime-declared capabilities against caller scopes.
+/// Admit the capabilities an item declares it needs (a runtime's
+/// `required_caps`, a method target's execute capability) by the one check of
+/// the acting key's live grant, at the owner a launch by that key runs as.
 pub(super) fn enforce_runtime_caps(
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    state: &ryeos_app::state::AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
     item_ref: &str,
     needed: &[String],
-    caller_scopes: &[String],
 ) -> Result<(), DispatchError> {
     if needed.is_empty() {
         return Ok(());
     }
-    let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require_all(
-        &needed.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-    );
-    authorizer
-        .authorize(caller_scopes, &policy)
-        .map_err(|_| DispatchError::InsufficientCaps {
-            runtime: item_ref.to_string(),
-            required: needed.to_vec(),
-            caller_scopes: caller_scopes.to_vec(),
-        })
+    ryeos_app::launch_authority::admit_launch_capabilities(
+        state,
+        acting_principal,
+        handler_context,
+        &[],
+        needed,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            DispatchError::InsufficientCaps {
+                runtime: item_ref.to_string(),
+                required: needed.to_vec(),
+                refusal: format!("{code}: {message}"),
+            }
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => DispatchError::Internal(
+            anyhow::anyhow!("judge the capabilities `{item_ref}` needs: {reason}"),
+        ),
+    })
 }
 
 /// Pure resolution output for a managed subprocess launch.
@@ -209,16 +221,5 @@ mod tests {
             "tools/runtime"
         );
         assert!(strip_binary_ref_prefix("runtime").is_err());
-    }
-
-    #[test]
-    fn runtime_cap_policy_allows_wildcard_and_rejects_missing_scope() {
-        let auth = ryeos_runtime::authorizer::Authorizer::new();
-        let required = vec!["runtime.execute".to_string()];
-        assert!(
-            enforce_runtime_caps(&auth, "runtime:test", &required, &["runtime.*".to_string()])
-                .is_ok()
-        );
-        assert!(enforce_runtime_caps(&auth, "runtime:test", &required, &[]).is_err());
     }
 }
