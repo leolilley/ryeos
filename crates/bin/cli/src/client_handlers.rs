@@ -1077,6 +1077,21 @@ pub(crate) async fn admission_claim(
                 "the token file is not a minted admission token: {error}"
             ))
         })?;
+    // Where the claiming key is held, as the claimant states it: required
+    // when the token's role asks for custody, and signed into the claim.
+    let custody = match parameters.get("custody").and_then(Value::as_str) {
+        None => None,
+        Some(word) => Some(
+            serde_json::from_value::<ryeos_node_runtime::condition::KeyCustody>(json!(word))
+                .ok()
+                .filter(|custody| *custody != ryeos_node_runtime::condition::KeyCustody::Unknown)
+                .ok_or_else(|| {
+                    usage(format!(
+                        "--custody `{word}` is not file, hardware_store or browser_non_extractable"
+                    ))
+                })?,
+        ),
+    };
     let signer = crate::transport::signing::Signer::resolve(app_root)?;
     let daemon_url = crate::transport::http::resolve_daemon_url(app_root).await?;
     let discovered = crate::transport::discovery::discover_audience(&daemon_url).await?;
@@ -1090,6 +1105,7 @@ pub(crate) async fn admission_claim(
         |bytes| signer.sign_bytes_base64(bytes),
         lillux::time::unix_secs_now(),
         &nonce,
+        custody,
     )
     .map_err(|refusal| usage(refusal.to_string()))?;
     let body = serde_json::to_vec(&request).map_err(bug_error)?;
@@ -1184,6 +1200,7 @@ pub(crate) async fn remote_admit(app_root: &Path, parameters: &Value) -> Result<
         &scopes,
         signed_at,
         &nonce,
+        None,
     );
     let digest = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = signer.sign_bytes_base64(digest.as_bytes());

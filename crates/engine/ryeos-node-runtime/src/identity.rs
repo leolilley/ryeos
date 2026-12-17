@@ -859,7 +859,9 @@ impl VerifiedAuthorizedKeyGrant {
     }
 
     /// What an admission was made under (`admission:<token>`, the
-    /// self-enrolment evidence, `genesis`), or empty for a passed-on grant.
+    /// self-enrolment evidence, `genesis`), the token a passed-on grant's
+    /// claim redeemed (`admission:<token>`), or empty for any other
+    /// passed-on grant.
     pub fn evidence(&self) -> &str {
         self.issued.evidence.as_deref().unwrap_or("")
     }

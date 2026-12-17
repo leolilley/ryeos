@@ -66,6 +66,8 @@ pub struct ScheduleAuthorityParts {
     pub app_root: std::path::PathBuf,
     pub site_id: String,
     pub engine: std::sync::Arc<ryeos_engine::engine::Engine>,
+    /// The node's running host class enforces what a member's tool needs.
+    pub host_enforces_tool_limits: bool,
 }
 
 impl ScheduleAuthorityParts {
@@ -77,6 +79,7 @@ impl ScheduleAuthorityParts {
             app_root: state.config.app_root.clone(),
             site_id: state.threads.site_id().to_owned(),
             engine: std::sync::Arc::clone(&state.engine),
+            host_enforces_tool_limits: crate::launch_authority::host_enforces_tool_limits(state),
         }
     }
 }
@@ -85,38 +88,7 @@ pub fn revalidate_scheduled_execution(
     state: &AppState,
     execution: &ScheduleExecution,
 ) -> anyhow::Result<HandlerContext> {
-    let context =
-        revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)?;
-    // A member's schedule is judged by the membership launch gate before the
-    // fire plans anything: a refusal pauses the schedule with its code in the
-    // detail, as a revoked or narrowed grant does, and only an explicit
-    // re-enable resumes it.
-    if let ScheduleExecutionAuthority::Authenticated { .. } = &execution.authority {
-        crate::membership_judgement::admit_member_launch_inputs(
-            state,
-            &crate::membership_judgement::MemberLaunchInputs::for_launch(
-                execution.principal_id(),
-                None,
-                None,
-                &execution.capabilities,
-            ),
-        )
-        .map_err(|error| match error {
-            crate::membership_judgement::MembershipJudgementError::Refused(refusal) => {
-                let kind = match refusal {
-                    crate::membership_judgement::MembershipRefusal::GrantNotLive { .. } => {
-                        ScheduledAuthorityRefusalKind::GrantRevoked
-                    }
-                    _ => ScheduledAuthorityRefusalKind::CapabilityNoLongerCovered,
-                };
-                refused(kind, format!("{}: {refusal}", refusal.code()))
-            }
-            crate::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
-                anyhow::anyhow!("membership judgement unavailable: {reason}")
-            }
-        })?;
-    }
-    Ok(context)
+    revalidate_scheduled_execution_with(&ScheduleAuthorityParts::from_state(state), execution)
 }
 
 /// [`revalidate_scheduled_execution`] over [`ScheduleAuthorityParts`].
@@ -192,14 +164,13 @@ pub fn check_live_grant(
         node: &parts.identity,
         engine: &parts.engine,
         app_root: &parts.app_root,
+        host_enforces_tool_limits: parts.host_enforces_tool_limits,
     };
     crate::launch_authority::judge_launch(
         &reader,
         &crate::launch_authority::LaunchInputs {
             acting_principal: execution.principal_id().to_owned(),
-            capabilities: crate::membership_judgement::delegated_capabilities(
-                &execution.capabilities,
-            ),
+            capabilities: crate::launch_authority::delegated_capabilities(&execution.capabilities),
             owner: Ok(ryeos_runtime::grant_check::Owner::Known(
                 execution.owner.clone(),
             )),
@@ -575,6 +546,26 @@ mod tests {
             refusal_kind(fixture.check_on(&execution, "site:another-node")),
             ScheduledAuthorityRefusalKind::ClassOrOriginChanged
         );
+    }
+
+    /// A fire acts for the key a schedule was sealed with: a sealed
+    /// authenticated principal in a route invoker's form names no grant
+    /// and is refused before the launch check, never passed as a route.
+    #[test]
+    fn a_schedule_sealed_for_a_route_invoker_principal_is_refused() {
+        let fixture = Fixture::new();
+        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
+        let mut execution = fixture.pinned_execution();
+        let ScheduleExecutionAuthority::Authenticated { principal_id, .. } =
+            &mut execution.authority
+        else {
+            unreachable!("the fixture pins an authenticated schedule");
+        };
+        *principal_id = "route:anonymous".to_owned();
+        let error = fixture
+            .check_on(&execution, SITE)
+            .expect_err("a route-form scheduled principal is refused");
+        assert!(format!("{error:#}").contains("not canonical"), "{error:#}");
     }
 
     #[test]

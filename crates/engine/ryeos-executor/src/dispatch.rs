@@ -2293,17 +2293,11 @@ pub(crate) async fn dispatch_method(
     //    that subscription and the stream would observe no events.
     //    Launch mode and usage attribution are carried from the request,
     //    not hardcoded.
-    // A member's method thread passes the same membership launch gate as
-    // every other launch, before its row exists. Method threads hold no caps,
+    // A method thread passes the same launch gate as every other launch,
+    // before its row exists. Method threads hold no caps,
     // so the gate judges the method target's own execute capability.
-    crate::execution::launch::admit_member_launch_gate(
+    crate::execution::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            request.acting_principal,
-            handler_context.as_ref(),
-            Some(canonical_ref),
-            &[],
-        ),
         &ryeos_app::launch_authority::LaunchInputs::for_launch(
             state,
             request.acting_principal,

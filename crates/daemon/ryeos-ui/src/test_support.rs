@@ -209,17 +209,21 @@ pub fn register_operator_checkout(
     identity
 }
 
-/// The host folders registered in the verified non-operator fixture
-/// principal's private registry.
-pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
-    let principal = test_member_principal();
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+/// The operator's own store: a seat bound to the operator key reads and
+/// writes the local registry, not a hosted principal's.
+async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPrincipalStore {
+    ryeos_app::principal::PrincipalStore::locked_principal(
         &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+        ryeos_app::principal::LOCAL_PRINCIPAL_ID,
+    )
+    .await
+    .unwrap()
+}
+
+/// The host folders registered in the registry a
+/// [`live_shipped_presentation`] seat reads: the operator's own.
+pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
+    let store = operator_seat_store(state).await;
     let projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     projects
@@ -229,19 +233,11 @@ pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-/// Append `project_root` to the verified non-operator fixture principal's
-/// private registry and return its local id. Seat registration through `projects/add` is a
-/// local-operator act, so a non-operator fixture seeds its registry here.
+/// Append `project_root` to the registry a [`live_shipped_presentation`]
+/// seat reads, the operator's own, and return its local id.
 pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Path) -> String {
-    let principal = test_member_principal();
     let project_root = project_root.canonicalize().unwrap();
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
-        &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+    let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
@@ -320,9 +316,11 @@ pub async fn live_shipped_operator_seat_in_project(
     claim_minted_presentation(state, &minted).await
 }
 
-/// A projectless presentation under the shipped shared Config, for a verified
-/// non-operator principal. Its dialogs carry the real project registry
-/// affordances, and nothing in it names a project.
+/// A projectless presentation under the shipped shared Config, on a hosted-lane
+/// seat of the operator's key: only the operator opens a Surface, and a
+/// hosted-lane seat is not the operator's own, so operator-only acts are
+/// refused to it. Its dialogs carry the real project registry affordances,
+/// and nothing in it names a project.
 pub async fn live_shipped_presentation(
     state: &AppState,
 ) -> (
@@ -331,16 +329,17 @@ pub async fn live_shipped_presentation(
     ryeos_client_base::ui::UiPresentationProducer,
     crate::browser_session::BindingAttachmentCoordinate,
 ) {
-    let principal = test_member_principal();
+    let operator = operator_launch_context(state);
+    let principal = operator.fingerprint.clone();
     let minted = crate::handlers::ui_launch_mint::handle(
         crate::handlers::ui_launch_mint::Request {
             ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
             root_ref: "config:ryeos/ui/presentation".into(),
             project_path: None,
-            user_principal_id: Some(principal.clone()),
+            user_principal_id: Some(principal),
             scopes: None,
         },
-        ryeos_app::handler_context::HandlerContext::new(principal, vec!["*".into()], true),
+        operator,
         Arc::new(state.clone()),
     )
     .await
@@ -774,7 +773,6 @@ pub fn set_seat_reads(state: &mut AppState, body: &serde_json::Value) {
         )
         .expect("test read_disclosure policy parses");
     state.node_policy = test_node_policy(None, record);
-    with_test_seat_class(state);
 }
 
 /// The default test state with the browser-session policy's public origin set.
@@ -784,7 +782,6 @@ pub fn build_test_state_with_public_origin(
     let (tmp, store, mut state) = build_test_state();
     state.node_policy =
         test_node_policy(Some(public_origin.to_owned()), shipped_seat_reads_record());
-    with_test_seat_class(&mut state);
     (tmp, store, state)
 }
 
@@ -1105,39 +1102,9 @@ fn build_app_state(
         scoped_producer_processes: Arc::new(Default::default()),
         qualification_workspace_custody: Arc::new(Default::default()),
     };
-    let mut state = state;
-    with_test_seat_class(&mut state);
     admit_test_member(&state);
 
     (tmpdir, store_owner, state)
-}
-
-/// The membership class every test state declares: it names each shipped
-/// Surface, so a test seat for [`test_member_principal`] opens what an
-/// operator seat opens. A test about the session policy itself declares its
-/// own classes.
-pub const TEST_SEAT_CLASS: &str = "test-seat";
-
-const SHIPPED_SURFACES: &[&str] = &[
-    "surface:ryeos/ui/assistant",
-    "surface:ryeos/ui/assistant-observe",
-    "surface:ryeos/ui/base",
-    "surface:ryeos/ui/base-observe",
-    "surface:ryeos/ui/lens",
-    "surface:ryeos/ui/lens-observe",
-    "surface:ryeos/ui/member-home",
-    "surface:ryeos/ui/node",
-    "surface:ryeos/ui/project",
-    "surface:ryeos/ui/thread",
-    "surface:ryeos/ui/thread-crystal",
-    "surface:ryeos/ui/workbench",
-];
-
-fn with_test_seat_class(state: &mut AppState) {
-    ryeos_api::test_support::set_membership_classes_with_surfaces(
-        state,
-        &[(TEST_SEAT_CLASS, &["ryeos.fetch.item.*"], SHIPPED_SURFACES)],
-    );
 }
 
 /// The key of the test state's non-operator member.
@@ -1146,27 +1113,16 @@ pub fn test_member_key() -> lillux::crypto::Ed25519SigningKey {
 }
 
 /// The principal id of the test state's non-operator member: a key admitted
-/// into [`TEST_SEAT_CLASS`] the way an admission-token claim admits one.
+/// the way an admission-token claim admits one, holding nothing.
 pub fn test_member_principal() -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&test_member_key().public_key())
-    )
-}
-
-/// A further non-operator key, from `seed`, admitted into
-/// [`TEST_SEAT_CLASS`]. Returns its principal id.
-pub fn admitted_member(state: &AppState, seed: u8) -> String {
-    ryeos_api::test_support::admit_key_into_class(
-        state,
-        &lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]),
-        TEST_SEAT_CLASS,
-        &[],
+        lillux::signature::compute_fingerprint(&test_member_key().verifying_key())
     )
 }
 
 fn admit_test_member(state: &AppState) {
-    ryeos_api::test_support::admit_key_into_class(state, &test_member_key(), TEST_SEAT_CLASS, &[]);
+    ryeos_api::test_support::admit_key(state, &test_member_key(), &[]);
 }
 
 fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {

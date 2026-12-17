@@ -22,7 +22,6 @@ fn node(
     AppState,
 ) {
     let (tmp, store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
     let records: Vec<_> = state
         .engine
         .trust_store

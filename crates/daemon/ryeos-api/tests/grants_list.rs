@@ -182,7 +182,7 @@ async fn the_operator_lists_every_grant_including_a_revoked_one() {
     assert_eq!(row(&answer, &first)["principal_class"], "local_client");
     assert_eq!(row(&answer, &first)["issued"]["kind"], "passed_on");
     assert_eq!(row(&answer, &first)["expires_at"], "2100-01-01T00:00:00Z");
-    assert!(row(&answer, &first)["membership_class"].is_null());
+    assert_eq!(row(&answer, &first)["roles"], json!([]));
     assert_eq!(row(&answer, &second)["state"], "current");
     assert_eq!(row(&answer, &revoked)["state"], "revoked");
 }
@@ -313,30 +313,39 @@ async fn a_remote_node_grant_is_listed_to_the_operator_only() {
 }
 
 #[tokio::test]
-async fn a_token_admitted_member_row_names_its_class_and_scope_ceiling() {
-    let (_tmp, _owner, mut state) = test_state::build_test_state();
-    test_state::set_membership_classes(&mut state, &[("guest", &["ryeos.fetch.item.*"])]);
-    let admitted = key(51);
+async fn a_row_names_the_roles_its_grant_holds() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let with_role = key(51);
     let plain = key(52);
-    let _ =
-        test_state::admit_key_into_class(&state, &admitted, "guest", &["ryeos.fetch.item.read"]);
+    let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+        "with-role",
+        &["ryeos.execute.service.identity/grants/list".to_owned()],
+    );
+    content.roles = vec!["reader".to_owned()];
+    ryeos_node_runtime::identity::create_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        &bare(&with_role),
+        &encoded(&with_role),
+        &content,
+        "2026-01-01T00:00:00Z",
+        &GrantTerms::for_tests(),
+        state.identity.signing_key(),
+    )
+    .unwrap();
     grant(&state, &plain, "plain");
     let state = Arc::new(state);
 
     let answer = list(&state, operator_context(&state), json!({}))
         .await
         .unwrap();
-    let member_row = row(&answer, &admitted);
-    assert_eq!(member_row["membership_class"], "guest");
-    assert_eq!(member_row["scope_ceiling"], json!(["ryeos.fetch.item.*"]));
-    assert!(row(&answer, &plain)["membership_class"].is_null());
-    assert!(row(&answer, &plain)["scope_ceiling"].is_null());
+    assert_eq!(row(&answer, &with_role)["roles"], json!(["reader"]));
+    assert_eq!(row(&answer, &plain)["roles"], json!([]));
 
-    // The member reads its own class and ceiling too.
-    let own = list(&state, member_context(&admitted), json!({}))
+    // The holder reads its own roles too.
+    let own = list(&state, member_context(&with_role), json!({}))
         .await
         .unwrap();
-    assert_eq!(row(&own, &admitted)["membership_class"], "guest");
+    assert_eq!(row(&own, &with_role)["roles"], json!(["reader"]));
 }
 
 #[tokio::test]
