@@ -11806,6 +11806,28 @@ fn publication_not_applied(
     })
 }
 
+/// The publication writes the head's project: the caller's whole grant,
+/// judged at that head's owner.
+fn check_publication_target(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    head_owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<ryeos_runtime::grant_check::Proof, ryeos_runtime::grant_check::Refusal> {
+    crate::routes::caller_check::check_caller(
+        authorizer,
+        grant,
+        scopes,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+        ),
+        &ryeos_runtime::grant_check::Target {
+            owner: ryeos_runtime::grant_check::Owner::Known(head_owner.clone()),
+            resource: None,
+        },
+    )
+}
+
 async fn publish(
     req: PublishRequest,
     ctx: HandlerContext,
@@ -11855,19 +11877,11 @@ async fn publish(
         publication_authority.project_hash.as_str(),
     )
     .map_err(internal)?;
-    // The publication writes the head's project: the caller's whole grant,
-    // judged at that head's owner.
-    crate::routes::caller_check::check_caller(
+    check_publication_target(
         &state.authorizer,
         ctx.caller_grant.as_ref(),
         &ctx.scopes,
-        &ryeos_runtime::authorizer::AuthorizationPolicy::require(
-            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-        ),
-        &ryeos_runtime::grant_check::Target {
-            owner: ryeos_runtime::grant_check::Owner::Known(head_key.owner().clone()),
-            resource: None,
-        },
+        head_key.owner(),
     )
     .map_err(|_| {
         HandlerError::Forbidden(format!(
@@ -12507,6 +12521,9 @@ mod ceiling_preflight_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/publication_target_tests.rs"]
+mod publication_target_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/writing_callee_finding_tests.rs"]
 mod writing_callee_finding_tests;
