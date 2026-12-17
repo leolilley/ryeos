@@ -50,13 +50,18 @@ def write(root: Path, name: str, text: str) -> None:
 
 
 class Classifier(unittest.TestCase):
-    def repo(self, changed: dict[str, str]) -> str:
+    def repo(self, changed: dict[str, str], base: dict[str, str] | None = None) -> str:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         git(root, "init", "-q", "-b", "next")
         write(root, "README.md", "x")
         write(root, "crates/clients/rune/src/views.rs", "a")
+        write(root, "Cargo.toml", '[workspace]\nmembers = ["crates/reader"]\n')
+        write(root, "crates/reader/Cargo.toml", '[package]\nname = "pkg-reader"\nversion = "0"\n')
+        write(root, "crates/reader/src/lib.rs", "")
+        for name, text in (base or {}).items():
+            write(root, name, text)
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "base")
         git(root, "update-ref", "refs/remotes/origin/next", "HEAD")
@@ -89,21 +94,40 @@ class Classifier(unittest.TestCase):
         root = self.repo({"crates/clients/rune/src/views.rs": "b", "crates/engine/x.rs": "c"})
         self.assertEqual(self.run_classify(root)[0], "full")
 
-    def test_timeline_config_is_never_ui_only(self):
-        root = self.repo({"bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml": "k"})
-        mode, paths, reason, _, _ = classify_mod.classify(root, "origin/next")
-        self.assertEqual(mode, "full")
-        self.assertIn("timeline config", reason)
+    READS_UI_DATA = (
+        "#[test]\nfn t() {\n    let _ = std::fs::read_to_string(\"bundles/ryeos-ui/.ryeos/config/x/thread.yaml\");\n}\n"
+    )
 
-    def test_timeline_config_selects_the_tests_that_read_it_in_either_mode(self):
-        path = "bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"
-        for mode in ("full", "ui-only"):
-            packages = classify_mod.add_timeline_packages([path], [])
-            self.assertEqual([p["package"] for p in packages], ["ryeos-app", "ryeos-ui"], mode)
-        self.assertEqual(classify_mod.add_timeline_packages(["crates/x.rs"], []), [])
-        guard_only = [{"package": "ryeos-app", "manifest": None, "args": ["--test", "some_guard"]}]
-        widened = classify_mod.add_timeline_packages([path], guard_only)
-        self.assertEqual({p["package"]: p["args"] for p in widened}, {"ryeos-app": [], "ryeos-ui": []})
+    def test_a_ui_path_read_by_a_package_the_ui_gate_does_not_run_is_full(self):
+        root = self.repo(
+            {"bundles/ryeos-ui/.ryeos/config/x/thread.yaml": "k"},
+            base={"crates/reader/tests/reads.rs": self.READS_UI_DATA, "bundles/ryeos-ui/.ryeos/config/x/thread.yaml": "j"},
+        )
+        mode, _, reason, _, _ = classify_mod.classify(root, "origin/next")
+        self.assertEqual(mode, "full")
+        self.assertIn("pkg-reader reads bundles/ryeos-ui/.ryeos/config/x/thread.yaml", reason)
+
+    def test_a_ui_path_nobody_outside_the_ui_gate_reads_stays_ui_only(self):
+        root = self.repo(
+            {"bundles/ryeos-ui/.ryeos/config/x/other.yaml": "k"},
+            base={"crates/reader/tests/reads.rs": self.READS_UI_DATA},
+        )
+        self.assertEqual(classify_mod.classify(root, "origin/next")[0], "ui-only")
+
+    def test_a_reader_selected_only_for_its_guards_runs_whole(self):
+        root = self.repo(
+            {"bundles/ryeos-ui/.ryeos/config/x/thread.yaml": "k"},
+            base={
+                "crates/reader/tests/reads.rs": self.READS_UI_DATA,
+                "crates/bin/daemon/tests/e2e-coverage.toml": "[readers]\nfixture_globs = []\n",
+            },
+        )
+        guard_only = [{"package": "pkg-reader", "manifest": None, "args": ["--test", "some_guard"]}]
+        widened = classify_mod.add_reader_packages(root, ["bundles/ryeos-ui/.ryeos/config/x/thread.yaml"], guard_only)
+        self.assertEqual({p["package"]: p["args"] for p in widened}, {"pkg-reader": []})
+        untouched = [{"package": "pkg-reader", "manifest": None, "args": ["--test", "some_guard"]}]
+        kept = classify_mod.add_reader_packages(root, ["bundles/ryeos-ui/.ryeos/config/x/unread.yaml"], untouched)
+        self.assertEqual(kept[0]["args"], ["--test", "some_guard"])
 
     def test_other_bundle_is_full(self):
         root = self.repo({"bundles/other/x.yaml": "k"})
