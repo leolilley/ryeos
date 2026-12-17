@@ -127,7 +127,9 @@ fn plant() -> Family {
         &state,
         &none,
         &[],
-        ryeos_node_runtime::identity::GrantExpiry::None,
+        // An expiring grant: a grant without an end is refused before the
+        // gate on a lane that honours one only for the operator.
+        ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
     );
     plant_thread(&state, THREAD_OF_A, &fingerprint(&own_a));
     plant_thread(&state, THREAD_OF_B, &fingerprint(&own_b));

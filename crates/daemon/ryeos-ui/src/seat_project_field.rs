@@ -202,20 +202,21 @@ pub(crate) fn take_seat_project(
 }
 
 /// The registered checkout `given` names, resolved the way the gate's
-/// `project` resolver resolves it. A path that does not resolve or that no
-/// registration lists is not found.
+/// `project` resolver resolves it. A path that exposes the node's own app
+/// root is refused whether or not it is registered; one that does not
+/// resolve or that no registration lists is not found.
 fn open_registered(state: &AppState, given: &str) -> Result<ReadProject, HandlerError> {
     let canonical = std::fs::canonicalize(given).map_err(|_| HandlerError::NotFound)?;
-    let registered = ryeos_app::live_project_path::read_identity_for_checkout(state, &canonical)
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    if registered.is_none() {
-        return Err(HandlerError::NotFound);
-    }
     ryeos_app::project_root_guard::refuse_node_internal_project_root_for_app(
         &canonical,
         &state.config.app_root,
     )
     .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
+    let registered = ryeos_app::live_project_path::read_identity_for_checkout(state, &canonical)
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
+    if registered.is_none() {
+        return Err(HandlerError::NotFound);
+    }
     let directory = lillux::PinnedDirectory::open(&canonical)
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
         .ok_or(HandlerError::NotFound)?;

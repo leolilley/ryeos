@@ -580,7 +580,7 @@ fn two_project_session(
 }
 
 #[tokio::test]
-async fn field_project_refuses_an_authored_project_path() {
+async fn field_project_refuses_a_project_path_other_than_the_seat_project() {
     let (_state_dir, _state_owner, state) = test_state::build_test_state();
     let (_projects, session, ctx) = two_project_session(&state);
     let state = Arc::new(state);
@@ -590,8 +590,8 @@ async fn field_project_refuses_an_authored_project_path() {
         .expect("surface attachment")
         .clone();
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {
-        // The service takes no project selector; an authored project path
-        // is an unknown field and is refused before any project is read.
+        // The seat reads only its bound project: a request naming another
+        // is refused, typed, before any project is read.
         let error = ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_field_project::DESCRIPTOR,
             serde_json::json!({"project_path": "/"}),
@@ -599,10 +599,11 @@ async fn field_project_refuses_an_authored_project_path() {
             state,
         )
         .await
-        .expect_err("an authored project path must be refused");
+        .expect_err("a project path other than the seat's must be refused");
         assert!(matches!(
             error.downcast_ref::<ryeos_app::handler_error::HandlerError>(),
-            Some(ryeos_app::handler_error::HandlerError::BadRequest(_))
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, .. })
+                if code == "seat_project_mismatch"
         ));
     })
     .await;
