@@ -130,6 +130,7 @@ pub mod route_handler_principal;
 pub mod run_deadline;
 pub mod runtime_capability_admission;
 pub mod runtime_db;
+pub mod runtime_epoch;
 pub mod runtime_item_author_service;
 pub mod runtime_project_snapshot_service;
 pub mod runtime_vault_service;

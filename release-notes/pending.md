@@ -363,6 +363,16 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### runtime-epoch fragment history-to-158
+Detector: none: the runtime epoch's value does not move; it is now derived from the fragments and freeze markers under `crates/daemon/ryeos-app/runtime-epoch/`, and this fragment holds the per-epoch history that sat above the old constant
+Operator steps:
+- None: the derived epoch is 158, the value the constant held
+
+### runtime-epoch freeze 158
+Detector: none: the first freeze marker releases epoch 158, the value the constant held
+Operator steps:
+- None: no stored epoch moves
+
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
 The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.
