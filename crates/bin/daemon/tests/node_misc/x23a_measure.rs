@@ -430,17 +430,42 @@ async fn measure_free_space() -> Result<()> {
     let volume = Path::new("/tmp/x23a-small-volume");
     std::fs::create_dir_all(volume)?;
     let size = limits.minimum_free_bytes + 3072 * MIB;
+    let image = Path::new("/tmp/x23a-small-volume.img");
+    ensure!(
+        Command::new("fallocate")
+            .arg("-l")
+            .arg(size.to_string())
+            .arg(image)
+            .status()?
+            .success(),
+        "allocate the volume image"
+    );
+    ensure!(
+        Command::new("sudo")
+            .args(["mkfs.ext4", "-q", "-F"])
+            .arg(image)
+            .status()?
+            .success(),
+        "make the volume filesystem"
+    );
     let status = Command::new("sudo")
-        .args([
-            "mount",
-            "-t",
-            "tmpfs",
-            "-o",
-            &format!("size={size}"),
-            "tmpfs",
-        ])
+        .args(["mount", "-o", "loop"])
+        .arg(image)
         .arg(volume)
         .status()?;
+    let owner = format!(
+        "{}:{}",
+        std::env::var("USER").unwrap_or("runner".into()),
+        std::env::var("USER").unwrap_or("runner".into())
+    );
+    ensure!(
+        Command::new("sudo")
+            .args(["chown", "-R", &owner])
+            .arg(volume)
+            .status()?
+            .success(),
+        "own the volume"
+    );
     println!(
         "X23A free mount_ok={} volume_bytes={size}",
         status.success()
