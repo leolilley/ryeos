@@ -4314,6 +4314,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Recorded graph nodes that never replay, as the running daemon reads them
+    // from the graph runs' node receipts.
+    if daemon_running {
+        checks.push(crate::doctor_graph_replay::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_graph_replay::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
     // What installed runtimes and workers declare they record, as the running
     // daemon lists it. A declaration is information, not a guarantee.
     if daemon_running {
