@@ -396,7 +396,7 @@ fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
     assert!(!identity_holds(&state, &identity, &wanted, Some(&holder)).unwrap());
     // Not another identity's grant.
     let stranger = lillux::signature::compute_fingerprint(
-        &lillux::crypto::SigningKey::from_bytes(&[22; 32]).verifying_key(),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[22; 32]).public_key(),
     );
     let stranger = state
         .engine
