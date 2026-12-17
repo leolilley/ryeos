@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::{check_principal, principal_launch_target};
 use crate::routes::invocation::{
     CompiledRouteInvocation, PrincipalPolicy, RouteEventStream, RouteInvocationContext,
     RouteInvocationContract, RouteInvocationOutput, RouteInvocationResult,
@@ -23,6 +24,7 @@ use crate::routes::response_modes::execute_mode::{
 use ryeos_app::event_store_service::EventReplayParams;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::Target;
 
 use super::stream_helpers::*;
 use crate::routes::secret_floor_gate::{caller_floor, mask_envelope};
@@ -318,15 +320,19 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             let required_cap =
                 ryeos_runtime::authorizer::canonical_cap(item_ref.kind(), subject, "execute");
             let policy = AuthorizationPolicy::require(&required_cap);
-            ctx.state
-                .authorizer
-                .authorize(&principal.scopes, &policy)
-                .map_err(|_| {
-                    RouteDispatchError::Forbidden(format!(
-                        "missing required capability: {}",
-                        required_cap
-                    ))
-                })?;
+            check_principal(
+                &ctx.state.authorizer,
+                principal,
+                &policy,
+                &principal_launch_target(principal),
+            )
+            .map(|_| ())
+            .map_err(|_| {
+                RouteDispatchError::Forbidden(format!(
+                    "missing required capability: {}",
+                    required_cap
+                ))
+            })?;
             let ref_binding_authorization_timer = ctx
                 .launch_timings
                 .as_ref()
@@ -344,14 +350,18 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                     "execute",
                 );
                 let policy = AuthorizationPolicy::require(&required);
-                ctx.state
-                    .authorizer
-                    .authorize(&principal.scopes, &policy)
-                    .map_err(|_| {
-                        RouteDispatchError::Forbidden(format!(
-                            "missing required capability for ref binding '{name}': {required}"
-                        ))
-                    })?;
+                check_principal(
+                    &ctx.state.authorizer,
+                    principal,
+                    &policy,
+                    &principal_launch_target(principal),
+                )
+                .map(|_| ())
+                .map_err(|_| {
+                    RouteDispatchError::Forbidden(format!(
+                        "missing required capability for ref binding '{name}': {required}"
+                    ))
+                })?;
             }
             drop(ref_binding_authorization_timer);
         }
@@ -367,15 +377,19 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
                 .ok_or(RouteDispatchError::Unauthorized)?;
             let required_cap = format!("ryeos.execute.on_behalf_of.{}", subject.namespace);
             let policy = AuthorizationPolicy::require(&required_cap);
-            ctx.state
-                .authorizer
-                .authorize(&principal.scopes, &policy)
-                .map_err(|_| {
-                    RouteDispatchError::Forbidden(format!(
-                        "missing required capability: {}",
-                        required_cap
-                    ))
-                })?;
+            check_principal(
+                &ctx.state.authorizer,
+                principal,
+                &policy,
+                &Target::undeclared(),
+            )
+            .map(|_| ())
+            .map_err(|_| {
+                RouteDispatchError::Forbidden(format!(
+                    "missing required capability: {}",
+                    required_cap
+                ))
+            })?;
             Some(principal.id.clone())
         } else {
             None

@@ -87,10 +87,11 @@ pub(super) fn prepare_managed_launch(
             let canonical = CanonicalRef::parse(&subject.item_ref)
                 .map_err(|e| DispatchError::InvalidRef(subject.item_ref.clone(), e.to_string()))?;
             let resolved = ctx.engine.resolve(&ctx.plan_ctx, &canonical).map_err(|e| {
-                DispatchError::SchemaMisconfigured {
-                    kind: canonical.kind.clone(),
-                    detail: format!("subject resolution failed for '{}': {e}", subject.item_ref),
-                }
+                crate::dispatch_error::schema_misconfigured(
+                    &canonical.kind,
+                    "subject resolution",
+                    &e,
+                )
             })?;
             ctx.engine.verify(&ctx.plan_ctx, resolved).map_err(|e| {
                 DispatchError::InvalidRef(

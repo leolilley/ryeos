@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::remote::config::{LoadedRemote, ProjectSyncScope, ResolvedRemote, TargetSiteError};
 use crate::route_error::{RouteConfigError, RouteDispatchError};
+use crate::routes::caller_check::{check_caller, launch_target};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
@@ -36,6 +37,7 @@ use ryeos_app::execution_policy::{
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_executor::execution::project_source::{self, NO_PROJECT_SENTINEL, ProjectSource};
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::{CallerGrant, Target};
 use ryeos_state::ignore::IgnoreMatcher;
 
 // ── Request shape ─────────────────────────────────────────────────────────
@@ -1739,26 +1741,34 @@ async fn admit_execution_with_publication(
         })?;
         let required_cap = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                // A name refused because the chain it was passed on through
-                // broke is refused naming that link. The narrowed context
-                // holds no grant, so the one admission read is used.
-                caller_grant
-                    .as_ref()
-                    .and_then(|grant| {
-                        grant.issuer_broken(&required_cap, |pattern| {
-                            state
-                                .authorizer
-                                .authorize(&[pattern.to_owned()], &policy)
-                                .is_ok()
-                        })
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &launch_target(caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            // A name refused because the chain it was passed on through
+            // broke is refused naming that link. The narrowed context
+            // holds no grant, so the one admission read is used.
+            caller_grant
+                .as_ref()
+                .and_then(|grant| {
+                    grant.issuer_broken(&required_cap, |pattern| {
+                        state
+                            .authorizer
+                            .check(
+                                &CallerGrant::carried(&[pattern.to_owned()]),
+                                &policy,
+                                &Target::undeclared(),
+                            )
+                            .is_ok()
                     })
-                    .map(|refusal| issuer_broken_error(&required_cap, &refusal))
-                    .unwrap_or_else(|| missing_required_capability_error(&required_cap))
-            })?;
+                })
+                .map(|refusal| issuer_broken_error(&required_cap, &refusal))
+                .unwrap_or_else(|| missing_required_capability_error(&required_cap))
+        })?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -1771,14 +1781,18 @@ async fn admit_execution_with_publication(
             "execute",
         );
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability for ref binding '{name}': {required_cap}"
-                ))
-            })?;
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &launch_target(caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!(
+                "missing required capability for ref binding '{name}': {required_cap}"
+            ))
+        })?;
     }
 
     let usage_subject = request.usage_subject.clone();
@@ -1788,15 +1802,18 @@ async fn admit_execution_with_publication(
             .map_err(|e| RouteDispatchError::BadRequest(format!("{e:#}")))?;
         let required_cap = format!("ryeos.execute.on_behalf_of.{}", subject.namespace);
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability: {}",
-                    required_cap
-                ))
-            })?;
+        // Acting on behalf of a usage subject names no record, so only a
+        // scope-any entry reaches it.
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &Target::undeclared(),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!("missing required capability: {}", required_cap))
+        })?;
         Some(caller_principal_id.clone())
     } else {
         None
@@ -2358,7 +2375,15 @@ async fn admit_execution_with_publication(
         if !required_caps.is_empty() {
             let cap_refs = required_caps.iter().map(String::as_str).collect::<Vec<_>>();
             let policy = AuthorizationPolicy::require_all(&cap_refs);
-            if state.authorizer.authorize(&caller_scopes, &policy).is_err() {
+            if check_caller(
+                &state.authorizer,
+                caller_grant.as_ref(),
+                &caller_scopes,
+                &policy,
+                &launch_target(caller_grant.as_ref()),
+            )
+            .is_err()
+            {
                 return Ok((
                     StatusCode::FORBIDDEN,
                     json!({

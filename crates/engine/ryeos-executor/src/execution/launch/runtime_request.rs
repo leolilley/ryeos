@@ -917,12 +917,21 @@ fn settle_unattached_runtime(
                         .downcast_ref::<DispatchError>()
                         .map(DispatchError::code)
                         .unwrap_or("pre_runtime_failure");
+                    // The stored error names a code and a step only; the
+                    // redacted reason goes to the diagnostics record.
+                    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+                    super::super::runner::record_engine_error_diagnostics(
+                        state,
+                        thread_id,
+                        "pre_runtime",
+                        cause,
+                    );
                     ryeos_app::thread_lifecycle::ThreadFinalizeParams {
                         thread_id: thread_id.to_owned(),
                         status: "failed".to_owned(),
                         outcome_code: Some(code.to_owned()),
                         result: None,
-                        error: Some(json!({"code": code, "message": format!("{error:#}")})),
+                        error: Some(super::super::runner::typed_failure(code, "pre_runtime")),
                         metadata: None,
                         artifacts: Vec::new(),
                         final_cost: None,
