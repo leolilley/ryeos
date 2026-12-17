@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use lillux::crypto::{DecodePublicKey, PublicKey};
+use lillux::crypto::PublicKey;
 
 use crate::handlers::HandlerRegistry;
 use crate::kind_registry::KindRegistry;

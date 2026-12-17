@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine as _;
 use lillux::DigestParseError;
 use lillux::Sha256Digest;
-use lillux::crypto::{Ed25519SigningKey, Signature, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 

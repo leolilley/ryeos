@@ -6217,7 +6217,6 @@ formats:
         signing_key: &lillux::crypto::Ed25519SigningKey,
         fingerprint: &str,
     ) -> String {
-        use lillux::crypto::Signer;
         use sha2::{Digest, Sha256};
 
         let hash = {

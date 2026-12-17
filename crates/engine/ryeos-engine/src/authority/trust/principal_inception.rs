@@ -11,7 +11,7 @@
 
 use base64::Engine as _;
 use lillux::Sha256Digest;
-use lillux::crypto::{Ed25519SigningKey, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_state::principal_id::PrincipalId;
 use serde::{Deserialize, Serialize};
 

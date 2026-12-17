@@ -108,7 +108,6 @@ mod tests {
 
     #[test]
     fn an_ed25519_key_reads_and_verifies_through_the_one_path() {
-        use lillux::crypto::Signer as _;
         let signing = lillux::crypto::signing_key_from_seed(&[5u8; 32]);
         let text = format!(
             "ed25519:{}",

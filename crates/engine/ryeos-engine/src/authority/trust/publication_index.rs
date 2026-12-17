@@ -18,7 +18,7 @@
 //! the index, which may lag a retire by at most its validity.
 
 use base64::Engine as _;
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::publication::{is_publication_hash, is_publication_id};

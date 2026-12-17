@@ -594,7 +594,7 @@ impl TrustStore {
             node_fingerprint.clone(),
             TrustedSigner {
                 fingerprint: node_fingerprint.clone(),
-                verifying_key: node_key,
+                verifying_key: node_key.clone(),
                 label: Some("node".to_string()),
             },
         );
@@ -671,7 +671,7 @@ impl TrustStore {
                 reason: error.to_string(),
             }
         })?;
-        let mut store = Self::from_registry(node_key, records)?
+        let mut store = Self::from_registry(node_key.clone(), records)?
             .with_succession_chain(&chain)
             .with_principal_records(pins);
         for fingerprint in retired {
@@ -1777,8 +1777,7 @@ pub(crate) fn patch_canonical_ref(err: EngineError, canonical_ref: &str) -> Engi
 mod tests {
     use super::*;
     use crate::contracts::SignatureEnvelope;
-    use lillux::crypto::Signature;
-    use lillux::crypto::{Ed25519SigningKey, Signer};
+    use lillux::crypto::Ed25519SigningKey;
 
     fn sha256_hex(data: &[u8]) -> String {
         lillux::cas::sha256_hex(data)

@@ -1228,8 +1228,6 @@ impl ExternalRelayResponseEnvelope {
         response: &impl Serialize,
         owner_signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Self> {
-        use lillux::crypto::Signer as _;
-
         bootstrap.controller.relay()?;
         ensure!(
             super::encode_channel_public_key(&owner_signing_key.public_key())?
