@@ -133,10 +133,7 @@ fn callee_of(term: &str) -> Option<&'static str> {
         }
         "member_class_and_ceiling(" => "membership_judgement::member_class_and_ceiling",
         "judge_membership(" => "membership_judgement::judge_membership",
-        "admit_member_launch(" => "membership_judgement::admit_member_launch",
-        "delegated_capabilities(" => "membership_judgement::delegated_capabilities",
-        "admit_member_launch_inputs(" => "membership_judgement::admit_member_launch_inputs",
-        "admit_member_callback_start(" => "membership_judgement::admit_member_callback_start",
+        "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
         "service_gate::judge(" => "service_gate::judge",
         _ => return None,
@@ -406,7 +403,7 @@ async fn live_probes() -> Vec<Probe> {
         let answers = match shape_context(&state, signer, forwarder).await {
             Ok(context) => {
                 let mut answers = probe_shape(&state, &context, &operator_key);
-                answers.extend(more_probes::per_shape(&state, &context, PROBE_CAP));
+                answers.extend(more_probes::per_shape(&state, &context));
                 answers
             }
             Err(before) => PROBED_HERE[..8]
@@ -423,7 +420,7 @@ async fn live_probes() -> Vec<Probe> {
         }
     }
     cells.insert(PROBED_HERE[8], callback_cases());
-    for (callee, cases) in more_probes::per_case(&state) {
+    for (callee, cases) in more_probes::per_case() {
         cells.insert(callee, cases);
     }
     probed_here()

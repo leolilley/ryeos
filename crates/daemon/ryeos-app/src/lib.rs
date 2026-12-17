@@ -58,6 +58,8 @@ pub mod external_qualification_local;
 pub mod external_qualification_transcript;
 pub(crate) mod external_supervisor_native;
 pub mod federated_follow;
+#[cfg(any(test, feature = "test-support"))]
+pub mod grant_test_support;
 pub mod graph_replay_report;
 pub mod guest_runtime_upload;
 pub mod handler_context;
@@ -82,8 +84,6 @@ pub mod live_project_path;
 pub mod managed_external_content;
 pub mod managed_external_content_operation;
 pub mod membership_judgement;
-#[cfg(test)]
-mod membership_launch_table_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod membership_test_support;
 pub mod native_headroom;

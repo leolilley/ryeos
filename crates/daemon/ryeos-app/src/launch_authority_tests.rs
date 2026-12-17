@@ -360,3 +360,19 @@ fn a_callback_start_is_judged_as_the_jobs_own_key() {
         "launch_grant_missing"
     );
 }
+
+#[test]
+fn every_route_invoker_form_is_still_made_by_its_producer() {
+    // A form whose producer no longer makes it must leave the list, so the
+    // gate never passes a principal nothing produces.
+    let daemon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (prefix, producers) in ROUTE_INVOKER_PRINCIPAL_FORMS {
+        for producer in *producers {
+            let source = std::fs::read_to_string(daemon.join(producer)).unwrap();
+            assert!(
+                source.contains(&format!("\"{prefix}")),
+                "{producer} no longer makes a `{prefix}` principal"
+            );
+        }
+    }
+}

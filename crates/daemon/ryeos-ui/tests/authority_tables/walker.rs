@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// The checks searched for, as call text. A term that starts with a name is
 /// matched only at a name boundary, and never at its own definition.
-pub const TERMS: [&str; 24] = [
+pub const TERMS: [&str; 21] = [
     "require_admitted_operator(",
     "require_admitted_operator_or_this_node(",
     "require_local_configured_operator(",
@@ -38,10 +38,7 @@ pub const TERMS: [&str; 24] = [
     "refuse_member_launch_capability(",
     "member_class_and_ceiling(",
     "judge_membership(",
-    "admit_member_launch(",
     "delegated_capabilities(",
-    "admit_member_launch_inputs(",
-    "admit_member_callback_start(",
     "member_ceilings_hold(",
     "service_gate::judge(",
 ];

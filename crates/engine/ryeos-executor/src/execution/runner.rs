@@ -6548,8 +6548,8 @@ pub async fn run_and_wait(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<WaitOutcome> {
-    // A member's launch is judged before anything is reserved or written.
-    admit_direct_member_launch(&state, &params)?;
+    // The launch is judged before anything is reserved or written.
+    admit_direct_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // Pre-mint and reserve the launch ID before its row is published. An SSE
@@ -7792,8 +7792,8 @@ pub async fn run_detached(
     mut params: ExecutionParams,
     launch_handoff: Option<&super::launch::LaunchHandoff>,
 ) -> Result<DetachedResult> {
-    // A member's launch is judged before anything is reserved or written.
-    admit_direct_member_launch(&state, &params)?;
+    // The launch is judged before anything is reserved or written.
+    admit_direct_launch(&state, &params)?;
     let mut guard = ExecutionGuard::new(state.clone());
 
     // See `run_and_wait` for the pre-publish launch reservation contract.
@@ -11195,17 +11195,11 @@ pub(crate) fn candidate_evaluation_provenance_from_resume_context(
     ))
 }
 
-/// The membership launch gate for the direct spawn family (fresh waiting and
-/// detached roots, and their recoveries).
-fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
-    super::launch::admit_member_launch_gate(
+/// The launch gate for the direct spawn family (fresh waiting and detached
+/// roots, and their recoveries).
+fn admit_direct_launch(state: &AppState, params: &ExecutionParams) -> Result<()> {
+    super::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            &params.acting_principal,
-            params.handler_context.as_ref(),
-            Some(&params.resolved.resolved_item.canonical_ref),
-            &params.effective_caps,
-        ),
         &ryeos_app::launch_authority::LaunchInputs::for_launch(
             state,
             &params.acting_principal,
@@ -11221,7 +11215,6 @@ fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Res
         ),
         &params.resolved.item_ref,
     )
-    .map(|_| ())
     .map_err(direct_gate_error)
 }
 
@@ -11236,10 +11229,10 @@ fn direct_gate_error(error: super::launch::BuildAndLaunchError) -> anyhow::Error
     }
 }
 
-/// End a recovered thread the membership launch gate refused: its own row is
+/// End a recovered thread the launch gate refused: its own row is
 /// failed with the gate's code, before anything is allocated or spawned for
 /// it. Returns the code.
-fn end_refused_member_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error) -> String {
+fn end_refused_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error) -> String {
     let code = error
         .downcast_ref::<crate::dispatch_error::DispatchError>()
         .and_then(|dispatch| match dispatch {
@@ -11248,7 +11241,7 @@ fn end_refused_member_recovery(guard: &mut ExecutionGuard, error: &anyhow::Error
             }
             _ => None,
         })
-        .unwrap_or_else(|| "membership_judgement_unavailable".to_owned());
+        .unwrap_or_else(|| "launch_authority_unavailable".to_owned());
     guard.fail_thread_with_error(
         &code,
         json!({
@@ -11484,11 +11477,11 @@ async fn run_existing_recovered_thread(
         guard.cleanup();
         return Err(ResumeError::Other(error));
     }
-    // A member's recovered tool is judged again against the current grant,
-    // membership policy and running isolation class; a refusal ends the
-    // thread with the gate's code before any process contact.
-    if let Err(error) = admit_direct_member_launch(&state, &params) {
-        end_refused_member_recovery(&mut guard, &error);
+    // A recovered tool is judged again against the acting key's live grant;
+    // a refusal ends the thread with the gate's code before any process
+    // contact.
+    if let Err(error) = admit_direct_launch(&state, &params) {
+        end_refused_recovery(&mut guard, &error);
         return Err(ResumeError::Other(error));
     }
 
@@ -13255,14 +13248,8 @@ mod member_recovery_tests {
         record.requested_by = Some(format!("fp:{fingerprint}"));
         assert!(record.owner.is_none());
         state.state_store.create_thread_for_test(&record).unwrap();
-        let error = super::super::launch::admit_member_launch_gate(
+        let error = super::super::launch::admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-                record.requested_by.as_deref().unwrap(),
-                None,
-                Some(&launched),
-                &[],
-            ),
             &ryeos_app::launch_authority::LaunchInputs::for_launch(
                 &state,
                 record.requested_by.as_deref().unwrap(),
@@ -13283,22 +13270,17 @@ mod member_recovery_tests {
         }
     }
 
-    /// A recovered member job whose grant was revoked: the recovery claims
+    /// A recovered job whose key's grant was revoked: the recovery claims
     /// its own row, the gate refuses the key the row records, and the row
     /// ends failed with the gate's code, with no scope reserved and no other
     /// row written.
     #[test]
     fn a_refused_recovery_ends_its_own_row_with_the_gate_code() {
         let root = tempfile::tempdir().unwrap();
-        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        ryeos_app::membership_test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let member = ryeos_app::membership_test_support::register_member_key(
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let member = ryeos_app::grant_test_support::register_granted_key(
             &state,
             72,
-            "guest",
             &["ryeos.fetch.item.*".to_owned()],
         );
         let mut record =
@@ -13307,7 +13289,7 @@ mod member_recovery_tests {
             );
         record.requested_by = Some(member.clone());
         state.state_store.create_thread_for_test(&record).unwrap();
-        ryeos_app::membership_test_support::revoke_member_grant(&state, &member);
+        ryeos_app::grant_test_support::revoke_grant(&state, &member);
 
         let ThreadLaunchClaimOutcome::Claimed(claim) =
             ThreadLaunchClaim::acquire(&state, "T-recovered-member").unwrap()
@@ -13322,14 +13304,8 @@ mod member_recovery_tests {
             .unwrap()
             .unwrap();
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&row.item_ref).unwrap();
-        let error = super::super::launch::admit_member_launch_gate(
+        let error = super::super::launch::admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-                row.requested_by.as_deref().unwrap(),
-                None,
-                Some(&launched),
-                &[],
-            ),
             &ryeos_app::launch_authority::LaunchInputs::for_launch(
                 &state,
                 row.requested_by.as_deref().unwrap(),
@@ -13341,11 +13317,8 @@ mod member_recovery_tests {
             &row.item_ref,
         )
         .map_err(direct_gate_error)
-        .expect_err("a revoked member's recovery is refused");
-        assert_eq!(
-            end_refused_member_recovery(&mut guard, &error),
-            "member_grant_not_live"
-        );
+        .expect_err("a revoked key's recovery is refused");
+        assert_eq!(end_refused_recovery(&mut guard, &error), "grant_revoked");
         drop(guard);
         drop(claim);
 

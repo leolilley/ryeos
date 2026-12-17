@@ -58,7 +58,7 @@ impl LaunchInputs {
         capabilities: &[String],
         threads: &[&str],
     ) -> Self {
-        let mut judged = crate::membership_judgement::delegated_capabilities(capabilities);
+        let mut judged = delegated_capabilities(capabilities);
         if let Some(launched) = launched {
             judged.push(ryeos_runtime::authorizer::canonical_cap(
                 &launched.kind,
@@ -156,18 +156,62 @@ impl LaunchRefusal {
     }
 }
 
+/// The principal forms a route invoker gives a launch it makes as the route
+/// itself, each with its producer. Such a principal names no key and holds no
+/// grant: its authority is the route's own signed `authority.capabilities`,
+/// bounded by its bundle's manifest and judged at the route, so the launch
+/// check has nothing to judge. The list is closed: any other principal that is not a
+/// key's fingerprint is refused, never passed unjudged.
+pub const ROUTE_INVOKER_PRINCIPAL_FORMS: &[(&str, &[&str])] = &[
+    // `auth: none` launch and handler routes (`route:<route id>`) and the
+    // anonymous service route (`route:anonymous`).
+    (
+        "route:",
+        &[
+            "ryeos-api/src/routes/invokers/none_invocation.rs",
+            "ryeos-api/src/routes/invokers/service_invocation.rs",
+        ],
+    ),
+    // `auth: hmac` webhook routes (`webhook:hmac:<route id>`).
+    (
+        "webhook:hmac:",
+        &["ryeos-api/src/routes/invokers/hmac_invocation.rs"],
+    ),
+    // Handler routes, which run their handler as the route's own fixed
+    // principal (`route-handler:<bundle>:<route id>`), built only by
+    // `RouteHandlerPrincipal`.
+    (
+        crate::route_handler_principal::ROUTE_HANDLER_PRINCIPAL_PREFIX,
+        &["ryeos-app/src/route_handler_principal.rs"],
+    ),
+];
+
+/// The delegated part of a launch's capabilities: every capability except the
+/// runtime authority a signed manifest mints, which no caller lends and a
+/// composed item can never declare.
+pub fn delegated_capabilities(capabilities: &[String]) -> Vec<String> {
+    capabilities
+        .iter()
+        .filter(|capability| {
+            ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(
+                std::slice::from_ref(*capability),
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether `principal` is a route invoker's own principal (one of the closed
 /// forms the route invokers produce, with a non-empty route id). Such a
 /// principal names no key and holds no grant: its authority is the route's
 /// own signed `authority.capabilities`, judged at the route.
 fn is_route_invoker_principal(principal: &str) -> bool {
-    crate::membership_judgement::ROUTE_INVOKER_PRINCIPAL_FORMS
-        .iter()
-        .any(|(prefix, _)| {
-            principal
-                .strip_prefix(prefix)
-                .is_some_and(|id| !id.is_empty())
-        })
+    ROUTE_INVOKER_PRINCIPAL_FORMS.iter().any(|(prefix, _)| {
+        principal
+            .strip_prefix(prefix)
+            .is_some_and(|id| !id.is_empty())
+    })
 }
 
 /// Judge one launch. `Ok(())` admits it.
