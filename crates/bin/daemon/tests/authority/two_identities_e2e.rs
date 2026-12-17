@@ -263,3 +263,59 @@ async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_other
     let any = assert_admitted(&w, &w.c, &p_thread, "C on P's thread").await;
     assert_eq!(any, own, "C at scope any gets the answer P2 got");
 }
+
+/// `service:threads/cancel` through `/execute` as `key`.
+async fn execute_cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
+    send(
+        w,
+        key,
+        "/execute",
+        serde_json::to_vec(&json!({
+            "item_ref": "service:threads/cancel",
+            "ref_bindings": {},
+            "project_path": null,
+            "parameters": {"thread_id": thread_id},
+            "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+        }))
+        .expect("encode the request"),
+    )
+    .await
+}
+
+/// The same two scope-own identities over `/execute`: no route-level check
+/// turns a scope-own key away before the gate, so each answer equals the one
+/// the gate-only route gives for the same call.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_scope_own_identities_get_the_gate_answers_over_execute_too() {
+    let w = start().await;
+    let p_thread = launch_as(&w, &w.p1).await;
+    let q_thread = launch_as(&w, &w.r).await;
+    for (key, thread, what) in [
+        (&w.p2, &p_thread, "P2 on P's thread"),
+        (&w.q, &q_thread, "Q on Q's thread"),
+        (&w.p2, &q_thread, "P2 on Q's thread"),
+        (&w.q, &p_thread, "Q on P's thread"),
+        (&w.c, &p_thread, "C on P's thread"),
+    ] {
+        let (route_status, _) = cancel(&w, key, thread).await;
+        let (status, body) = execute_cancel(&w, key, thread).await;
+        assert_eq!(
+            status, route_status,
+            "{what}: /execute answers as the gate-only route does: {body:#}"
+        );
+    }
+    // The refused calls are the table's refusal, the admitted ones are not.
+    for (key, thread, what) in [
+        (&w.p2, &q_thread, "P2 on Q's thread"),
+        (&w.q, &p_thread, "Q on P's thread"),
+    ] {
+        let (status, body) = execute_cancel(&w, key, thread).await;
+        let (absent_status, absent_body) = execute_cancel(&w, key, ABSENT_THREAD).await;
+        assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
+        assert_eq!(
+            (status, body.to_string().replace(thread, ABSENT_THREAD)),
+            (absent_status, absent_body.to_string()),
+            "{what} over /execute answers as an absent id"
+        );
+    }
+}
