@@ -2810,6 +2810,10 @@ impl RecordingMockClient {
         self.project_observations.lock().unwrap().clone()
     }
 
+    pub(super) fn recorded_finalized_errors(&self) -> Vec<Option<Value>> {
+        self.finalized_errors.lock().unwrap().clone()
+    }
+
     pub(super) fn recorded_finalizations(
         &self,
     ) -> Vec<(String, ryeos_runtime::ThreadTerminalStatus)> {
