@@ -366,7 +366,7 @@ impl PublicKey {
     }
 
     /// Wrap an Ed25519 verifying key, refusing a small-order key.
-    pub fn from_ed25519(key: ed25519_dalek::VerifyingKey) -> Result<Self, KeyParseError> {
+    pub(crate) fn from_ed25519(key: ed25519_dalek::VerifyingKey) -> Result<Self, KeyParseError> {
         if key.is_weak() {
             return Err(KeyParseError::Malformed {
                 algorithm: KeyAlgorithm::Ed25519,
@@ -414,7 +414,7 @@ impl PublicKey {
     }
 
     /// The Ed25519 library key, for code not yet moved onto this type.
-    pub fn as_ed25519(&self) -> Option<&ed25519_dalek::VerifyingKey> {
+    pub(crate) fn as_ed25519(&self) -> Option<&ed25519_dalek::VerifyingKey> {
         match &self.0 {
             KeyInner::Ed25519(key) => Some(key),
             KeyInner::P256(_) => None,
