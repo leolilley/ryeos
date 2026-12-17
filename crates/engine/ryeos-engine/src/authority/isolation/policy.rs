@@ -432,6 +432,21 @@ pub fn member_tool_enforcement_gap(
         .map(|name| format!("its capability floor does not require `{name}` outright"))
 }
 
+impl super::inspection::IsolationInspection {
+    /// [`member_tool_enforcement_gap`] of the policy the node booted under.
+    pub fn member_tool_enforcement_gap(&self) -> Option<String> {
+        member_tool_enforcement_gap(
+            self.mode,
+            self.backend.selection.is_some(),
+            &self.process_scopes,
+            self.process_scope_readiness
+                .descendant_containment
+                .trusted_process_group,
+            &self.requires_capabilities,
+        )
+    }
+}
+
 impl IsolationHostClass {
     /// [`member_tool_enforcement_gap`] of this declared class.
     pub fn member_tool_enforcement_gap(&self) -> Option<String> {

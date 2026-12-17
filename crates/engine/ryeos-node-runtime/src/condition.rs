@@ -30,6 +30,10 @@ pub enum Condition {
     Custody { accepted: Vec<KeyCustody> },
     /// The key is of one of these algorithms, by tag (`ed25519`, `p256`).
     Algorithm { accepted: Vec<String> },
+    /// The node runs under a host class that enforces what a member's tool
+    /// needs (an enforcing backend, required process scopes and the member
+    /// tool floor), judged from the isolation policy it booted under.
+    HostEnforcesToolLimits {},
 }
 
 impl Condition {
@@ -43,6 +47,7 @@ impl Condition {
             Self::Delegation {} => "delegation",
             Self::Custody { .. } => "custody",
             Self::Algorithm { .. } => "algorithm",
+            Self::HostEnforcesToolLimits {} => "host_enforces_tool_limits",
         }
     }
 
@@ -73,7 +78,10 @@ impl Condition {
                 }
                 Ok(())
             }
-            Self::LocalSocket {} | Self::BrowserSession {} | Self::Delegation {} => Ok(()),
+            Self::LocalSocket {}
+            | Self::BrowserSession {}
+            | Self::Delegation {}
+            | Self::HostEnforcesToolLimits {} => Ok(()),
         }
     }
 }
@@ -166,6 +174,10 @@ pub struct RequestFacts {
     pub custody: Option<(KeyCustody, CustodyProof)>,
     /// The key's algorithm tag.
     pub algorithm: Option<String>,
+    /// The node's running host class enforces what a member's tool needs.
+    /// A fact of the node, set wherever a launch is judged.
+    #[serde(default)]
+    pub host_enforces_tool_limits: bool,
 }
 
 /// A required fact the request does not carry.
@@ -195,6 +207,7 @@ impl Condition {
             delegation,
             custody,
             algorithm,
+            host_enforces_tool_limits,
         } = facts;
         let unmet = |wanted: String, found: String| ConditionUnmet {
             fact: self.fact(),
@@ -266,6 +279,16 @@ impl Condition {
                 Some(found) if accepted.contains(found) => Ok(()),
                 found => Err(unmet(accepted.join(" or "), shown(found.as_deref()))),
             },
+            Self::HostEnforcesToolLimits {} => {
+                if *host_enforces_tool_limits {
+                    Ok(())
+                } else {
+                    Err(unmet(
+                        "a host class that enforces a member's tool limits".to_owned(),
+                        "absent".to_owned(),
+                    ))
+                }
+            }
         }
     }
 }

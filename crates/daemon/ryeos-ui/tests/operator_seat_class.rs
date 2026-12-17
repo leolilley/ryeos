@@ -97,6 +97,13 @@ fn answer_code(answer: &str) -> Option<&str> {
         .and_then(|rest| rest.split(':').next())
 }
 
+/// Whether `answer` is the Surface policy's refusal: once the operator is
+/// reconfigured the seat's key is no longer the operator's, and the policy,
+/// which opens a Surface for the node's operator alone, answers first.
+fn refused_as_not_the_operator(answer: &str) -> bool {
+    answer.contains(ryeos_ui::session_surface_policy::SURFACE_NOT_IN_SESSION_POLICY)
+}
+
 /// The scopes a seat minted through the real launch path holds for these
 /// tests: execution and item reads, and no live-project write.
 fn real_seat_scopes() -> Vec<String> {
@@ -197,31 +204,7 @@ async fn only_the_operators_own_seat_passes_the_operator_check() {
 
 #[tokio::test]
 async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
-    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
-    // The old operator key keeps a membership class that admits the Surface,
-    // so after the reconfiguration its seat still opens and the refusal comes
-    // from the operator check itself, not from Surface admission.
-    let old_operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .expect("fixture operator");
-    ryeos_api::test_support::set_membership_classes_with_surfaces(
-        &mut state,
-        &[(
-            "former-operator",
-            &[
-                "ryeos.fetch.item.*",
-                "ryeos.execute.service.worker-executions/approvals",
-                "ryeos.execute.service.worker-executions/resolve-approval",
-            ],
-            &[ASSISTANT],
-        )],
-    );
-    ryeos_api::test_support::admit_key_into_class(
-        &state,
-        old_operator.signing_key(),
-        "former-operator",
-        &[],
-    );
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
     let operator = test_state::operator_launch_context(&state);
     let own = test_state::live_surface_presentation_as(&state, operator, ASSISTANT, None, None)
         .await
@@ -248,16 +231,14 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         &lillux::crypto::SigningKey::from_bytes(&[0x77; 32]),
     );
     let after = approvals(&state, &own).await;
-    assert_eq!(
-        answer_code(&after),
-        Some("service_refused"),
-        "the open seat is refused by the operator check at its next read: {after}"
+    assert!(
+        refused_as_not_the_operator(&after),
+        "the open seat is refused by the Surface policy at its next read: {after}"
     );
     let decline_after = decline(&state, &own).await;
-    assert_eq!(
-        answer_code(&decline_after),
-        Some("service_refused"),
-        "the same seat's Decline is refused by the operator check: {decline_after}"
+    assert!(
+        refused_as_not_the_operator(&decline_after),
+        "the same seat's Decline is refused by the Surface policy: {decline_after}"
     );
 }
 
@@ -429,49 +410,36 @@ async fn the_decline_reaches_the_resolver_only_from_the_operators_own_seat() {
     );
 }
 
-/// A member's projectless seat reaches the Decline and is refused by the
-/// service's own operator-only class, never by a live-project write check:
-/// ruling 1.254 runs the act projectless before any service check.
+/// A member key's seat never opens: no Surface is admitted for a key that
+/// is not the node's operator, whatever its grant holds, so its Decline is
+/// never reached.
 #[tokio::test]
-async fn a_members_projectless_decline_is_refused_operator_only_not_for_live_write() {
-    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles();
-    ryeos_api::test_support::set_membership_classes_with_surfaces(
-        &mut state,
-        &[(
-            "assistant-member",
-            &[
-                "ryeos.fetch.item.*",
-                "ryeos.execute.service.worker-executions/approvals",
-                "ryeos.execute.service.worker-executions/resolve-approval",
-            ],
-            &[ASSISTANT],
-        )],
-    );
-    let member = ryeos_api::test_support::admit_key_into_class(
+async fn a_members_seat_is_refused_before_it_opens() {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles();
+    let member = ryeos_api::test_support::admit_key(
         &state,
         &lillux::crypto::SigningKey::from_bytes(&[0x5c; 32]),
-        "assistant-member",
-        &[],
+        &[
+            "ryeos.fetch.item.*",
+            "ryeos.execute.service.worker-executions/approvals",
+            "ryeos.execute.service.worker-executions/resolve-approval",
+        ],
     );
-    let seat = test_state::live_surface_presentation_as(
+    let refused = test_state::live_surface_presentation_as(
         &state,
         HandlerContext::new(member.clone(), real_seat_scopes(), true),
         ASSISTANT,
         Some(member),
         None,
     )
-    .await
-    .expect("the member's class admits the assistant Surface");
-    let state = Arc::new(state);
-    let answer = decline(&state, &seat).await;
+    .await;
+    let error = match refused {
+        Ok(seat) => panic!("a member key opened a seat: session {}", seat.0),
+        Err(error) => format!("{error:#}"),
+    };
     assert!(
-        !answer.contains("capability_required"),
-        "a projectless service act needs no live-project write: {answer}"
-    );
-    assert!(
-        answer.contains("absent from the compiled binding")
-            || answer_code(&answer) == Some("service_refused"),
-        "a member's Decline is refused by the operator-only class: {answer}"
+        error.contains(ryeos_ui::session_surface_policy::SURFACE_NOT_IN_SESSION_POLICY),
+        "the member's mint is refused by the Surface policy: {error}"
     );
 }
 
@@ -535,9 +503,9 @@ fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
 /// exist, the handler refuses it, so nothing is written (a registering leg
 /// would write the local operator's registry under the process app root, so
 /// the success leg is the daemon e2e). The same key's hosted-lane seat, a
-/// second admitted operator's seat and a member key's seat are each refused
-/// before anything is written: by the class, or by the handler's first check,
-/// the operator-seat predicate.
+/// second admitted operator's seat are each refused before anything is
+/// written, by the handler's first check, the operator-seat predicate; a
+/// member key's seat never opens.
 #[tokio::test]
 async fn registering_a_folder_is_the_operators_own_seat_alone() {
     // A second admitted operator: an active operator-role signer beside the
@@ -546,28 +514,19 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
     // "configured local operator required"), so its own seat is a hosted-lane
     // one, which never carries the operator seat.
     let (second_key, second_record) = second_operator();
-    let (_tmp, _owner, mut state) = test_state::build_test_state_with_live_bundles_and(|engine| {
+    let (_tmp, _owner, state) = test_state::build_test_state_with_live_bundles_and(|engine| {
         engine.trust_store = engine
             .trust_store
             .with_registry_record_for_tests(second_record);
     });
-    ryeos_api::test_support::set_membership_classes_with_surfaces(
-        &mut state,
-        &[(
-            "node-member",
-            &[
-                "ryeos.fetch.item.*",
-                "ryeos.execute.service.projects/add",
-                "ryeos.execute.service.projects/list",
-            ],
-            &[NODE],
-        )],
-    );
-    let member_key = ryeos_api::test_support::admit_key_into_class(
+    let member_key = ryeos_api::test_support::admit_key(
         &state,
         &lillux::crypto::SigningKey::from_bytes(&[0x7d; 32]),
-        "node-member",
-        &[],
+        &[
+            "ryeos.fetch.item.*",
+            "ryeos.execute.service.projects/add",
+            "ryeos.execute.service.projects/list",
+        ],
     );
     let operator = test_state::local_operator_context(&state, real_seat_scopes());
     let own = test_state::live_surface_presentation_as(&state, operator.clone(), NODE, None, None)
@@ -613,8 +572,11 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
         Some(member_key),
         None,
     )
-    .await
-    .expect("the member's class admits the Node Surface");
+    .await;
+    assert!(
+        member.is_err(),
+        "a member key's seat on the Node Surface never opens"
+    );
     let state = Arc::new(state);
     let folder = tempfile::TempDir::new().expect("folder to register");
 
@@ -638,10 +600,5 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
     assert!(
         refused_before_any_write(&second_answer),
         "a second admitted operator's seat is refused: {second_answer}"
-    );
-    let member_answer = register_root(&state, &member, folder.path()).await;
-    assert!(
-        refused_before_any_write(&member_answer),
-        "a member key's seat is refused: {member_answer}"
     );
 }
