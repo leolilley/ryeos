@@ -376,7 +376,7 @@ mod tests {
         ReceivedProductEvidence {
             schema: RECEIVED_PRODUCT_SCHEMA.into(),
             owner_principal: format!("fp:{}", "a".repeat(64)),
-            origin_verifying_key: *TestSigner::new().verifying_key().raw_bytes(),
+            origin_verifying_key: TestSigner::new().verifying_key().raw_bytes().try_into().unwrap(),
         }
     }
 
