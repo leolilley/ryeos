@@ -160,7 +160,8 @@ async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() 
 
 #[tokio::test]
 async fn a_reader_at_scope_any_reads_a_foreign_signed_thread() {
-    let (_tmp, _state_owner, state) = build_test_state();
+    ryeos_engine::skip_without_live_bundles!();
+    let (_tmp, _state_owner, state) = build_test_state_with_live_bundles();
     let operator = local_operator_context(&state, Vec::new());
     let foreign = format!("fp:{}", "f".repeat(64));
     assert_ne!(foreign, operator.fingerprint);
