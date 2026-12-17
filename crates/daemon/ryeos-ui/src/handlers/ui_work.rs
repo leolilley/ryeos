@@ -278,8 +278,9 @@ pub async fn handle_approval_history(
         Some("current") => caller.project_query_identity()?,
         _ => None,
     };
-    // A key that acts for no identity is refused by cause before any read.
-    caller.require_identity(&state)?;
+    // The history store reads one owner's page: the caller's own identity,
+    // whatever scope admitted the call.
+    let identity = caller.require_identity(&state)?;
     let cursor = match params.get("cursor") {
         None | Some(Value::Null) => ryeos_app::state_store::ApprovalHistoryCursor::default(),
         Some(Value::String(text)) => serde_json::from_str(text).map_err(|_| {
@@ -296,7 +297,7 @@ pub async fn handle_approval_history(
     };
     // The caller's own threads, newest first; a page of them is read per call.
     let scope = ryeos_app::thread_lifecycle::ThreadListFilter {
-        owner: caller.list_owner(&state)?,
+        owner: Some(identity),
         project_roots: project_root.map(|root| vec![root]),
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
         ..Default::default()

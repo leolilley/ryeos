@@ -7555,28 +7555,28 @@ rows:
     thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:conflict
-    g02_exact: stopped:not_found
+    g02_exact: stopped:conflict
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
+    g04_other: stopped:conflict
     g05_second_key: stopped:conflict
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: stopped:conflict
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:conflict
-    g02_exact: admit
+    g02_exact: stopped:conflict
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:conflict
     g05_second_key: stopped:conflict
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
+    g06_remote_principal: stopped:conflict
+    g07_remote_node: stopped:conflict
+    g08_class: stopped:conflict
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
   changes_with: AR-19a
   not_reached: the gate judges the capability and the named thread's owner; the input names an occurrence id the planted thread does not hold, so every caller the gate admits stops at the handler's occurrence lookup (not a defect)
 - kind: service
@@ -8269,13 +8269,13 @@ rows:
     thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
+    g04_other: admit
     g05_second_key: admit
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8290,7 +8290,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
   changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/timeline/raw
@@ -8301,13 +8301,13 @@ rows:
     to_chain_seq: 1
   today:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
+    g04_other: admit
     g05_second_key: admit
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8322,7 +8322,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
   changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/timeline/thread
@@ -8331,13 +8331,13 @@ rows:
     chain_root_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
+    g04_other: admit
     g05_second_key: admit
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8352,7 +8352,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
   changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/view-sets/resume
@@ -8475,13 +8475,13 @@ rows:
     thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: admit
-    g02_exact: stopped:not_found
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:not_found
+    g04_other: admit
     g05_second_key: admit
     g06_remote_principal: stopped:not_found
     g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8496,7 +8496,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
   changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/work/list
