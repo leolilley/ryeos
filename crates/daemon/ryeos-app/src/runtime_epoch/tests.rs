@@ -225,3 +225,21 @@ fn the_shipped_tree_holds_the_epoch_the_hand_constant_held_at_the_switch() {
         crate::runtime_db::runtime_operator_schema_epoch_for_tests()
     );
 }
+
+#[test]
+fn the_signed_note_names_no_runtime_epoch_number() {
+    // The note is a signed item; a number in it would need a re-sign each time
+    // the epoch moves. Its historical per-epoch prose is not the current value.
+    let note = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.ryeos/knowledge/ryeos/development/persistence-schema-evolution.md");
+    let text = fs::read_to_string(&note).unwrap();
+    let marker = "the owned runtime SQLite operator schema epoch";
+    let start = text.find(marker).expect("the note names the runtime epoch");
+    let item = &text[start..];
+    let end = item.find("\n\n").expect("the bullet ends at a blank line");
+    let bullet = &item[..end];
+    assert!(
+        !bullet.bytes().any(|byte| byte.is_ascii_digit()),
+        "the runtime epoch's bullet names a number: {bullet}"
+    );
+}

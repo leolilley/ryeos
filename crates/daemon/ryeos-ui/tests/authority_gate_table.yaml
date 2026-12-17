@@ -895,12 +895,6 @@ sites:
   callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
-  function: authorize_candidate_operation_refs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: owned_session
   term: ctx.require_owner(
   calls: 1
@@ -1542,12 +1536,6 @@ sites:
   calls: 1
   callee: HandlerContext::is_owner
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
-  function: require_scope
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: require_admitted_operator(
@@ -1559,12 +1547,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/execution_policy.rs
-  function: authorize_live_project_access
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/execution_policy.rs
   function: authorize_operator_vault_exposure
@@ -2057,12 +2039,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/project_registry.rs
-  function: holds_live_project_write
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/provider_inventory.rs
   function: run_provider_inventory
