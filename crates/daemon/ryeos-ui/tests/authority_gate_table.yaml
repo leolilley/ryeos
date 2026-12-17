@@ -1549,12 +1549,6 @@ sites:
   callee: TrustStore::speaks_for
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/execution_policy.rs
-  function: authorize_live_project_access
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/execution_policy.rs
   function: authorize_operator_vault_exposure
   term: .authorize(
   calls: 1
@@ -2045,12 +2039,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/project_registry.rs
-  function: holds_live_project_write
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/provider_inventory.rs
   function: run_provider_inventory

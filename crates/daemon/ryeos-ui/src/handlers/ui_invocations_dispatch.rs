@@ -1804,6 +1804,7 @@ pub(crate) fn prepare_item_ref(
         logical_project: ryeos_app::project_registry::live_logical_project(
             state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             project_path,
         ),
@@ -3458,7 +3459,7 @@ mod tests {
         };
         let scopes = vec!["ryeos.execute.service.*".to_owned()];
         assert!(!ryeos_app::project_registry::holds_live_project_write(
-            &state, &scopes
+            &state, None, &scopes, &canonical
         ));
         let mut launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
@@ -3471,7 +3472,7 @@ mod tests {
             let binding = &mut Arc::make_mut(&mut launch.compiled_binding).binding;
             binding.principal_id = key.clone();
             binding.signer_project = ryeos_app::project_registry::live_logical_project(
-                &state, &key, &scopes, &canonical,
+                &state, &key, None, &scopes, &canonical,
             );
         }
         launch.granted_caps = scopes.clone();
@@ -3522,6 +3523,7 @@ mod tests {
             ryeos_app::project_registry::live_logical_project(
                 &state,
                 &key,
+                None,
                 &session.granted_caps,
                 &canonical
             ),
