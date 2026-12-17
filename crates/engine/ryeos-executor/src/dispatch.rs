@@ -2915,22 +2915,28 @@ pub(crate) async fn dispatch_method(
             {
                 return Err(map_method_error(kind, method_name, error));
             }
-            return Err(DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!(
+            return Err(method_run_failed(
+                state,
+                &thread_id,
+                kind,
+                method_name,
+                &format!(
                     "exit_code={}, stderr={}",
                     result.exit_code,
                     result.stderr.trim()
                 ),
-            });
+            ));
         }
 
         let batch_result = decode_method_runtime_result(runtime_protocol, &result.stdout)
-            .map_err(|e| DispatchError::MethodFailed {
-                kind: kind.to_string(),
-                method: method_name.to_string(),
-                reason: format!("failed to parse MethodCallResult: {e}"),
+            .map_err(|e| {
+                method_run_failed(
+                    state,
+                    &thread_id,
+                    kind,
+                    method_name,
+                    &format!("failed to parse MethodCallResult: {e}"),
+                )
             })?;
 
         // The runtime must echo back the dispatched kind/method. A mismatch
@@ -3153,8 +3159,13 @@ pub(crate) fn finalize_method_thread_with_params(
 pub(crate) fn finalize_child_link_failure_if_current(
     state: &AppState,
     thread_id: &str,
-    error: Value,
+    code: &str,
+    reason: &str,
 ) -> anyhow::Result<ryeos_app::thread_lifecycle::FinalizeCreatedUnattachedOutcome> {
+    // The stored error names a code and a step only; the redacted reason goes
+    // to the thread's diagnostics record.
+    crate::execution::runner::record_reason_text(state, thread_id, "link", reason);
+    let error = crate::execution::runner::typed_failure(code, "link");
     let mut params = finalize_params(thread_id, "failed", Some(error));
     params.outcome_code = Some("child_link_failed".to_string());
     state
@@ -3181,10 +3192,8 @@ pub(crate) fn settle_child_after_failed_admission(
     if let Err(cleanup_error) = finalize_child_link_failure_if_current(
         state,
         thread_id,
-        json!({
-            "code": "child_link_failed",
-            "reason": format!("{error:#}"),
-        }),
+        "child_link_failed",
+        &format!("{error:#}"),
     ) {
         tracing::error!(
             thread_id,
@@ -3225,6 +3234,27 @@ fn map_method_error(
             method: method.to_string(),
             reason,
         },
+    }
+}
+
+/// The fixed `reason` of a method run that failed in the process (an exit
+/// status, unreadable output). The detail goes to the thread's diagnostics
+/// record, not to the caller.
+const METHOD_RUN_FAILED_REASON: &str =
+    "the method run failed at step `run`; the reason is in the thread's diagnostics";
+
+fn method_run_failed(
+    state: &ryeos_app::state::AppState,
+    thread_id: &str,
+    kind: &str,
+    method: &str,
+    detail: &str,
+) -> DispatchError {
+    crate::execution::runner::record_reason_text(state, thread_id, "run", detail);
+    DispatchError::MethodFailed {
+        kind: kind.to_string(),
+        method: method.to_string(),
+        reason: METHOD_RUN_FAILED_REASON.to_owned(),
     }
 }
 
@@ -3833,9 +3863,18 @@ fn admit_tool_node_requirements(
                 .downcast_ref::<ryeos_app::node_requirement_admission::NodeRequirementRefused>()
             {
                 Some(refused) => DispatchError::NodeRequirementRefused(refused.clone()),
-                None => DispatchError::CapabilityRejected {
-                    reason: format!("{error:#}"),
-                },
+                None => {
+                    // The cause stays in the node log; the caller is told the
+                    // admission step that refused.
+                    tracing::warn!(
+                        item_ref = %item_ref,
+                        error = %format!("{error:#}"),
+                        "node requirement admission failed"
+                    );
+                    DispatchError::CapabilityRejected {
+                        reason: "node requirement admission failed".to_owned(),
+                    }
+                }
             }
         })
 }

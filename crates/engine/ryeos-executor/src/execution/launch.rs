@@ -8961,22 +8961,20 @@ async fn run_claimed_thread_row_inner(
                 .downcast_ref::<DispatchError>()
                 .map(DispatchError::code)
                 .unwrap_or("pre_runtime_failure");
-            // Pre-runtime failure (launch preparation, secret resolution, materialization,
-            // builder): record the real cause into `error` — the ONLY field the
-            // terminal `thread_failed` braid event persists — not `result`,
-            // which is dropped. Without this the operator only ever sees a bare
-            // "failed" and is locked out of why the thread died. `{err:#}` keeps
-            // the full cause chain (e.g. "missing required secret …").
+            // Pre-runtime failure (launch preparation, secret resolution,
+            // materialization, builder): the stored error names a code and a
+            // step only. The redacted cause chain goes to the thread's
+            // diagnostics record, which a caller holding the diagnostics
+            // capability reads.
+            let cause: &(dyn std::error::Error + 'static) = err.as_ref();
+            super::runner::record_engine_error_diagnostics(state, &thread_id, "pre_runtime", cause);
             let _ = state.threads.finalize_thread_owned(
                 &ThreadFinalizeParams {
                     thread_id: thread_id.clone(),
                     status: "failed".to_string(),
                     outcome_code: Some(terminal_code.to_string()),
                     result: None,
-                    error: Some(json!({
-                        "code": terminal_code,
-                        "message": format!("{err:#}"),
-                    })),
+                    error: Some(super::runner::typed_failure(terminal_code, "pre_runtime")),
                     metadata: None,
                     artifacts: Vec::new(),
                     final_cost: None,
@@ -9139,10 +9137,14 @@ async fn run_claimed_thread_row_inner(
                     }
                     .await;
                     if let Err(error) = &resumed {
-                        next_failure.error = Some(json!({
-                            "code": "launch_failure",
-                            "message": format!("{error:#}"),
-                        }));
+                        super::runner::record_reason_text(
+                            state,
+                            &thread_id,
+                            "resume",
+                            &format!("{error:#}"),
+                        );
+                        next_failure.error =
+                            Some(super::runner::typed_failure("launch_failure", "resume"));
                     }
                     if resumed.is_ok() {
                         next_lifecycle.disarm();
