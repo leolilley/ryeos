@@ -280,7 +280,7 @@ def obtain(cache: Path, artifact: tuple[str, str, str], offline: bool) -> Path:
         raise RuntimeError(f"download staging path is not a regular file: {temporary}")
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "Ryeos-local-inference-release-authoring/1"},
+        headers={"User-Agent": "RyeOS-local-inference-release-authoring/1"},
     )
     try:
         with urllib.request.urlopen(request) as response, temporary.open("xb") as output:
