@@ -32,7 +32,7 @@ fn profile_limits(profile: &str) -> Result<Limits> {
         .join(format!("{profile}.yaml"));
     let text = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?);
     let doc: serde_yaml::Value = serde_yaml::from_str(&text)?;
-    let l = &doc["external_content"]["limits"];
+    let l = &doc["policies"]["external_content"]["limits"];
     let n = |k: &str| -> Result<u64> {
         l[k].as_u64()
             .with_context(|| format!("{profile}: no limit {k}"))
