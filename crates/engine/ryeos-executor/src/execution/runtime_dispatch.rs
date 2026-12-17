@@ -1590,7 +1590,13 @@ fn enforce_callback_caps(
     }
 
     let policy = AuthorizationPolicy::require_all(&[&required]);
-    if authorizer.authorize(effective_caps, &policy).is_err() {
+    if authorizer
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(effective_caps),
+            &policy,
+        )
+        .is_err()
+    {
         return Err(crate::dispatch_error::DispatchError::MissingCap { required });
     }
     Ok(())
