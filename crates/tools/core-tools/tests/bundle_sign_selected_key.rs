@@ -94,7 +94,7 @@ fn bundle_sign_signs_a_fixture_bundle_with_the_key_it_is_given() {
             .join("PUBLISHER_DEV.pem"),
     )
     .expect("development publisher key");
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let tmp = tempfile::tempdir().unwrap();
     let registry = registry_signed_by(tmp.path(), &key);
 

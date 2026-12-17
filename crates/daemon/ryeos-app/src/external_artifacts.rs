@@ -120,10 +120,7 @@ pub(crate) fn verify_retained_lifecycle_declaration(
             wrong_length: "retained lifecycle public verifier length changed",
             malformed: "retained lifecycle public verifier is malformed",
         },
-    )?
-    .as_ed25519()
-    .copied()
-    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    )?;
     let verified = ryeos_bundle::manifest::verify_retained_manifest_bytes(
         signed_manifest,
         &source.bundle_name,
@@ -223,10 +220,7 @@ pub(crate) fn verify_retained_lifecycle_closure(
             wrong_length: "retained lifecycle verifier length changed",
             malformed: "retained lifecycle verifier is malformed",
         },
-    )?
-    .as_ed25519()
-    .copied()
-    .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    )?;
     for executable in &source.executables {
         let signed_manifest_ref = cas
             .get_blob_bounded(
@@ -302,10 +296,7 @@ pub(crate) fn publish_retained_lifecycle_artifacts(
         verifier_key.fingerprint().to_hex() == capture.signer_fingerprint,
         "captured lifecycle verifier differs from admitted signer"
     );
-    let verifier = verifier_key
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+    let verifier = verifier_key;
     let target = lillux::platform::current_binary_target()?;
     let mut executables = Vec::with_capacity(capture.executables.len());
     for item in &capture.executables {

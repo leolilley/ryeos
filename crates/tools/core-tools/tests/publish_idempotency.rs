@@ -374,6 +374,6 @@ fn publish_rotates_bundle_manifest_before_source_unit_validation() {
     .expect("published manifest signature");
     assert_eq!(
         signature.signer_fingerprint,
-        lillux::signature::compute_fingerprint(&replacement_key.verifying_key())
+        lillux::signature::compute_fingerprint(&replacement_key.public_key())
     );
 }

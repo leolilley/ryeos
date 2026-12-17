@@ -1010,9 +1010,7 @@ pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::PublicKey> {
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid signing_key: {detail}"),
         },
     )?;
-    key.as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("signing_key must start with ed25519:"))
+    key
 }
 
 #[cfg(test)]

@@ -122,7 +122,7 @@ mod tests {
             key.fingerprint().to_hex(),
             lillux::crypto::fingerprint(&verifying)
         );
-        assert_eq!(key.as_ed25519().copied().unwrap(), verifying);
+        assert_eq!(key, verifying);
     }
 
     #[test]

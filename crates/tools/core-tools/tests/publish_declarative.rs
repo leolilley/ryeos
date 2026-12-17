@@ -151,7 +151,7 @@ fn run_publish_once_with_trust(
 }
 
 fn trust_store_for_key(key: &Ed25519SigningKey, label: &str) -> TrustStore {
-    let verifying_key = key.verifying_key();
+    let verifying_key = key.public_key();
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: compute_fingerprint(&verifying_key),
         verifying_key,
@@ -236,7 +236,7 @@ fn declarative_publish_requires_trust_for_registry_signed_by_different_key() {
     assert!(report.sign_report.failed.is_empty());
     assert_eq!(
         report.author_fingerprint,
-        compute_fingerprint(&author_key.verifying_key()),
+        compute_fingerprint(&author_key.public_key()),
         "bundle source should be signed by the author key, not the registry key"
     );
     assert!(

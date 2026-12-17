@@ -138,10 +138,7 @@ impl RetainedRuntimeSnapshotProductionBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained snapshot producer signer changed"
         );
-        let key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let key = signer_key;
         ensure!(
             !self.signed_source.is_empty()
                 && self.signed_source.len()

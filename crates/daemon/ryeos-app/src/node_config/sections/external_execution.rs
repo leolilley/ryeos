@@ -734,10 +734,7 @@ impl RetainedExternalExecutionBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained placement signer key changed"
         );
-        let verifying_key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let verifying_key = signer_key;
         let (body, _) = lillux::signature::strip_canonical_signature_with_envelope(
             &self.signed_source,
             "#",

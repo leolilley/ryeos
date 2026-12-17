@@ -797,7 +797,7 @@ mod tests {
         let target = node();
         let source_key = *source.identity.verifying_key();
         let source_fp = source.identity.principal_id();
-        let trust = move |fp: &str| (fp == source_fp).then_some(source_key);
+        let trust = move |fp: &str| (fp == source_fp).then_some(source_key.clone());
         let imported = import_archive(
             target.app.path(),
             &target.identity,
@@ -878,7 +878,7 @@ mod tests {
         let other = node();
         let other_key = *other.identity.verifying_key();
         let claimed = source.identity.principal_id();
-        let wrong_key = move |fp: &str| (fp == claimed).then_some(other_key);
+        let wrong_key = move |fp: &str| (fp == claimed).then_some(other_key.clone());
         assert!(
             import_archive(
                 target.app.path(),
@@ -893,7 +893,7 @@ mod tests {
         // key breaks the signature; so does corrupting a file's bytes.
         let source_key = *source.identity.verifying_key();
         let source_fp = source.identity.principal_id();
-        let trust = move |fp: &str| (fp == source_fp).then_some(source_key);
+        let trust = move |fp: &str| (fp == source_fp).then_some(source_key.clone());
         let parsed = parse_archive(&archive).unwrap();
         let mut forged = parsed.manifest.clone();
         forged.bundle_id = "other-bundle".to_owned();

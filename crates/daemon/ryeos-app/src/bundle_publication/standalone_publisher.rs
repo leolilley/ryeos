@@ -963,10 +963,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -987,10 +984,7 @@ impl StandalonePublisherProof {
         let qualification_key = crate::keys::raw_key(
             &policy.qualification_signer_public_key,
             "qualification signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         Ok(Self {
             cas,
             policy,
@@ -1074,10 +1068,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         anyhow::ensure!(
             lillux::crypto::fingerprint(&build_key)
                 == self.policy.substrate_build_signer_fingerprint,
@@ -1260,10 +1251,7 @@ impl BundleReleaseEvidenceProof for StandalonePublisherProof {
         let build_key = crate::keys::raw_key(
             &self.policy.substrate_build_signer_public_key,
             "substrate build signer public key is invalid",
-        )?
-        .as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        )?;
         for (result, witness_hash) in [
             (accepted, &generation.selected_product_witness),
             (

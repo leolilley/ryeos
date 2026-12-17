@@ -1133,7 +1133,7 @@ fn resolve_publish_owner(
     trust_store: &ryeos_engine::trust::TrustStore,
 ) -> String {
     explicit_owner.unwrap_or_else(|| {
-        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.public_key());
         trust_store
             .get(&fp)
             .and_then(|signer| signer.label.clone())
@@ -1597,7 +1597,7 @@ mod tests {
         let operator = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1686,7 +1686,7 @@ mod tests {
         let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1836,7 +1836,7 @@ mod tests {
             let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &system,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -1967,7 +1967,7 @@ mod tests {
         let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             &fixture.system,
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -2016,11 +2016,11 @@ mod tests {
     #[test]
     fn bundle_publish_owner_defaults_to_pinned_signer_label() {
         let key = Ed25519SigningKey::generate();
-        let fp = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fp,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: Some("user".to_string()),
             },
         ]);

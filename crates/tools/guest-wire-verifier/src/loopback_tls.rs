@@ -166,7 +166,7 @@ impl EphemeralPki {
         let root_spec = CertSpec {
             subject_cn: "ryeos guest-wire root",
             issuer_cn: "ryeos guest-wire root",
-            subject_public: root_key.public_key().raw_bytes(),
+            subject_public: root_key.public_key().raw_bytes().try_into().unwrap(),
             extensions: vec![
                 extension(OID_BASIC_CONSTRAINTS, true, &seq(&[&tlv(0x01, &[0xff])])),
                 // keyCertSign (bit 5) | cRLSign (bit 6): 0b0000_0110, one unused bit.
@@ -178,7 +178,7 @@ impl EphemeralPki {
         let leaf_spec = CertSpec {
             subject_cn: "ryeos guest-wire loopback",
             issuer_cn: "ryeos guest-wire root",
-            subject_public: leaf_key.public_key().raw_bytes(),
+            subject_public: leaf_key.public_key().raw_bytes().try_into().unwrap(),
             extensions: vec![
                 // cA defaults to FALSE, so DER encodes an empty sequence.
                 extension(OID_BASIC_CONSTRAINTS, false, &seq(&[])),

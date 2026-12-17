@@ -316,9 +316,7 @@ fn decode_node_key(input: &str) -> Result<PublicKey> {
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid ed25519 public key: {detail}"),
         },
     )?;
-    key.as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("must start with ed25519:"))
+    key
 }
 
 /// What the operator asks a descriptor to say.

@@ -102,7 +102,5 @@ pub(crate) fn retained_verifier(
         key.fingerprint().to_hex() == signer.signer_fingerprint,
         "retained recipe verifier differs from fingerprint"
     );
-    key.as_ed25519()
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))
+    key
 }

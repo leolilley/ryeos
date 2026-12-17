@@ -78,7 +78,7 @@ fn registry_signed_by(root: &Path, key: &Ed25519SigningKey) -> PathBuf {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn trusting(keys: &[&Ed25519SigningKey]) -> ryeos_engine::trust::TrustStore {
@@ -90,7 +90,7 @@ fn trusting(keys: &[&Ed25519SigningKey]) -> ryeos_engine::trust::TrustStore {
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.verifying_key().as_bytes()
+                    key.public_key().as_bytes()
                 )
             ),
             label: "test".to_string(),
@@ -207,7 +207,7 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
 
     // The executor manifest verifies with B as its signer, and with B alone.
     let manifest = std::fs::read_to_string(ai.join("refs/bundles/manifest")).unwrap();
-    let verifying_b = key_b.verifying_key();
+    let verifying_b = key_b.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &manifest,
         |candidate| (candidate == fp_b).then_some(verifying_b),

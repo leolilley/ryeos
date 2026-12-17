@@ -263,12 +263,7 @@ fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::PublicKey)> {
             malformed: "invalid public node key",
         },
     )?;
-    Ok((
-        fingerprint,
-        key.as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?,
-    ))
+    Ok((fingerprint, key))
 }
 
 #[cfg(test)]
