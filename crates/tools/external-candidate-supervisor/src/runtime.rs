@@ -1866,7 +1866,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: encode_channel_public_key(
-                &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode([7_u8; 32]),
@@ -1893,7 +1893,7 @@ mod tests {
 
     fn binding(
         bootstrap: &ExternalSupervisorBootstrap,
-        supervisor: &lillux::crypto::SigningKey,
+        supervisor: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutionChannelBinding {
         let issued_at_ms = lillux::time::timestamp_millis();
         ExecutionChannelBinding {
@@ -3350,7 +3350,7 @@ mod tests {
     fn handshake_frames() -> HandshakeFrames {
         use ryeos_state::external_execution::{ChannelDirection, ExecutionFrame};
 
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[61; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
         let bootstrap = bootstrap("lease-handshake", lillux::time::timestamp_millis() + 60_000);
         let binding = binding(&bootstrap, &supervisor);
         let boot_id = "01234567-89ab-cdef-0123-456789abcdef".to_owned();

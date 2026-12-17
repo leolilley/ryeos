@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -218,7 +218,7 @@ fn canonical_body<T: Serialize>(body: &T) -> Result<String> {
     Ok(lillux::canonical_json(&serde_json::to_value(body)?)?)
 }
 
-fn write_signed<T: Serialize>(path: &Path, node_key: &SigningKey, body: T) -> Result<()> {
+fn write_signed<T: Serialize>(path: &Path, node_key: &Ed25519SigningKey, body: T) -> Result<()> {
     let signature = encode_signature(&node_key.sign(canonical_body(&body)?.as_bytes()));
     let bytes = serde_json::to_vec_pretty(&SignedDocument { body, signature })?;
     if let Some(parent) = path.parent() {
@@ -241,7 +241,7 @@ fn record_present(path: &Path) -> Result<bool> {
 
 fn read_signed<T: DeserializeOwned + Serialize>(
     path: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<T>> {
     let bytes = match lillux::read_regular_file_bounded_no_follow(path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
@@ -261,10 +261,7 @@ fn read_signed<T: DeserializeOwned + Serialize>(
     Ok(Some(document.body))
 }
 
-fn read_not_reapplied_at(
-    path: &Path,
-    node_key: &VerifyingKey,
-) -> Result<Option<NotReappliedRecord>> {
+fn read_not_reapplied_at(path: &Path, node_key: &PublicKey) -> Result<Option<NotReappliedRecord>> {
     let record: Option<NotReappliedRecord> = read_signed(path, node_key)?;
     if let Some(record) = &record {
         validate_not_reapplied(record)?;
@@ -272,7 +269,7 @@ fn read_not_reapplied_at(
     Ok(record)
 }
 
-fn read_acceptances_at(path: &Path, node_key: &VerifyingKey) -> Result<Option<AcceptanceRecord>> {
+fn read_acceptances_at(path: &Path, node_key: &PublicKey) -> Result<Option<AcceptanceRecord>> {
     let record: Option<AcceptanceRecord> = read_signed(path, node_key)?;
     if let Some(record) = &record {
         validate_acceptances(record)?;
@@ -305,7 +302,7 @@ pub fn load_acceptances(app_root: &Path) -> Result<Option<AcceptanceRecord>> {
 }
 
 /// The node's own signing key, read from its volume.
-pub fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
+pub fn load_node_signing_key(app_root: &Path) -> Result<Ed25519SigningKey> {
     let path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(&path)
@@ -320,7 +317,7 @@ pub fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
 /// state lock.
 pub fn record_not_reapplied(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     entries: Vec<NotReappliedSection>,
 ) -> Result<()> {
     if entries.is_empty() {
@@ -399,7 +396,7 @@ pub fn plan_acceptances(
 /// state lock.
 pub fn write_acceptances(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     accepted: &[AcceptedSection],
     request_digest: &str,
 ) -> Result<Vec<ShippedAcceptance>> {
@@ -530,8 +527,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn values(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
@@ -555,7 +552,7 @@ mod tests {
 
     /// A node whose generation was replaced: `isolation` was the operator's
     /// and now holds the shipped value.
-    fn node_with_record(shipped: &Value) -> (tempfile::TempDir, SigningKey) {
+    fn node_with_record(shipped: &Value) -> (tempfile::TempDir, Ed25519SigningKey) {
         let root = tempfile::tempdir().unwrap();
         let node = key(1);
         record_not_reapplied(root.path(), &node, vec![entry("isolation", shipped)]).unwrap();
@@ -565,7 +562,7 @@ mod tests {
     /// What the CLI plans and the handler writes for one signed request.
     fn accept(
         root: &Path,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         sections: &[&str],
         shipped: &BTreeMap<String, Value>,
     ) -> Result<Vec<ShippedAcceptance>> {
@@ -577,7 +574,7 @@ mod tests {
 
     fn pending_now(
         root: &Path,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         installed: &BTreeMap<String, Value>,
         operator: &BTreeSet<String>,
         shipped: &BTreeMap<String, Value>,

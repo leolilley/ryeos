@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use lillux::crypto::{Signature, VerifyingKey};
+use lillux::crypto::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 
 use crate::condition::KeyCustody;
@@ -136,7 +136,7 @@ pub fn record_present(path: &Path) -> Result<bool> {
 }
 
 /// The recorded genesis, verified under `node_key`; `None` when none exists.
-pub fn read_node_genesis(app_root: &Path, node_key: &VerifyingKey) -> Result<Option<NodeGenesis>> {
+pub fn read_node_genesis(app_root: &Path, node_key: &PublicKey) -> Result<Option<NodeGenesis>> {
     let path = node_genesis_path(app_root);
     if !record_present(&path)? {
         return Ok(None);

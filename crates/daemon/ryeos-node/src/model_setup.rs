@@ -139,7 +139,7 @@ fn managed_route_body(provider_id: &str, routes: &[ManagedTierRoute]) -> String 
 
 fn verify_managed_route(
     source: &str,
-    verifying_key: &lillux::crypto::VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     expected_fingerprint: &str,
 ) -> Result<()> {
     let mut lines = source.lines();
@@ -206,7 +206,7 @@ mod tests {
         let root = temp.path().to_path_buf();
         let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
-        let key = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
         let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
         lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
         (temp, root)
@@ -298,7 +298,7 @@ mod tests {
         );
     }
 
-    fn signing_key(route_path: &std::path::Path) -> lillux::crypto::SigningKey {
+    fn signing_key(route_path: &std::path::Path) -> lillux::crypto::Ed25519SigningKey {
         // The route sits at <root>/.ryeos/config/ryeos-runtime/model_routing.yaml.
         let root = route_path
             .ancestors()
@@ -306,7 +306,7 @@ mod tests {
             .expect("app root above the route");
         let pem = fs::read_to_string(root.join(".ryeos/node/operator/signing/private_key.pem"))
             .expect("operator key");
-        lillux::crypto::SigningKey::from_pkcs8_pem(&pem).expect("parse key")
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("parse key")
     }
 
     #[test]

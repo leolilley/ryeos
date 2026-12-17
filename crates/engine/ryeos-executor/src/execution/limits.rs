@@ -981,12 +981,12 @@ mod tests {
         assert_eq!(hard.depth, default_depth());
     }
 
-    fn limits_test_key() -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[91u8; 32])
+    fn limits_test_key() -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32])
     }
 
     fn trusted_signers_for(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) -> Vec<ryeos_engine::trust::TrustedSignerEntry> {
         use base64::Engine as _;
         let verifying_key = key.verifying_key();
@@ -1030,7 +1030,7 @@ mod tests {
     /// the config's dependency proof and cache key record.
     #[test]
     fn an_endorsed_authoring_signed_limits_file_is_honoured_until_revoked() {
-        use lillux::crypto::SigningKey;
+        use lillux::crypto::Ed25519SigningKey;
         use ryeos_engine::trust::{
             EndorsedItem, EndorsementBody, EndorsementIndex, EndorsementLedger, SignedEndorsement,
             SignerRecord, SignerRole, SignerScope, SignerStatus, TrustStore, record_endorsement,
@@ -1040,9 +1040,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let app_root = tmp.path().join("node");
-        let node = SigningKey::from_bytes(&[1u8; 32]);
-        let operator = SigningKey::from_bytes(&[2u8; 32]);
-        let authoring = SigningKey::from_bytes(&[3u8; 32]);
+        let node = Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let operator = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let authoring = Ed25519SigningKey::from_seed(&[3u8; 32]);
         let trust = TrustStore::from_registry(
             node.verifying_key(),
             vec![
@@ -1306,7 +1306,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let project = tmp.path().join("project");
         let key = limits_test_key();
-        let stranger = lillux::crypto::SigningKey::from_bytes(&[92u8; 32]);
+        let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[92u8; 32]);
         let loader = ryeos_runtime::verified_loader::VerifiedLoader::new(
             project.clone(),
             vec![],

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use base64::Engine as _;
 use clap::Parser;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use crate::lifecycle_bundle_resign::{
@@ -130,7 +130,7 @@ pub(crate) fn seal(
 /// of [`seal`] cannot choose the key; this seam exists so a test can know the
 /// bytes it must not find in any output.
 pub(crate) fn seal_with_key(
-    key: SigningKey,
+    key: Ed25519SigningKey,
     source: &Path,
     profile: &Path,
     trust_out: &Path,

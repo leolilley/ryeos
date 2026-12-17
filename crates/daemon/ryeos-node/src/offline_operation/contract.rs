@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signature, Signer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -225,7 +225,7 @@ pub struct SignedRequest {
 }
 
 impl SignedRequest {
-    pub fn sign(body: RequestBody, key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RequestBody, key: &Ed25519SigningKey) -> Result<Self> {
         let signature = key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -259,7 +259,7 @@ impl SignedRequest {
         Ok(request)
     }
 
-    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
+    pub fn verify_signature(&self, key: &PublicKey) -> Result<()> {
         lillux::crypto::verify_ed25519(
             key,
             &canonical_bytes(&self.body)?,
@@ -302,7 +302,7 @@ pub struct SignedReceipt {
 }
 
 impl SignedReceipt {
-    pub fn sign(body: ReceiptBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: ReceiptBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         let receipt = Self {
             body,
@@ -319,7 +319,7 @@ impl SignedReceipt {
         digest_of(&self.body)
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
         lillux::crypto::verify_ed25519(
             node_key,
             &canonical_bytes(&self.body)?,
@@ -352,7 +352,7 @@ pub struct SignedCheckpoint {
 }
 
 impl SignedCheckpoint {
-    pub fn sign(body: CheckpointBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: CheckpointBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -360,7 +360,7 @@ impl SignedCheckpoint {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
         lillux::crypto::verify_ed25519(
             node_key,
             &canonical_bytes(&self.body)?,
@@ -535,7 +535,7 @@ pub struct SignedRefusal {
 }
 
 impl SignedRefusal {
-    pub fn sign(body: RefusalBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RefusalBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -543,7 +543,7 @@ impl SignedRefusal {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
         lillux::crypto::verify_ed25519(
             node_key,
             &canonical_bytes(&self.body)?,

@@ -2,9 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{
-    KeyAlgorithm, KeySignature, PublicKey, Signature, Signer, SigningKey, VerifyingKey,
-};
+use lillux::crypto::{Ed25519SigningKey, KeyAlgorithm, KeySignature, PublicKey, Signature, Signer};
 use serde::{Deserialize, Serialize};
 
 pub use crate::grant_body::{
@@ -32,8 +30,8 @@ pub fn node_identity_fingerprint(app_root: &Path) -> Result<String> {
 #[derive(Clone)]
 pub struct NodeIdentity {
     // Immutable identity handles share the original secret allocation.
-    signing_key: std::sync::Arc<SigningKey>,
-    verifying_key: VerifyingKey,
+    signing_key: std::sync::Arc<Ed25519SigningKey>,
+    verifying_key: PublicKey,
     fingerprint: String,
 }
 
@@ -75,7 +73,7 @@ impl PublicIdentityDoc {
     }
 
     /// [`Self::verified_fingerprint`] with the verifying key it proved.
-    pub fn verified_key(&self) -> Result<(String, VerifyingKey)> {
+    pub fn verified_key(&self) -> Result<(String, PublicKey)> {
         if self.kind != "identity/v1" {
             bail!("public node identity has an unsupported kind");
         }
@@ -130,7 +128,7 @@ impl NodeIdentity {
     }
 
     /// An identity over a signing key the caller already loaded.
-    pub fn from_signing_key(signing_key: SigningKey) -> Result<Self> {
+    pub fn from_signing_key(signing_key: Ed25519SigningKey) -> Result<Self> {
         let verifying_key = signing_key.verifying_key();
         let fingerprint = lillux::sha256_hex(verifying_key.as_bytes());
         Ok(Self {
@@ -251,11 +249,11 @@ impl NodeIdentity {
         format!("site:{}", self.fingerprint)
     }
 
-    pub fn verifying_key(&self) -> &VerifyingKey {
+    pub fn verifying_key(&self) -> &PublicKey {
         &self.verifying_key
     }
 
-    pub fn signing_key(&self) -> &SigningKey {
+    pub fn signing_key(&self) -> &Ed25519SigningKey {
         &self.signing_key
     }
 
@@ -815,7 +813,7 @@ pub fn identity_of_key(trust: &ryeos_engine::trust::TrustStore, key: &str) -> Re
 /// signature verification, subject binding, and canonical scope validation.
 #[derive(Debug, Clone)]
 pub struct VerifiedAuthorizedKeyGrant {
-    pub public_key: VerifyingKey,
+    pub public_key: PublicKey,
     /// Who holds the grant and what it gives.
     pub content: GrantContent,
     pub principal_class: AuthorizedKeyPrincipalClass,
@@ -1140,7 +1138,7 @@ pub fn write_authorized_key_toml(
     content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
     wildcard: WildcardPolicy,
 ) -> Result<std::path::PathBuf> {
     write_authorized_key_toml_for_subject(
@@ -1169,7 +1167,7 @@ pub fn create_authorized_key_toml(
     content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<std::path::PathBuf> {
     let signed = render_authorized_key_toml_for_subject(
         fingerprint,
@@ -1200,7 +1198,7 @@ pub fn write_authorized_remote_node_key_toml(
     created_at: &str,
     terms: &GrantTerms,
     origin_site_id: &str,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<std::path::PathBuf> {
     create_authorized_key_toml_for_subject(
         auth_dir,
@@ -1224,7 +1222,7 @@ pub fn create_authorized_key_toml_for_subject(
     content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<std::path::PathBuf> {
     if let AuthorizedKeySubject::RemoteNode { origin_site_id }
@@ -1257,7 +1255,7 @@ fn write_authorized_key_toml_for_subject(
     content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
     wildcard: WildcardPolicy,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<std::path::PathBuf> {
@@ -1283,7 +1281,7 @@ fn render_authorized_key_toml_for_subject(
     content: &GrantContent,
     created_at: &str,
     terms: &GrantTerms,
-    node_signing_key: &lillux::crypto::SigningKey,
+    node_signing_key: &lillux::crypto::Ed25519SigningKey,
     wildcard: WildcardPolicy,
     subject: AuthorizedKeySubject<'_>,
 ) -> Result<String> {
@@ -1395,7 +1393,7 @@ pub fn verify_node_signed_toml(raw: &str, node_identity: &NodeIdentity) -> Resul
 pub fn verify_node_signed_toml_with_key(
     raw: &str,
     node_fingerprint: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<String> {
     let (body, header) =
         lillux::signature::strip_canonical_signature_with_envelope(raw, "#", None, false)?;
@@ -2088,9 +2086,9 @@ mod tests {
 
     #[test]
     fn the_grant_writer_refuses_an_offline_wildcard_whatever_the_wildcard_policy() {
-        let key = SigningKey::from_bytes(&[41; 32]);
+        let key = Ed25519SigningKey::from_seed(&[41; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
-        let client = SigningKey::from_bytes(&[42; 32]);
+        let client = Ed25519SigningKey::from_seed(&[42; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&client.verifying_key());
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
@@ -2130,8 +2128,8 @@ mod tests {
 
     #[test]
     fn uppercase_authorized_key_fingerprint_is_refused() {
-        let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[26; 32])).unwrap();
-        let client = SigningKey::from_bytes(&[42; 32]);
+        let node = NodeIdentity::from_signing_key(Ed25519SigningKey::from_seed(&[26; 32])).unwrap();
+        let client = Ed25519SigningKey::from_seed(&[42; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&client.verifying_key());
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(client.verifying_key().as_bytes());
@@ -2160,7 +2158,7 @@ mod tests {
 
     #[test]
     fn public_identity_checks_key_and_existing_self_signature() {
-        let key = SigningKey::from_bytes(&[27; 32]);
+        let key = Ed25519SigningKey::from_seed(&[27; 32]);
         let node = NodeIdentity::from_signing_key(key).unwrap();
         let mut document = node
             .build_public_identity_at("2026-09-10T00:00:00Z")
@@ -2172,7 +2170,7 @@ mod tests {
         document.created_at = "2026-09-11T00:00:00Z".to_owned();
         assert!(document.verified_fingerprint().is_err());
     }
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use rand::rngs::OsRng;
 
     #[test]
@@ -2190,8 +2188,8 @@ mod tests {
             .unwrap();
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::generate(&mut OsRng)
     }
 
     #[test]
@@ -2560,8 +2558,8 @@ mod tests {
     #[test]
     fn online_create_never_replaces_an_existing_remote_grant() {
         let dir = tempfile::tempdir().unwrap();
-        let node_key = lillux::crypto::SigningKey::from_bytes(&[71_u8; 32]);
-        let client_key = lillux::crypto::SigningKey::from_bytes(&[72_u8; 32]);
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[71_u8; 32]);
+        let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[72_u8; 32]);
         let client = client_key.verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
         let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
@@ -2624,9 +2622,9 @@ mod tests {
     #[test]
     fn scope_merge_cannot_change_principal_class_or_origin() {
         let dir = tempfile::tempdir().unwrap();
-        let node_key = lillux::crypto::SigningKey::from_bytes(&[73_u8; 32]);
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[73_u8; 32]);
         let node = NodeIdentity::from_signing_key(node_key).unwrap();
-        let client_key = lillux::crypto::SigningKey::from_bytes(&[74_u8; 32]);
+        let client_key = lillux::crypto::Ed25519SigningKey::from_seed(&[74_u8; 32]);
         let client = client_key.verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&client);
         let public_key = base64::engine::general_purpose::STANDARD.encode(client.as_bytes());
@@ -2732,8 +2730,8 @@ mod tests {
 
     fn grant_fixture() -> GrantFixture {
         let dir = tempfile::tempdir().unwrap();
-        let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[61; 32])).unwrap();
-        let grantee = SigningKey::from_bytes(&[62; 32]);
+        let node = NodeIdentity::from_signing_key(Ed25519SigningKey::from_seed(&[61; 32])).unwrap();
+        let grantee = Ed25519SigningKey::from_seed(&[62; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&grantee.verifying_key());
         let public_key =
             base64::engine::general_purpose::STANDARD.encode(grantee.verifying_key().as_bytes());
@@ -2898,7 +2896,7 @@ mod tests {
     #[test]
     fn label_is_not_identity() {
         let fx = grant_fixture();
-        let other = SigningKey::from_bytes(&[63; 32]);
+        let other = Ed25519SigningKey::from_seed(&[63; 32]);
         let other_fp = lillux::signature::compute_fingerprint(&other.verifying_key());
         let other_key =
             base64::engine::general_purpose::STANDARD.encode(other.verifying_key().as_bytes());
@@ -3287,7 +3285,7 @@ mod tests {
     fn cascade_revokes_delegates_transitively_and_honours_keep_and_protected() {
         let fx = grant_fixture();
         let issue_for = |seed: u8, granted_by: &str| {
-            let key = SigningKey::from_bytes(&[seed; 32]);
+            let key = Ed25519SigningKey::from_seed(&[seed; 32]);
             let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
             create_authorized_key_toml(
                 &fx.auth_dir,

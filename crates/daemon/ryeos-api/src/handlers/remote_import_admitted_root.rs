@@ -141,7 +141,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     }))
 }
 
-fn decode_expected_signing_key(input: &str) -> Result<lillux::crypto::VerifyingKey> {
+fn decode_expected_signing_key(input: &str) -> Result<lillux::crypto::PublicKey> {
     config::decode_signing_key(input).map_err(|error| {
         // A key the remote-node role does not admit keeps its own typed code.
         if error
@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn decode_expected_signing_key_accepts_ed25519_base64() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[9_u8; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[9_u8; 32]);
         let encoded = format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD

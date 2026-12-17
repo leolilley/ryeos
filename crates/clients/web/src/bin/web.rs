@@ -247,7 +247,7 @@ fn discover_app_root() -> Result<PathBuf> {
 // ── Request signing ────────────────────────────────────────────────────
 
 struct WebSigner {
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
     fingerprint: String,
 }
 
@@ -366,7 +366,7 @@ mod tests {
         ))
         .unwrap();
         let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let signer = WebSigner {
             fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
             signing_key: key,

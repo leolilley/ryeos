@@ -7,7 +7,7 @@
 //! manifest identity, not a trust root.
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::{Signature, Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signature, Signer as _};
 use ryeos_external_execution_contract::guest_import_authorization::{
     GuestImportAuthorization, GuestOccurrenceAssignment, GuestOccurrenceAssignmentDocument,
     MAX_GUEST_IMPORT_AUTHORIZATION_BYTES, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES,
@@ -256,8 +256,8 @@ impl ObservedGuestRuntime {
 /// package.
 pub struct VerifiedGuestOccurrenceAssignment {
     assignment: GuestOccurrenceAssignmentDocument,
-    controller_key: VerifyingKey,
-    owner_key: VerifyingKey,
+    controller_key: PublicKey,
+    owner_key: PublicKey,
 }
 
 impl VerifiedGuestOccurrenceAssignment {
@@ -265,11 +265,11 @@ impl VerifiedGuestOccurrenceAssignment {
         self.assignment.borrowed()
     }
 
-    pub fn controller_key(&self) -> &VerifyingKey {
+    pub fn controller_key(&self) -> &PublicKey {
         &self.controller_key
     }
 
-    pub fn owner_key(&self) -> &VerifyingKey {
+    pub fn owner_key(&self) -> &PublicKey {
         &self.owner_key
     }
 }
@@ -278,7 +278,7 @@ impl VerifiedGuestOccurrenceAssignment {
 /// controller's own public key; a different named key is refused.
 pub fn sign_guest_occurrence_assignment(
     assignment: GuestOccurrenceAssignmentDocument,
-    controller: &SigningKey,
+    controller: &Ed25519SigningKey,
 ) -> Result<SignedGuestOccurrenceAssignment> {
     ensure!(
         assignment.controller_public_key_hex == hex::encode(controller.verifying_key().to_bytes()),
@@ -299,7 +299,7 @@ pub fn verify_signed_guest_occurrence_assignment(
     let owner_bytes: [u8; 32] = hex::decode(&signed.assignment.owner_public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("guest owner key changed length"))?;
-    let owner_key = VerifyingKey::from_bytes(&owner_bytes)?;
+    let owner_key = PublicKey::from_bytes(&owner_bytes)?;
     ensure!(!owner_key.is_weak(), "guest owner key is weak");
     Ok(VerifiedGuestOccurrenceAssignment {
         assignment: signed.assignment,
@@ -357,7 +357,7 @@ impl VerifiedGuestImportAuthorization {
 
 fn verify_guest_import_authorization(
     signed: SignedGuestImportAuthorization,
-    trusted_controller: &VerifyingKey,
+    trusted_controller: &PublicKey,
     assignment: &GuestOccurrenceAssignment<'_>,
 ) -> Result<VerifiedGuestImportAuthorization> {
     signed.validate_shape()?;
@@ -424,7 +424,7 @@ pub fn verify_guest_import_documents(
 /// that delegates this key before creating the durable import owner.
 pub fn sign_guest_import_authorization(
     authorization: GuestImportAuthorization,
-    controller: &SigningKey,
+    controller: &Ed25519SigningKey,
     assignment: &GuestOccurrenceAssignment<'_>,
 ) -> Result<SignedGuestImportAuthorization> {
     sign_guest_import_authorization_at(
@@ -437,7 +437,7 @@ pub fn sign_guest_import_authorization(
 
 fn sign_guest_import_authorization_at(
     authorization: GuestImportAuthorization,
-    controller: &SigningKey,
+    controller: &Ed25519SigningKey,
     assignment: &GuestOccurrenceAssignment<'_>,
     now_ms: i64,
 ) -> Result<SignedGuestImportAuthorization> {
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn installed_runtime_observation_rechecks_all_content_before_import() {
         let directory = tempfile::tempdir().unwrap();
-        let root_key = SigningKey::from_bytes(&[43; 32]);
+        let root_key = Ed25519SigningKey::from_seed(&[43; 32]);
         let profile_file = directory.path().join(OWNER_PROFILE_FILE);
         std::fs::write(
             &profile_file,
@@ -596,7 +596,7 @@ mod tests {
             guest_runtime_manifest_hash: &manifest_hash,
             ..original_assignment
         };
-        let owner_key = SigningKey::from_bytes(&[41; 32]);
+        let owner_key = Ed25519SigningKey::from_seed(&[41; 32]);
         let signed_import =
             sign_guest_import_authorization_at(authorization, &owner_key, &assignment, 1).unwrap();
         let signed_assignment = sign_guest_occurrence_assignment(
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn signed_ingress_requires_independent_trust_and_exact_assignment() {
         let (authorization, assignment) = fixture();
-        let controller = SigningKey::from_bytes(&[41; 32]);
+        let controller = Ed25519SigningKey::from_seed(&[41; 32]);
         let signed =
             sign_guest_import_authorization_at(authorization, &controller, &assignment, 1).unwrap();
         let verified = verify_guest_import_authorization(
@@ -669,7 +669,7 @@ mod tests {
         );
         assert_eq!(verified.authorization().ticket.occurrence_id, "occ-1");
 
-        let other = SigningKey::from_bytes(&[42; 32]);
+        let other = Ed25519SigningKey::from_seed(&[42; 32]);
         assert!(
             verify_guest_import_authorization(signed.clone(), &other.verifying_key(), &assignment,)
                 .is_err()
@@ -723,8 +723,8 @@ mod tests {
     #[test]
     fn document_ingress_requires_exact_assignment_key_and_canonical_bytes() {
         let (authorization, assignment) = fixture();
-        let controller = SigningKey::from_bytes(&[41; 32]);
-        let root = SigningKey::from_bytes(&[43; 32]);
+        let controller = Ed25519SigningKey::from_seed(&[41; 32]);
+        let root = Ed25519SigningKey::from_seed(&[43; 32]);
         let signed =
             sign_guest_import_authorization_at(authorization, &controller, &assignment, 1).unwrap();
         let assignment_document = GuestOccurrenceAssignmentDocument {
@@ -746,7 +746,7 @@ mod tests {
         assert!(
             sign_guest_occurrence_assignment(
                 assignment_document.clone(),
-                &SigningKey::from_bytes(&[42; 32])
+                &Ed25519SigningKey::from_seed(&[42; 32])
             )
             .is_err(),
             "a signer cannot name another controller's key"
@@ -781,8 +781,11 @@ mod tests {
             .is_err()
         );
         let mut wrong_owner = assignment_document;
-        wrong_owner.owner_public_key_hex =
-            hex::encode(SigningKey::from_bytes(&[42; 32]).verifying_key().to_bytes());
+        wrong_owner.owner_public_key_hex = hex::encode(
+            Ed25519SigningKey::from_seed(&[42; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
         let wrong_owner = sign_guest_occurrence_assignment(wrong_owner, &root).unwrap();
         assert!(
             verify_guest_import_documents(
@@ -813,8 +816,11 @@ mod tests {
             .is_err()
         );
         let mut renamed_controller = signed_assignment;
-        renamed_controller.assignment.controller_public_key_hex =
-            hex::encode(SigningKey::from_bytes(&[42; 32]).verifying_key().to_bytes());
+        renamed_controller.assignment.controller_public_key_hex = hex::encode(
+            Ed25519SigningKey::from_seed(&[42; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
         assert!(
             verify_guest_import_documents(
                 &signed_bytes,
@@ -829,7 +835,7 @@ mod tests {
     #[test]
     fn expired_admission_cannot_begin_but_exact_recovery_remains_available() {
         let (authorization, assignment) = fixture();
-        let controller = SigningKey::from_bytes(&[41; 32]);
+        let controller = Ed25519SigningKey::from_seed(&[41; 32]);
         let signed =
             sign_guest_import_authorization_at(authorization, &controller, &assignment, 1).unwrap();
         let directory = tempfile::tempdir().unwrap();

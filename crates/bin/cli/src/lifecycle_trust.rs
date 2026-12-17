@@ -177,14 +177,14 @@ struct SuccessionStatementArgs {
 
 /// The new key named by `--new-key`: an inline `ed25519:<base64>` public key,
 /// or a publisher trust document read from the path.
-fn read_new_key(source: &str) -> Result<lillux::crypto::VerifyingKey> {
+fn read_new_key(source: &str) -> Result<lillux::crypto::PublicKey> {
     if let Some(encoded) = source.strip_prefix("ed25519:") {
         let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
             .context("--new-key is not valid base64")?;
         let array: [u8; 32] = bytes
             .try_into()
             .map_err(|_| anyhow::anyhow!("--new-key must decode to 32 bytes"))?;
-        return lillux::crypto::VerifyingKey::from_bytes(&array)
+        return lillux::crypto::PublicKey::from_bytes(&array)
             .map_err(|error| anyhow::anyhow!("--new-key is not an ed25519 public key: {error}"));
     }
     let bytes = crate::offline_apply::read_input(
@@ -201,9 +201,9 @@ fn read_new_key(source: &str) -> Result<lillux::crypto::VerifyingKey> {
 /// Sign the succession of `old_key` by `new_key`, after checking that the old
 /// key is the one the caller named.
 fn render_succession_statement(
-    old_key: &lillux::crypto::SigningKey,
+    old_key: &lillux::crypto::Ed25519SigningKey,
     old_fingerprint: &str,
-    new_key: &lillux::crypto::VerifyingKey,
+    new_key: &lillux::crypto::PublicKey,
     issued_at: &str,
 ) -> Result<String> {
     let actual = ryeos_engine::trust::compute_fingerprint(&old_key.verifying_key());
@@ -717,8 +717,8 @@ mod tests {
         );
     }
 
-    fn throwaway(byte: u8) -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    fn throwaway(byte: u8) -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     #[test]
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn principal_pin_preview_lists_keys_and_revokes_first() {
         use ryeos_engine::trust::{PrincipalEventKind, principal_record_for_tests};
-        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let key = |byte: u8| lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]);
         let (root, k2, k3) = (key(1), key(2), key(3));
         let record = principal_record_for_tests(
             &root,

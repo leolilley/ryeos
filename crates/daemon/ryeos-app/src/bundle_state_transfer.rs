@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, VerifyingKey};
+use lillux::crypto::{PublicKey, Signature, Signer as _};
 use ryeos_bundle::runtime_authority::validate_state_home_segment;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,7 @@ impl ArchiveManifest {
     }
 
     /// Verify the signature with `key`, the verifying key of `source_node`.
-    pub fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, key: &PublicKey) -> Result<()> {
         ensure!(
             self.schema == ARCHIVE_SCHEMA,
             "archive schema {} is not the supported schema {ARCHIVE_SCHEMA}",
@@ -434,7 +434,7 @@ pub fn parse_archive(bytes: &[u8]) -> Result<ParsedArchive> {
 pub struct ImportPolicy<'a> {
     /// The verifying key for a `fp:<fingerprint>` signer this node trusts, or
     /// `None`. This node's own key and every pinned peer node key belong here.
-    pub signer_key: &'a dyn Fn(&str) -> Option<VerifyingKey>,
+    pub signer_key: &'a dyn Fn(&str) -> Option<PublicKey>,
     /// Whether `bundle_id` is installed and its signed manifest declares a
     /// state home backing `namespace`; the error names what is missing.
     pub namespace_backed: &'a dyn Fn(&str, &str) -> std::result::Result<(), String>,
@@ -765,7 +765,7 @@ mod tests {
     }
 
     fn policy<'a>(
-        key: &'a dyn Fn(&str) -> Option<VerifyingKey>,
+        key: &'a dyn Fn(&str) -> Option<PublicKey>,
         backed: &'a dyn Fn(&str, &str) -> std::result::Result<(), String>,
         replace: &'a [String],
     ) -> ImportPolicy<'a> {
@@ -861,7 +861,7 @@ mod tests {
         let target = node();
 
         // A signer this node has not pinned is refused.
-        let nobody = |_: &str| -> Option<VerifyingKey> { None };
+        let nobody = |_: &str| -> Option<PublicKey> { None };
         let error = import_archive(
             target.app.path(),
             &target.identity,

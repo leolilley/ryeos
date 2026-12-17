@@ -767,10 +767,10 @@ async fn a_dedicated_session_is_not_found_to_a_reader_of_another_identity() {
 
 #[tokio::test]
 async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys_session() {
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = |key: &SigningKey, status| {
+    let signer = |key: &Ed25519SigningKey, status| {
         let mut record = SignerRecord::new(
             &key.verifying_key(),
             "identity-test-signer",
@@ -785,9 +785,9 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
         record.event = "e".repeat(64);
         record
     };
-    let root = SigningKey::from_bytes(&[128u8; 32]);
-    let successor = SigningKey::from_bytes(&[129u8; 32]);
-    let fp_of = |key: &SigningKey| {
+    let root = Ed25519SigningKey::from_seed(&[128u8; 32]);
+    let successor = Ed25519SigningKey::from_seed(&[129u8; 32]);
+    let fp_of = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
             lillux::signature::compute_fingerprint(&key.verifying_key())

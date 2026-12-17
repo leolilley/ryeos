@@ -261,13 +261,13 @@ mod tests {
     use super::*;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new() -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[23_u8; 32]);
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[23_u8; 32]);
             let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
             Self {
                 signing_key,
@@ -498,7 +498,7 @@ impl HostedCandidateResultResponse {
         request: &HostedCandidateResultRequest,
         expected_owner_principal: &str,
         expected_target_site_id: &str,
-        target_key: &lillux::crypto::VerifyingKey,
+        target_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         request.validate()?;
         self.evidence.validate()?;

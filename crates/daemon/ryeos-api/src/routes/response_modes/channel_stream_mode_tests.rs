@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt as _, StreamExt as _};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::transport::{
     ExternalExecutionChannelTransport as _, ExternalTransportStepFailure,
 };
@@ -30,8 +30,8 @@ const OCCURRENCE: &str = "occ-stream";
 
 struct Fixture {
     binding: ExecutionChannelBinding,
-    owner_key: SigningKey,
-    supervisor_key: SigningKey,
+    owner_key: Ed25519SigningKey,
+    supervisor_key: Ed25519SigningKey,
 }
 
 impl Fixture {
@@ -68,7 +68,7 @@ impl Fixture {
         }
     }
 
-    fn sign(&self, frame: ExecutionFrame, key: &SigningKey) -> Vec<u8> {
+    fn sign(&self, frame: ExecutionFrame, key: &Ed25519SigningKey) -> Vec<u8> {
         let signed = SignedExecutionFrame::sign(frame, &self.binding, key).unwrap();
         lillux::canonical_json(&serde_json::to_value(&signed).unwrap())
             .unwrap()

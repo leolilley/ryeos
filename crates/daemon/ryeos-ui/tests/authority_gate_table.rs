@@ -202,8 +202,8 @@ fn bool_cell(admitted: bool) -> String {
 /// the refusal that stops the request before any check (a `before:` cell).
 async fn shape_context(
     state: &AppState,
-    signer: Option<&lillux::crypto::SigningKey>,
-    forwarder: Option<&lillux::crypto::SigningKey>,
+    signer: Option<&lillux::crypto::Ed25519SigningKey>,
+    forwarder: Option<&lillux::crypto::Ed25519SigningKey>,
 ) -> Result<HandlerContext, String> {
     let audience = state.identity.principal_id();
     let body = if forwarder.is_some() {

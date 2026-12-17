@@ -40,7 +40,7 @@ fn make_opts(state: &Path) -> InitOptions {
     }
 }
 
-fn node_key(state: &Path) -> SigningKey {
+fn node_key(state: &Path) -> Ed25519SigningKey {
     lillux::crypto::load_signing_key(&state.join(".ryeos/node/identity/private_key.pem"))
         .expect("node key")
 }
@@ -378,9 +378,9 @@ fn every_shipped_profile_names_genesis_roles_its_own_bundles_install() {
     assert_eq!(seen, 16, "every shipped profile is read");
 }
 
-fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, SigningKey) {
+fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, Ed25519SigningKey) {
     use lillux::crypto::EncodePublicKey as _;
-    let key = SigningKey::from_bytes(&[seed; 32]);
+    let key = Ed25519SigningKey::from_seed(&[seed; 32]);
     let path = dir.join(name);
     fs::write(
         &path,

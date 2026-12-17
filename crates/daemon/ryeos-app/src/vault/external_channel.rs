@@ -43,7 +43,7 @@ impl ExternalChannelAuthorityAccess {
     }
 
     pub(crate) fn generate_value(&self) -> Result<String> {
-        let owner = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let owner = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
         let mut bootstrap = Zeroizing::new([0_u8; 32]);
         rand::rngs::OsRng.fill_bytes(bootstrap.as_mut());
         Ok(lillux::canonical_json(&serde_json::to_value(
@@ -109,7 +109,7 @@ impl ExternalChannelAuthorityAccess {
 /// deliberately implements neither `Debug`, serialization nor cloning.
 pub(crate) struct ExternalChannelAuthority {
     generation: String,
-    owner_signing_key: lillux::crypto::SigningKey,
+    owner_signing_key: lillux::crypto::Ed25519SigningKey,
     bootstrap_capability: Zeroizing<String>,
 }
 
@@ -118,7 +118,7 @@ impl ExternalChannelAuthority {
         &self.generation
     }
 
-    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::SigningKey {
+    pub(crate) fn owner_signing_key(&self) -> &lillux::crypto::Ed25519SigningKey {
         &self.owner_signing_key
     }
 

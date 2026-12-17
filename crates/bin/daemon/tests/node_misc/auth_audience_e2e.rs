@@ -13,11 +13,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{register_workflow_bundles, write_authorized_key_signed_by};
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer as _};
 
 /// Build ryeos-signed auth headers with a specific audience.
 fn build_signed_headers(
-    sk: &SigningKey,
+    sk: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
@@ -63,7 +63,7 @@ fn build_signed_headers(
 #[tokio::test]
 async fn rejects_request_signed_with_caller_audience_when_daemon_identity_differs() {
     // Generate a distinct CLIENT key (not node, not user, not publisher).
-    let client_key = SigningKey::from_bytes(&[99u8; 32]);
+    let client_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
     let client_fp = lillux::signature::compute_fingerprint(&client_key.verifying_key());
 
     let (harness, fixture) = DaemonHarness::start_fast_with(
@@ -138,7 +138,7 @@ async fn rejects_request_signed_with_caller_audience_when_daemon_identity_differ
 #[tokio::test]
 async fn accepts_request_signed_with_daemon_audience() {
     // Generate a distinct CLIENT key.
-    let client_key = SigningKey::from_bytes(&[99u8; 32]);
+    let client_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
 
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user_space, fixture| {

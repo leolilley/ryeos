@@ -1286,7 +1286,7 @@ fn resolve_offline_cwd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{DecodePrivateKey, EncodePrivateKey, SigningKey};
+    use lillux::crypto::{DecodePrivateKey, Ed25519SigningKey, EncodePrivateKey};
     use rand::rngs::OsRng;
 
     #[test]
@@ -1402,8 +1402,8 @@ mod tests {
         system: PathBuf,
         project: PathBuf,
         bundle: PathBuf,
-        key: SigningKey,
-        node_key: SigningKey,
+        key: Ed25519SigningKey,
+        node_key: Ed25519SigningKey,
     }
 
     impl Fixture {
@@ -1417,8 +1417,8 @@ mod tests {
             let system = tmp.path().join("system");
             let project = tmp.path().join("project");
             std::fs::create_dir_all(project.join(ryeos_engine::AI_DIR)).unwrap();
-            let key = SigningKey::generate(&mut OsRng);
-            let node_key = SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate(&mut OsRng);
+            let node_key = Ed25519SigningKey::generate(&mut OsRng);
             let node_identity_dir = system
                 .join(ryeos_engine::AI_DIR)
                 .join("node")
@@ -1460,7 +1460,7 @@ mod tests {
                 workspace_root().join(".dev-keys").join("PUBLISHER_DEV.pem"),
             )
             .unwrap();
-            let core_key = SigningKey::from_pkcs8_pem(&core_key_pem).unwrap();
+            let core_key = Ed25519SigningKey::from_pkcs8_pem(&core_key_pem).unwrap();
             assert_eq!(
                 core_key.verifying_key(),
                 dev_key,
@@ -1519,7 +1519,7 @@ mod tests {
             this
         }
 
-        fn resign_node_commands(&self, bundle: &Path, signer: &SigningKey) {
+        fn resign_node_commands(&self, bundle: &Path, signer: &Ed25519SigningKey) {
             let root = bundle
                 .join(ryeos_engine::AI_DIR)
                 .join("node")
@@ -1656,7 +1656,7 @@ mod tests {
             bundle: &Path,
             name: &str,
             script: &[u8],
-            signer: &SigningKey,
+            signer: &Ed25519SigningKey,
         ) {
             let triple = host_triple();
             let ai_dir = bundle.join(ryeos_engine::AI_DIR);
@@ -1789,7 +1789,7 @@ mod tests {
             self.write_signed_with(path, body, signer);
         }
 
-        fn write_signed_with(&self, path: &Path, body: &str, signer: &SigningKey) {
+        fn write_signed_with(&self, path: &Path, body: &str, signer: &Ed25519SigningKey) {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             let signed = lillux::signature::sign_content(body, signer, "#", None);
             std::fs::write(path, signed).unwrap();
@@ -2566,7 +2566,7 @@ config:
     fn project_sign_refuses_an_untrusted_selected_key() {
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
-        let untrusted = SigningKey::generate(&mut OsRng);
+        let untrusted = Ed25519SigningKey::generate(&mut OsRng);
 
         let error = ryeos_core_tools::actions::sign::run_sign_batch(
             &fixture.system,

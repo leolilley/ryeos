@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use lillux::PeerCredentials;
 use lillux::PeerPinMechanism;
-use lillux::crypto::{KeySignature, PublicKey, Signer, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey, Signer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -241,7 +241,7 @@ impl std::error::Error for DaemonIdentityError {}
 /// The node's public identity, as the app root holds it.
 pub struct NodePublicIdentity {
     pub fingerprint: String,
-    pub key: VerifyingKey,
+    pub key: PublicKey,
 }
 
 impl NodePublicIdentity {

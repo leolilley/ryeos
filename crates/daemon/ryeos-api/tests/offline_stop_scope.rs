@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::handler_error::HandlerError;
 use ryeos_api::handlers::offline_operations::{
     OFFLINE_STOP_SCOPE, OFFLINE_STOP_SCOPE_REQUIRED, StopWhen, SubmitRequest, submit,
@@ -36,7 +36,7 @@ const RESTART_SCOPE: &str = "ryeos.offline.node.allow-restart";
 // holds, and the store before the directory it lives in.
 struct Rig {
     state: Arc<AppState>,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     stopped: Arc<AtomicBool>,
     _store_owner: ryeos_app::test_support::TestStateStore,
     _dir: tempfile::TempDir,
@@ -72,7 +72,7 @@ fn rig() -> Rig {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
@@ -90,7 +90,7 @@ impl Rig {
     }
 
     /// A remote principal's grant that lets it sign the restart operation.
-    fn grant(&self, key: &SigningKey) -> String {
+    fn grant(&self, key: &Ed25519SigningKey) -> String {
         let fp = fingerprint(key);
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
@@ -115,7 +115,7 @@ impl Rig {
         lillux::sha256_hex(&std::fs::read(directory.join(format!("{fp}.toml"))).unwrap())
     }
 
-    fn body(&self, signer: &SigningKey, grant: Option<String>) -> RequestBody {
+    fn body(&self, signer: &Ed25519SigningKey, grant: Option<String>) -> RequestBody {
         let facts = read_facts(self.root()).unwrap();
         let spec = lookup("node.allow-restart").unwrap();
         RequestBody {

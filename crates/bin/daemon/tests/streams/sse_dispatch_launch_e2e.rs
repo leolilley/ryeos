@@ -34,7 +34,7 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Signer, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer};
 
 fn live_execution_policy(
     response: ryeos_app::execution_policy::ExecutionResponse,
@@ -45,7 +45,7 @@ fn live_execution_policy(
 fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -76,7 +76,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(user_space: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -94,7 +94,7 @@ fn plant_directive(
     user_space: &Path,
     rel_path: &str,
     body_text: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
@@ -128,7 +128,7 @@ model:
 }
 
 fn build_ryeos_signed_auth_headers(
-    sk: &SigningKey,
+    sk: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
@@ -211,7 +211,7 @@ fn parse_sse_bytes(raw: &[u8]) -> Vec<SseEvent> {
 
 async fn post_execute_stream(
     h: &DaemonHarness,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     node_fp: &str,
     body_obj: serde_json::Value,
     timeout_secs: u64,
@@ -260,8 +260,8 @@ async fn boot_daemon() -> (
     // The mock and project come first so they outlive the harness's teardown.
     Box<dyn std::any::Any>,
     DaemonHarness,
-    SigningKey,
-    SigningKey,
+    Ed25519SigningKey,
+    Ed25519SigningKey,
     String,
 ) {
     let mock = MockProvider::start(vec![
@@ -301,7 +301,7 @@ async fn boot_daemon() -> (
 
 /// Plant the routing overlay and directive into a project root for the
 /// happy-path launch test. Provider authority lives in the fixture bundle.
-fn plant_launch_project(project: &Path, publisher: &SigningKey) {
+fn plant_launch_project(project: &Path, publisher: &Ed25519SigningKey) {
     plant_model_routing(project, publisher).expect("plant routing");
     plant_directive(project, "test/launch_e2e", "Say hello.", publisher).expect("plant directive");
 }

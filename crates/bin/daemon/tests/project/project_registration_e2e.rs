@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rand::rngs::OsRng;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{PublisherTrustDoc, compute_fingerprint};
@@ -31,7 +31,7 @@ fn solo_principal(fingerprint: &str) -> ryeos_state::principal_id::PrincipalId {
 struct StoppedNode {
     root: tempfile::TempDir,
     identity: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 impl StoppedNode {
@@ -245,7 +245,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         "{error:#}"
     );
 
-    let authoring = SigningKey::generate(&mut OsRng);
+    let authoring = Ed25519SigningKey::generate(&mut OsRng);
     let trust = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",

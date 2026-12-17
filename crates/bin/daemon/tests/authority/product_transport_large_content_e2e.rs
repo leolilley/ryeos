@@ -27,7 +27,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -85,29 +85,29 @@ const PULL_SCOPES: &[&str] = &[
     "ryeos.execute.service.admission/status",
 ];
 
-fn hosted_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[71_u8; 32])
+fn hosted_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[71_u8; 32])
 }
 
-fn hosted_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[72_u8; 32])
+fn hosted_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[72_u8; 32])
 }
 
 /// A second remote operator, admitted on HOSTED for ORIGIN's site, standing
 /// for a different principal speaking for the same origin.
-fn second_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[73_u8; 32])
+fn second_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[73_u8; 32])
 }
 
-fn puller_node_key() -> SigningKey {
-    SigningKey::from_bytes(&[74_u8; 32])
+fn puller_node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[74_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -133,7 +133,7 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 fn remote_config(
     name: &str,
     url: String,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
@@ -178,7 +178,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 /// admits it as an operator when it arrives as an origin-bound remote
 /// principal. Only the configured operator key or an Operator signer here is
 /// an operator; another key of HOSTED's operator's principal is not.
-fn register_hosted_operator(state_path: &Path, added: &SigningKey) -> Result<()> {
+fn register_hosted_operator(state_path: &Path, added: &Ed25519SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
         &added.verifying_key(),
@@ -197,7 +197,7 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_remote_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -223,7 +223,7 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -450,7 +450,7 @@ struct Origin {
 /// Start ORIGIN on the standard fixture keys, publish the product while the
 /// daemon is stopped (a running daemon owns its store), optionally admit a
 /// pulling node, and bring it back up.
-async fn start_origin(pulling_node: Option<&SigningKey>) -> Result<Origin> {
+async fn start_origin(pulling_node: Option<&Ed25519SigningKey>) -> Result<Origin> {
     let (mut harness, fixture) = DaemonHarness::start_fast_with(|_, _, _| Ok(()), |_| {}).await?;
     harness.kill_daemon().await?;
     if let Some(node) = pulling_node {
@@ -547,8 +547,8 @@ async fn start_pair() -> Result<Pair> {
 /// A request signer for HOSTED: the operator signs, ORIGIN's node key
 /// co-signs as the forwarding authority.
 struct HostedClient {
-    operator: SigningKey,
-    origin_node: SigningKey,
+    operator: Ed25519SigningKey,
+    origin_node: Ed25519SigningKey,
     origin_site_id: String,
     audience: String,
     base: String,
@@ -610,7 +610,7 @@ impl HostedClient {
 }
 
 impl Pair {
-    fn client(&self, operator: SigningKey) -> HostedClient {
+    fn client(&self, operator: Ed25519SigningKey) -> HostedClient {
         HostedClient {
             operator,
             origin_node: common::fast_fixture::node_signing_key(),
@@ -1154,7 +1154,7 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
 /// POST to `origin` signed by the pulling node's key.
 async fn post_as_puller(
     origin: &Origin,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> Result<(reqwest::StatusCode, String)> {
@@ -1545,7 +1545,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
 
     let origin = start_origin(None).await?;
     let origin_url = format!("http://{}", origin.harness.bind);
-    let encode = |key: &SigningKey| {
+    let encode = |key: &Ed25519SigningKey| {
         base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
     };
 

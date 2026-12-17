@@ -3128,7 +3128,7 @@ session:
 
     #[test]
     fn retained_protocol_is_verified_before_decoding() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {

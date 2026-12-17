@@ -908,7 +908,7 @@ mod policy_invariant_tests {
 pub struct StandalonePublisherProof {
     cas: Arc<lillux::CasStore>,
     policy: StandalonePublisherPolicy,
-    qualification_key: lillux::crypto::VerifyingKey,
+    qualification_key: lillux::crypto::PublicKey,
     /// `Some` pins the ownership every release input must select; `None`
     /// resolves each input's ownership from the proof's CAS by the content
     /// hash the input commits to.

@@ -251,7 +251,7 @@ fn superseded_finding(
 }
 
 /// This node's public key from its self-signed public identity document.
-fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::VerifyingKey)> {
+fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::PublicKey)> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load_public_identity(path)?;
     let fingerprint = identity.verified_fingerprint()?;
     let key = crate::keys::tagged_key(

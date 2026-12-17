@@ -486,7 +486,7 @@ impl CatalogPolicyAuthority for CurrentCatalogPolicyAuthority<'_> {
 }
 
 impl CurrentCatalogPolicyAuthority<'_> {
-    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::VerifyingKey> {
+    fn publisher_key(&self, fingerprint: &str) -> anyhow::Result<&lillux::crypto::PublicKey> {
         self.trust_store
             .get(fingerprint)
             .with_context(|| format!("catalog publisher {fingerprint} is not currently trusted"))

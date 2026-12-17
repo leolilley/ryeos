@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRecord, SignerRole, SignerStatus, SuccessionStatement};
 use ryeos_node_runtime::identity::{AuthorizedBy, GrantTerms, WildcardPolicy};
@@ -260,7 +260,7 @@ fn require_active(
     Ok(())
 }
 
-fn load_current(key: RotatedKey, root: &RuntimeRoot) -> Result<SigningKey> {
+fn load_current(key: RotatedKey, root: &RuntimeRoot) -> Result<Ed25519SigningKey> {
     let path = key.key_path(root);
     if lillux::read_optional_regular_file_bounded_no_follow(&path, 64 * 1024)
         .with_context(|| format!("inspect the {} key {}", key.name(), path.display()))?
@@ -325,7 +325,7 @@ pub fn prepare_rotation(app_root: &Path, key: RotatedKey) -> Result<PreparedRota
 pub struct RotationRequest<'a> {
     pub app_root: &'a Path,
     pub state_lock: &'a StateLock,
-    pub node_key: &'a SigningKey,
+    pub node_key: &'a Ed25519SigningKey,
     pub request_digest: &'a str,
     /// Fingerprint of the key that signed the offline request.
     pub signer_fingerprint: &'a str,
@@ -499,7 +499,7 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
     Ok(result)
 }
 
-fn decode_public_key(encoded: &str) -> Result<lillux::crypto::VerifyingKey> {
+fn decode_public_key(encoded: &str) -> Result<lillux::crypto::PublicKey> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(
@@ -511,7 +511,7 @@ fn decode_public_key(encoded: &str) -> Result<lillux::crypto::VerifyingKey> {
     let array: [u8; 32] = bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("the succession statement's new key is not 32 bytes"))?;
-    lillux::crypto::VerifyingKey::from_bytes(&array)
+    lillux::crypto::PublicKey::from_bytes(&array)
         .context("the succession statement's new key is not an Ed25519 key")
 }
 
@@ -587,8 +587,8 @@ fn require_active_or_succeeded(
 /// the rotation), and remove the old key's.
 fn reissue_operator_grant(
     app_root: &Path,
-    node_key: &SigningKey,
-    new_operator: &lillux::crypto::VerifyingKey,
+    node_key: &Ed25519SigningKey,
+    new_operator: &lillux::crypto::PublicKey,
     old_fingerprint: &str,
     request_digest: &str,
 ) -> Result<Value> {
@@ -647,7 +647,7 @@ fn reissue_operator_grant(
 /// custody is never carried over to another key.
 fn rotated_issuance(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     old: &ryeos_node_runtime::identity::Issuance,
     new_fingerprint: &str,
 ) -> Result<ryeos_node_runtime::identity::Issuance> {
@@ -790,7 +790,7 @@ mod tests {
 
     struct Node {
         root: tempfile::TempDir,
-        key: SigningKey,
+        key: Ed25519SigningKey,
     }
 
     impl Node {
@@ -1026,11 +1026,11 @@ mod tests {
         let node = Node::new();
         let current = node.with_key(RotatedKey::Authoring, SignerScope::authoring_default());
         prepare_rotation(node.path(), RotatedKey::Authoring).unwrap();
-        let other = SigningKey::from_bytes(&[7u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[7u8; 32]);
         let other_fp = ryeos_engine::trust::compute_fingerprint(&other.verifying_key());
         let statement = SuccessionStatement::new(
             &other_fp,
-            &SigningKey::from_bytes(&[8u8; 32]).verifying_key(),
+            &Ed25519SigningKey::from_seed(&[8u8; 32]).verifying_key(),
             "2026-01-01T00:00:00Z",
         )
         .render_signed(&other)
@@ -1054,7 +1054,7 @@ mod tests {
         .unwrap();
         let statement = SuccessionStatement::new(
             &current,
-            &SigningKey::from_bytes(&[8u8; 32]).verifying_key(),
+            &Ed25519SigningKey::from_seed(&[8u8; 32]).verifying_key(),
             "2026-01-01T00:00:00Z",
         )
         .render_signed(&old)
@@ -1137,8 +1137,8 @@ mod tests {
             &RuntimeRoot::new(node.path().to_path_buf()).node_signing_key_path(),
         )
         .unwrap();
-        let old = SigningKey::from_bytes(&[3u8; 32]);
-        let new = SigningKey::from_bytes(&[4u8; 32]);
+        let old = Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let new = Ed25519SigningKey::from_seed(&[4u8; 32]);
         let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
         let new_fp = ryeos_engine::trust::compute_fingerprint(&new.verifying_key());
         let directory = crate::offline_operation::authorized_keys_dir(node.path());

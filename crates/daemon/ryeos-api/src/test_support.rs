@@ -394,7 +394,7 @@ fn test_object_closure_policy()
 /// principal id (`fp:` form).
 pub fn admit_key_into_class(
     state: &AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     class: &str,
     scopes: &[&str],
 ) -> String {
@@ -461,7 +461,7 @@ pub fn admit_key_into_class(
 /// to the operator's owner but holds no operator standing of its own.
 pub fn add_key_to_operator_record(
     state: &mut AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
 ) -> String {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -483,7 +483,7 @@ pub fn add_key_to_operator_record(
 /// `status`. Returns the key's principal id (`fp:` form).
 pub fn add_operator_role_signer(
     state: &mut AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     status: ryeos_engine::trust::SignerStatus,
 ) -> String {
     let mut record = ryeos_engine::trust::SignerRecord::new(
@@ -515,7 +515,7 @@ pub fn add_operator_role_signer(
 /// request to the node whose principal id is `audience`, signed now with a
 /// fresh nonce, exactly as a client signs them.
 pub fn signed_request_headers(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     audience: &str,
     method: &str,
     path_and_query: &str,
@@ -560,7 +560,7 @@ pub fn signed_request_headers(
 /// request, and `forwarder` is the remote node's key.
 pub fn forwarding_proof_headers(
     primary: &[(String, String)],
-    forwarder: &lillux::crypto::SigningKey,
+    forwarder: &lillux::crypto::Ed25519SigningKey,
     site_id: &str,
     audience: &str,
     method: &str,

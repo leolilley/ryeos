@@ -248,7 +248,7 @@ fn projected_event_read_surfaces_preserve_indexed_class_and_thread_scope() {
 
 #[test]
 fn rooted_bundle_member_proof_rechecks_current_owner_and_signatures() {
-    let key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
     let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
     let trust = bundle_admission_trust_for(&[&key]);
     let capsule = rooted_bundle_proof_fixture(&key, &fingerprint);
@@ -306,8 +306,8 @@ fn rooted_bundle_member_proof_rechecks_current_owner_and_signatures() {
 
 #[test]
 fn rooted_bundle_member_proof_follows_admitting_trust_not_head_trust() {
-    let bundle_key = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
-    let node_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
+    let bundle_key = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
+    let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
     let bundle_fingerprint = lillux::crypto::fingerprint(&bundle_key.verifying_key());
     let capsule = rooted_bundle_proof_fixture(&bundle_key, &bundle_fingerprint);
 

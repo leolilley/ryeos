@@ -2791,7 +2791,7 @@ impl WorkerPlacementPreflightResponse {
     pub fn validate_against(
         &self,
         request: &WorkerPlacementPreflightRequest,
-        target_key: &lillux::crypto::VerifyingKey,
+        target_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<()> {
         request.validate()?;
         self.evidence.validate()?;
@@ -3121,7 +3121,7 @@ impl WorkerHandoffAbortFenceEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ABORT_FENCE_POLICY
@@ -3200,7 +3200,7 @@ impl WorkerHandoffAdoptionReceiptEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY
@@ -3318,7 +3318,7 @@ impl WorkerHandoffTerminalCompletionEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_COMPLETION_POLICY
@@ -3374,7 +3374,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(verifying_key)?;
         if attestation.policy != WORKER_HANDOFF_TERMINAL_FAILURE_POLICY
@@ -3394,7 +3394,7 @@ impl WorkerHandoffTerminalFailureEvidence {
 impl WorkerHandoffTargetTerminalEvidence {
     pub fn from_attestation(
         attestation: &Attestation,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<Self> {
         match attestation.policy.as_str() {
             WORKER_HANDOFF_ADOPTION_RECEIPT_POLICY => Ok(Self::Adoption(
@@ -4573,13 +4573,13 @@ mod tests {
     };
 
     struct PreflightTestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl PreflightTestSigner {
         fn new() -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]);
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]);
             let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
             Self {
                 signing_key,

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signature, Signer};
 use lillux::{
     PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFile, PinnedRegularFileIdentity,
 };
@@ -464,7 +464,7 @@ impl FreshNodeIdentity {
 pub(crate) fn prepare_initial_capacity_binding(
     app_root: &Path,
     state_lock: &StateLock,
-    operator_key: Option<&SigningKey>,
+    operator_key: Option<&Ed25519SigningKey>,
     fresh: FreshNodeIdentity,
     node_fingerprint: &str,
     policy: &NodeNativeCapacityPolicy,
@@ -684,8 +684,8 @@ fn initialize_control_file(
 pub(crate) struct OperatorLineage {
     /// The node key that signs apply-time documents, and the node whose
     /// requests authorize them.
-    node_key: VerifyingKey,
-    members: Vec<(String, VerifyingKey)>,
+    node_key: PublicKey,
+    members: Vec<(String, PublicKey)>,
     /// Operators the walk reached but may not trust, with the revoked link
     /// that cut them off.
     broken: Vec<(String, String)>,
@@ -694,14 +694,14 @@ pub(crate) struct OperatorLineage {
 impl OperatorLineage {
     /// The node key the unit controls sign apply-time documents with.
     #[cfg(test)]
-    pub(crate) fn test_node_key() -> SigningKey {
-        SigningKey::from_bytes(&[8; 32])
+    pub(crate) fn test_node_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[8; 32])
     }
 
     /// A lineage of one operator, the issuer, with no successors, on the
     /// node whose key is [`Self::test_node_key`].
     #[cfg(test)]
-    pub(crate) fn single(fingerprint: &str, key: &VerifyingKey) -> Self {
+    pub(crate) fn single(fingerprint: &str, key: &PublicKey) -> Self {
         Self {
             node_key: Self::test_node_key().verifying_key(),
             members: vec![(fingerprint.to_owned(), *key)],
@@ -736,7 +736,7 @@ impl OperatorLineage {
         issuing: &str,
         records: &[ryeos_engine::trust::SignerRecord],
         chain: &[ryeos_engine::trust::TrustEvent],
-        node_key: VerifyingKey,
+        node_key: PublicKey,
     ) -> Result<Self> {
         use ryeos_engine::trust::{SignerRole, SignerStatus};
         let record = |fingerprint: &str| records.iter().find(|r| r.fingerprint == fingerprint);
@@ -801,13 +801,13 @@ impl OperatorLineage {
     }
 
     /// The issuing operator.
-    pub(crate) fn issuing(&self) -> (&str, &VerifyingKey) {
+    pub(crate) fn issuing(&self) -> (&str, &PublicKey) {
         let (fingerprint, key) = &self.members[0];
         (fingerprint, key)
     }
 
     /// The key of the operator that signed a document naming `fingerprint`.
-    pub(crate) fn resolve(&self, fingerprint: &str) -> Result<&VerifyingKey> {
+    pub(crate) fn resolve(&self, fingerprint: &str) -> Result<&PublicKey> {
         if let Some((_, key)) = self.members.iter().find(|(f, _)| f == fingerprint) {
             return Ok(key);
         }
@@ -2764,15 +2764,15 @@ mod issuance_digest_tests {
             TrustEventKind,
         };
 
-        fn key(seed: u8) -> SigningKey {
-            SigningKey::from_bytes(&[seed; 32])
+        fn key(seed: u8) -> Ed25519SigningKey {
+            Ed25519SigningKey::from_seed(&[seed; 32])
         }
 
-        fn fp(key: &SigningKey) -> String {
+        fn fp(key: &Ed25519SigningKey) -> String {
             ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
         }
 
-        fn record(key: &SigningKey, status: SignerStatus) -> SignerRecord {
+        fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
             SignerRecord::new(
                 &key.verifying_key(),
                 "operator",
@@ -2783,7 +2783,7 @@ mod issuance_digest_tests {
         }
 
         /// The event the registry writes when `old` is succeeded by `new`.
-        fn succession(seq: u64, old: &SigningKey, new: &SigningKey) -> TrustEvent {
+        fn succession(seq: u64, old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> TrustEvent {
             TrustEvent {
                 schema: TRUST_EVENT_SCHEMA.to_owned(),
                 seq,
@@ -2797,7 +2797,7 @@ mod issuance_digest_tests {
             }
         }
 
-        fn sign_reissue(operator: &SigningKey, signer: &str) -> Vec<u8> {
+        fn sign_reissue(operator: &Ed25519SigningKey, signer: &str) -> Vec<u8> {
             let body = ReissuanceBody {
                 schema: REISSUANCE_SCHEMA.to_owned(),
                 operator_fingerprint: signer.to_owned(),
@@ -2970,7 +2970,7 @@ mod issuance_digest_tests {
 
     #[test]
     fn reissuance_document_refuses_tampered_foreign_and_unsigned_bodies() {
-        let operator = SigningKey::from_bytes(&[5; 32]);
+        let operator = Ed25519SigningKey::from_seed(&[5; 32]);
         let fingerprint = ryeos_engine::trust::compute_fingerprint(&operator.verifying_key());
         let issuance = [0x31; 32];
         let body = ReissuanceBody {
@@ -2986,7 +2986,7 @@ mod issuance_digest_tests {
             issued_at: "2026-10-14T00:00:00Z".to_owned(),
             authority: Authority::Operator,
         };
-        let sign = |body: &ReissuanceBody, key: &SigningKey| {
+        let sign = |body: &ReissuanceBody, key: &Ed25519SigningKey| {
             let canonical = lillux::canonical_json(&serde_json::to_value(body).unwrap()).unwrap();
             let signature = key.sign(canonical.as_bytes());
             serde_json::to_vec(&ReissuanceDocument {
@@ -3010,7 +3010,7 @@ mod issuance_digest_tests {
         let good = sign(&body, &operator);
         assert_eq!(verify(&good).unwrap(), body);
         assert!(
-            verify(&sign(&body, &SigningKey::from_bytes(&[6; 32]))).is_err(),
+            verify(&sign(&body, &Ed25519SigningKey::from_seed(&[6; 32]))).is_err(),
             "foreign key"
         );
         let mut tampered: ReissuanceDocument = serde_json::from_slice(&good).unwrap();

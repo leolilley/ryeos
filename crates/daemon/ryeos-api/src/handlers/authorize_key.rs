@@ -341,7 +341,7 @@ mod tests {
         let ctx = caller(&state, "ryeos.execute.service.vault/list");
         let state = Arc::new(state);
 
-        let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let grantee = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
         let public = grantee.verifying_key();
         let scope = "ryeos.execute.service.vault/list".to_string();
         let response = handle(
@@ -376,7 +376,7 @@ mod tests {
 
     fn grant_request(scope: &str, lifetime_secs: Option<u64>) -> (Request, String) {
         use base64::Engine as _;
-        let grantee = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let grantee = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
         let public = grantee.verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         (

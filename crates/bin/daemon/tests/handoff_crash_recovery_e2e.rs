@@ -23,7 +23,7 @@ use axum::Json;
 use axum::Router;
 use axum::routing::post;
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::time::{Duration, MonotonicTimer};
 use ryeos_app::runtime_db::{NewCredentialProfile, NewCredentialProfileReservation};
 use ryeos_app::state_store::{NewEventRecord, NewThreadRecord, NodeIdentitySigner, StateStore};
@@ -63,11 +63,11 @@ const TARGET_REMOTE_NAME: &str = "handoff-source";
 const TARGET_CREDENTIAL_PROFILE_ID: &str = "credential:handoff-fixture";
 const TARGET_CREDENTIAL_RESERVATION_ID: &str = "reservation:handoff-fixture";
 
-fn target_node_signing_key() -> SigningKey {
+fn target_node_signing_key() -> Ed25519SigningKey {
     // Deliberately differs from every standard fast-fixture role. Cross-site
     // qualification must never accidentally authenticate both daemons as the
     // same deterministic node.
-    SigningKey::from_bytes(&[61_u8; 32])
+    Ed25519SigningKey::from_seed(&[61_u8; 32])
 }
 
 /// The target daemon names its site after its own node fingerprint, so the
@@ -79,8 +79,8 @@ fn daemon_target_site_id() -> String {
     )
 }
 
-fn target_operator_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[62_u8; 32])
+fn target_operator_signing_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[62_u8; 32])
 }
 
 const PORTABLE_WORKER_REF: &str = "worker:handoff-fixture/portable";
@@ -194,7 +194,7 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -678,7 +678,7 @@ fn portable_worker_script_with_contact_marker() -> Result<Vec<u8>> {
 /// process-group lane. This is neither a protected-scope qualification nor a
 /// mutation of the node policy used by the other portable handoff tests.
 #[cfg(feature = "crash-qualification-test-support")]
-fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Result<()> {
+fn opt_in_trusted_portable_session(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
     let policy_path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let signed = std::fs::read_to_string(&policy_path)?;
     let header = signed
@@ -768,7 +768,7 @@ struct SeededSourceHandoff {
 
 struct SourceAbortAuthority {
     _state_root: tempfile::TempDir,
-    signing_key: SigningKey,
+    signing_key: Ed25519SigningKey,
     operation: WorkerSessionHandoffJobOperation,
     source_head_payload: ryeos_state::sync::ExportPayload,
     abort_payload: ryeos_state::sync::ExportPayload,
@@ -907,7 +907,7 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 
 fn open_daemon_state_with_trusted_nodes(
     state_path: &Path,
-    trusted_nodes: &[&SigningKey],
+    trusted_nodes: &[&Ed25519SigningKey],
 ) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
@@ -1781,7 +1781,7 @@ fn verified_signed_placement(
     target_job: Option<&HandoffRetryJobEvidence>,
     adoption_receipt: Option<&WorkerHandoffAdoptionReceiptEvidence>,
     terminal_failure: Option<&WorkerHandoffTerminalFailureEvidence>,
-    target_key: &SigningKey,
+    target_key: &Ed25519SigningKey,
 ) -> Result<Option<WorkerPlacementAdmissionEvidence>> {
     let mut asserted_hashes = [
         progress_placement_attestation(target_job),
@@ -3521,8 +3521,8 @@ fn assert_target_abort_state(
 
 async fn post_remote_abort(
     bind: std::net::SocketAddr,
-    source_key: &SigningKey,
-    target_node_key: &SigningKey,
+    source_key: &Ed25519SigningKey,
+    target_node_key: &Ed25519SigningKey,
     operation: &WorkerSessionHandoffJobOperation,
     abort_head_hash: &str,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
@@ -3564,8 +3564,8 @@ async fn post_remote_abort(
 
 async fn post_remote_adopt(
     bind: std::net::SocketAddr,
-    source_key: &SigningKey,
-    target_node_key: &SigningKey,
+    source_key: &Ed25519SigningKey,
+    target_node_key: &Ed25519SigningKey,
     request: &WorkerPlacementAdoptRequest,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
     let body = serde_json::json!({
@@ -4885,8 +4885,8 @@ async fn gate_miss_evidence(
 
 async fn post_handoff_request(
     bind: std::net::SocketAddr,
-    user_key: &SigningKey,
-    node_key: &SigningKey,
+    user_key: &Ed25519SigningKey,
+    node_key: &Ed25519SigningKey,
     params: serde_json::Value,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
     let body = serde_json::json!({

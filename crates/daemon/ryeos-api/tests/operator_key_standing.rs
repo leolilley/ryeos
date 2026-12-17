@@ -20,14 +20,14 @@ use ryeos_engine::trust::{
 };
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
-fn key_id(key: &lillux::crypto::SigningKey) -> String {
+fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
     )
 }
 
-fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
+fn operator_signing_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
     ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
         .unwrap()
         .signing_key()
@@ -47,7 +47,7 @@ fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<Princ
 }
 
 /// A registry record for `key` with `status`.
-fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn registry_record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     let mut record = SignerRecord::new(
         &key.verifying_key(),
         "record-test-key",
@@ -67,7 +67,7 @@ fn registry_record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> Si
 /// `later` to it.
 fn operator_record_with(
     state: &AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     later: &[PrincipalEventKind],
 ) -> PrincipalPinEntry {
     let operator = operator_signing_key(state);
@@ -141,7 +141,7 @@ fn judged_operator_at_every_point(state: &AppState, key: &str) -> [bool; 5] {
 #[test]
 fn the_operator_key_and_an_active_operator_signer_are_the_operator_everywhere() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[40u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[40u8; 32]);
     let signer_key =
         test_state::add_operator_role_signer(&mut state, &signer, SignerStatus::Active);
     let operator = key_id(&operator_signing_key(&state));
@@ -161,7 +161,7 @@ fn the_operator_key_and_an_active_operator_signer_are_the_operator_everywhere() 
 fn a_retired_or_revoked_operator_signer_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     for (seed, status) in [(44u8, SignerStatus::Retired), (45u8, SignerStatus::Revoked)] {
-        let signer = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let key = test_state::add_operator_role_signer(&mut state, &signer, status);
         assert_eq!(
             judged_operator_at_every_point(&state, &key),
@@ -174,7 +174,7 @@ fn a_retired_or_revoked_operator_signer_is_never_the_operator() {
 #[test]
 fn a_registry_retired_key_the_operators_record_adds_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
     for status in [SignerStatus::Retired, SignerStatus::Revoked] {
         rebuild_store(
             &mut state,
@@ -193,7 +193,7 @@ fn a_registry_retired_key_the_operators_record_adds_is_never_the_operator() {
 #[test]
 fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let key = lillux::crypto::SigningKey::from_bytes(&[43u8; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[43u8; 32]);
 
     // Active in the operator's record: still not the operator.
     let active = operator_record_with(&state, &key, &[]);
@@ -227,7 +227,7 @@ fn a_key_the_operators_pinned_record_holds_is_never_the_operator() {
 #[test]
 fn a_key_that_is_not_an_operator_key_is_refused_with_the_typed_code() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[46u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[46u8; 32]);
     let key = test_state::add_key_to_operator_record(&mut state, &added);
     for context in [local_client(&key), remote_principal(&key)] {
         let error = ryeos_app::operator_authority::require_admitted_operator(&state, &context)
@@ -243,7 +243,7 @@ fn a_key_that_is_not_an_operator_key_is_refused_with_the_typed_code() {
 fn the_narrow_judge_names_a_key_with_or_without_its_fp_prefix() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let operator = key_id(&operator_signing_key(&state));
-    let signer = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
     let signer_key = key_id(&signer);
     test_state::add_operator_role_signer(&mut state, &signer, SignerStatus::Active);
     let judge = |key: &str| {

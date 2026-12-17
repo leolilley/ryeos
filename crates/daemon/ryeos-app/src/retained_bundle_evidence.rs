@@ -88,7 +88,7 @@ pub(crate) fn verify_retained_signed_bundle_manifest(
 
 pub(crate) fn retained_verifier(
     signer: &RetainedBundleSignerKey,
-) -> Result<lillux::crypto::VerifyingKey> {
+) -> Result<lillux::crypto::PublicKey> {
     let key = crate::keys::tagged_key(
         &signer.verifying_key,
         "retained recipe verifier",

@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{decode_signature, encode_signature};
@@ -83,7 +83,7 @@ fn canonical_body(identity: &PolicyProfileIdentity) -> Result<String> {
 /// node key, replacing any earlier record.
 pub fn write_policy_profile_identity(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     node_profile: &str,
     profile_digest: &str,
 ) -> Result<()> {
@@ -135,7 +135,7 @@ pub fn load_policy_profile_identity(app_root: &Path) -> Result<Option<PolicyProf
 
 fn read_policy_profile_identity(
     path: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<PolicyProfileIdentity>> {
     let bytes = match lillux::read_regular_file_bounded_no_follow(path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
@@ -165,15 +165,15 @@ fn read_policy_profile_identity(
 mod tests {
     use super::*;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn digest() -> String {
         profile_file_digest(b"a profile")
     }
 
-    fn app_root_with_record(signer: &SigningKey) -> tempfile::TempDir {
+    fn app_root_with_record(signer: &Ed25519SigningKey) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         write_policy_profile_identity(root.path(), signer, "standard", &digest()).unwrap();
         root

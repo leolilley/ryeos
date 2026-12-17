@@ -705,15 +705,15 @@ pub fn doctor_finding(runtime_dir: &Path, expected: i32) -> DoctorFinding {
 mod tests {
     use super::*;
     use crate::apply_authority::{Acceptance, verify};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
     const OP: &str = "node.reset.accounting-ledger";
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
+    fn fp(key: &Ed25519SigningKey) -> String {
         ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
     }
 
@@ -727,8 +727,8 @@ mod tests {
 
     struct Fixture {
         dir: tempfile::TempDir,
-        node: SigningKey,
-        operator: SigningKey,
+        node: Ed25519SigningKey,
+        operator: Ed25519SigningKey,
         request: SignedRequest,
     }
 
@@ -975,7 +975,7 @@ mod tests {
         let node_key = fixture.node.verifying_key();
         let operator_key = fixture.operator.verifying_key();
         let operator_fp = fp(&fixture.operator);
-        let lookup = |fingerprint: &str| -> Result<lillux::crypto::VerifyingKey> {
+        let lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
             ensure!(fingerprint == operator_fp, "not this node's operator");
             Ok(operator_key)
         };

@@ -12,14 +12,14 @@ use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeyError, GrantExpiry, GrantTerms, WildcardPolicy,
 };
 
-fn key_id(key: &lillux::crypto::SigningKey) -> String {
+fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
     )
 }
 
-fn operator_key(state: &AppState) -> lillux::crypto::SigningKey {
+fn operator_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
     ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
         .unwrap()
         .signing_key()
@@ -30,11 +30,11 @@ fn operator_key(state: &AppState) -> lillux::crypto::SigningKey {
 /// applies `later` to it, as a re-pin does.
 fn repin_operator_record(
     state: &mut AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     later: &[PrincipalEventKind],
 ) {
     let operator = operator_key(state);
-    let later: Vec<(PrincipalEventKind, &lillux::crypto::SigningKey)> =
+    let later: Vec<(PrincipalEventKind, &lillux::crypto::Ed25519SigningKey)> =
         later.iter().map(|kind| (*kind, key)).collect();
     let pin = ryeos_engine::trust::principal_pin_with_events_for_tests(&operator, &[key], &later);
     let engine = std::sync::Arc::make_mut(&mut state.engine);
@@ -48,7 +48,7 @@ fn repin_operator_record(
 #[test]
 fn a_key_the_operators_record_adds_resolves_by_the_record_and_is_not_the_operator() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[71u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[71u8; 32]);
     let added_key = test_state::add_key_to_operator_record(&mut state, &added);
     let trust = &state.engine.trust_store;
     let owner = trust.owner_for(&added_key).unwrap();
@@ -75,7 +75,7 @@ fn a_key_the_operators_record_adds_resolves_by_the_record_and_is_not_the_operato
 #[test]
 fn a_key_the_record_retires_or_revokes_has_no_owner_after_the_repin() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[72u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[72u8; 32]);
     repin_operator_record(&mut state, &added, &[]);
     assert!(state.engine.trust_store.owner_for(&key_id(&added)).is_ok());
     for later in [PrincipalEventKind::RetireKey, PrincipalEventKind::RevokeKey] {
@@ -96,7 +96,7 @@ fn a_key_the_record_retires_or_revokes_has_no_owner_after_the_repin() {
 #[test]
 fn a_key_the_record_revokes_stands_behind_no_unvouched_statement() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[73u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[73u8; 32]);
     let statement = lillux::sha256_hex(b"an item the revoked key signed");
     repin_operator_record(&mut state, &added, &[]);
     state
@@ -116,7 +116,7 @@ fn a_key_the_record_revokes_stands_behind_no_unvouched_statement() {
 #[test]
 fn the_added_keys_own_grant_expiry_ends_what_it_may_do_while_the_record_names_it() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[74u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[74u8; 32]);
     let added_key = test_state::add_key_to_operator_record(&mut state, &added);
     let verifying = added.verifying_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);

@@ -33,8 +33,8 @@ use lillux::crypto::Signer as _;
 /// `runtime:pin-fake-runtime` YAML in a registered fixture bundle AND
 /// a matching trusted-signer entry, so the runtime registry verifies
 /// it at daemon startup. Deterministic seed → reproducible fingerprint.
-fn pin_test_signing_key() -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(&[0x5Au8; 32])
+fn pin_test_signing_key() -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[0x5Au8; 32])
 }
 
 /// Pre-init hook used by the three native-runtime pin tests: pins

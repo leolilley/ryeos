@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ExecutionPolicy, ExecutionResponse, PinnedRealization, PinnedSource, ProjectExecutionPolicy,
     TerminalPublication,
@@ -84,8 +84,8 @@ fn principal_of_fingerprint(fingerprint: &str) -> String {
 
 /// The second real key admitted on the node, with every scope: what refuses
 /// it is whose head it names, never a missing capability.
-fn other_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x5a; 32])
+fn other_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x5a; 32])
 }
 
 fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
@@ -102,7 +102,11 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
 
 /// Replace the node-signed `sealed_vault_names` section so that `operator` is
 /// the only recipient and writer of both delivered names.
-fn write_sealed_vault_names(state_path: &Path, node: &SigningKey, operator: &str) -> Result<()> {
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    operator: &str,
+) -> Result<()> {
     let list = json!({"principals": [operator], "capabilities": []});
     let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
     let body = serde_yaml::to_string(&json!({
@@ -339,7 +343,7 @@ fn turn_launch_body(project: &Path, policy: &ExecutionPolicy) -> Value {
 /// POST `body` to `route` signed by `caller` rather than the fixture user.
 async fn post_json_as(
     h: &DaemonHarness,
-    caller: &SigningKey,
+    caller: &Ed25519SigningKey,
     route: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {

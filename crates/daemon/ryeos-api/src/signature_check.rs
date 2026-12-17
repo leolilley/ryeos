@@ -3,7 +3,7 @@
 //! under the non-strict Ed25519 rules is told apart by its code.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey, VerifyError};
-use lillux::crypto::{KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeySignature, PublicKey};
 
 /// Why a signature was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub(crate) fn verify_base64(
 
 /// Verify with a key a grant or pin still holds as the Ed25519 library key.
 pub(crate) fn verify_ed25519_base64(
-    key: &VerifyingKey,
+    key: &PublicKey,
     message: &[u8],
     signature_b64: &str,
 ) -> Result<(), SignatureCheck> {

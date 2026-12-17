@@ -11,18 +11,18 @@ use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 
 const OPERATION_TYPE: &str = "worker_session_handoff";
 
-fn node_key(seed: u8) -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(&[seed; 32])
+fn node_key(seed: u8) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn principal_of(key: &lillux::crypto::SigningKey) -> String {
+fn principal_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())
     )
 }
 
-fn remote_node_ctx(key: &lillux::crypto::SigningKey) -> HandlerContext {
+fn remote_node_ctx(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         principal_of(key),
         Vec::new(),

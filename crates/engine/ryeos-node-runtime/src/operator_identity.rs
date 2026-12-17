@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature, VerifyingKey};
+use lillux::crypto::{KeyAlgorithm, PublicKey, TaggedSignature};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{SignerRole, load_node_verifying_key, load_signer_records, signers_dir};
 
@@ -59,7 +59,7 @@ impl OperatorIdentityError {
 /// public key, never a signing key.
 #[derive(Debug, Clone)]
 pub struct OperatorPublicIdentity {
-    verifying_key: VerifyingKey,
+    verifying_key: PublicKey,
     fingerprint: String,
 }
 
@@ -145,7 +145,7 @@ impl OperatorPublicIdentity {
         self.principal_id() == key
     }
 
-    pub fn verifying_key(&self) -> &VerifyingKey {
+    pub fn verifying_key(&self) -> &PublicKey {
         &self.verifying_key
     }
 }
@@ -175,7 +175,11 @@ pub mod test_support {
     }
 
     /// Write the genesis naming `fingerprint`, signed by `signer`.
-    pub fn write_genesis(app_root: &Path, fingerprint: &str, signer: &lillux::crypto::SigningKey) {
+    pub fn write_genesis(
+        app_root: &Path,
+        fingerprint: &str,
+        signer: &lillux::crypto::Ed25519SigningKey,
+    ) {
         use lillux::crypto::Signer as _;
         let runtime = RuntimeRoot::new(app_root.to_path_buf());
         let mut genesis = serde_json::json!({
@@ -203,8 +207,8 @@ pub mod test_support {
     /// [`write_operator_records`] for bare keys.
     pub fn write_operator_records_for_key(
         app_root: &Path,
-        node_key: &lillux::crypto::SigningKey,
-        operator_key: &lillux::crypto::SigningKey,
+        node_key: &lillux::crypto::Ed25519SigningKey,
+        operator_key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let verifying = operator_key.verifying_key();
         write_genesis(

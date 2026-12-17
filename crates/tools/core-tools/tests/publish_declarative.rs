@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::{DecodePrivateKey, SigningKey};
+use lillux::crypto::{DecodePrivateKey, Ed25519SigningKey};
 use ryeos_engine::trust::{TrustStore, TrustedSigner, compute_fingerprint};
 
 fn host_triple() -> String {
@@ -33,10 +33,10 @@ fn core_bundle() -> PathBuf {
     workspace_root().join("bundles").join("core")
 }
 
-fn load_dev_signing_key() -> SigningKey {
+fn load_dev_signing_key() -> Ed25519SigningKey {
     let pem = std::fs::read_to_string(dev_key_path())
         .expect("dev signing key not found — run from workspace root");
-    SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
+    Ed25519SigningKey::from_pkcs8_pem(&pem).expect("parse dev signing key")
 }
 
 fn create_declarative_bundle(root: &Path) -> PathBuf {
@@ -112,7 +112,7 @@ printf '%s\n' "$response"
     }
 }
 
-fn prepare_core_registry(root: &Path, key: &SigningKey) -> PathBuf {
+fn prepare_core_registry(root: &Path, key: &Ed25519SigningKey) -> PathBuf {
     let registry = root.join("core");
     copy_dir_recursive(&core_bundle(), &registry);
     stage_core_handler_binaries(&registry);
@@ -124,7 +124,7 @@ fn prepare_core_registry(root: &Path, key: &SigningKey) -> PathBuf {
 fn run_publish_once(
     bundle_dir: &Path,
     registry_root: &Path,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
 ) -> ryeos_core_tools::actions::publish::PublishReport {
     run_publish_once_with_trust(bundle_dir, registry_root, key, None)
 }
@@ -132,7 +132,7 @@ fn run_publish_once(
 fn run_publish_once_with_trust(
     bundle_dir: &Path,
     registry_root: &Path,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     base_trust_store: Option<TrustStore>,
 ) -> ryeos_core_tools::actions::publish::PublishReport {
     let opts = ryeos_core_tools::actions::publish::PublishOptions {
@@ -150,7 +150,7 @@ fn run_publish_once_with_trust(
         .unwrap_or_else(|e| panic!("publish failed: {e:#}"))
 }
 
-fn trust_store_for_key(key: &SigningKey, label: &str) -> TrustStore {
+fn trust_store_for_key(key: &Ed25519SigningKey, label: &str) -> TrustStore {
     let verifying_key = key.verifying_key();
     TrustStore::from_signers(vec![TrustedSigner {
         fingerprint: compute_fingerprint(&verifying_key),
@@ -204,7 +204,7 @@ fn declarative_publish_requires_trust_for_registry_signed_by_different_key() {
         return;
     }
     let registry_key = load_dev_signing_key();
-    let author_key = SigningKey::from_bytes(&[99u8; 32]);
+    let author_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
     let tmp = tempfile::tempdir().unwrap();
     let bundle = create_declarative_bundle(tmp.path());
     let registry = prepare_core_registry(tmp.path(), &registry_key);

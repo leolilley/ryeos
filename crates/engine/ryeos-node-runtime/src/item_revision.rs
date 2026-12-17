@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_engine::contracts::SignatureEnvelope;
 use ryeos_engine::trust::{SignerRole, SignerStatus, TrustStore};
 use serde::{Deserialize, Serialize};
@@ -489,7 +489,7 @@ fn open_chain_directory(project_root: &Path, item: &ChainItem) -> Result<lillux:
 /// than overwritten.
 pub fn append(
     project_root: &Path,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
     role: ActorRole,
     change: Change<'_>,
 ) -> Result<Recorded> {
@@ -897,8 +897,8 @@ pub enum ProjectHead {
 /// The node-signed heads of every project the node has recorded for.
 pub struct RevisionHeads {
     directory: PathBuf,
-    node_key: VerifyingKey,
-    signer: Option<SigningKey>,
+    node_key: PublicKey,
+    signer: Option<Ed25519SigningKey>,
 }
 
 static HEAD_WRITE: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
@@ -915,7 +915,7 @@ impl RevisionHeads {
     }
 
     /// Heads under `app_root`, read and checked against the node's key.
-    pub fn for_reader(app_root: &Path, node_key: VerifyingKey) -> Self {
+    pub fn for_reader(app_root: &Path, node_key: PublicKey) -> Self {
         Self {
             directory: ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
                 .revision_heads_dir(),

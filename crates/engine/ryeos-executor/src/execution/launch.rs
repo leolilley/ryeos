@@ -15051,7 +15051,7 @@ mod tests {
     fn write_materializer_fixture(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> String {
         write_materializer_fixture_with_bytes(
             bundle_root,
@@ -15064,7 +15064,7 @@ mod tests {
     fn write_materializer_fixture_with_bytes(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         bytes: &[u8],
     ) -> String {
         let ai_dir = bundle_root.join(ryeos_engine::AI_DIR);
@@ -15113,7 +15113,7 @@ mod tests {
     fn write_executable_materializer_fixture(
         bundle_root: &Path,
         bare_name: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> ExecutableMaterializerFixture {
         // A bounded host-native prefix keeps the arch check real without
         // copying the whole debug test binary past the executor size cap.
@@ -15169,7 +15169,7 @@ mod tests {
 
     fn materializer_trust_store(
         fixture: &ExecutableMaterializerFixture,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: fixture.fingerprint.clone(),
@@ -15644,7 +15644,7 @@ mod tests {
 
     #[test]
     fn managed_recovery_requires_admitted_executor_signer_to_remain_trusted() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         let empty = ryeos_engine::trust::TrustStore::from_signers(Vec::new());
         let error = ensure_admitted_executor_signer_trusted(
@@ -15671,7 +15671,7 @@ mod tests {
 
     #[test]
     fn managed_recovery_verifies_the_exact_signed_descriptor_document() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[77u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
@@ -15724,7 +15724,7 @@ mod tests {
         let first_bundle = tmp.path().join("first-bundle");
         let second_bundle = tmp.path().join("second-bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[75u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[75u8; 32]);
         let first_fixture =
             write_executable_materializer_fixture(&first_bundle, "first-executor", &key);
         let second_fixture =
@@ -15751,7 +15751,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
-        let key = lillux::crypto::SigningKey::from_bytes(&[71u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[71u8; 32]);
         let fingerprint = write_materializer_fixture(&first, "shared-executor", &key);
         write_materializer_fixture_with_bytes(
             &second,
@@ -15788,7 +15788,7 @@ mod tests {
         let first = tmp.path().join("first");
         let second = tmp.path().join("second");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
         let first_fixture = write_executable_materializer_fixture(&first, "shared-executor", &key);
         let second_fixture =
             write_executable_materializer_fixture(&second, "shared-executor", &key);
@@ -15815,7 +15815,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[72u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[72u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "repair-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -15853,7 +15853,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[74u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[74u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "cached-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let first = materialize_test_executor(
@@ -15886,7 +15886,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[77u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "weak-cache-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -15919,7 +15919,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[75u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[75u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "ctime-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let first = materialize_test_executor(
@@ -15988,7 +15988,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[76u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
         let fixture = write_executable_materializer_fixture(&bundle, "descriptor-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);
         let materialized = materialize_test_executor(
@@ -16028,7 +16028,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bundle = tmp.path().join("bundle");
         let cache_root = tmp.path().join("state");
-        let key = lillux::crypto::SigningKey::from_bytes(&[73u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73u8; 32]);
         let fixture =
             write_executable_materializer_fixture(&bundle, "failed-repair-executor", &key);
         let trust_store = materializer_trust_store(&fixture, &key);

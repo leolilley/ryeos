@@ -960,7 +960,7 @@ impl RetainedExternalExecutionBinding {
             max_guest_package_framed_bytes: 2 * 1024 * 1024,
         };
         let id = "fixture".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let signer_verifying_key = key.verifying_key().to_bytes();
         let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
         let body = serde_yaml::to_string(&document).unwrap();
@@ -1115,7 +1115,7 @@ impl RetainedExternalExecutionBinding {
             },
         })?;
         let id = "composed-test".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let signer_verifying_key = key.verifying_key().to_bytes();
         let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
         let body = serde_yaml::to_string(&document)?;
@@ -1493,7 +1493,7 @@ impl InstalledExternalExecutionBinding {
         binding.document.max_export_bytes = 0;
         binding.document.timeout_seconds = timeout_seconds;
         binding.document.validate().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         assert_eq!(key.verifying_key().to_bytes(), binding.signer_verifying_key);
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
@@ -1702,7 +1702,7 @@ mod workload_binding_tests {
         // document signed without it, so its canonical bytes carry no key.
         let mut before = retained.clone();
         before.document.native_work_steps = None;
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let body = serde_yaml::to_string(&before.document).unwrap();
         before.signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -2064,7 +2064,7 @@ mod workload_binding_tests {
             binding.document.observation_timeout_seconds = observation;
             binding.document.cleanup_timeout_seconds = cleanup;
             binding.document.validate().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
             binding.signed_source = lillux::signature::sign_content_at(
                 &serde_yaml::to_string(&binding.document).unwrap(),
                 &key,

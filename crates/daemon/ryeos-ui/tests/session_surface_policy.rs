@@ -40,7 +40,7 @@ fn a_member_opens_only_the_surfaces_its_class_names() {
     let (_tmp, _store, state) = member_state();
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x51; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x51; 32]),
         "guest",
         &[],
     );
@@ -67,7 +67,7 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
     let (_tmp, _store, state) = member_state();
     // A grant the operator issued directly: no class judges it, and it is not
     // the operator.
-    let key = lillux::crypto::SigningKey::from_bytes(&[0x52; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x52; 32]);
     let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -112,7 +112,7 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
     let (_tmp, _store, mut state) = member_state();
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x53; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x53; 32]),
         "guest",
         &[],
     );
@@ -126,8 +126,8 @@ fn a_class_the_membership_section_no_longer_declares_opens_nothing() {
 #[test]
 fn a_device_key_the_record_adds_opens_only_what_its_own_class_names() {
     let (_tmp, _store, mut state) = member_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[55u8; 32]);
-    let retired = lillux::crypto::SigningKey::from_bytes(&[56u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[55u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[56u8; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(
         &mut state,
         &signer,
@@ -138,7 +138,7 @@ fn a_device_key_the_record_adds_opens_only_what_its_own_class_names() {
         &retired,
         ryeos_engine::trust::SignerStatus::Retired,
     );
-    let added = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[54u8; 32]);
     let device = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
 
     // An unnamed Surface is refused for a device key the record adds: it is

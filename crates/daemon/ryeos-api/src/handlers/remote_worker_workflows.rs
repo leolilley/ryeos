@@ -1615,7 +1615,7 @@ async fn observe_target_completion(
     target_admission: &TargetAdmissionEvidence,
     target_readiness: &TargetReadinessEvidence,
     launch_acceptance_drive_root_id: &str,
-    target_signing_key: &lillux::crypto::VerifyingKey,
+    target_signing_key: &lillux::crypto::PublicKey,
     settlement_drive_root_id: &str,
 ) -> Result<Option<Receipt>> {
     let Some((terminal_thread_id, graph_result, graph_result_digest)) =
@@ -4360,7 +4360,7 @@ mod tests {
     }
 
     fn operation_fixture() -> Operation {
-        let target_key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]).verifying_key();
+        let target_key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]).verifying_key();
         let request = serde_json::json!({
             "workflow_ref": "config:development/remote-worker",
             "credential_profile_id": "personal",
@@ -4453,7 +4453,7 @@ mod tests {
 
     fn candidate_result_fixture(operation: &Operation) -> HostedCandidateResultResponse {
         struct TestSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for TestSigner {
@@ -4469,7 +4469,7 @@ mod tests {
                     .expect("a verifying key derived from a signing key is a valid public key")
             }
         }
-        let key = lillux::crypto::SigningKey::from_bytes(&[29_u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]);
         let signer = TestSigner {
             fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
             key,

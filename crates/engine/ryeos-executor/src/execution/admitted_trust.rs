@@ -320,7 +320,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     fn signer(seed: u8) -> (String, TrustedSigner) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         (
             fingerprint.clone(),

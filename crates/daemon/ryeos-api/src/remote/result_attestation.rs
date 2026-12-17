@@ -17,7 +17,7 @@
 //! without an attestation, or with one that does not verify, is refused.
 
 use base64::Engine;
-use lillux::crypto::{Signer, VerifyingKey};
+use lillux::crypto::{PublicKey, Signer};
 use serde_json::Value;
 
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -100,7 +100,7 @@ pub fn attest(
 pub fn verify(
     body: &Value,
     expected_signer: &str,
-    pinned_key: &VerifyingKey,
+    pinned_key: &PublicKey,
     request_digest: &str,
     item_ref: &str,
 ) -> Result<(), ResultAttestationError> {
@@ -165,10 +165,10 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{EncodePrivateKey, SigningKey};
+    use lillux::crypto::{Ed25519SigningKey, EncodePrivateKey};
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
-        let key = SigningKey::from_bytes(&[seed; 32]);
+        let key = Ed25519SigningKey::from_seed(&[seed; 32]);
         let pem = key.to_pkcs8_pem(Default::default()).unwrap();
         let path = dir.join(format!("node-{seed}.pem"));
         std::fs::write(&path, pem.as_bytes()).unwrap();

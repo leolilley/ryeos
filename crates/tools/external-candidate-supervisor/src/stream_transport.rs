@@ -74,7 +74,7 @@ pub struct AttachedExternalExecutionStream {
 /// contacts nothing; the first exchange dials.
 pub fn connect_external_execution_stream(
     bootstrap: &ExternalSupervisorBootstrap,
-    supervisor_signing_key: &lillux::crypto::SigningKey,
+    supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
     binding: &ExecutionChannelBinding,
     network_inputs: &ExternalCapturedNetworkInputs,
     window: &ryeos_state::external_execution::guest_window::GuestChannelWindow,

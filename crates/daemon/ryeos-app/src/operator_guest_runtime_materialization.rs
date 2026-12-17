@@ -705,11 +705,11 @@ pub fn prepare_current_guest_owner_runtime(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_state::Signer as _;
 
     struct FixtureNodeSigner {
-        key: SigningKey,
+        key: Ed25519SigningKey,
         fingerprint: String,
     }
 
@@ -814,14 +814,14 @@ mod tests {
     fn source_evidence_joins_selected_executor_and_root_recipe() {
         let mut source = fixture_source();
         let node_signer = FixtureNodeSigner {
-            key: SigningKey::from_bytes(&[7u8; 32]),
+            key: Ed25519SigningKey::from_seed(&[7u8; 32]),
             fingerprint: lillux::crypto::fingerprint(
-                &SigningKey::from_bytes(&[7u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[7u8; 32]).verifying_key(),
             ),
         };
         source.node_site_id = format!("site:{}", node_signer.fingerprint);
         source.operator_authority.origin_site_id = source.node_site_id.clone();
-        let signing_key = SigningKey::from_bytes(&[11u8; 32]);
+        let signing_key = Ed25519SigningKey::from_seed(&[11u8; 32]);
         let verifier = signing_key.verifying_key();
         let payload = b"exact owner bytes";
         source.owner_executable_sha256 = lillux::sha256_hex(payload);
@@ -1146,7 +1146,7 @@ mod tests {
             retained::verify_testimony(
                 &cas,
                 &attestation,
-                &SigningKey::from_bytes(&[9u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key(),
             )
             .is_err()
         );
@@ -1219,7 +1219,7 @@ mod tests {
 
     #[test]
     fn retained_recipe_rechecks_exact_signature_without_live_bundle() {
-        let key = SigningKey::from_bytes(&[21u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[21u8; 32]);
         let verifier = key.verifying_key();
         let body = "kind: config\nvalue: exact\n";
         let signed =
@@ -1298,7 +1298,7 @@ mod tests {
 
     #[test]
     fn retained_referenced_source_verifies_after_shebang_envelope() {
-        let key = SigningKey::from_bytes(&[22u8; 32]);
+        let key = Ed25519SigningKey::from_seed(&[22u8; 32]);
         let body = "#!/usr/bin/env python3\nprint('bounded')\n";
         let signed = lillux::signature::sign_content_at_with_options(
             body,

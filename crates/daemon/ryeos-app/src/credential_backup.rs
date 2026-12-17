@@ -35,7 +35,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{DecodePrivateKey as _, Signature, Signer as _, VerifyingKey};
+use lillux::crypto::{DecodePrivateKey as _, PublicKey, Signature, Signer as _};
 use lillux::vault::{SealedEnvelope, VaultPublicKey, VaultSecretKey};
 use ryeos_node_runtime::identity::{NodeIdentity, PublicIdentityDoc};
 use serde::{Deserialize, Serialize};
@@ -161,7 +161,7 @@ impl BackupManifest {
         Ok(lillux::canonical_json(&self.unsigned())?.into_bytes())
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    fn verify(&self, key: &PublicKey) -> Result<()> {
         ensure!(
             self.schema == BACKUP_SCHEMA
                 && (self.kind == BACKUP_KIND || self.kind == REVOCATION_EXPORT_KIND),
@@ -488,7 +488,7 @@ pub struct ParsedBackup {
 
 impl ParsedBackup {
     /// Prove the manifest is signed by `key`, the key of its `source_node`.
-    pub fn verify_signed_by(&self, key: &VerifyingKey) -> Result<()> {
+    pub fn verify_signed_by(&self, key: &PublicKey) -> Result<()> {
         self.manifest.verify(key)
     }
 }
@@ -713,7 +713,7 @@ fn lay_out_plain_records(parsed: &ParsedBackup, staging: &Path) -> Result<std::p
 fn verify_grant_records(
     parsed: &ParsedBackup,
     fingerprint: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<usize> {
     let mut count = 0;
     for file in &parsed.manifest.files {
@@ -744,7 +744,7 @@ fn verify_grant_records(
 
 /// Signer records verify under the node key and each names an event of the
 /// verified chain.
-fn verify_signer_registry(staged_root: &Path, node_key: &VerifyingKey) -> Result<usize> {
+fn verify_signer_registry(staged_root: &Path, node_key: &PublicKey) -> Result<usize> {
     let signers_dir = ryeos_engine::trust::signers_dir(staged_root);
     if !signers_dir.exists() {
         return Ok(0);
@@ -799,7 +799,7 @@ fn open_sealed_files(
         .context("credential_backup_no_identity: backup carries no node signing key")?;
     let node_pem = std::str::from_utf8(node_pem)
         .context("credential_backup_key_mismatch: the node signing key is not UTF-8")?;
-    let node_key = lillux::crypto::SigningKey::from_pkcs8_pem(node_pem)
+    let node_key = lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(node_pem)
         .context("credential_backup_key_mismatch: the node signing key does not decode")?;
     ensure!(
         lillux::crypto::fingerprint(&node_key.verifying_key()) == fingerprint,

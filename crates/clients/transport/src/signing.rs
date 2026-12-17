@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use lillux::crypto::{SigningKey, fingerprint as compute_fp, load_signing_key};
+use lillux::crypto::{Ed25519SigningKey, fingerprint as compute_fp, load_signing_key};
 
 use crate::error::TransportError;
 
@@ -106,7 +106,7 @@ fn validate_selected_key(
 
 /// Loaded signing material for request signing.
 pub struct Signer {
-    signing_key: SigningKey,
+    signing_key: Ed25519SigningKey,
     pub fingerprint: String,
 }
 
@@ -348,7 +348,7 @@ mod tests {
         ))
         .unwrap();
         let seed = vectors["signing_key_seed_byte"].as_u64().unwrap() as u8;
-        let key = SigningKey::from_bytes(&[seed; 32]);
+        let key = Ed25519SigningKey::from_seed(&[seed; 32]);
         let signer = Signer {
             fingerprint: compute_fp(&key.verifying_key()),
             signing_key: key,

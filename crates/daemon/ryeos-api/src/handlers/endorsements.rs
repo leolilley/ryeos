@@ -60,7 +60,7 @@ fn caller_fingerprint(ctx: &HandlerContext) -> HandlerResult<String> {
     Ok(fingerprint.to_owned())
 }
 
-fn node_verifying_key(state: &AppState) -> lillux::crypto::VerifyingKey {
+fn node_verifying_key(state: &AppState) -> lillux::crypto::PublicKey {
     state.identity.signing_key().verifying_key()
 }
 

@@ -4453,7 +4453,7 @@ mod tests {
     }
 
     fn make_remote(name: &str, site_id: &str) -> crate::remote::config::RemoteConfig {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[name.as_bytes()[0]; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[name.as_bytes()[0]; 32]);
         let verifying_key = signing_key.verifying_key();
         crate::remote::config::RemoteConfig {
             name: name.to_string(),

@@ -37,7 +37,7 @@ pub fn verify_release_attestation(
     subject_hash: &str,
     subject_kind: ReleaseSubjectKind,
     publisher_fingerprint: &str,
-    publisher_key: &lillux::crypto::VerifyingKey,
+    publisher_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<()> {
     attestation.verify_with_key(publisher_key)?;
     if attestation.subject_hash != subject_hash {
@@ -138,13 +138,13 @@ mod tests {
     use serde_json::json;
 
     struct TestSigner {
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new() -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[29; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29; 32]);
             let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
             Self { key, fingerprint }
         }

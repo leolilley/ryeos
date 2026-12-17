@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 use crate::identity::{GrantTerms, Issuance, WildcardPolicy};
@@ -22,7 +22,7 @@ fn id(digit: char) -> PrincipalId {
         .expect("fixture identity parses")
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
@@ -32,8 +32,8 @@ struct Node {
     _tmp: tempfile::TempDir,
     node: NodeIdentity,
     auth: std::path::PathBuf,
-    a: SigningKey,
-    b: SigningKey,
+    a: Ed25519SigningKey,
+    b: Ed25519SigningKey,
 }
 
 fn node() -> Node {
@@ -44,8 +44,8 @@ fn node() -> Node {
         auth,
         node,
         _tmp: tmp,
-        a: SigningKey::from_bytes(&[151u8; 32]),
-        b: SigningKey::from_bytes(&[152u8; 32]),
+        a: Ed25519SigningKey::from_seed(&[151u8; 32]),
+        b: Ed25519SigningKey::from_seed(&[152u8; 32]),
     };
     planted.write(
         &planted.a,
@@ -67,7 +67,7 @@ fn node() -> Node {
 }
 
 impl Node {
-    fn write(&self, key: &SigningKey, content: GrantContent, issued: Issuance) {
+    fn write(&self, key: &Ed25519SigningKey, content: GrantContent, issued: Issuance) {
         crate::identity::write_authorized_key_toml(
             &self.auth,
             &fingerprint(key),

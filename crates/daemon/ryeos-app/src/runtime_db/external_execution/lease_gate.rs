@@ -188,7 +188,7 @@ mod tests {
 
     fn sign(
         binding: &ExecutionChannelBinding,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         sequence: u64,
         previous: Option<String>,
         payload: ExecutionChannelPayload,
@@ -258,7 +258,7 @@ mod tests {
             db.begin_external_supervisor_activation(&held.placement_thread_id, &activation)
                 .unwrap()
         );
-        let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
+        let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
         let supervisor = lillux::crypto::generate_signing_key();
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {

@@ -191,7 +191,7 @@ pub struct LiveInheritedExternalCandidateSupervisor {
     process_identity: lillux::ExactProcessIdentity,
     occurrence_digest: String,
     authority: ryeos_state::PinnedStateAuthority,
-    supervisor_signing_key: lillux::crypto::SigningKey,
+    supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
     bootstrap_digest: String,
     candidate_program: ryeos_state::external_execution::admission::AdmittedExternalExecutionProgram,
     ready_frame: String,
@@ -633,7 +633,7 @@ pub fn launch_external_candidate_supervisor(
     authority: ryeos_state::PinnedStateAuthority,
     bootstrap_digest: String,
     candidate_program: ryeos_state::external_execution::admission::AdmittedExternalExecutionProgram,
-    supervisor_signing_key: lillux::crypto::SigningKey,
+    supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
     launcher_artifact_digest: &str,
     channel_env_name: &str,
     channel_target_fd: u32,
@@ -843,7 +843,7 @@ fn bounded_diagnostic_tail(value: &str) -> String {
 pub fn launch_prepared_external_candidate_supervisor(
     prepared_journal: PreparedGuestJournal,
     prepared: PreparedExternalCandidateLauncherRequest,
-    supervisor_signing_key: lillux::crypto::SigningKey,
+    supervisor_signing_key: lillux::crypto::Ed25519SigningKey,
     lease_ready: Option<LeaseReadyPlan>,
     deadline: lillux::time::MonotonicDeadline,
     retain: RetainTerminal<'_>,
@@ -1955,7 +1955,7 @@ fn read_message(
 mod tests {
     use super::*;
     use base64::engine::general_purpose::STANDARD;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_state::external_execution::{ChannelDirection, ExecutionFrame, SignedExecutionFrame};
 
     #[test]
@@ -2009,7 +2009,7 @@ mod tests {
         ));
     }
 
-    fn binding() -> (ExecutionChannelBinding, SigningKey) {
+    fn binding() -> (ExecutionChannelBinding, Ed25519SigningKey) {
         let owner = lillux::crypto::generate_signing_key();
         let supervisor = lillux::crypto::generate_signing_key();
         let now = lillux::time::timestamp_millis();
@@ -2042,7 +2042,7 @@ mod tests {
 
     fn release(
         binding: &ExecutionChannelBinding,
-        owner: &SigningKey,
+        owner: &Ed25519SigningKey,
     ) -> AuthenticatedExecutionFrame {
         let signed = SignedExecutionFrame::sign(
             ExecutionFrame {

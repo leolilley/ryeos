@@ -1118,7 +1118,7 @@ mod tests {
 
     #[test]
     fn historical_lifecycle_roles_and_specs_must_match_signed_bundle() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[31u8; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[31u8; 32]);
         let verifier = signing_key.verifying_key();
         let target = "x86_64-unknown-linux-gnu";
         let spec_bytes = b"{}";

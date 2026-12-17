@@ -95,14 +95,14 @@ fn verify_installed_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use rand::rngs::OsRng;
     use std::fs;
 
     struct Layout {
         _tmp: tempfile::TempDir,
         root: PathBuf,
-        key: SigningKey,
+        key: Ed25519SigningKey,
         trust: TrustStore,
     }
 
@@ -112,7 +112,7 @@ mod tests {
             let root = tmp.path().to_path_buf();
             let user = root.join("user");
             fs::create_dir_all(&user).unwrap();
-            let key = SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate(&mut OsRng);
             ryeos_engine::test_support::pin_signer(
                 &user,
                 &key.verifying_key(),
@@ -145,7 +145,7 @@ mod tests {
         }
     }
 
-    fn development_key() -> SigningKey {
+    fn development_key() -> Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
@@ -158,7 +158,7 @@ mod tests {
     impl Layout {
         /// A bundle whose manifest is signed by `key`, which need not be the
         /// layout's own.
-        fn write_bundle_signed_by(&self, name: &str, key: &SigningKey) -> RegisteredBundle {
+        fn write_bundle_signed_by(&self, name: &str, key: &Ed25519SigningKey) -> RegisteredBundle {
             let bundle = self.root.join("bundles").join(name);
             fs::create_dir_all(bundle.join(".ryeos")).unwrap();
             let manifest = format!(
@@ -188,7 +188,7 @@ mod tests {
         }
     }
 
-    fn official(key: &SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
+    fn official(key: &Ed25519SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
         ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(&key.verifying_key()))
     }
 
@@ -237,7 +237,7 @@ mod tests {
                 after_shebang: false,
             },
         );
-        let record = |key: &SigningKey, label: &str, role, status| {
+        let record = |key: &Ed25519SigningKey, label: &str, role, status| {
             let mut record = SignerRecord::new(
                 &key.verifying_key(),
                 label,
@@ -248,7 +248,7 @@ mod tests {
             record.event = "e".repeat(64);
             record
         };
-        let node = SigningKey::generate(&mut OsRng);
+        let node = Ed25519SigningKey::generate(&mut OsRng);
         let trust = TrustStore::from_registry(
             node.verifying_key(),
             vec![

@@ -585,7 +585,7 @@ pub fn verify_retained_manifest_bytes(
     signed_bytes: &[u8],
     expected_name: &str,
     expected_signer: &str,
-    verifier: &lillux::crypto::VerifyingKey,
+    verifier: &lillux::crypto::PublicKey,
 ) -> Result<VerifiedBundleManifest> {
     let identity = ryeos_engine::plan_builder::verify_retained_signed_bundle_manifest_bytes(
         signed_bytes,
@@ -1183,7 +1183,7 @@ mod tests {
 
     #[test]
     fn retained_manifest_verifies_historical_signature_without_live_bundle() {
-        let signer = lillux::crypto::SigningKey::from_bytes(&[29u8; 32]);
+        let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[29u8; 32]);
         let fingerprint = lillux::crypto::fingerprint(&signer.verifying_key());
         let signed = lillux::signature::sign_content_at(
             "name: example\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n",

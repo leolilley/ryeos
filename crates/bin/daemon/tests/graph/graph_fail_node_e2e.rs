@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     use std::collections::HashMap;
@@ -36,7 +36,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn plant(project: &Path, signer: &SigningKey, name: &str, body: &str) {
+fn plant(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("graphs dir");
     let signed = lillux::signature::sign_content(body, signer, "#", None);

@@ -3646,7 +3646,7 @@ pub(crate) fn exchange_external_supervisor_frame_and_wake_imports(
     imports: &Arc<crate::external_candidate_import::ExternalCandidateImportPool>,
     placement: &str,
     wire: &[u8],
-    owner_signing_key: &lillux::crypto::SigningKey,
+    owner_signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<crate::runtime_db::external_execution::ExternalSupervisorExchange> {
     let exchanged = state_store.exchange_external_supervisor_frame(
         placement,
@@ -14522,7 +14522,7 @@ mod tests {
             occurrence_id: "external-one".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let now = lillux::time::timestamp_millis();
         let binding = ryeos_state::external_execution::ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -14555,7 +14555,7 @@ mod tests {
         assert!(!existing_external_channel_matches(None, &reservation, &occurrence).unwrap());
         let mut substituted = binding;
         substituted.owner_public_key = ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[64; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[64; 32]).verifying_key(),
         )
         .unwrap();
         assert!(
@@ -14575,7 +14575,7 @@ mod tests {
             occurrence_id: "external-channel-constructor".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let program = AdmittedExternalExecutionProgram::StructuredSession(program());
         let channel = build_external_execution_channel_binding(
             &reservation,
@@ -14653,7 +14653,7 @@ mod tests {
             occurrence_id: "direct-channel-helper".into(),
             provider_observation_digest: "f".repeat(64),
         };
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let channel = build_external_execution_channel_binding(
             &reservation,
             &occurrence,
@@ -14835,7 +14835,7 @@ mod tests {
             guest_runtime_manifest_hash: &contract.guest_runtime_manifest_hash,
             attachment_deadline_ms: intent.attachment_deadline_ms,
         };
-        let root = lillux::crypto::SigningKey::from_bytes(&[43; 32]);
+        let root = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]);
         let signed_assignment =
             ryeos_external_execution::guest_import_authorization::sign_guest_occurrence_assignment(
                 GuestOccurrenceAssignmentDocument {
@@ -16213,7 +16213,7 @@ mod tests {
             .occurrence
             .unwrap();
         let candidate_program = program();
-        let supervisor = lillux::crypto::SigningKey::from_bytes(&[63; 32]);
+        let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[63; 32]);
         let now = lillux::time::timestamp_millis();
         let channel = ryeos_state::external_execution::ExecutionChannelBinding {
             schema: ryeos_state::external_execution::EXECUTION_CHANNEL_BINDING_SCHEMA,

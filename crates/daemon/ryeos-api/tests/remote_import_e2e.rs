@@ -823,7 +823,7 @@ async fn import_admitted_head_rejects_wrong_pinned_key() {
 
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
     let mut cfg = remote_config("upstream", &remote);
-    let wrong_key = lillux::crypto::SigningKey::from_bytes(&[42; 32]).verifying_key();
+    let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]).verifying_key();
     cfg.signing_key = format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())
@@ -866,7 +866,7 @@ async fn sync_admitted_heads_rejects_wrong_pinned_key_before_importing() {
 
     let (_local_tmp, _local_state_owner, local_state) = test_state::build_test_state();
     let mut cfg = remote_config("upstream", &remote);
-    let wrong_key = lillux::crypto::SigningKey::from_bytes(&[43; 32]).verifying_key();
+    let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).verifying_key();
     cfg.signing_key = format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())

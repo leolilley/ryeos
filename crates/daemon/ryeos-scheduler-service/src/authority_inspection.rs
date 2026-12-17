@@ -186,7 +186,7 @@ mod tests {
     struct Node {
         root: tempfile::TempDir,
         identity: NodeIdentity,
-        principal: lillux::crypto::SigningKey,
+        principal: lillux::crypto::Ed25519SigningKey,
     }
 
     impl Node {
@@ -196,7 +196,7 @@ mod tests {
             Self {
                 root,
                 identity,
-                principal: lillux::crypto::SigningKey::from_bytes(&[0x24; 32]),
+                principal: lillux::crypto::Ed25519SigningKey::from_seed(&[0x24; 32]),
             }
         }
 

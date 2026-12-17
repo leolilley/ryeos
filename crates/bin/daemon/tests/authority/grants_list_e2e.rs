@@ -16,16 +16,16 @@ use base64::Engine as _;
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const LIST_CAP: &str = "ryeos.execute.service.identity/grants/list";
 
-fn second_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x74_u8; 32])
+fn second_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x74_u8; 32])
 }
 
-fn typed_fingerprint(key: &SigningKey) -> String {
+fn typed_fingerprint(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())

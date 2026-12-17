@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use rand::RngCore;
 
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
@@ -87,7 +87,7 @@ impl AuthorizeClientRequest {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
             .context("invalid base64 public key")?;
-        let public_key = VerifyingKey::from_bytes(
+        let public_key = PublicKey::from_bytes(
             bytes
                 .as_slice()
                 .try_into()
@@ -153,7 +153,7 @@ pub struct AuthorizeClientParams {
     /// App root directory (contains `.ryeos/node/identity/`).
     pub app_root: PathBuf,
     /// Client public key as raw 32-byte Ed25519 verifying key.
-    pub public_key: VerifyingKey,
+    pub public_key: PublicKey,
     /// Scopes to grant (e.g. `["remote.admin", "bundle.install"]`).
     /// Pass `["*"]` only with `allow_wildcard: true`.
     pub scopes: Vec<String>,
@@ -731,12 +731,12 @@ mod tests {
     use lillux::crypto::EncodePrivateKey;
     use rand::rngs::OsRng;
     struct HostedPolicyFixture {
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
     }
 
     impl HostedPolicyFixture {
         fn new(root: &std::path::Path) -> Self {
-            let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
             write_node_bootstrap(root, &key);
             Self { key }
         }
@@ -746,7 +746,7 @@ mod tests {
         app_root: &std::path::Path,
         admission_enabled: bool,
         token_ttl_secs: u64,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let path = app_root.join(".ryeos/node/policies/hosted.yaml");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -765,7 +765,10 @@ admission_enabled: {admission_enabled}
         std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
     }
 
-    fn write_node_bootstrap(app_root: &std::path::Path, fallback_key: &lillux::crypto::SigningKey) {
+    fn write_node_bootstrap(
+        app_root: &std::path::Path,
+        fallback_key: &lillux::crypto::Ed25519SigningKey,
+    ) {
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
@@ -851,7 +854,7 @@ admission_enabled: {admission_enabled}
     /// volume and through the daemon alike (both read this request).
     #[test]
     fn a_request_asking_for_offline_bind_is_refused() {
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
         let error = serde_json::from_value::<AuthorizeClientRequest>(serde_json::json!({
             "public_key": base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
             "scopes": "ryeos.offline.node.allow-restart",
@@ -866,7 +869,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_can_emit_exact_scope_remote_principal_grant() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
         let result = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -896,7 +899,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_reports_and_requires_explicit_semantic_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
         let local = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -994,7 +997,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_maintains_remote_node_subject_without_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
         let subject = AuthorizeClientSubject::RemoteNode {
             origin_site_id: "site:source".to_owned(),
         };
@@ -1115,7 +1118,7 @@ admission_enabled: {admission_enabled}
     }
 
     fn offline_scope_request(scopes: &str) -> AuthorizeClientRequest {
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
         AuthorizeClientRequest {
             public_key: base64::engine::general_purpose::STANDARD
                 .encode(key.verifying_key().as_bytes()),
@@ -1174,7 +1177,7 @@ admission_enabled: {admission_enabled}
     fn write_membership_policy(
         app_root: &std::path::Path,
         ids: &[&str],
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) {
         let class = r#"
     admitted_through: [admission_token]

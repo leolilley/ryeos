@@ -161,7 +161,7 @@ async fn every_session_of_the_launching_key_reads_its_seat_thread_and_no_other_k
     assert!(is_not_found(&read), "another key's session: {read:?}");
 }
 
-fn record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
         &key.verifying_key(),
         "own-session-test",
@@ -174,8 +174,8 @@ fn record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecor
 #[tokio::test]
 async fn a_session_of_a_retired_key_reads_nothing_it_launched() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let retired = lillux::crypto::SigningKey::from_bytes(&[2u8; 32]);
-    let successor = lillux::crypto::SigningKey::from_bytes(&[3u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[2u8; 32]);
+    let successor = lillux::crypto::Ed25519SigningKey::from_seed(&[3u8; 32]);
     let retired_fp = compute_fingerprint(&retired.verifying_key());
     let successor_fp = compute_fingerprint(&successor.verifying_key());
     let succeeded = TrustEvent {
@@ -190,7 +190,7 @@ async fn a_session_of_a_retired_key_reads_nothing_it_launched() {
         predecessor: Some(retired_fp.clone()),
     };
     let trust = TrustStore::from_registry(
-        lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).verifying_key(),
         vec![
             record(&retired, SignerStatus::Retired),
             record(&successor, SignerStatus::Active),

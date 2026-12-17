@@ -138,7 +138,7 @@ fn supervisor_bootstrap(
         guest_input_identity: inputs.identity_digest()?,
         guest_inputs: inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[41; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]).verifying_key(),
         )?,
         bootstrap_capability: STANDARD.encode([42_u8; 32]),
         attachment_deadline_ms: lillux::time::timestamp_millis() + 60_000,
@@ -180,9 +180,9 @@ fn occurrence_assignment<'a>(
 
 fn signed_native_assignment(
     assignment: &GuestOccurrenceAssignment<'_>,
-    owner: &lillux::crypto::SigningKey,
+    owner: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<Vec<u8>> {
-    let root = lillux::crypto::SigningKey::from_bytes(&[43; 32]);
+    let root = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]);
     let document = GuestOccurrenceAssignmentDocument {
         schema: GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA,
         placement_thread_id: assignment.placement_thread_id.into(),
@@ -486,7 +486,7 @@ fn run(
         ticket: ticket.clone(),
         guest_inputs: inputs.clone(),
     };
-    let controller = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+    let controller = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
     let signed = sign_guest_import_authorization(authorization, &controller, &assignment)?;
     let signed_assignment = signed_native_assignment(&assignment, &controller)?;
     std::fs::write(
@@ -805,7 +805,7 @@ fn main() {
             attachment_deadline_ms,
             &signed.authorization.guest_runtime_manifest_hash,
         );
-        let controller = lillux::crypto::SigningKey::from_bytes(&[41; 32]);
+        let controller = lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]);
         let signed_assignment = std::fs::read(fixture.path().join("signed-assignment.json"))
             .expect("retained root-signed native occurrence assignment");
         let mut competing_authorization = signed.authorization.clone();

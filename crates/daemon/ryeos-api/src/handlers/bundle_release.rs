@@ -2024,7 +2024,7 @@ fn captured_manifest_hash(
     cas: &lillux::CasStore,
     witness_hash: &str,
     owner_principal: &str,
-    key: &lillux::crypto::VerifyingKey,
+    key: &lillux::crypto::PublicKey,
     recipe_ref: &str,
     recipe_digest: &str,
     parameters: &Value,

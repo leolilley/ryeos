@@ -4,7 +4,7 @@
 
 use super::*;
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
 use ryeos_node_runtime::identity::{GrantContent, GrantTerms, Issuance};
 use ryeos_runtime::grant_check::{IssuerBreak, Judged};
@@ -15,7 +15,7 @@ const OTHER: &str = "ryeos.execute.service.health/status";
 
 /// A node whose trust store knows `keys`, each acting for its own identity.
 fn node(
-    keys: &[&SigningKey],
+    keys: &[&Ed25519SigningKey],
 ) -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
@@ -51,11 +51,11 @@ fn node(
     (tmp, store_owner, state)
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
-fn identity(state: &AppState, key: &SigningKey) -> PrincipalId {
+fn identity(state: &AppState, key: &Ed25519SigningKey) -> PrincipalId {
     state
         .engine
         .trust_store
@@ -68,7 +68,7 @@ fn identity(state: &AppState, key: &SigningKey) -> PrincipalId {
 /// the key held before is replaced.
 fn grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     issued: Issuance,
     capabilities: &[(&str, GrantScope)],
 ) {
@@ -78,7 +78,7 @@ fn grant(
 /// [`grant`] whose grant requires `conditions`.
 fn grant_requiring(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     issued: Issuance,
     capabilities: &[(&str, GrantScope)],
     conditions: Vec<ryeos_node_runtime::condition::Condition>,
@@ -112,21 +112,21 @@ fn grant_requiring(
     .unwrap();
 }
 
-fn admitted(state: &AppState, key: &SigningKey) -> Issuance {
+fn admitted(state: &AppState, key: &Ed25519SigningKey) -> Issuance {
     Issuance::admission(identity(state, key), "token")
 }
 
-fn passed_on_by(state: &AppState, issuer: &SigningKey) -> Issuance {
+fn passed_on_by(state: &AppState, issuer: &Ed25519SigningKey) -> Issuance {
     Issuance::passed_on(identity(state, issuer), &fingerprint(issuer))
 }
 
 /// How `key`'s presented grant judges its `READ` entry now.
-fn read_entry(state: &AppState, key: &SigningKey, nonce: &str) -> Judged {
+fn read_entry(state: &AppState, key: &Ed25519SigningKey, nonce: &str) -> Judged {
     entry(state, key, nonce, READ)
 }
 
 /// How `key`'s presented grant judges its `capability` entry now.
-fn entry(state: &AppState, key: &SigningKey, nonce: &str, capability: &str) -> Judged {
+fn entry(state: &AppState, key: &Ed25519SigningKey, nonce: &str, capability: &str) -> Judged {
     let principal = admit(state, key, nonce)
         .unwrap_or_else(|error| panic!("{nonce}: the request is not admitted: {error}"));
     principal
@@ -140,7 +140,11 @@ fn entry(state: &AppState, key: &SigningKey, nonce: &str, capability: &str) -> J
 }
 
 /// One signed request from `key` over the network, as admission answers it.
-fn admit(state: &AppState, key: &SigningKey, nonce: &str) -> Result<Principal, RequestAuthError> {
+fn admit(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    nonce: &str,
+) -> Result<Principal, RequestAuthError> {
     let uri: axum::http::Uri = "/execute".parse().unwrap();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -187,9 +191,9 @@ fn not_holding(judged: &Judged, link: &PrincipalId) -> bool {
 #[test]
 fn a_passed_on_grant_stops_when_its_issuer_loses_the_capability_and_an_admission_stands() {
     let (a, b, c) = (
-        SigningKey::from_bytes(&[141u8; 32]),
-        SigningKey::from_bytes(&[142u8; 32]),
-        SigningKey::from_bytes(&[143u8; 32]),
+        Ed25519SigningKey::from_seed(&[141u8; 32]),
+        Ed25519SigningKey::from_seed(&[142u8; 32]),
+        Ed25519SigningKey::from_seed(&[143u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&a, &b, &c]);
     let a_id = identity(&state, &a);
@@ -236,9 +240,9 @@ fn a_passed_on_grant_stops_when_its_issuer_loses_the_capability_and_an_admission
 #[test]
 fn a_three_link_chain_breaks_for_every_link_below_the_first_that_lost_it() {
     let (a, b, c) = (
-        SigningKey::from_bytes(&[144u8; 32]),
-        SigningKey::from_bytes(&[145u8; 32]),
-        SigningKey::from_bytes(&[146u8; 32]),
+        Ed25519SigningKey::from_seed(&[144u8; 32]),
+        Ed25519SigningKey::from_seed(&[145u8; 32]),
+        Ed25519SigningKey::from_seed(&[146u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&a, &b, &c]);
     let a_id = identity(&state, &a);
@@ -279,8 +283,8 @@ fn a_three_link_chain_breaks_for_every_link_below_the_first_that_lost_it() {
 #[test]
 fn a_wildcard_passed_on_does_not_reach_a_name_the_issuer_holds_more_narrowly() {
     let (a, b) = (
-        SigningKey::from_bytes(&[147u8; 32]),
-        SigningKey::from_bytes(&[148u8; 32]),
+        Ed25519SigningKey::from_seed(&[147u8; 32]),
+        Ed25519SigningKey::from_seed(&[148u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&a, &b]);
     grant(
@@ -314,8 +318,8 @@ fn a_wildcard_passed_on_does_not_reach_a_name_the_issuer_holds_more_narrowly() {
 #[test]
 fn an_issuer_with_no_live_grant_is_named_missing() {
     let (a, b) = (
-        SigningKey::from_bytes(&[149u8; 32]),
-        SigningKey::from_bytes(&[150u8; 32]),
+        Ed25519SigningKey::from_seed(&[149u8; 32]),
+        Ed25519SigningKey::from_seed(&[150u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&a, &b]);
     grant(
@@ -373,8 +377,8 @@ fn a_key_that_acts_for_no_one_holds_nothing_and_a_node_that_cannot_tell_fails_to
 #[test]
 fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_of_the_caller() {
     let (a, b) = (
-        SigningKey::from_bytes(&[153u8; 32]),
-        SigningKey::from_bytes(&[154u8; 32]),
+        Ed25519SigningKey::from_seed(&[153u8; 32]),
+        Ed25519SigningKey::from_seed(&[154u8; 32]),
     );
     let (_tmp, _store_owner, mut state) = node(&[&a, &b]);
     grant(&state, &a, admitted(&state, &a), &[(READ, GrantScope::Any)]);
@@ -440,8 +444,8 @@ fn custody_condition() -> ryeos_node_runtime::condition::Condition {
 /// `receiver`, stating the receiver's custody as `custody`.
 fn pass_read_on(
     state: &std::sync::Arc<AppState>,
-    issuer: &SigningKey,
-    receiver: &SigningKey,
+    issuer: &Ed25519SigningKey,
+    receiver: &Ed25519SigningKey,
     custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> crate::handler_error::HandlerResult<serde_json::Value> {
     let context = crate::handler_context::HandlerContext::new(
@@ -476,8 +480,8 @@ fn a_holder_under_a_custody_condition_passes_it_on_with_the_receivers_custody_an
  {
     use ryeos_node_runtime::condition::KeyCustody;
     let (issuer, receiver) = (
-        SigningKey::from_bytes(&[155u8; 32]),
-        SigningKey::from_bytes(&[156u8; 32]),
+        Ed25519SigningKey::from_seed(&[155u8; 32]),
+        Ed25519SigningKey::from_seed(&[156u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
     grant_requiring(
@@ -508,8 +512,8 @@ fn a_holder_under_a_custody_condition_passes_it_on_with_the_receivers_custody_an
 #[test]
 fn passing_on_under_a_custody_condition_without_the_receivers_custody_is_refused_at_write() {
     let (issuer, receiver) = (
-        SigningKey::from_bytes(&[157u8; 32]),
-        SigningKey::from_bytes(&[158u8; 32]),
+        Ed25519SigningKey::from_seed(&[157u8; 32]),
+        Ed25519SigningKey::from_seed(&[158u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&issuer, &receiver]);
     grant_requiring(
@@ -543,9 +547,9 @@ fn passing_on_under_a_custody_condition_without_the_receivers_custody_is_refused
 fn a_receiver_whose_stated_custody_the_condition_does_not_accept_is_refused_when_it_acts() {
     use ryeos_node_runtime::condition::KeyCustody;
     let (issuer, browser, volume) = (
-        SigningKey::from_bytes(&[159u8; 32]),
-        SigningKey::from_bytes(&[160u8; 32]),
-        SigningKey::from_bytes(&[161u8; 32]),
+        Ed25519SigningKey::from_seed(&[159u8; 32]),
+        Ed25519SigningKey::from_seed(&[160u8; 32]),
+        Ed25519SigningKey::from_seed(&[161u8; 32]),
     );
     let (_tmp, _store_owner, state) = node(&[&issuer, &browser, &volume]);
     grant_requiring(
@@ -576,7 +580,7 @@ fn a_receiver_whose_stated_custody_the_condition_does_not_accept_is_refused_when
 
 #[test]
 fn the_issuers_own_custody_is_still_judged_on_its_own_request() {
-    let issuer = SigningKey::from_bytes(&[162u8; 32]);
+    let issuer = Ed25519SigningKey::from_seed(&[162u8; 32]);
     let (_tmp, _store_owner, state) = node(&[&issuer]);
     grant_requiring(
         &state,
@@ -595,7 +599,7 @@ fn the_issuers_own_custody_is_still_judged_on_its_own_request() {
 }
 
 /// Write `key`'s grant for `OTHER`, never expiring, issued as `issued`.
-fn never_expiring(state: &AppState, key: &SigningKey, issued: Issuance) {
+fn never_expiring(state: &AppState, key: &Ed25519SigningKey, issued: Issuance) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
@@ -625,7 +629,7 @@ fn never_expiring(state: &AppState, key: &SigningKey, issued: Issuance) {
 
 #[test]
 fn a_first_holder_admitted_at_genesis_acts_on_a_grant_that_never_expires() {
-    let holder = SigningKey::from_bytes(&[171u8; 32]);
+    let holder = Ed25519SigningKey::from_seed(&[171u8; 32]);
     let (_tmp, _store, state) = node(&[&holder]);
     let node_identity = ryeos_node_runtime::identity::identity_of_key(
         &state.engine.trust_store,

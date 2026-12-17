@@ -1866,7 +1866,7 @@ fn answer_attach(plan: &HostPlan, answer: &AttachAnswer) -> Result<()> {
     let key_bytes: [u8; 32] = hex::decode(&answer.controller_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("rehearsal controller key has the wrong length"))?;
-    let controller_key = lillux::crypto::SigningKey::from_bytes(&key_bytes);
+    let controller_key = lillux::crypto::Ed25519SigningKey::from_seed(&key_bytes);
     let bootstrap: ExternalSupervisorBootstrap =
         serde_json::from_slice(&STANDARD.decode(&answer.bootstrap_b64)?)?;
     let request_bytes = std::fs::read(format!("{}/{ATTACH_REQUEST}", plan.mailbox_root))?;

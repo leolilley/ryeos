@@ -1,16 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
 }
 
@@ -19,8 +19,8 @@ fn hex(seed: char) -> String {
 }
 
 struct Keys {
-    node: SigningKey,
-    operator: SigningKey,
+    node: Ed25519SigningKey,
+    operator: Ed25519SigningKey,
 }
 
 fn keys() -> Keys {
@@ -31,7 +31,7 @@ fn keys() -> Keys {
 }
 
 impl Keys {
-    fn operator_key(&self) -> impl Fn(&str) -> Result<VerifyingKey> + '_ {
+    fn operator_key(&self) -> impl Fn(&str) -> Result<PublicKey> + '_ {
         move |wanted: &str| {
             if wanted == fingerprint(&self.operator) {
                 Ok(self.operator.verifying_key())
@@ -79,7 +79,7 @@ fn root(k: &Keys, regs: &BTreeMap<String, String>) -> Link {
     Link::parse(encode(&json!({ "body": body, "signature": signature }))).unwrap()
 }
 
-fn encode_signature(key: &SigningKey, bytes: &[u8]) -> String {
+fn encode_signature(key: &Ed25519SigningKey, bytes: &[u8]) -> String {
     crate::offline_operation::contract::encode_signature(&key.sign(bytes))
 }
 
@@ -89,7 +89,7 @@ struct Shape {
     judged_against: Option<String>,
     expected_set: Option<String>,
     policy: String,
-    operator: Option<SigningKey>,
+    operator: Option<Ed25519SigningKey>,
     authority_alone: bool,
     previous: Option<String>,
 }
@@ -169,8 +169,8 @@ fn successor(
 
 fn verifier<'a>(
     k: &'a Keys,
-    node: &'a VerifyingKey,
-    operator: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+    node: &'a PublicKey,
+    operator: &'a dyn Fn(&str) -> Result<PublicKey>,
 ) -> Verifier<'a> {
     let _ = k;
     Verifier {

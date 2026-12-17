@@ -540,7 +540,7 @@ pub(crate) async fn query_candidate_result_with_client(
     source_site_id: &str,
     expected_owner_principal: &str,
     expected_target_site_id: &str,
-    target_signing_key: &lillux::crypto::VerifyingKey,
+    target_signing_key: &lillux::crypto::PublicKey,
 ) -> Result<HostedCandidateResultResponse> {
     let request = HostedCandidateResultRequest {
         chain_root_id: chain_root_id.to_owned(),
@@ -918,7 +918,7 @@ mod tests {
     use base64::Engine as _;
 
     fn intent() -> PullIntent {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17_u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17_u8; 32]).verifying_key();
         let fingerprint = lillux::crypto::fingerprint(&key);
         PullIntent {
             schema: INTENT_SCHEMA.to_owned(),

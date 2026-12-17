@@ -21,7 +21,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Method, Request};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
 use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
@@ -302,8 +302,8 @@ fn execute_body(
 /// value is the start of the answer's body, for reading a stopped call.
 async fn call(
     api: &ApiState,
-    signer: Option<&SigningKey>,
-    forwarder: Option<&SigningKey>,
+    signer: Option<&Ed25519SigningKey>,
+    forwarder: Option<&Ed25519SigningKey>,
     body: &[u8],
 ) -> (String, String) {
     let mut builder = Request::builder()

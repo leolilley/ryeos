@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// POST a service through `/execute` as the harness operator; return
@@ -159,13 +159,13 @@ const OWNER_SCOPES: &[&str] = &[
 ];
 
 struct SecondPrincipal {
-    key: SigningKey,
+    key: Ed25519SigningKey,
 }
 
 impl SecondPrincipal {
     fn new() -> Self {
         Self {
-            key: SigningKey::from_bytes(&[0x7c; 32]),
+            key: Ed25519SigningKey::from_seed(&[0x7c; 32]),
         }
     }
 

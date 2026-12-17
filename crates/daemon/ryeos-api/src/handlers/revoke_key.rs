@@ -295,7 +295,7 @@ mod tests {
     }
 
     fn issue(state: &AppState, seed: u8, granted_by: &str) -> String {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let public = key.verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         ryeos_node_runtime::identity::create_authorized_key_toml(

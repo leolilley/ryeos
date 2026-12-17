@@ -34,7 +34,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 // ── Helpers (mirror directive_provider_secret_injection_e2e.rs) ──
 
@@ -43,7 +43,7 @@ fn plant_provider_config(
     provider_id: &str,
     mock_base_url: &str,
     env_var: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root
         .join(ryeos_engine::AI_DIR)
@@ -106,7 +106,7 @@ fn register_provider_config_bundle(
 fn plant_model_routing_to(
     root: &Path,
     provider_id: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(ryeos_engine::AI_DIR).join("config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
@@ -123,7 +123,7 @@ fn plant_model_routing_to(
     Ok(())
 }
 
-fn plant_directive(root: &Path, rel_path: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_directive(root: &Path, rel_path: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = root.join(format!("{}/directives/{rel_path}.md", ryeos_engine::AI_DIR));
     let stem = Path::new(rel_path)
         .file_stem()
@@ -463,7 +463,7 @@ async fn provider_with_no_auth_env_var_succeeds_with_empty_vault() {
 // resume remains independent of directive-owned preparation and secrets.
 
 /// Plant a `native_resume: true` tool + runtime in the project space.
-fn plant_native_resume_tool(project_path: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_native_resume_tool(project_path: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     // Runtime with native_resume, @subprocess executor, long-running
     // command. Placed in `.ryeos/tools/resume_tool/runtime.yaml` so the
     // engine's path-based category extraction yields "resume_tool".

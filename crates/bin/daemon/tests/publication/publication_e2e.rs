@@ -18,7 +18,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, authorize_fixture_bundle, register_config_fixture_bundle,
     register_workflow_bundles, set_fixture_bundle_modes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::bundle_publication::release_records::{
     CasOutput, GENESIS_EXISTS_CODE, RELEASE_STEP_UNROOTED_CODE, ReleaseCatalog, ReleaseRecordStore,
     ReleaseRunOutcome,
@@ -119,7 +119,11 @@ fn record_at(frozen: &Frozen, id_seed: u8, not_after: u64) -> PublicationRecord 
     )
 }
 
-async fn publish(h: &DaemonHarness, record: &PublicationRecord, key: &SigningKey) -> (u16, Value) {
+async fn publish(
+    h: &DaemonHarness,
+    record: &PublicationRecord,
+    key: &Ed25519SigningKey,
+) -> (u16, Value) {
     let signature = record.sign_operator(key).expect("sign");
     service(
         h,
@@ -665,7 +669,7 @@ async fn a_second_bootstrap_for_a_catalog_is_refused_and_writes_no_record() {
 /// before the init completion seals the generation.
 fn set_daily_cap(
     state_path: &std::path::Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     bytes: u64,
 ) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/publication.yaml");

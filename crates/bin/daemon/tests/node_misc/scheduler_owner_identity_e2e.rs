@@ -26,7 +26,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, write_authorized_key_with_capabilities, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
@@ -36,26 +36,26 @@ const SCHEDULE_ID: &str = "owner-identity";
 const ABSENT_ID: &str = "owner-identity-absent";
 
 /// P2: a second key of the operator's identity, added by its pinned record.
-fn second_key_of_p() -> SigningKey {
-    SigningKey::from_bytes(&[0x71_u8; 32])
+fn second_key_of_p() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x71_u8; 32])
 }
 
 /// Q: a key of another identity.
-fn other_identity() -> SigningKey {
-    SigningKey::from_bytes(&[0x72_u8; 32])
+fn other_identity() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x72_u8; 32])
 }
 
 /// R: a key of a third identity whose grant reaches only its own records.
-fn own_only() -> SigningKey {
-    SigningKey::from_bytes(&[0x73_u8; 32])
+fn own_only() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x73_u8; 32])
 }
 
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    q: SigningKey,
-    r: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    q: Ed25519SigningKey,
+    r: Ed25519SigningKey,
 }
 
 async fn start() -> World {
@@ -94,7 +94,12 @@ async fn start() -> World {
 }
 
 /// Call `service` with `params` through a signed `/execute` as `key`.
-async fn call(w: &World, key: &SigningKey, service: &str, params: Value) -> (StatusCode, Value) {
+async fn call(
+    w: &World,
+    key: &Ed25519SigningKey,
+    service: &str,
+    params: Value,
+) -> (StatusCode, Value) {
     let body = json!({
         "item_ref": service,
         "ref_bindings": {},
@@ -156,7 +161,7 @@ fn result(status: StatusCode, body: &Value, what: &str) -> Value {
         .unwrap_or_else(|| panic!("{what}: the answer has no result: {body:#}"))
 }
 
-async fn listed(w: &World, key: &SigningKey) -> Vec<String> {
+async fn listed(w: &World, key: &Ed25519SigningKey) -> Vec<String> {
     let (status, body) = call(w, key, "service:scheduler/list", json!({})).await;
     result(status, &body, "scheduler.list")["schedules"]
         .as_array()

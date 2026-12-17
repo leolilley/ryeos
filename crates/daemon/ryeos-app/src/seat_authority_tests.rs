@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{
     SignerRecord, SignerRole, SignerScope, SignerStatus, TrustEvent, TrustEventKind, TrustStore,
     compute_fingerprint,
@@ -31,7 +31,7 @@ struct Keys {
     beta_principal: PrincipalId,
 }
 
-fn record(key: &SigningKey, status: SignerStatus) -> SignerRecord {
+fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
         &key.verifying_key(),
         "seat-authority-test",
@@ -41,7 +41,7 @@ fn record(key: &SigningKey, status: SignerStatus) -> SignerRecord {
     )
 }
 
-fn fp(key: &SigningKey) -> String {
+fn fp(key: &Ed25519SigningKey) -> String {
     compute_fingerprint(&key.verifying_key())
 }
 
@@ -53,11 +53,11 @@ fn solo(fingerprint: &str) -> PrincipalId {
 }
 
 fn keys() -> Keys {
-    let node = SigningKey::from_bytes(&[1u8; 32]).verifying_key();
-    let alpha_root = SigningKey::from_bytes(&[2u8; 32]);
-    let alpha_now = SigningKey::from_bytes(&[3u8; 32]);
-    let beta = SigningKey::from_bytes(&[4u8; 32]);
-    let revoked = SigningKey::from_bytes(&[5u8; 32]);
+    let node = Ed25519SigningKey::from_seed(&[1u8; 32]).verifying_key();
+    let alpha_root = Ed25519SigningKey::from_seed(&[2u8; 32]);
+    let alpha_now = Ed25519SigningKey::from_seed(&[3u8; 32]);
+    let beta = Ed25519SigningKey::from_seed(&[4u8; 32]);
+    let revoked = Ed25519SigningKey::from_seed(&[5u8; 32]);
     let succeeded = TrustEvent {
         schema: "x".into(),
         seq: 1,

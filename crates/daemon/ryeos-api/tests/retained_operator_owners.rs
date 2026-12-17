@@ -22,7 +22,7 @@ use serde_json::json;
 
 /// A node-signed local-client grant for `key`, so only the operator judgement
 /// can refuse its retained items. Returns the key's `fp:` principal.
-fn grant_for(state: &AppState, key: &lillux::crypto::SigningKey) -> String {
+fn grant_for(state: &AppState, key: &lillux::crypto::Ed25519SigningKey) -> String {
     let verifying = key.verifying_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
     ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -53,8 +53,8 @@ fn node_with_signer_and_added_key() -> (
     String,
 ) {
     let (tmp, store_owner, mut state) = test_state::build_test_state();
-    let signer_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-    let added_key = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
+    let signer_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+    let added_key = lillux::crypto::Ed25519SigningKey::from_seed(&[62u8; 32]);
     let signer =
         test_state::add_operator_role_signer(&mut state, &signer_key, SignerStatus::Active);
     let added = test_state::add_key_to_operator_record(&mut state, &added_key);

@@ -83,7 +83,7 @@ pub fn load_membership_policy(
 #[cfg(test)]
 pub(crate) fn write_required_non_hosted_test_policies(
     app_root: &Path,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
 ) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -124,13 +124,13 @@ allow_loopback_http: true
     struct Fixture {
         _tmp: tempfile::TempDir,
         system: std::path::PathBuf,
-        key: lillux::crypto::SigningKey,
+        key: lillux::crypto::Ed25519SigningKey,
     }
 
     impl Fixture {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
             let system = tmp.path().join("system");
             write_node_bootstrap(&system, &key);
 
@@ -146,7 +146,7 @@ allow_loopback_http: true
         }
     }
 
-    fn write_policy(path: &Path, key: &lillux::crypto::SigningKey) {
+    fn write_policy(path: &Path, key: &lillux::crypto::Ed25519SigningKey) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(
             path,
@@ -155,7 +155,7 @@ allow_loopback_http: true
         .unwrap();
     }
 
-    fn write_node_bootstrap(app_root: &Path, key: &lillux::crypto::SigningKey) {
+    fn write_node_bootstrap(app_root: &Path, key: &lillux::crypto::Ed25519SigningKey) {
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");

@@ -4,7 +4,7 @@
 use super::*;
 use anyhow::Result;
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::external_content::products::composition;
 use ryeos_state::objects::*;
@@ -631,7 +631,7 @@ struct Fixture {
     directory: tempfile::TempDir,
 }
 
-fn write_signed(path: &Path, source: &str, key: &SigningKey) -> Result<()> {
+fn write_signed(path: &Path, source: &str, key: &Ed25519SigningKey) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     fs::write(
         path,
@@ -694,7 +694,7 @@ fn fixture() -> Result<Fixture> {
         "entry_count":1,"total_bytes":bytes.len(),
     }))?;
     let bundle = directory.path().join("fixture-bundle");
-    let signer = SigningKey::from_bytes(&[53; 32]);
+    let signer = Ed25519SigningKey::from_seed(&[53; 32]);
     write_signed(
         &bundle.join(".ryeos/manifest.yaml"),
         "name: qualification-fixture\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
@@ -1985,7 +1985,7 @@ fn pinned_finalizer_refuses_missing_unknown_swapped_and_stale_auxiliary_proofs()
     write_signed(
         &policy_path,
         &format!("{source}\n"),
-        &SigningKey::from_bytes(&[53; 32]),
+        &Ed25519SigningKey::from_seed(&[53; 32]),
     )?;
     let error = finalize_pinned(&fixture, &pinned, &pinned.request)
         .err()

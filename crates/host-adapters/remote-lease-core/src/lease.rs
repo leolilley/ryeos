@@ -1130,7 +1130,7 @@ mod tests {
 
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use lillux::process_control::CapabilityRequirementSpec;
     use ryeos_state::external_execution::{
         EXECUTION_CHANNEL_BINDING_SCHEMA, ExecutionFrame, ExternalExecutionMode,
@@ -1292,14 +1292,14 @@ mod tests {
     }
 
     struct Lease {
-        owner_key: SigningKey,
-        guest_key: SigningKey,
+        owner_key: Ed25519SigningKey,
+        guest_key: Ed25519SigningKey,
         expectation: LeaseReadyExpectation,
     }
 
     fn lease() -> Lease {
-        let owner_key = SigningKey::from_bytes(&[5; 32]);
-        let guest_key = SigningKey::from_bytes(&[7; 32]);
+        let owner_key = Ed25519SigningKey::from_seed(&[5; 32]);
+        let guest_key = Ed25519SigningKey::from_seed(&[7; 32]);
         let channel = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
             execution_mode: ExternalExecutionMode::StructuredSession {},
@@ -1352,7 +1352,7 @@ mod tests {
 
     fn signed_frame(
         lease: &Lease,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous_frame_digest: Option<String>,

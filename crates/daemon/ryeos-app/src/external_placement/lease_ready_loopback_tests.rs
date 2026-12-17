@@ -251,7 +251,7 @@ impl Guest {
     /// two first frames are authored now and ready to send.
     fn start(
         binding: ExecutionChannelBinding,
-        supervisor_key: &lillux::crypto::SigningKey,
+        supervisor_key: &lillux::crypto::Ed25519SigningKey,
         verified_inputs: Vec<String>,
         authority: &ryeos_state::PinnedStateAuthority,
     ) -> Self {
@@ -790,8 +790,8 @@ fn refusal_of(result: Result<ExternalChannelExchangeResult>) -> String {
     }
 }
 
-fn owner_signing_key(bytes: &[u8; 32]) -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(bytes)
+fn owner_signing_key(bytes: &[u8; 32]) -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(bytes)
 }
 
 fn payload_kind(binding: &ExecutionChannelBinding, wire: &[u8]) -> &'static str {

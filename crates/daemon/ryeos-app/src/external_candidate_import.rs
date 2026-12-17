@@ -354,8 +354,8 @@ mod tests {
         root: std::path::PathBuf,
         pool: Arc<ExternalCandidateImportPool>,
         binding: ExecutionChannelBinding,
-        owner: lillux::crypto::SigningKey,
-        supervisor: lillux::crypto::SigningKey,
+        owner: lillux::crypto::Ed25519SigningKey,
+        supervisor: lillux::crypto::Ed25519SigningKey,
         next_supervisor_sequence: u64,
         previous_supervisor_digest: String,
         quiesce_sequence: u64,
@@ -413,7 +413,7 @@ mod tests {
 
             let retained = RetainedExternalExecutionBinding::test_fixture();
             let channel_authority = ExternalChannelAuthority::test_fixture(&"3".repeat(64));
-            let owner = lillux::crypto::SigningKey::from_bytes(&[19; 32]);
+            let owner = lillux::crypto::Ed25519SigningKey::from_seed(&[19; 32]);
             let supervisor = lillux::crypto::generate_signing_key();
             let now = lillux::time::timestamp_millis();
             let startup_deadline =
@@ -700,7 +700,7 @@ mod tests {
 
     fn signed_wire(
         binding: &ExecutionChannelBinding,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         direction: ChannelDirection,
         sequence: u64,
         previous: Option<String>,

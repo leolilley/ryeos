@@ -1141,8 +1141,8 @@ fn with_test_seat_class(state: &mut AppState) {
 }
 
 /// The key of the test state's non-operator member.
-pub fn test_member_key() -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(&[0xab; 32])
+pub fn test_member_key() -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[0xab; 32])
 }
 
 /// The principal id of the test state's non-operator member: a key admitted
@@ -1159,7 +1159,7 @@ pub fn test_member_principal() -> String {
 pub fn admitted_member(state: &AppState, seed: u8) -> String {
     ryeos_api::test_support::admit_key_into_class(
         state,
-        &lillux::crypto::SigningKey::from_bytes(&[seed; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]),
         TEST_SEAT_CLASS,
         &[],
     )

@@ -54,7 +54,7 @@ struct AuthoringContext {
     parsers: ParserDispatcher,
     trust_store: TrustStore,
     ignore_matcher: ryeos_state::ignore::IgnoreMatcher,
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
 }
 
 /// Run the content-pin transaction in the operator's own process.
@@ -68,7 +68,7 @@ pub fn run_content_pin(
     item_ref: &str,
     project_path: &Path,
     options: &ContentPinOptions,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<ContentPinReport> {
     let project_root = lillux::PinnedDirectory::open(project_path)?
         .ok_or_else(|| anyhow!("project root is unavailable"))?;

@@ -1539,7 +1539,7 @@ impl RemoteClient {
         prefix: &str,
         limit: Option<usize>,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadsListResponse> {
         let mut body = serde_json::json!({ "prefix": prefix });
         if let Some(limit) = limit {
@@ -1560,7 +1560,7 @@ impl RemoteClient {
         &self,
         chain_root_id: &str,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<FederationHeadRemoteRecord> {
         let body = serde_json::json!({ "chain_root_id": chain_root_id });
         let resp = self.signed_post("/federation/heads/list", &body).await?;
@@ -2576,7 +2576,7 @@ pub struct PublicKeyResponse {
 }
 
 impl PublicKeyResponse {
-    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::VerifyingKey> {
+    pub fn validate_identity_binding(&self) -> Result<lillux::crypto::PublicKey> {
         let key = super::config::decode_signing_key(&self.signing_key)
             .context("invalid remote signing_key from /public-key")?;
         let actual_fingerprint = lillux::crypto::fingerprint(&key);
@@ -2609,7 +2609,7 @@ impl PublicKeyResponse {
     pub fn validate_configured_identity(
         &self,
         configured: &super::config::RemoteConfig,
-    ) -> Result<lillux::crypto::VerifyingKey> {
+    ) -> Result<lillux::crypto::PublicKey> {
         let live_key = self.validate_identity_binding()?;
         let pinned_key = configured
             .pinned_signing_key()
@@ -4095,7 +4095,7 @@ impl FederationHeadsListResponse {
     pub fn verify_signed_refs(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         for head in &self.heads {
             head.signed_ref
@@ -4198,7 +4198,7 @@ impl RemoteSignedRef {
     pub fn verify_with_key(
         &self,
         expected_signer: &str,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> Result<()> {
         self.validate()?;
         if self.signer != expected_signer {
@@ -5176,7 +5176,7 @@ mod tests {
     }
 
     fn public_key_response(seed: u8) -> PublicKeyResponse {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let verifying_key = signing_key.verifying_key();
         let fingerprint = lillux::crypto::fingerprint(&verifying_key);
         PublicKeyResponse {
@@ -6284,11 +6284,11 @@ mod tests {
         ryeos_app::test_support::TestStateStore,
         AppState,
         super::super::config::RemoteConfig,
-        lillux::crypto::SigningKey,
+        lillux::crypto::Ed25519SigningKey,
         crate::handler_context::HandlerContext,
     ) {
         let (tmp, store_owner, state) = crate::test_support::build_test_state();
-        let user_key = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
+        let user_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
         let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
         let remote = super::super::config::RemoteConfig {
             name: "hosted".into(),
@@ -6312,7 +6312,7 @@ mod tests {
     fn store_delegation(
         state: &AppState,
         remote: &super::super::config::RemoteConfig,
-        user_key: &lillux::crypto::SigningKey,
+        user_key: &lillux::crypto::Ed25519SigningKey,
         not_after: u64,
     ) -> ryeos_node_runtime::remote_delegation::SignedDelegation {
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};

@@ -320,7 +320,7 @@ impl InstalledRuntimeSnapshotQualificationBinding {
             verifier_artifact_hash,
             BTreeMap::new(),
         );
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         fixture.signer = lillux::signature::compute_fingerprint(&key.verifying_key());
         fixture.signer_verifying_key = key.verifying_key().to_bytes();
         let signed = lillux::signature::sign_content_at(

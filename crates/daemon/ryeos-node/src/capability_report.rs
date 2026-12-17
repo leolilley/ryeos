@@ -297,7 +297,7 @@ impl PublicationsReport {
     /// store that cannot be read is reported, never fatal.
     pub fn observe(
         app_root: &Path,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         daily_byte_cap: u64,
         now: u64,
     ) -> Self {
@@ -364,7 +364,7 @@ impl PublicationsReport {
 /// there is nothing to refresh.
 pub fn refresh_publications(
     app_root: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     daily_byte_cap: u64,
 ) -> Result<bool> {
     let Some(signed) = SignedNodeCapabilityReport::read_verified(app_root)? else {
@@ -588,7 +588,7 @@ impl NodeCapabilityReport {
 
     pub fn sign(
         self,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<SignedNodeCapabilityReport> {
         use lillux::crypto::Signer as _;
         let digest = self.digest()?;
@@ -809,7 +809,7 @@ impl SignedNodeCapabilityReport {
             )?
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)?;
+        let key = lillux::crypto::PublicKey::from_bytes(&key_bytes)?;
         if !lillux::signature::verify_signature(
             &signed_message(&self.digest),
             &self.signature,
@@ -851,7 +851,7 @@ impl SignedNodeCapabilityReport {
     pub fn with_established_residency(
         self,
         proof: ResidencyProof,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<Self> {
         let mut report = self.report;
         report.establish_residency(proof);
@@ -1402,7 +1402,7 @@ mod tests {
     #[test]
     fn publications_section_states_the_limits_a_stranger_should_know() {
         let directory = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed = PublicationsReport::observe(
             directory.path(),
             &key.verifying_key(),
@@ -1492,7 +1492,7 @@ mod tests {
         let store = ryeos_engine::trust::publications_dir(directory.path());
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join(format!("{}.json", "1".repeat(32))), "unsigned").unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[5; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed =
             PublicationsReport::observe(directory.path(), &key.verifying_key(), 1, 1_800_000_000);
         assert!(observed.store_error.is_some());
@@ -2352,7 +2352,7 @@ mod tests {
     #[test]
     fn the_established_residency_re_decides_the_floor() {
         use lillux::process_control::{ACCOUNTING, RESIDENCY_LOCKED, RESIDENCY_SWAP_ABSENT};
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let mut planned = view(&["time"], &[]);
         let lock = ResidencyProof::Locked {
             basis: "cap".to_owned(),
@@ -2460,7 +2460,7 @@ mod tests {
 
     #[test]
     fn the_report_carries_the_daemon_digest_and_an_unattested_exposure() {
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let fixture = report(view(&["time"], &[]), floor(&["time"]));
         assert_eq!(fixture.exposure.listeners, ["127.0.0.1:7400"]);
         assert_eq!(fixture.exposure.ingress, None);

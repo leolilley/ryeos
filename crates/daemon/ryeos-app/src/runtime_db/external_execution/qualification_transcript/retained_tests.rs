@@ -8,7 +8,7 @@ use crate::node_config::sections::external_execution::{
     RetainedExternalExecutionBinding,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution_contract::{
     ProviderCommandEnvironmentProjection, ProviderCommandEnvironmentTransport,
     restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
@@ -34,8 +34,8 @@ fn canonical<T: serde::Serialize>(value: &T) -> String {
 struct Fixture<'a> {
     db: &'a RuntimeDb,
     binding: ExecutionChannelBinding,
-    owner: SigningKey,
-    supervisor: SigningKey,
+    owner: Ed25519SigningKey,
+    supervisor: Ed25519SigningKey,
     program: AdmittedExternalQualificationSessionProgram,
     settlement: Option<AuthenticatedExecutionFrame>,
 }
@@ -89,8 +89,8 @@ impl<'a> Fixture<'a> {
         let placement =
             qualification_candidate_placement_key(&coordinate, &qualification.operation_id)
                 .unwrap();
-        let owner = SigningKey::from_bytes(&[41; 32]);
-        let supervisor = SigningKey::from_bytes(&[42; 32]);
+        let owner = Ed25519SigningKey::from_seed(&[41; 32]);
+        let supervisor = Ed25519SigningKey::from_seed(&[42; 32]);
         let now = lillux::time::timestamp_millis();
         let binding = ExecutionChannelBinding {
             schema: EXECUTION_CHANNEL_BINDING_SCHEMA,
@@ -582,7 +582,7 @@ fn retained_backend(
     );
     value["document"]["workload"] = serde_json::to_value(workload).unwrap();
     value["document"]["max_export_bytes"] = 0.into();
-    let key = SigningKey::from_bytes(&[37; 32]);
+    let key = Ed25519SigningKey::from_seed(&[37; 32]);
     let source = lillux::signature::sign_content_at(
         &serde_yaml::to_string(&value["document"]).unwrap(),
         &key,

@@ -836,12 +836,12 @@ mod tests {
             .owner_for(&operator_key)
             .unwrap()
             .principal;
-        let added = lillux::crypto::SigningKey::from_bytes(&[0x61; 32]);
+        let added = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]);
         let added_key = format!(
             "fp:{}",
             lillux::signature::compute_fingerprint(&added.verifying_key())
         );
-        let stranger = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
+        let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]);
         let stranger_key = format!(
             "fp:{}",
             lillux::signature::compute_fingerprint(&stranger.verifying_key())

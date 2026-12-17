@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::Serialize;
 
 use crate::actions::build_bundle::{self, RebuildReport};
@@ -46,7 +46,7 @@ pub struct PublishOptions {
     /// validated during authoring.
     pub registry_roots: Vec<PathBuf>,
     /// Author signing key used for every signing operation in this run.
-    pub signing_key: SigningKey,
+    pub signing_key: Ed25519SigningKey,
     /// Node trust store used to verify dependency bundle schemas,
     /// parsers, and handlers during the sign-items phase.
     pub base_trust_store: Option<TrustStore>,
@@ -359,7 +359,7 @@ fn remap_publish_report_paths(report: &mut PublishReport, staging: &Path, live_r
 /// Returns `(validated_count, signed_count)`.
 fn bootstrap_sign_kinds_and_parsers(
     source: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<(usize, usize)> {
     let mut validated = 0usize;
     let mut signed = 0usize;
@@ -416,7 +416,7 @@ fn bootstrap_sign_kinds_and_parsers(
 /// existing signature was already valid and the file was left untouched.
 fn sign_raw_in_place(
     path: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
 ) -> Result<bool> {
@@ -437,7 +437,7 @@ fn sign_raw_in_place(
 fn already_signed_for_body(
     existing: &str,
     body: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     prefix: &str,
     suffix: Option<&str>,
 ) -> bool {
@@ -861,7 +861,7 @@ fn lint_item_namespaces(
 pub(super) fn generate_and_sign_manifest_in_place(
     bundle_source: &Path,
     effective_bundle_name: &str,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
 ) -> Result<(PathBuf, bool)> {
     let ai_dir = bundle_source.join(ryeos_engine::AI_DIR);
     let source_path = ai_dir.join("manifest.source.yaml");
@@ -910,7 +910,7 @@ pub(super) fn generate_and_sign_manifest_in_place(
 /// Returns `(path, changed)`.
 fn write_publisher_trust_doc(
     bundle_source: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     owner: &str,
 ) -> Result<(PathBuf, bool)> {
     let vk = signing_key.verifying_key();

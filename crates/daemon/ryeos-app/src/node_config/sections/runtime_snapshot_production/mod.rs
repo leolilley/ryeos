@@ -269,7 +269,7 @@ impl InstalledRuntimeSnapshotProductionBinding {
             maximum_bootstrap_lifetime_seconds: 900,
             maximum_upload_bytes: 1024 * 1024,
         };
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
         let signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&document).unwrap(),
@@ -485,7 +485,7 @@ mod tests {
         let mut changed = document.clone();
         changed.maximum_bootstrap_lifetime_seconds = 3601;
         assert!(changed.validate().is_err());
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
         let signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&document).unwrap(),

@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};
@@ -265,7 +265,7 @@ pub struct SignedDelegation {
 
 impl SignedDelegation {
     /// Sign a body with the delegator's own key.
-    pub fn sign(body: DelegationBody, delegator_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: DelegationBody, delegator_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = delegator_key.sign(&body.signing_bytes()?);
         Ok(Self {
             body,
@@ -287,7 +287,7 @@ impl SignedDelegation {
 
     /// Verify the signature under the delegator's key. The key must be the one
     /// the delegator's fingerprint names.
-    pub fn verify(&self, delegator_key: &VerifyingKey) -> Result<(), DelegationError> {
+    pub fn verify(&self, delegator_key: &PublicKey) -> Result<(), DelegationError> {
         self.body.validate_shape()?;
         let fingerprint = self.body.delegator_fingerprint()?;
         if lillux::signature::compute_fingerprint(delegator_key) != fingerprint {
@@ -673,10 +673,10 @@ pub fn is_revoked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn principal(seed: u8) -> String {

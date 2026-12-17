@@ -40,7 +40,7 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::remote_delegation::{
     DELEGATION_HEADER, DelegationBody, DelegationParties, SignedDelegation,
@@ -190,14 +190,14 @@ enum Lane {
     /// Signed by a remote-principal grant bound to an origin site and
     /// co-signed by the origin node as the forwarding authority.
     Forwarded {
-        operator: SigningKey,
-        origin_node: SigningKey,
+        operator: Ed25519SigningKey,
+        origin_node: Ed25519SigningKey,
     },
     /// Signed by the origin node under the operator's delegation. The
     /// operator holds the same remote-principal grant as on the forwarded lane.
     Delegated {
-        operator: SigningKey,
-        origin_node: SigningKey,
+        operator: Ed25519SigningKey,
+        origin_node: Ed25519SigningKey,
     },
 }
 
@@ -217,11 +217,11 @@ impl Lane {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -240,7 +240,7 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_forwarding_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
@@ -264,7 +264,7 @@ fn authorize_forwarding_node(
 /// `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
@@ -302,8 +302,8 @@ fn authorize_remote_principal(
 
 /// The key the controller's operator links to its owner. It is granted like
 /// the origin operator but never registered as an operator signer.
-fn record_added_stranger_key() -> SigningKey {
-    SigningKey::from_bytes(&[73_u8; 32])
+fn record_added_stranger_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[73_u8; 32])
 }
 
 /// The controller's own operator is its configured operator key. An origin
@@ -311,7 +311,7 @@ fn record_added_stranger_key() -> SigningKey {
 /// Active Operator-role signer of the controller's registry (what
 /// `ryeos trust pin --role operator` records). Register `origin_operator`
 /// before the controller daemon loads its registry.
-fn register_origin_operator(state_path: &Path, origin_operator: &SigningKey) {
+fn register_origin_operator(state_path: &Path, origin_operator: &Ed25519SigningKey) {
     common::pin_signer(
         state_path,
         &origin_operator.verifying_key(),
@@ -326,7 +326,7 @@ fn register_origin_operator(state_path: &Path, origin_operator: &SigningKey) {
 fn add_to_controller_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> Result<()> {
     ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
@@ -345,8 +345,8 @@ fn add_to_controller_record(
 async fn post_forwarded(
     base: &str,
     audience: &str,
-    operator: &SigningKey,
-    origin_node: &SigningKey,
+    operator: &Ed25519SigningKey,
+    origin_node: &Ed25519SigningKey,
     delegation: Option<&SignedDelegation>,
     path: &str,
     body: &Value,
@@ -465,8 +465,8 @@ impl Controller {
             // origin's operator is a remote principal on it, never its local one.
             Lane::Forwarded { .. } | Lane::Delegated { .. } => {
                 DaemonHarness::start_fast_with_node_and_user_keys(
-                    SigningKey::from_bytes(&[71_u8; 32]),
-                    SigningKey::from_bytes(&[72_u8; 32]),
+                    Ed25519SigningKey::from_seed(&[71_u8; 32]),
+                    Ed25519SigningKey::from_seed(&[72_u8; 32]),
                     plant,
                     |_| {},
                 )
@@ -576,7 +576,11 @@ impl Controller {
 
     /// The operator's delegation to the origin node for this controller, as
     /// `ryeos remote delegate` stores it on the origin.
-    fn sign_delegation(&self, operator: &SigningKey, origin_node: &SigningKey) -> SignedDelegation {
+    fn sign_delegation(
+        &self,
+        operator: &Ed25519SigningKey,
+        origin_node: &Ed25519SigningKey,
+    ) -> SignedDelegation {
         let not_after = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")

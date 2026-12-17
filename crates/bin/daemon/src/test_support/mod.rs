@@ -68,7 +68,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use base64::Engine;
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer as _};
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -621,7 +621,7 @@ fn fixture_trusted_signer_dir() -> PathBuf {
 /// fingerprint.
 pub fn pin_signer(
     app_root: &Path,
-    verifying_key: &lillux::crypto::VerifyingKey,
+    verifying_key: &lillux::crypto::PublicKey,
     role: ryeos_engine::trust::SignerRole,
     scope: ryeos_engine::trust::SignerScope,
 ) -> String {
@@ -663,7 +663,7 @@ pub fn populate_trusted_keys(app_root: &Path) {
         let pem = doc["public_key"]["pem"]
             .as_str()
             .expect("fixture trusted signer public_key.pem");
-        let vk = lillux::crypto::VerifyingKey::from_public_key_pem(pem)
+        let vk = lillux::crypto::PublicKey::from_public_key_pem(pem)
             .expect("decode fixture trusted signer key");
         pin_signer(
             app_root,
@@ -705,10 +705,10 @@ pub struct DaemonHarness {
     /// Operator signing key from the fast fixture. Used by `post_execute` to
     /// sign requests. `None` when the daemon was started via `start()`
     /// instead of `start_fast()`.
-    pub user_key: Option<SigningKey>,
+    pub user_key: Option<Ed25519SigningKey>,
     /// Node identity key from the fast fixture. Used to compute the
     /// daemon's principal_id for audience binding.
-    pub node_key: Option<SigningKey>,
+    pub node_key: Option<Ed25519SigningKey>,
 }
 
 #[derive(Clone, Copy)]
@@ -733,7 +733,7 @@ impl DaemonHarness {
     /// registrations on every request, so no restart is needed.
     pub fn register_checkout_for_key(
         &self,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         checkout: &Path,
         name: &str,
     ) -> anyhow::Result<()> {
@@ -1114,7 +1114,7 @@ impl DaemonHarness {
     /// node identity. This is required by cross-site tests: two daemons using
     /// the ordinary deterministic fixture would authenticate as one node.
     pub async fn start_fast_with_node_key<S, F>(
-        node_key: SigningKey,
+        node_key: Ed25519SigningKey,
         plant: S,
         tweak: F,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
@@ -1137,8 +1137,8 @@ impl DaemonHarness {
     /// `knowledge` kind, for a test that needs a second node that does not
     /// already hold the bundle it pulls.
     pub async fn start_fast_core_knowledge_with_node_and_user_keys(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)> {
         Self::start_fast_with_optional_identities(
             Some(node_key),
@@ -1156,8 +1156,8 @@ impl DaemonHarness {
     /// member (re-signed with the fixture's node key) and have the sealed
     /// generation carry it.
     pub async fn start_fast_core_knowledge_with_node_and_user_keys_and_plant<S>(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
         plant: S,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
     where
@@ -1177,8 +1177,8 @@ impl DaemonHarness {
     /// the faithful shape for forwarding tests: the source operator must be an
     /// origin-bound remote authority on the target, never its local operator.
     pub async fn start_fast_with_node_and_user_keys<S, F>(
-        node_key: SigningKey,
-        user_key: SigningKey,
+        node_key: Ed25519SigningKey,
+        user_key: Ed25519SigningKey,
         plant: S,
         tweak: F,
     ) -> anyhow::Result<(Self, fast_fixture::FastFixture)>
@@ -1197,8 +1197,8 @@ impl DaemonHarness {
     }
 
     async fn start_fast_with_optional_identities<S, F>(
-        node_key: Option<SigningKey>,
-        user_key: Option<SigningKey>,
+        node_key: Option<Ed25519SigningKey>,
+        user_key: Option<Ed25519SigningKey>,
         bundle_selection: FastBundleSelection,
         plant: S,
         tweak: F,
@@ -1253,8 +1253,8 @@ impl DaemonHarness {
     }
 
     async fn start_fast_with_bundle_root_override<S, F>(
-        node_key: Option<SigningKey>,
-        user_key: Option<SigningKey>,
+        node_key: Option<Ed25519SigningKey>,
+        user_key: Option<Ed25519SigningKey>,
         bundle_selection: FastBundleSelection,
         bundle_root_override: Option<(String, PathBuf)>,
         plant: S,
@@ -2404,8 +2404,8 @@ pub async fn run_service_standalone_fresh(
 /// Signs with `user_key` using the daemon's principal_id (from `node_key`)
 /// as the audience. Returns a vec of (header_name, header_value) pairs.
 pub fn build_signed_headers_for_bytes(
-    user_key: &SigningKey,
-    node_key: &SigningKey,
+    user_key: &Ed25519SigningKey,
+    node_key: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],

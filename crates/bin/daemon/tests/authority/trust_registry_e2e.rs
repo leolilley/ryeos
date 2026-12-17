@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use rand::rngs::OsRng;
 use ryeos_engine::contracts::{
     LogicalProject, LogicalProjectAbsence, SignatureEnvelope, SignatureHeader, TrustClass,
@@ -53,7 +53,7 @@ struct StoppedNode {
     root: tempfile::TempDir,
     identity: NodeIdentity,
     /// The operator's command-line tool holds this key; the test plays it.
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     /// Key events the fixture itself wrote pinning the operator, which the
     /// tests do not count as their own.
     fixture_events: usize,
@@ -121,7 +121,7 @@ impl StoppedNode {
     /// `ryeos trust pin --from <key's trust document> --role <role> ...`
     fn pin(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         role: &str,
         spaces: &[&str],
         projects: &[&str],
@@ -146,16 +146,16 @@ impl StoppedNode {
     }
 }
 
-fn author_key() -> SigningKey {
-    SigningKey::generate(&mut OsRng)
+fn author_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::generate(&mut OsRng)
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     compute_fingerprint(&key.verifying_key())
 }
 
 /// The `PUBLISHER_TRUST.toml` text `ryeos trust pin --from` reads.
-fn trust_document(key: &SigningKey) -> String {
+fn trust_document(key: &Ed25519SigningKey) -> String {
     PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
@@ -176,7 +176,7 @@ fn envelope() -> SignatureEnvelope {
 }
 
 /// An item body signed by `key`, with its parsed header.
-fn signed_by(key: &SigningKey) -> (String, SignatureHeader) {
+fn signed_by(key: &Ed25519SigningKey) -> (String, SignatureHeader) {
     let content = lillux::signature::sign_content("name: e2e-item\n", key, "#", None);
     let header = ryeos_engine::item_resolution::parse_signature_header(&content, &envelope())
         .expect("signature header");
@@ -577,7 +577,7 @@ fn a_record_edited_after_signing_is_refused_when_the_registry_loads() {
 
 /// Register a bundle holding one manifest signed by `publisher`; returns the
 /// manifest text, which is what the node holds for that publisher.
-fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) -> String {
+fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &Ed25519SigningKey) -> String {
     let bundle = node.path().join("bundles").join(name);
     let manifest = lillux::signature::sign_content(
         &format!("name: {name}\nversion: '1.0'\n"),
@@ -601,7 +601,7 @@ fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &SigningKey) 
     manifest
 }
 
-fn succession(old: &SigningKey, new: &SigningKey) -> String {
+fn succession(old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> String {
     SuccessionStatement::new(
         &fingerprint(old),
         &new.verifying_key(),

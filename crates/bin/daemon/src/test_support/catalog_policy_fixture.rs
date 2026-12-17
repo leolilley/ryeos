@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde_json::{Value, json};
 
 use super::fast_fixture::{FAST_FIXTURE_TIME, FastFixture};
@@ -23,7 +23,7 @@ pub struct CatalogAuthority<'a> {
     /// The only key whose attestations the node accepts for this namespace.
     /// On a node that publishes (see the module doc) this is the node's own
     /// identity key; on a consumer it is any key pinned as a publisher.
-    pub publisher: &'a VerifyingKey,
+    pub publisher: &'a PublicKey,
     /// Raw 64-hex fingerprints of the principals allowed to upload and publish
     /// to the namespace: the operator key of a publishing node. Empty on a
     /// node that only consumes.
@@ -162,8 +162,8 @@ fn calibration_environment() -> Value {
 /// executes a release.
 pub fn catalog_policy_entry(authority: &CatalogAuthority<'_>) -> Value {
     let publisher_fingerprint = lillux::crypto::fingerprint(authority.publisher);
-    let qualification_signer = SigningKey::from_bytes(&[0x71; 32]).verifying_key();
-    let substrate_signer = SigningKey::from_bytes(&[0x72; 32]).verifying_key();
+    let qualification_signer = Ed25519SigningKey::from_seed(&[0x71; 32]).verifying_key();
+    let substrate_signer = Ed25519SigningKey::from_seed(&[0x72; 32]).verifying_key();
     let policy_publisher = digest("qualification policy publisher");
     json!({
         "namespace": authority.namespace,

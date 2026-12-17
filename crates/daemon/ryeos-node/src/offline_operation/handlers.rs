@@ -417,7 +417,7 @@ impl AuthorizeClientArguments {
         Ok(())
     }
 
-    fn verifying_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    fn verifying_key(&self) -> Result<lillux::crypto::PublicKey> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
@@ -426,7 +426,7 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::VerifyingKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_bytes(&bytes).context("the public key is not Ed25519")
     }
 }
 
@@ -2518,7 +2518,7 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
         .context("load the node trust registry")?;
     let own_fingerprint = ctx.node.principal_id();
     let own_key = *ctx.node.verifying_key();
-    let signer_key = |signer: &str| -> Option<lillux::crypto::VerifyingKey> {
+    let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
             return Some(own_key);
         }

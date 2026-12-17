@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::*;
 
-fn node_key() -> SigningKey {
-    SigningKey::from_bytes(&[7; 32])
+fn node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7; 32])
 }
 
 fn app_root() -> tempfile::TempDir {
@@ -208,7 +208,7 @@ fn a_tampered_wrongly_signed_or_misnamed_pin_is_refused() {
     assert_eq!(error.code(), "registry_pin_invalid", "{error}");
 
     // A record another key signed.
-    let stranger = SigningKey::from_bytes(&[9; 32]);
+    let stranger = Ed25519SigningKey::from_seed(&[9; 32]);
     let error =
         load_registry_pin_under(root.path(), "pull-pub", &stranger.verifying_key()).unwrap_err();
     assert_eq!(error.code(), "registry_pin_invalid", "{error}");

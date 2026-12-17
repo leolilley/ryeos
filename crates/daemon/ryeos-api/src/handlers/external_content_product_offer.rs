@@ -99,7 +99,7 @@ pub(crate) fn is_canonical_hash(hash: &str) -> bool {
 pub(crate) struct PushAuthority {
     /// Principal that owns the upload stage and must own the witness.
     pub owner_principal: String,
-    pub origin_key: lillux::crypto::VerifyingKey,
+    pub origin_key: lillux::crypto::PublicKey,
     pub expected_issuer: String,
 }
 
@@ -147,7 +147,7 @@ pub(crate) fn authenticate_push_origin(
 fn resolve_push_origin(
     remotes: &std::collections::HashMap<String, RemoteConfig>,
     site_id: &str,
-) -> Result<(lillux::crypto::VerifyingKey, String)> {
+) -> Result<(lillux::crypto::PublicKey, String)> {
     let resolved = match resolve_remote_by_site_id(remotes, site_id) {
         Ok(resolved) => resolved,
         Err(error @ crate::remote::config::TargetSiteError::UnknownSite { .. }) => {
@@ -543,13 +543,13 @@ mod tests {
     use std::collections::HashMap;
 
     struct TestSigner {
-        signing_key: lillux::crypto::SigningKey,
+        signing_key: lillux::crypto::Ed25519SigningKey,
         fingerprint: String,
     }
 
     impl TestSigner {
         fn new(seed: u8) -> Self {
-            let signing_key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
             Self {
                 signing_key,
@@ -557,7 +557,7 @@ mod tests {
             }
         }
 
-        fn key(&self) -> lillux::crypto::VerifyingKey {
+        fn key(&self) -> lillux::crypto::PublicKey {
             self.signing_key.verifying_key()
         }
     }

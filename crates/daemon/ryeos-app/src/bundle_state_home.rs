@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer as _, VerifyingKey};
+use lillux::crypto::{PublicKey, Signature, Signer as _};
 use ryeos_bundle::runtime_authority::{
     StateHomeRefusal, bundle_state_use_cap, validate_state_home_segment,
 };
@@ -125,7 +125,7 @@ impl HomeRecord {
 
     /// Verify the record against `bundle_id` (the directory it sits in) and the
     /// node's verifying key.
-    pub fn verify(&self, bundle_id: &str, node_key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, bundle_id: &str, node_key: &PublicKey) -> Result<()> {
         anyhow::ensure!(
             self.schema == HOME_RECORD_SCHEMA,
             "home record schema {} is not the supported schema {HOME_RECORD_SCHEMA}",
@@ -234,7 +234,7 @@ fn unavailable(detail: impl std::fmt::Display) -> StateHomeRefusal {
 fn read_record(
     bundle_dir: &lillux::PinnedDirectory,
     bundle_id: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<HomeRecord>> {
     let name = OsStr::new(HOME_RECORD_NAME);
     if bundle_dir.entry_no_follow(name)?.is_none() {
@@ -386,7 +386,7 @@ impl HomeInventory {
 
 /// Inventory every bundle home under `app_root`. An absent home root is an
 /// empty inventory. Read-only: this never creates or repairs anything.
-pub fn inventory(app_root: &Path, node_key: &VerifyingKey) -> Result<Vec<HomeInventory>> {
+pub fn inventory(app_root: &Path, node_key: &PublicKey) -> Result<Vec<HomeInventory>> {
     let Some(root) = lillux::PinnedDirectory::open(&root_path(app_root))
         .context("open the bundle state root")?
     else {

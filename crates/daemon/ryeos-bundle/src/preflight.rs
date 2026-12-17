@@ -1952,7 +1952,7 @@ fn is_valid_command_name(name: &str) -> bool {
 mod tests {
     use super::*;
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use rand::rngs::OsRng;
     use std::os::unix::fs::PermissionsExt;
 
@@ -2073,7 +2073,7 @@ mod tests {
         _tmp: tempfile::TempDir,
         source: PathBuf,
         ai_dir: PathBuf,
-        signing_key: SigningKey,
+        signing_key: Ed25519SigningKey,
         app_root: PathBuf,
     }
 
@@ -2083,7 +2083,7 @@ mod tests {
             let source = tmp.path().join(name);
             let ai_dir = source.join(".ryeos");
             fs::create_dir_all(&ai_dir).unwrap();
-            let signing_key = SigningKey::generate(&mut OsRng);
+            let signing_key = Ed25519SigningKey::generate(&mut OsRng);
 
             let app_root = tmp.path().join("app");
             fs::create_dir_all(&app_root).unwrap();
@@ -2125,7 +2125,7 @@ mod tests {
         }
 
         fn write_manifest_signed_by_other(&self, body: &str) {
-            let other_key = SigningKey::generate(&mut OsRng);
+            let other_key = Ed25519SigningKey::generate(&mut OsRng);
             let signed = lillux::signature::sign_content(body, &other_key, "#", None);
             fs::write(self.ai_dir.join("manifest.yaml"), &signed).unwrap();
         }

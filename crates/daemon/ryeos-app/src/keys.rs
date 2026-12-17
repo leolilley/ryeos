@@ -5,7 +5,7 @@
 //! reason after it.
 
 use lillux::crypto::key::{KeyParseError, MalformedKey};
-use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey, VerifyingKey};
+use lillux::crypto::{KeyAlgorithm, KeySignature, PublicKey};
 
 /// The algorithms any key this crate reads may have.
 pub(crate) const ADMITTED_ALGORITHMS: &[KeyAlgorithm] = &[KeyAlgorithm::Ed25519];
@@ -51,7 +51,7 @@ pub(crate) fn raw_key(bytes: &[u8], refusal: &str) -> anyhow::Result<PublicKey> 
 }
 
 /// A trust store's or identity's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &VerifyingKey) -> anyhow::Result<PublicKey> {
+pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<PublicKey> {
     PublicKey::from_ed25519(*key)
         .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
 }

@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::signature::{compute_fingerprint, strip_signature_lines};
 use ryeos_node_runtime::node_policy::NodePolicyTable;
 use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
@@ -33,7 +33,7 @@ pub struct ProfileSignReport {
 }
 
 /// Sign the init profile at `profile` in place with `signing_key`.
-pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileSignReport> {
+pub fn profile_sign(profile: &Path, signing_key: &Ed25519SigningKey) -> Result<ProfileSignReport> {
     let bytes = lillux::read_regular_file_bounded_no_follow(profile, PROFILE_MAX_BYTES)
         .with_context(|| format!("read init profile {}", profile.display()))?;
     let raw = String::from_utf8(bytes)
@@ -82,11 +82,11 @@ mod tests {
     use ryeos_engine::contracts::SignatureEnvelope;
     use ryeos_engine::trust::{SignerContext, SignerScope, TrustStore, TrustedSignerEntry};
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn store_for(key: &SigningKey) -> TrustStore {
+    fn store_for(key: &Ed25519SigningKey) -> TrustStore {
         use base64::Engine as _;
         let vk = key.verifying_key();
         TrustStore::from_signer_entries(&[TrustedSignerEntry {

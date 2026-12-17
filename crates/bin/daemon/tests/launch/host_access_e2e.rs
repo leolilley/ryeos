@@ -10,7 +10,7 @@ use ryeosd::test_support as common;
 use std::path::Path;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 const PROBE_REF: &str = "tool:hostdirect/probe";
@@ -39,7 +39,7 @@ config:
   args: [\"never-runs\"]
 ";
 
-fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/hostdirect");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     std::fs::write(
@@ -51,7 +51,7 @@ fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
 
 /// Rewrite one node-signed policy member before (re)start, as
 /// `ryeos node policy-apply` would.
-fn write_policy(state_path: &Path, node: &SigningKey, section: &str, body: &str) {
+fn write_policy(state_path: &Path, node: &Ed25519SigningKey, section: &str, body: &str) {
     std::fs::write(
         state_path.join(format!(".ryeos/node/policies/{section}.yaml")),
         lillux::signature::sign_content(body, node, "#", None),
@@ -60,13 +60,13 @@ fn write_policy(state_path: &Path, node: &SigningKey, section: &str, body: &str)
 }
 
 /// The fixture's local lane, offering host-direct execution.
-fn grant_host_direct_on_the_lane(state_path: &Path, node: &SigningKey) {
+fn grant_host_direct_on_the_lane(state_path: &Path, node: &Ed25519SigningKey) {
     set_host_direct_on_the_lane(state_path, node, "operator_granted");
 }
 
 /// The fixture's local lane with `host_direct` set explicitly: the shipped
 /// profile's own choice for the class is not what these tests are about.
-fn set_host_direct_on_the_lane(state_path: &Path, node: &SigningKey, host_direct: &str) {
+fn set_host_direct_on_the_lane(state_path: &Path, node: &Ed25519SigningKey, host_direct: &str) {
     let path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let raw = std::fs::read_to_string(&path).expect("read isolation policy");
     let mut body: Value =
@@ -306,7 +306,7 @@ config:
 /// The fixture's local lane switched to enforced isolation through the
 /// signed Core backend, as the other enforced e2e fixtures do, and offering
 /// host-direct execution.
-fn enforce_with_host_direct(state_path: &Path, node: &SigningKey) -> anyhow::Result<()> {
+fn enforce_with_host_direct(state_path: &Path, node: &Ed25519SigningKey) -> anyhow::Result<()> {
     let path = state_path.join(".ryeos/node/policies/isolation.yaml");
     let mut document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
         &std::fs::read_to_string(&path)?,

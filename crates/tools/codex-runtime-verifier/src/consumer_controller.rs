@@ -667,7 +667,7 @@ pub(crate) mod tests {
         QualificationRemoteVerifierSource,
         ProductQualificationPolicySource,
     ) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]).verifying_key();
         let publisher = lillux::crypto::fingerprint(&key);
         let mut policy = launch_purpose().policy_source;
         policy.publisher_fingerprint = publisher.clone();

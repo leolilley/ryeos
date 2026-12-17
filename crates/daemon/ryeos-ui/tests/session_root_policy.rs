@@ -33,7 +33,7 @@ fn guest_state() -> (
     );
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x61; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]),
         "guest",
         &[],
     );
@@ -150,11 +150,11 @@ fn a_dispatch_on_the_root_is_held_to_the_class_lane_by_lane() {
 #[test]
 fn a_key_of_the_operators_owner_is_held_to_its_class_and_an_operator_signer_is_not() {
     let (_tmp, _store, mut state, _member) = guest_state();
-    let added = lillux::crypto::SigningKey::from_bytes(&[0x62; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]);
     let device = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
     let admitted = ryeos_api::test_support::admit_key_into_class(&state, &added, "guest", &[]);
     assert_eq!(admitted, device);
-    let signer = lillux::crypto::SigningKey::from_bytes(&[0x63; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[0x63; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(
         &mut state,
         &signer,

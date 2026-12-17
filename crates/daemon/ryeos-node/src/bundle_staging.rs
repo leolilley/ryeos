@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_node_runtime::node_policy::sections::bundle_staging::BundleStagingPolicy;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -658,7 +658,7 @@ impl StagingArea {
 
     /// Every committed stage whose record is signed by `node_key`. A directory
     /// with no record, or with a record that does not verify, is not listed.
-    pub fn list(&self, node_key: &VerifyingKey) -> Result<Vec<StagedBundle>, StagingRefusal> {
+    pub fn list(&self, node_key: &PublicKey) -> Result<Vec<StagedBundle>, StagingRefusal> {
         let mut found = Vec::new();
         for entry in std::fs::read_dir(&self.root).map_err(StagingRefusal::store)? {
             let entry = entry.map_err(StagingRefusal::store)?;
@@ -684,7 +684,7 @@ impl StagingArea {
     pub fn read(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<VerifiedStage, StagingRefusal> {
         let bundle = self.read_record(tree_digest, node_key)?;
         let evidence = bundle.verify_evidence()?;
@@ -694,7 +694,7 @@ impl StagingArea {
     fn read_record(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<StagedBundle, StagingRefusal> {
         if !lillux::valid_hash(tree_digest) {
             return Err(StagingRefusal::Invalid(
@@ -739,7 +739,7 @@ impl StagingArea {
         caps: &StagingCaps,
         requester: &str,
         additional_bytes: u64,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<(), StagingRefusal> {
         let held = self.list(node_key)?;
         check_caps(&held, caps, requester, additional_bytes)
@@ -757,7 +757,7 @@ impl StagingArea {
         mut record: StagingRecord,
         evidence: &[(String, Vec<u8>)],
         caps: &StagingCaps,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
     ) -> Result<Committed, StagingRefusal> {
         record.evidence = evidence
             .iter()
@@ -902,8 +902,8 @@ fn check_caps(
 mod tests {
     use super::*;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn record(name: &str, requester: &str, bytes: u64) -> StagingRecord {
@@ -941,7 +941,7 @@ mod tests {
 
     fn stage(
         area: &StagingArea,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         caps: &StagingCaps,
         rec: StagingRecord,
     ) -> Result<Committed, StagingRefusal> {

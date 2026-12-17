@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::runtime_db::NewCredentialProfile;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
@@ -492,7 +492,7 @@ workload_client: null
 /// are the only principals allowed to receive `SECRET_NAME`.
 fn write_sealed_vault_names(
     state_path: &Path,
-    node: &SigningKey,
+    node: &Ed25519SigningKey,
     operator: &str,
     recipients: &[&str],
 ) -> Result<()> {

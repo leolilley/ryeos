@@ -286,7 +286,7 @@ fn fixture_bundle_engine(
     bundle_root: &std::path::Path,
     publisher: &NodeIdentity,
 ) -> Arc<ryeos_engine::engine::Engine> {
-    let trusted_signer = |verifying_key: lillux::crypto::VerifyingKey, label: &str| {
+    let trusted_signer = |verifying_key: lillux::crypto::PublicKey, label: &str| {
         ryeos_engine::trust::TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
             verifying_key,

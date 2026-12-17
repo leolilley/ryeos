@@ -9,7 +9,7 @@ use std::io::Write as _;
 
 use anyhow::{Context as _, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_external_execution::guest_import_authorization::{
     sign_guest_import_authorization, sign_guest_occurrence_assignment,
 };
@@ -132,8 +132,8 @@ use ryeos_external_execution_contract::runtime_snapshot::LaunchNetworkInputs;
 
 pub struct FixtureInputs<'a> {
     pub work: &'a lillux::PinnedDirectory,
-    pub root_key: &'a SigningKey,
-    pub controller_key: &'a SigningKey,
+    pub root_key: &'a Ed25519SigningKey,
+    pub controller_key: &'a Ed25519SigningKey,
     pub probe_manifest_hash: &'a str,
     pub supervisor: &'a [u8],
     pub launcher: &'a [u8],

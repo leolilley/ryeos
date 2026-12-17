@@ -11,7 +11,7 @@
 
 use std::time::SystemTime;
 
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use serde::Serialize;
 
 use super::{STALE_TEMP_AGE, StagedBundle, StagingArea, StagingRefusal, TEMP_PREFIX};
@@ -72,7 +72,7 @@ impl StagingArea {
     pub fn remove_matching(
         &self,
         selector: &ClearSelector,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<Cleared, StagingRefusal> {
         let digests = match selector {
             ClearSelector::Digests(digests) => {
@@ -194,14 +194,14 @@ mod tests {
         DeclaredFacets, SOURCE_REMOTE, STAGING_SCHEMA, StagedSource, StagingCaps, StagingRecord,
         TreeFile, tree_digest,
     };
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::collections::BTreeMap;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn commit(area: &StagingArea, node: &SigningKey, name: &str, requester: &str) -> String {
+    fn commit(area: &StagingArea, node: &Ed25519SigningKey, name: &str, requester: &str) -> String {
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -248,7 +248,7 @@ mod tests {
         found
     }
 
-    fn open() -> (tempfile::TempDir, StagingArea, SigningKey) {
+    fn open() -> (tempfile::TempDir, StagingArea, Ed25519SigningKey) {
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
         (dir, area, key(1))

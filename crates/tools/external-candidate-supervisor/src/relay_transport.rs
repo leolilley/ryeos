@@ -245,7 +245,7 @@ impl OriginalRelayMailbox {
     /// validation; neither file presence nor a transfer return is authority.
     pub fn attach_exact(
         &mut self,
-        supervisor_signing_key: &lillux::crypto::SigningKey,
+        supervisor_signing_key: &lillux::crypto::Ed25519SigningKey,
         request: &ExternalChannelAttachRequest,
         deadline: MonotonicDeadline,
     ) -> Result<AuthenticatedRelayAttachment> {

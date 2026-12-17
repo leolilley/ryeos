@@ -28,7 +28,7 @@ use anyhow::Result;
 use base64::Engine as _;
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::{Value, json};
@@ -40,23 +40,23 @@ const GRANT: [&str; 3] = [
     "ryeos.write.project.live",
 ];
 
-fn added_key() -> SigningKey {
-    SigningKey::from_bytes(&[81_u8; 32])
+fn added_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[81_u8; 32])
 }
 
-fn active_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[82_u8; 32])
+fn active_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[82_u8; 32])
 }
 
-fn retired_operator_key() -> SigningKey {
-    SigningKey::from_bytes(&[83_u8; 32])
+fn retired_operator_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[83_u8; 32])
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
-fn site_of(node_key: &SigningKey) -> String {
+fn site_of(node_key: &Ed25519SigningKey) -> String {
     format!("site:{}", fingerprint(node_key))
 }
 
@@ -75,7 +75,7 @@ fn scope_strings(scopes: &[&str]) -> Vec<String> {
 fn authorize_forwarding_node(
     state_path: &Path,
     local: &FastFixture,
-    remote_node: &SigningKey,
+    remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
@@ -99,7 +99,7 @@ fn authorize_forwarding_node(
 /// with the shared grant.
 fn authorize_remote_principal(
     state_path: &Path,
-    remote_principal: &SigningKey,
+    remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
 ) -> Result<()> {
     let public_key = base64::engine::general_purpose::STANDARD
@@ -139,7 +139,7 @@ fn authorize_remote_principal(
 fn add_to_controller_record(
     state_path: &Path,
     fixture: &FastFixture,
-    added: &SigningKey,
+    added: &Ed25519SigningKey,
 ) -> Result<()> {
     ryeos_engine::trust::pin_principal_record_for_tests(
         state_path,
@@ -152,7 +152,7 @@ fn add_to_controller_record(
 }
 
 /// Register `key` as an Operator-role signer in the controller's registry.
-fn register_operator_signer(state_path: &Path, key: &SigningKey) -> String {
+fn register_operator_signer(state_path: &Path, key: &Ed25519SigningKey) -> String {
     common::pin_signer(
         state_path,
         &key.verifying_key(),
@@ -166,8 +166,8 @@ fn register_operator_signer(state_path: &Path, key: &SigningKey) -> String {
 async fn post_forwarded(
     base: &str,
     audience: &str,
-    key: &SigningKey,
-    origin_node: &SigningKey,
+    key: &Ed25519SigningKey,
+    origin_node: &Ed25519SigningKey,
     path: &str,
     body: &Value,
 ) -> Result<(reqwest::StatusCode, Value)> {
@@ -215,7 +215,7 @@ async fn post_forwarded(
 struct Controller {
     harness: DaemonHarness,
     fixture: FastFixture,
-    origin_node: SigningKey,
+    origin_node: Ed25519SigningKey,
 }
 
 impl Controller {
@@ -223,8 +223,8 @@ impl Controller {
         let origin_node = common::fast_fixture::node_signing_key();
         let plant_origin = origin_node.clone();
         let (harness, fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
-            SigningKey::from_bytes(&[71_u8; 32]),
-            SigningKey::from_bytes(&[72_u8; 32]),
+            Ed25519SigningKey::from_seed(&[71_u8; 32]),
+            Ed25519SigningKey::from_seed(&[72_u8; 32]),
             move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> Result<()> {
                 authorize_forwarding_node(state_path, fixture, &plant_origin)?;
                 let origin_site = site_of(&plant_origin);
@@ -253,7 +253,7 @@ impl Controller {
     }
 
     /// Call the operator-only service as `key`, forwarded from the origin.
-    async fn call_as(&self, key: &SigningKey) -> (reqwest::StatusCode, Value) {
+    async fn call_as(&self, key: &Ed25519SigningKey) -> (reqwest::StatusCode, Value) {
         let body = json!({
             "item_ref": LIST_SERVICE,
             "ref_bindings": {},

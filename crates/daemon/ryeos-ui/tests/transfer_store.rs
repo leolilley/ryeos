@@ -1495,12 +1495,12 @@ async fn a_seat_with_no_stamp_is_not_found() {
 /// is refused with its typed 403.
 #[tokio::test]
 async fn a_retired_key_with_no_successor_is_refused_typed() {
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
 
     install_composition();
     let (_dir, _owner, mut state) = build_test_state();
-    let key = SigningKey::from_bytes(&[131u8; 32]);
+    let key = Ed25519SigningKey::from_seed(&[131u8; 32]);
     let key_fp = format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&key.verifying_key())

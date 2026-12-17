@@ -593,7 +593,7 @@ fn verify_signed_assignment_handoff(
     bytes: &[u8],
     import: &SignedGuestImportAuthorization,
 ) -> Result<()> {
-    use lillux::crypto::{Signature, VerifyingKey};
+    use lillux::crypto::{PublicKey, Signature};
     let signed: SignedGuestOccurrenceAssignment =
         from_json_slice_strict(bytes, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES)?;
     signed.validate_shape()?;
@@ -620,7 +620,7 @@ fn verify_signed_assignment_handoff(
     let owner_bytes: [u8; 32] = hex::decode(&assignment.owner_public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest assignment owner key changed length"))?;
-    let owner_key = VerifyingKey::from_bytes(&owner_bytes)?;
+    let owner_key = PublicKey::from_bytes(&owner_bytes)?;
     ensure!(
         !owner_key.is_weak(),
         "signed guest assignment owner key is weak"

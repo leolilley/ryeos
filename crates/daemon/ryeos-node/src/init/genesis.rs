@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::condition::{Condition, CustodyProof, KeyCustody};
 use ryeos_node_runtime::identity::{
@@ -35,7 +35,7 @@ const GENESIS_GRANT_LABEL: &str = "genesis";
 /// written.
 pub fn write_node_genesis(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     genesis: &NodeGenesis,
 ) -> Result<()> {
     genesis.validate()?;
@@ -112,13 +112,13 @@ const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 #[allow(clippy::too_many_arguments)]
 fn write_genesis_grant(
     authorized_keys_dir: &Path,
-    key: &VerifyingKey,
+    key: &PublicKey,
     identity: &PrincipalId,
     role: &str,
     conditions: Vec<Condition>,
     custody: Option<KeyCustody>,
     node_identity: &PrincipalId,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     now: &str,
 ) -> Result<()> {
     let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
@@ -165,9 +165,9 @@ fn write_genesis_grant(
 pub fn write_genesis_grants(
     authorized_keys_dir: &Path,
     genesis: &NodeGenesis,
-    holder_keys: &[VerifyingKey],
+    holder_keys: &[PublicKey],
     holder_rule: Option<&Condition>,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
 ) -> Result<()> {
     genesis.validate()?;
     if holder_keys.len() != genesis.holders.len() {
@@ -218,9 +218,9 @@ pub(super) struct FirstGenesis<'a> {
     /// The node's trust as initialization leaves it, which names both keys'
     /// identities.
     pub trust: &'a TrustStore,
-    pub node_key: &'a SigningKey,
+    pub node_key: &'a Ed25519SigningKey,
     /// The key of the identity that ran first run.
-    pub holder_key: &'a VerifyingKey,
+    pub holder_key: &'a PublicKey,
     /// Where that identity said its key is held.
     pub holder_custody: KeyCustody,
     /// More identities to name as holders (`ryeos init --holder`).
@@ -305,7 +305,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
 /// One more holder named at first init: a public key read from a file
 /// outside the app root, and the custody stated for it.
 pub struct GenesisHolderKey {
-    pub key: VerifyingKey,
+    pub key: PublicKey,
     pub custody: KeyCustody,
 }
 
@@ -372,11 +372,11 @@ impl GenesisHolderKey {
 
 /// An Ed25519 public key in SPKI PEM, refused unless it decodes exactly and
 /// is not a weak (small-order) key.
-fn parse_holder_public_key(bytes: &[u8]) -> Result<VerifyingKey> {
+fn parse_holder_public_key(bytes: &[u8]) -> Result<PublicKey> {
     use lillux::crypto::DecodePublicKey as _;
     let pem = std::str::from_utf8(bytes)
         .map_err(|_| anyhow::anyhow!("genesis_holder_key_invalid: the key file is not text"))?;
-    let key = VerifyingKey::from_public_key_pem(pem).map_err(|error| {
+    let key = PublicKey::from_public_key_pem(pem).map_err(|error| {
         anyhow::anyhow!("genesis_holder_key_invalid: not an Ed25519 SPKI public key PEM: {error}")
     })?;
     if key.is_weak() {

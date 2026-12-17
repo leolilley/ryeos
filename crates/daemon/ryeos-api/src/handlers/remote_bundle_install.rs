@@ -1093,7 +1093,7 @@ mod tests {
     #[test]
     fn the_loaded_policy_sets_the_caps_a_stage_is_refused_by() {
         use ryeos_node::bundle_staging as staging;
-        let node = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let dir = tempfile::tempdir().unwrap();
         let area = staging::StagingArea::open(dir.path()).unwrap();
         let caps = stage_caps(&snapshot(1)).unwrap();

@@ -5303,7 +5303,7 @@ pub(crate) fn load_current_qualification_with_key(
     limits: ryeos_state::object_closure::ObjectClosureLimits,
     owner_principal: &str,
     qualification_hash: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<VerifiedQualificationWitness> {
     require_canonical_hash("qualification witness", qualification_hash)?;
     let value = load_product_attestation_value(authority, qualification_hash, limits, guard)?

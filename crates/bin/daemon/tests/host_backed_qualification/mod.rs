@@ -13,7 +13,7 @@ use anyhow::Result;
 #[cfg(all(unix, feature = "handoff-test-support"))]
 use anyhow::{Context as _, ensure};
 #[cfg(all(unix, feature = "handoff-test-support"))]
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -81,8 +81,8 @@ pub(crate) struct HostBackedQualificationEndpoint {
     bind: SocketAddr,
     authority_digest: String,
     expected_revision: String,
-    user_key: SigningKey,
-    node_key: SigningKey,
+    user_key: Ed25519SigningKey,
+    node_key: Ed25519SigningKey,
     #[cfg(unix)]
     peer: lillux::local_ipc::AuthenticatedUnixPeer,
 }

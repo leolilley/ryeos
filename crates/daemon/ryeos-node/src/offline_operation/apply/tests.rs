@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ use crate::offline_operation::host::BareHost;
 struct Fixture {
     root: tempfile::TempDir,
     node: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     store: Store,
 }
 
@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
+fn fingerprint(key: &Ed25519SigningKey) -> String {
     lillux::signature::compute_fingerprint(&key.verifying_key())
 }
 
@@ -165,7 +165,7 @@ impl Fixture {
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
-    ) -> (SigningKey, String) {
+    ) -> (Ed25519SigningKey, String) {
         let key = lillux::crypto::generate_signing_key();
         let digest = self.write_grant(&key, scopes, site, wildcard);
         (key, digest)
@@ -173,7 +173,7 @@ impl Fixture {
 
     fn write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
@@ -185,7 +185,7 @@ impl Fixture {
         self.local_wildcard_grant_for(&lillux::crypto::generate_signing_key());
     }
 
-    fn local_wildcard_grant_for(&self, key: &SigningKey) {
+    fn local_wildcard_grant_for(&self, key: &Ed25519SigningKey) {
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
         reconcile_authorized_key_toml_scopes(
@@ -209,7 +209,7 @@ impl Fixture {
 
     fn try_write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
@@ -239,7 +239,7 @@ impl Fixture {
 
     fn remote_body(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         grant_digest: &str,
         site: &str,
         operation: &str,
@@ -838,7 +838,7 @@ fn a_changed_fact_refuses_the_request() {
 
 /// A `node.trust.pin` body for `key`, pinned to the node's present facts, and
 /// the trust document it names as its `signer` input.
-fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
+fn trust_pin_body(fx: &Fixture, key: &Ed25519SigningKey) -> (RequestBody, Vec<u8>) {
     let document = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
@@ -864,8 +864,8 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     fx.node
         .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
         .unwrap();
-    let first = SigningKey::generate(&mut rand::rngs::OsRng);
-    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let first = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let second = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
     let before = fx.facts()[FACT_TRUST_REGISTRY].clone();
 
     let (body, document) = trust_pin_body(&fx, &first);
@@ -908,7 +908,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
         .unwrap();
     let scope = "ryeos.offline.node.trust.pin";
     let (signer, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
-    let operator_pin = |fx: &Fixture, key: &SigningKey| {
+    let operator_pin = |fx: &Fixture, key: &Ed25519SigningKey| {
         let (mut body, document) = trust_pin_body(fx, key);
         body.arguments = json!({ "role": "operator", "spaces": [], "kinds": [], "projects": [] });
         (body, document)
@@ -930,7 +930,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     );
 
     // That signer, signing under its own grant, cannot pin a second.
-    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let second = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
     let (mut body, document) = operator_pin(&fx, &second);
     body.signer_fingerprint = fingerprint(&signer);
     body.signer_grant_digest = Some(grant);
@@ -949,7 +949,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
 // ── A stopped signer's grants ────────────────────────────────────────────
 
 /// Pin `key` in the trust registry through `node.trust.pin`.
-fn pin_signer(fx: &Fixture, key: &SigningKey) {
+fn pin_signer(fx: &Fixture, key: &Ed25519SigningKey) {
     let (body, document) = trust_pin_body(fx, key);
     fx.drop_input(&document);
     fx.drop_request(&fx.sign(body));
@@ -957,7 +957,7 @@ fn pin_signer(fx: &Fixture, key: &SigningKey) {
 }
 
 /// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
-fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> String {
+fn write_grant_granted_by(fx: &Fixture, key: &Ed25519SigningKey, granter: &str) -> String {
     let fp = fingerprint(key);
     let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
     let directory = authorized_keys_dir(fx.path());
@@ -2030,7 +2030,7 @@ fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
 
 // ── Hosted wiring: grants, remote pins and bundle replacement ────────────
 
-fn grant_arguments(key: &SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
+fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
     json!({
         "public_key": base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
         "scopes": scopes,
@@ -2489,15 +2489,15 @@ mod principal_pins {
 
     use super::*;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     /// A record rooted at `key(1)` that adds each of `added`, in order.
     fn record_adding(added: &[u8]) -> PrincipalRecord {
         let root = key(1);
-        let keys: Vec<SigningKey> = added.iter().map(|byte| key(*byte)).collect();
-        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = keys
+        let keys: Vec<Ed25519SigningKey> = added.iter().map(|byte| key(*byte)).collect();
+        let events: Vec<(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)> = keys
             .iter()
             .map(|subject| (PrincipalEventKind::AddKey, &root, subject))
             .collect();
@@ -2666,7 +2666,7 @@ mod principal_pins {
         assert_eq!(added[0]["subject"], format!("fp:{}", fingerprint(&k2)));
         assert_eq!(added[1]["kind"], "add_key");
         assert_eq!(added[1]["seq"], 3);
-        let state_of = |key: &SigningKey| {
+        let state_of = |key: &Ed25519SigningKey| {
             let fp = format!("fp:{}", fingerprint(key));
             result["keys"]
                 .as_array()

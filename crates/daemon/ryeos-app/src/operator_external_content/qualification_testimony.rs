@@ -633,7 +633,7 @@ fn testimony_expiry(qualification: &Attestation, now: &str) -> anyhow::Result<St
 pub fn accept_testimony_for_owner(
     state: &AppState,
     owner_principal: &str,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     testimony: Attestation,
     now: &str,
 ) -> anyhow::Result<TestimonyAcceptance> {
@@ -1294,7 +1294,7 @@ pub(crate) fn verify_retained_remote_content_testimony_guarded(
 }
 
 struct AttesterGrant {
-    key: lillux::crypto::VerifyingKey,
+    key: lillux::crypto::PublicKey,
     origin_site_id: String,
 }
 
@@ -1330,7 +1330,7 @@ fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<A
 /// node-signed `remote_node` grant for the attester's site.
 fn require_current_origin_node_grant(
     state: &AppState,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     origin_site_id: &str,
 ) -> anyhow::Result<()> {
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
@@ -1457,7 +1457,7 @@ fn find_received_acceptance(
     limits: ObjectClosureLimits,
     owner_principal: &str,
     witness_hash: &str,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<String> {
     authority.ensure_guard(guard)?;
     let namespace = format!("admissions/{RECEIVED_PRODUCT_POLICY}");
@@ -1548,7 +1548,7 @@ struct LoadedAcceptance {
 /// re-verify the testimony it retains with its retained keys.
 fn verify_acceptance_attestation(
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<LoadedAcceptance> {
     attestation.verify_with_key(node_key)?;
     ensure!(
@@ -1638,11 +1638,11 @@ mod tests {
     };
     use std::sync::Arc;
 
-    struct KeySigner(lillux::crypto::SigningKey, String);
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl KeySigner {
         fn new(seed: u8) -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
             let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
             Self(key, fingerprint)
         }

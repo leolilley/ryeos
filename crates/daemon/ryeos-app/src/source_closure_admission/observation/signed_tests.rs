@@ -3,7 +3,7 @@
 //! No workload admission, workload process, credential, or provider contact is minted.
 
 use super::*;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::TrustedSigner;
 use ryeos_state::objects::{
     LogicalSourceRoot, SourceClosureFile, SourceClosureManifest, SourceFileMode,
@@ -19,7 +19,7 @@ struct Fixture {
     state: AppState,
     bundle: PathBuf,
     kind_root: PathBuf,
-    signer: SigningKey,
+    signer: Ed25519SigningKey,
     worker_body: String,
     manifest: SourceClosureManifest,
     _store_owner: crate::state_store::test_native::TestStateStore,
@@ -131,7 +131,7 @@ external_content:
             kind_root: root.path().join("fixture-kinds"),
             state,
             bundle,
-            signer: SigningKey::from_bytes(&[19; 32]),
+            signer: Ed25519SigningKey::from_seed(&[19; 32]),
             worker_body,
             manifest,
             _store_owner: store_owner,

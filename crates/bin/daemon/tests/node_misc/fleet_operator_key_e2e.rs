@@ -105,7 +105,7 @@ fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
 }
 
 /// Every byte sequence of the key's private material a file could hold.
-fn private_material(key: &lillux::crypto::SigningKey) -> Vec<Vec<u8>> {
+fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
     let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
     let body: String = pem
         .lines()
@@ -138,7 +138,7 @@ fn files_under(root: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::SigningKey) {
+fn assert_no_private_material(app_root: &Path, key: &lillux::crypto::Ed25519SigningKey) {
     let needles = private_material(key);
     let mut files = Vec::new();
     files_under(app_root, &mut files);

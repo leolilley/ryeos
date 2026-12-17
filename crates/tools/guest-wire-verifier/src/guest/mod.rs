@@ -119,7 +119,7 @@ pub fn read_members(
     ))
 }
 
-fn encode_public_root(key: &lillux::crypto::VerifyingKey) -> String {
+fn encode_public_root(key: &lillux::crypto::PublicKey) -> String {
     format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD.encode(key.to_bytes())

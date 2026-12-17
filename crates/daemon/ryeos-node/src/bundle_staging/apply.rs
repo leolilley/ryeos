@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use super::{RECORD_FILE, StagingArea, StagingRefusal, VerifiedStage};
@@ -248,7 +248,7 @@ pub struct ApplyRefusalMarker {
 pub(super) fn read_refusal_marker(
     dir: &Path,
     tree_digest: &str,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Option<ApplyRefusalMarker> {
     let path = dir.join(REFUSAL_FILE);
     let file = std::fs::File::open(&path).ok()?;
@@ -272,7 +272,7 @@ impl StagingArea {
         request_digest: &str,
         code: ApplyRefusalCode,
         signer_fingerprint: &str,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
     ) -> Result<ApplyRefusalMarker, StagingRefusal> {
         let _lock = self
             .directory
@@ -309,7 +309,7 @@ impl StagingArea {
     pub fn read_for_apply(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Result<VerifiedStage, ApplyRefusal> {
         use ApplyRefusalCode::{StageEvidenceMismatch, StageNotFound, StageRecordUnverified};
         if !lillux::valid_hash(tree_digest) {
@@ -362,7 +362,7 @@ impl StagingArea {
     pub fn refusal_marker(
         &self,
         tree_digest: &str,
-        node_key: &VerifyingKey,
+        node_key: &PublicKey,
     ) -> Option<ApplyRefusalMarker> {
         if !lillux::valid_hash(tree_digest) {
             return None;
@@ -398,11 +398,11 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn committed(area: &StagingArea, node: &SigningKey, name: &str) -> String {
+    fn committed(area: &StagingArea, node: &Ed25519SigningKey, name: &str) -> String {
         let digest = tree_digest(
             name,
             &[TreeFile {
@@ -659,7 +659,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
         let node = key(1);
-        let code = |digest: &str, key: &SigningKey| {
+        let code = |digest: &str, key: &Ed25519SigningKey| {
             area.read_for_apply(digest, &key.verifying_key())
                 .unwrap_err()
                 .code()

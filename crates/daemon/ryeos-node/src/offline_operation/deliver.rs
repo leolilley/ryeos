@@ -461,7 +461,7 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 
@@ -477,7 +477,7 @@ mod tests {
     struct Fixture {
         root: tempfile::TempDir,
         node: NodeIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
     }
 
     fn fixture() -> Fixture {
@@ -501,7 +501,7 @@ mod tests {
         }
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
         lillux::signature::compute_fingerprint(&key.verifying_key())
     }
 
@@ -556,7 +556,12 @@ mod tests {
             )
         }
 
-        fn grant(&self, key: &SigningKey, scopes: &[&str], wildcard: WildcardPolicy) -> String {
+        fn grant(
+            &self,
+            key: &Ed25519SigningKey,
+            scopes: &[&str],
+            wildcard: WildcardPolicy,
+        ) -> String {
             let fp = fingerprint(key);
             let encoded =
                 base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());

@@ -189,7 +189,7 @@ fn bootstrap() -> ExternalSupervisorBootstrap {
         guest_input_identity,
         guest_inputs,
         owner_public_key: encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),

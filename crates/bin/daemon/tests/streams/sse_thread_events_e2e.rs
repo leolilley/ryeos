@@ -22,12 +22,12 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Signer, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer};
 
 fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -58,7 +58,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(user_space: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -76,7 +76,7 @@ fn plant_directive(
     user_space: &Path,
     rel_path: &str,
     body_text: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
@@ -110,7 +110,7 @@ model:
 }
 
 fn build_ryeos_signed_auth_headers(
-    sk: &SigningKey,
+    sk: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
@@ -354,7 +354,7 @@ async fn boot_and_run_directive() -> (
     // The mock and project come first so they outlive the harness's teardown.
     Box<dyn std::any::Any>,
     DaemonHarness,
-    SigningKey,
+    Ed25519SigningKey,
     String,
     String,
 ) {
@@ -367,12 +367,12 @@ async fn boot_and_run_directive() -> (
 /// ryeos_signed verifier path) and the request reaches the source's
 /// principal-mismatch 404 branch deterministically.
 async fn boot_and_run_directive_with_extra_keys(
-    extra_keys: &[SigningKey],
+    extra_keys: &[Ed25519SigningKey],
 ) -> (
     // The mock and project come first so they outlive the harness's teardown.
     Box<dyn std::any::Any>,
     DaemonHarness,
-    SigningKey,
+    Ed25519SigningKey,
     String,
     String,
 ) {
@@ -400,7 +400,7 @@ async fn boot_and_run_directive_with_extra_keys(
             // so SSE requests signed by it pass the ryeos_signed verifier.
             write_authorized_key_signed_by(state_path, &fixture.user, &fixture.node)?;
             for bytes in &extra_key_bytes {
-                let extra = SigningKey::from_bytes(bytes);
+                let extra = Ed25519SigningKey::from_seed(bytes);
                 // Authorized-key files MUST be signed by the node
                 // identity (auth.rs::load_authorized_key checks
                 // signer_fp == node_identity.fingerprint). When the
@@ -467,7 +467,7 @@ async fn sse_thread_events_returns_404_for_non_owner() {
     // verifier accepts the second key's request. That puts the
     // request through the source's principal-mismatch branch, which
     // is the path we want to assert returns 404 (not 401).
-    let other_sk = SigningKey::generate(&mut rand::rngs::OsRng);
+    let other_sk = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
     let (_keep, h, _user_sk, node_fp, thread_id) =
         boot_and_run_directive_with_extra_keys(std::slice::from_ref(&other_sk)).await;
 

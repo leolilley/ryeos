@@ -465,10 +465,10 @@ mod tests {
 
     #[test]
     fn calibration_attestation_is_domain_separated_and_node_bound() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[31; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[31; 32]);
         let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
         struct BoundSigner {
-            key: lillux::crypto::SigningKey,
+            key: lillux::crypto::Ed25519SigningKey,
             fingerprint: String,
         }
         impl Signer for BoundSigner {

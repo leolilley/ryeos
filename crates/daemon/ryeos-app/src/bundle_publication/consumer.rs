@@ -116,7 +116,7 @@ pub trait ConsumerPublicationPolicy: Send + Sync {
 pub struct CurrentConsumerPublicationPolicy {
     namespace: String,
     publisher_fingerprint: String,
-    publisher_key: lillux::crypto::VerifyingKey,
+    publisher_key: lillux::crypto::PublicKey,
     /// The catalog publisher's trust alone: its record and, once retired,
     /// what it still verifies.
     publisher_trust: ryeos_engine::trust::TrustStore,
@@ -125,7 +125,7 @@ pub struct CurrentConsumerPublicationPolicy {
     catalog_claim: String,
     publication_policy: String,
     operator_fingerprint: String,
-    operator_key: lillux::crypto::VerifyingKey,
+    operator_key: lillux::crypto::PublicKey,
     release_proof_policy: super::standalone_publisher::StandalonePublisherPolicy,
 }
 
@@ -1065,8 +1065,8 @@ mod tests {
         status: ryeos_engine::trust::SignerStatus,
         held: &[&Attestation],
     ) -> (ryeos_engine::trust::TrustStore, String) {
-        let node = lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key();
-        let publisher = lillux::crypto::SigningKey::from_bytes(&[52; 32]).verifying_key();
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key();
+        let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[52; 32]).verifying_key();
         let mut record = ryeos_engine::trust::SignerRecord::new(
             &publisher,
             "catalog-publisher",

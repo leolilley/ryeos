@@ -23,7 +23,7 @@ pub struct VerifiedNodeDocument {
 /// checked.
 pub fn verify_node_signed_document_file(
     file: &lillux::PinnedRegularFile,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<VerifiedNodeDocument> {
     let content = file.read_bounded(MAX_ITEM_BYTES)?;
     let content = std::str::from_utf8(&content)
@@ -148,7 +148,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let key_path = tmp.path().join("identity/private_key.pem");
         std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        let key = lillux::crypto::SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
         std::fs::write(
             &key_path,
             key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),

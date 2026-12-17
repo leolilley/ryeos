@@ -918,7 +918,7 @@ mod controls {
     use super::*;
     use crate::apply_authority::Authority;
     use base64::Engine as _;
-    use lillux::crypto::{Signer as _, SigningKey};
+    use lillux::crypto::{Ed25519SigningKey, Signer as _};
 
     struct Fixture {
         _temporary: tempfile::TempDir,
@@ -930,7 +930,7 @@ mod controls {
         policy: NodeNativeCapacityPolicy,
         issuance: [u8; 32],
         account_identity: lillux::PinnedRegularFileIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
         /// A debit of a process this test owned and has already reaped, so
         /// death is proven by the kernel, never assumed from a number.
         dead: IncarnationDebit,
@@ -1006,7 +1006,7 @@ mod controls {
                 policy,
                 issuance: genesis.target().issuance_digest,
                 account_identity: account.identity().unwrap(),
-                operator: SigningKey::from_bytes(&[7; 32]),
+                operator: Ed25519SigningKey::from_seed(&[7; 32]),
                 dead,
             }
         }
@@ -1327,7 +1327,7 @@ mod controls {
         // Foreign: the anchor names a document another key signed.
         let f = Fixture::new();
         let (current, _) = f.current();
-        let foreign = SigningKey::from_bytes(&[9; 32]);
+        let foreign = Ed25519SigningKey::from_seed(&[9; 32]);
         let body = ReissuanceBody {
             schema: REISSUANCE_SCHEMA.to_owned(),
             operator_fingerprint: f.identity().operator_fingerprint,
@@ -1464,7 +1464,7 @@ mod controls {
     fn a_document_whose_request_the_operator_did_not_sign_is_refused() {
         let f = Fixture::new();
         let node = OperatorLineage::test_node_key();
-        let stranger = SigningKey::from_bytes(&[9; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[9; 32]);
         // The request names the real operator but carries a stranger's signature.
         let mut request =
             crate::apply_authority::test_request(&node, &f.operator, "node.capacity.reissue");

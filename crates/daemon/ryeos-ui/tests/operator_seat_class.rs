@@ -245,7 +245,7 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
     ryeos_node_runtime::operator_identity::test_support::write_operator_records_for_key(
         &state.config.app_root,
         state.identity.signing_key(),
-        &lillux::crypto::SigningKey::from_bytes(&[0x77; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x77; 32]),
     );
     let after = approvals(&state, &own).await;
     assert_eq!(
@@ -449,7 +449,7 @@ async fn a_members_projectless_decline_is_refused_operator_only_not_for_live_wri
     );
     let member = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x5c; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x5c; 32]),
         "assistant-member",
         &[],
     );
@@ -508,7 +508,7 @@ fn refused_before_any_write(answer: &str) -> bool {
 /// A second operator: an active operator-role signer record for the node's
 /// registry, and its principal id.
 fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
-    let key = lillux::crypto::SigningKey::from_bytes(&[0x6e; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6e; 32]);
     let mut record = ryeos_engine::trust::SignerRecord::new(
         &key.verifying_key(),
         "second-operator",
@@ -565,7 +565,7 @@ async fn registering_a_folder_is_the_operators_own_seat_alone() {
     );
     let member_key = ryeos_api::test_support::admit_key_into_class(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x7d; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x7d; 32]),
         "node-member",
         &[],
     );

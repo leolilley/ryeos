@@ -10,7 +10,7 @@
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_core_tools::actions::hosted_policy::LoadedHostedNodePolicy;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -209,7 +209,7 @@ pub fn descriptor_id(signed_text: &str) -> String {
 
 impl RemoteDescriptor {
     /// Render the signed document.
-    pub fn render_signed(&self, node_key: &SigningKey) -> Result<String> {
+    pub fn render_signed(&self, node_key: &Ed25519SigningKey) -> Result<String> {
         let body = serde_yaml::to_string(self).context("failed to serialize descriptor YAML")?;
         Ok(lillux::signature::sign_content(&body, node_key, "#", None))
     }
@@ -299,7 +299,7 @@ fn tamper_reason(error: &ryeos_engine::trust::TrustError) -> &str {
     }
 }
 
-fn decode_node_key(input: &str) -> Result<VerifyingKey> {
+fn decode_node_key(input: &str) -> Result<PublicKey> {
     use crate::signature_check::KeyRefusal;
     let key = crate::signature_check::role_key(input, lillux::crypto::role::REMOTE_NODE).map_err(
         |refusal| match refusal {
@@ -706,7 +706,7 @@ mod tests {
         let (_dir, identity) = identity();
         let (descriptor, _) = build("https://node.example.com", &identity);
         let forged = descriptor
-            .render_signed(&SigningKey::generate(&mut OsRng))
+            .render_signed(&Ed25519SigningKey::generate(&mut OsRng))
             .unwrap();
         let err = RemoteDescriptor::parse_signed(&forged).unwrap_err();
         assert_eq!(err.code(), "remote_descriptor_wrong_signer");

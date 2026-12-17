@@ -804,7 +804,7 @@ mod runtime_socket_pin_tests {
 pub fn record_installed_recording_depths(
     engine: &Engine,
     app_root: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) {
     let depths = match engine.installed_recording_depths() {
         Ok(depths) => depths,

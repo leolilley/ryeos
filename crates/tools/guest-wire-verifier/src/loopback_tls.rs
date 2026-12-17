@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use lillux::crypto::{Signer, SigningKey, generate_random_bytes, generate_signing_key};
+use lillux::crypto::{Ed25519SigningKey, Signer, generate_random_bytes, generate_signing_key};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 const HEAD_LIMIT: usize = 16 * 1024;
@@ -124,7 +124,7 @@ struct CertSpec<'a> {
 }
 
 /// Build and sign a v3 certificate; `issuer_key` signs the TBS.
-fn build_certificate(spec: &CertSpec<'_>, issuer_key: &SigningKey) -> Vec<u8> {
+fn build_certificate(spec: &CertSpec<'_>, issuer_key: &Ed25519SigningKey) -> Vec<u8> {
     let version = tlv(0xa0, &tlv(0x02, &[2]));
     let validity = seq(&[&tlv(0x17, b"240101000000Z"), &tlv(0x17, b"491231235959Z")]);
     let ext_refs: Vec<&[u8]> = spec.extensions.iter().map(|e| e.as_slice()).collect();

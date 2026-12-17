@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use common::DaemonHarness;
 use common::fast_fixture::FastFixture;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_app::test_support::TestStateStore;
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -65,7 +65,7 @@ fn real_scopes() -> bool {
     false
 }
 
-fn plant(project: &Path, name: &str, body: &str, signer: &SigningKey) {
+fn plant(project: &Path, name: &str, body: &str, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/jobmemory");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     std::fs::write(

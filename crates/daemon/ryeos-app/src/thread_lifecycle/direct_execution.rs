@@ -5210,7 +5210,7 @@ mod tests {
                 .unwrap();
         let kind_root = root.join("member-fixture-kinds");
         std::fs::create_dir_all(kind_root.join("tool")).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         std::fs::write(
             kind_root.join("tool/tool.kind-schema.yaml"),
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-23T00:00:00Z"),
@@ -5758,7 +5758,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let kind_dir = root.path().join("fixture");
         std::fs::create_dir(&kind_dir).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[39; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[39; 32]);
         let schema = "\
 location:
   directory: tools
@@ -6100,7 +6100,7 @@ execution:
         )
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
         let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
         let raw_content_digest = lillux::signature::content_hash(&body);
         let descriptor_path = root.path().join("protocol.yaml");

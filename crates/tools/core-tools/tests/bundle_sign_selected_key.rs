@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 fn core_bundle() -> PathBuf {
     ryeos_engine::test_support::workspace_root()
@@ -40,7 +40,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
 
 /// A copy of the core bundle whose manifest is signed by `key`, standing in
 /// for the registry root a bundle is validated against.
-fn registry_signed_by(root: &Path, key: &SigningKey) -> PathBuf {
+fn registry_signed_by(root: &Path, key: &Ed25519SigningKey) -> PathBuf {
     let registry = root.join("core");
     copy_dir_recursive(&core_bundle(), &registry);
     let bin_dir = registry

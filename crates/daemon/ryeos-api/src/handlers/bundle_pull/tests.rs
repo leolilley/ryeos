@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
-use lillux::crypto::{Signer as _, SigningKey};
+use lillux::crypto::{Ed25519SigningKey, Signer as _};
 use ryeos_engine::trust::{
     ManifestEntry, PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest,
     PublicationRecord, ServedPublication, operator_signature_digest,
@@ -17,8 +17,8 @@ const NOW: u64 = 1_800_000_000;
 const ID: &str = "11111111111111111111111111111111";
 const BODY: &[u8] = b"hello, bundle\n";
 
-fn node_key() -> SigningKey {
-    SigningKey::from_bytes(&[7; 32])
+fn node_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7; 32])
 }
 
 fn node_fp() -> String {
@@ -54,7 +54,11 @@ struct Published {
     pins: Pins,
 }
 
-fn countersign(key: &SigningKey, record: &PublicationRecord, operator_signature: &str) -> String {
+fn countersign(
+    key: &Ed25519SigningKey,
+    record: &PublicationRecord,
+    operator_signature: &str,
+) -> String {
     let text = format!(
         "ryeos-publication-node-v1\n{}\n{}\n{}",
         record.node_fingerprint,
@@ -68,7 +72,7 @@ fn published_with(
     record_bundle: &str,
     manifest: &PublicationManifest,
     not_after: u64,
-    countersigner: &SigningKey,
+    countersigner: &Ed25519SigningKey,
 ) -> Published {
     published_versioned(
         record_bundle,
@@ -84,7 +88,7 @@ fn published_versioned(
     record_version: &str,
     manifest: &PublicationManifest,
     not_after: u64,
-    countersigner: &SigningKey,
+    countersigner: &Ed25519SigningKey,
 ) -> Published {
     let record = PublicationRecord::new(
         ID,
@@ -165,7 +169,7 @@ fn a_record_for_another_node_is_a_node_mismatch() {
 
 #[test]
 fn a_countersignature_from_another_key_is_invalid() {
-    let impostor = SigningKey::from_bytes(&[9; 32]);
+    let impostor = Ed25519SigningKey::from_seed(&[9; 32]);
     let published = published_with("demo", &manifest_for("demo", BODY), NOW + 3600, &impostor);
     assert_eq!(
         verify(&published, NOW).unwrap_err(),
@@ -296,7 +300,7 @@ fn a_manifest_with_an_unknown_schema_is_refused_as_an_unsupported_format() {
 
 #[test]
 fn a_failed_countersignature_names_the_domain_it_was_checked_under() {
-    let impostor = SigningKey::from_bytes(&[9; 32]);
+    let impostor = Ed25519SigningKey::from_seed(&[9; 32]);
     let published = published_with("demo", &manifest_for("demo", BODY), NOW + 3600, &impostor);
     let refusal = verify(&published, NOW).unwrap_err();
     assert_eq!(refusal.code(), "publication_signature_invalid");
@@ -415,7 +419,7 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
 
 #[test]
 fn a_retired_publisher_is_refused_before_any_blob_moves() {
-    let publisher = SigningKey::from_bytes(&[11; 32]).verifying_key();
+    let publisher = Ed25519SigningKey::from_seed(&[11; 32]).verifying_key();
     let mut record = ryeos_engine::trust::SignerRecord::new(
         &publisher,
         "retired-publisher",
@@ -439,8 +443,8 @@ fn a_retired_publisher_is_refused_before_any_blob_moves() {
 
 // ── Signer standing ─────────────────────────────────────────────────
 
-fn publisher_key() -> SigningKey {
-    SigningKey::from_bytes(&[21; 32])
+fn publisher_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[21; 32])
 }
 
 fn publisher_fp() -> String {
@@ -468,7 +472,7 @@ fn record_revoked_store(
     use ryeos_engine::trust::{
         PrincipalEventKind, PrincipalPinEntry, principal_record_vouching_for_tests,
     };
-    let root = SigningKey::from_bytes(&[22; 32]);
+    let root = Ed25519SigningKey::from_seed(&[22; 32]);
     let key = publisher_key();
     let mut events = vec![
         (PrincipalEventKind::AddKey, &root, &key),

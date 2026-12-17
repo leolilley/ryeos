@@ -20,7 +20,7 @@
 //!   documents that say so accept it.
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{SignedRequest, decode_signature, encode_signature};
@@ -38,15 +38,15 @@ pub enum Authority {
 #[derive(Clone, Copy)]
 pub enum DocumentSigner<'a> {
     /// The operator's own key, in the operator's own process.
-    Operator(&'a SigningKey),
+    Operator(&'a Ed25519SigningKey),
     /// The node key, under the operator-signed request that authorized the
     /// change.
     Request {
-        node: &'a SigningKey,
+        node: &'a Ed25519SigningKey,
         request: &'a SignedRequest,
     },
     /// The node key alone.
-    Node(&'a SigningKey),
+    Node(&'a Ed25519SigningKey),
 }
 
 impl DocumentSigner<'_> {
@@ -95,9 +95,9 @@ impl DocumentSigner<'_> {
 /// What a verifier knows: who the node is, how to find an operator's public
 /// key, and which operations a request may name for this kind of document.
 pub struct Acceptance<'a> {
-    pub node_key: &'a VerifyingKey,
+    pub node_key: &'a PublicKey,
     /// The operator key for a fingerprint, or why that operator is refused.
-    pub operator_key: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+    pub operator_key: &'a dyn Fn(&str) -> Result<PublicKey>,
     /// Operations a request authorizing this document may name.
     pub operations: &'a [&'a str],
     /// Whether the node-alone form is accepted for this document.
@@ -208,8 +208,8 @@ pub fn verify(
 /// A request for `node`, signed by `signer`, as unit controls need one.
 #[cfg(test)]
 pub(crate) fn test_request(
-    node: &SigningKey,
-    signer: &SigningKey,
+    node: &Ed25519SigningKey,
+    signer: &Ed25519SigningKey,
     operation: &str,
 ) -> SignedRequest {
     use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody};
@@ -236,21 +236,25 @@ pub(crate) fn test_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn fp(key: &SigningKey) -> String {
+    fn fp(key: &Ed25519SigningKey) -> String {
         ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
     }
 
-    fn request(node: &SigningKey, signer: &SigningKey, operation: &str) -> SignedRequest {
+    fn request(
+        node: &Ed25519SigningKey,
+        signer: &Ed25519SigningKey,
+        operation: &str,
+    ) -> SignedRequest {
         super::test_request(node, signer, operation)
     }
 
     fn acceptance<'a>(
-        node: &'a VerifyingKey,
-        operator: &'a dyn Fn(&str) -> Result<VerifyingKey>,
+        node: &'a PublicKey,
+        operator: &'a dyn Fn(&str) -> Result<PublicKey>,
         claimed: &'a str,
     ) -> Acceptance<'a> {
         Acceptance {
@@ -263,7 +267,7 @@ mod tests {
     }
 
     fn sign_under(
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         request: &SignedRequest,
     ) -> (Vec<u8>, String, Authority, Option<SignedRequest>) {
         let signer = DocumentSigner::Request { node, request };
@@ -280,7 +284,7 @@ mod tests {
     #[test]
     fn a_node_signed_document_under_an_operator_request_verifies() {
         let (node, operator) = (key(1), key(2));
-        let lookup = |f: &str| -> Result<VerifyingKey> {
+        let lookup = |f: &str| -> Result<PublicKey> {
             if f == fp(&operator) {
                 Ok(operator.verifying_key())
             } else {
@@ -311,7 +315,7 @@ mod tests {
     #[test]
     fn a_request_that_the_operator_did_not_sign_is_refused() {
         let (node, operator, stranger) = (key(1), key(2), key(3));
-        let lookup = |f: &str| -> Result<VerifyingKey> {
+        let lookup = |f: &str| -> Result<PublicKey> {
             if f == fp(&operator) {
                 Ok(operator.verifying_key())
             } else {
@@ -350,7 +354,7 @@ mod tests {
     #[test]
     fn the_request_must_be_present_name_this_node_and_this_operation() {
         let (node, operator, other_node) = (key(1), key(2), key(4));
-        let lookup = |f: &str| -> Result<VerifyingKey> {
+        let lookup = |f: &str| -> Result<PublicKey> {
             assert_eq!(f, fp(&operator));
             Ok(operator.verifying_key())
         };
@@ -408,7 +412,7 @@ mod tests {
     #[test]
     fn the_node_alone_form_is_refused_unless_the_document_accepts_it() {
         let node = key(1);
-        let lookup = |_: &str| -> Result<VerifyingKey> { bail!("no operators") };
+        let lookup = |_: &str| -> Result<PublicKey> { bail!("no operators") };
         let node_public = node.verifying_key();
         let signer = DocumentSigner::Node(&node);
         let signature = signer.sign(b"body");

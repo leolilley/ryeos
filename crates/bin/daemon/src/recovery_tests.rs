@@ -2079,7 +2079,7 @@ fn a_claimed_member_of_a_halted_window_is_finalized_budget_exhausted_by_its_laun
 fn pending_follow_child_metadata(parent: &str) -> RuntimeLaunchMetadata {
     let sealed = ryeos_app::thread_lifecycle::SealedRootExecutionRequest::storage_test_fixture();
     let signed_descriptor = |body: &str, seed: u8| {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         let document = lillux::signature::sign_content(body, &key, "#", None);
         let header =
             lillux::signature::parse_signature_line(document.lines().next().unwrap(), "#", None)
