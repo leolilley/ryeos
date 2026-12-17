@@ -212,7 +212,7 @@ pub fn verify_receipt(
         .context("receipt signature is not base64")?;
     let signature = crate::keys::signature(&signature, "receipt signature is malformed")?;
     crate::keys::verify(
-        &crate::keys::from_trusted(identity.verifying_key())?,
+        identity.verifying_key(),
         lillux::canonical_json(&serde_json::to_value(&signed.body)?)?.as_bytes(),
         &signature,
         "provider inventory receipt signature does not verify",

@@ -961,7 +961,7 @@ impl RetainedExternalExecutionBinding {
         };
         let id = "fixture".to_owned();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        let signer_verifying_key = key.public_key().to_bytes();
+        let signer_verifying_key = key.public_key().raw_bytes();
         let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document).unwrap();
         let signed_source =
@@ -1116,7 +1116,7 @@ impl RetainedExternalExecutionBinding {
         })?;
         let id = "composed-test".to_owned();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        let signer_verifying_key = key.public_key().to_bytes();
+        let signer_verifying_key = key.public_key().raw_bytes();
         let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document)?;
         let signed_source =
@@ -1494,7 +1494,7 @@ impl InstalledExternalExecutionBinding {
         binding.document.timeout_seconds = timeout_seconds;
         binding.document.validate().unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        assert_eq!(key.public_key().to_bytes(), binding.signer_verifying_key);
+        assert_eq!(key.public_key().raw_bytes(), binding.signer_verifying_key);
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             &key,

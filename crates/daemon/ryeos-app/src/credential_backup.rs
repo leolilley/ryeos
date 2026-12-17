@@ -175,7 +175,6 @@ impl BackupManifest {
             "credential_backup_signature: backup names `{}`, but its public identity is `{expected}`",
             self.source_node
         );
-        let key = crate::keys::from_trusted(key)?;
         let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)

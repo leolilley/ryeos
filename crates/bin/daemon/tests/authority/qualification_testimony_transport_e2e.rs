@@ -321,8 +321,7 @@ impl ryeos_state::Signer for KeySigner {
     }
 
     fn verifying_key(&self) -> lillux::crypto::PublicKey {
-        lillux::crypto::PublicKey::from_ed25519(self.key.verifying_key())
-            .expect("a verifying key derived from a signing key is a valid public key")
+        self.key.verifying_key()
     }
 }
 

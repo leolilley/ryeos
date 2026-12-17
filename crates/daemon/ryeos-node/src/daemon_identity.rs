@@ -277,7 +277,7 @@ pub fn verify_identity_proof(
         .map_err(|error| DaemonIdentityError::Malformed(format!("{error:#}")))?;
     let signature = KeySignature::from_base64(&signature)
         .map_err(|_| DaemonIdentityError::Malformed("the proof signature is malformed".into()))?;
-    let public = PublicKey::from_ed25519(node.key).map_err(|_| DaemonIdentityError::WrongKey)?;
+    let public = &node.key;
     public
         .verify(text.as_bytes(), &signature)
         .map_err(|_| DaemonIdentityError::WrongKey)?;

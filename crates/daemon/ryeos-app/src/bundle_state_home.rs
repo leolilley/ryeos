@@ -142,7 +142,7 @@ impl HomeRecord {
             "home record was signed by `{}`, not this node (`{expected_signer}`)",
             self.signer
         );
-        let key = crate::keys::from_trusted(node_key)?;
+        let key = node_key;
         let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)

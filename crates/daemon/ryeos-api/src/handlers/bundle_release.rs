@@ -1773,8 +1773,7 @@ async fn run_authority_calibration(
             self.0.signing_key().sign(data).to_bytes().to_vec()
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(*self.0.verifying_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.0.verifying_key().clone()
         }
     }
     let attestation = evidence.sign_attestation(&IdentitySigner(state.identity.as_ref()))?;

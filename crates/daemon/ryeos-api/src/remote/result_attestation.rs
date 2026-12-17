@@ -152,7 +152,7 @@ pub fn verify(
     }
     let signature = field("signature")?;
     let hash = statement_hash(signer, request_digest, item_ref, &actual_result)?;
-    crate::signature_check::verify_ed25519_base64(pinned_key, hash.as_bytes(), signature).map_err(
+    crate::signature_check::verify_base64(pinned_key, hash.as_bytes(), signature).map_err(
         |refusal| {
             ResultAttestationError::Invalid(refusal.text(
                 "signature is not base64",

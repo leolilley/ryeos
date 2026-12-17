@@ -110,7 +110,7 @@ pub fn register_member_key(state: &AppState, seed: u8, class: &str, scopes: &[St
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("test-member", scopes),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {

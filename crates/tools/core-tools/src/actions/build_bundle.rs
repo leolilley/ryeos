@@ -322,7 +322,7 @@ fn already_signed_manifest_ref(
     ryeos_engine::executor_resolution::verify_signed_manifest_ref_in_domain(
         existing,
         domain,
-        |candidate| (candidate == fingerprint).then_some(verifying_key),
+        |candidate| (candidate == fingerprint).then_some(verifying_key.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .is_ok_and(|verified| {

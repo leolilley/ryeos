@@ -93,7 +93,7 @@ mod tests {
             fingerprint: compute_fingerprint(&vk),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
             ),
             label: "test".into(),
             scope: SignerScope::publisher_default(),

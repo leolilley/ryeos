@@ -851,7 +851,7 @@ admission_enabled: {admission_enabled}
     fn a_request_asking_for_offline_bind_is_refused() {
         let key = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let error = serde_json::from_value::<AuthorizeClientRequest>(serde_json::json!({
-            "public_key": base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
+            "public_key": base64::engine::general_purpose::STANDARD.encode(key.raw_bytes()),
             "scopes": "ryeos.offline.node.allow-restart",
             "origin_site_id": "site:source",
             "offline_bind": "[]",
@@ -898,7 +898,7 @@ admission_enabled: {admission_enabled}
         let local = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -917,7 +917,7 @@ admission_enabled: {admission_enabled}
         let denied = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -940,7 +940,7 @@ admission_enabled: {admission_enabled}
         let converted = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.remote/run".to_owned()],
                 label: "operator".to_owned(),
                 allow_wildcard: false,
@@ -999,7 +999,7 @@ admission_enabled: {admission_enabled}
         let first = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.attest.request.forwarded-operator".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1017,7 +1017,7 @@ admission_enabled: {admission_enabled}
         let maintained = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.execute.service.objects/has".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1116,7 +1116,7 @@ admission_enabled: {admission_enabled}
         let key = lillux::crypto::Ed25519SigningKey::generate();
         AuthorizeClientRequest {
             public_key: base64::engine::general_purpose::STANDARD
-                .encode(key.public_key().as_bytes()),
+                .encode(key.public_key().raw_bytes()),
             scopes: scopes.to_owned(),
             label: "remote operator".to_owned(),
             merge_scopes: false,

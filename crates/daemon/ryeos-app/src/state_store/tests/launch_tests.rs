@@ -2811,8 +2811,7 @@ impl Signer for BrokenSigner {
         self.0.fingerprint()
     }
     fn verifying_key(&self) -> lillux::crypto::PublicKey {
-        lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
-            .expect("a verifying key derived from a signing key is a valid public key")
+        self.0.verifying_key()
     }
 }
 

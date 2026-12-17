@@ -4217,20 +4217,16 @@ impl RemoteSignedRef {
             "signer": self.signer,
         });
         let canonical = lillux::canonical_json(&unsigned)?;
-        crate::signature_check::verify_ed25519_base64(
-            verifying_key,
-            canonical.as_bytes(),
-            &self.signature,
-        )
-        .map_err(|refusal| {
-            anyhow::anyhow!(
-                "{}",
-                refusal.text(
-                    "failed to decode signed ref signature",
-                    "signed ref signature verification failed",
+        crate::signature_check::verify_base64(verifying_key, canonical.as_bytes(), &self.signature)
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "{}",
+                    refusal.text(
+                        "failed to decode signed ref signature",
+                        "signed ref signature verification failed",
+                    )
                 )
-            )
-        })
+            })
     }
 }
 

@@ -68,8 +68,7 @@ impl Signer for NodeIdentitySigner {
     }
 
     fn verifying_key(&self) -> lillux::crypto::PublicKey {
-        lillux::crypto::PublicKey::from_ed25519(*self.identity.verifying_key())
-            .expect("a verifying key derived from a signing key is a valid public key")
+        self.identity.verifying_key().clone()
     }
 }
 

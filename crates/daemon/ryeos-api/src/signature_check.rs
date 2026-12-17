@@ -48,16 +48,6 @@ pub(crate) fn verify_base64(
         })
 }
 
-/// Verify with a key a grant or pin still holds as the Ed25519 library key.
-pub(crate) fn verify_ed25519_base64(
-    key: &PublicKey,
-    message: &[u8],
-    signature_b64: &str,
-) -> Result<(), SignatureCheck> {
-    let key = PublicKey::from_ed25519(*key).map_err(|_| SignatureCheck::Invalid)?;
-    verify_base64(&key, message, signature_b64)
-}
-
 /// How a tagged key was refused, for the site to word.
 #[derive(Debug)]
 pub(crate) enum KeyRefusal {
@@ -153,16 +143,13 @@ mod tests {
         let verifying = signing.verifying_key();
         let encoded =
             base64::engine::general_purpose::STANDARD.encode(signing.sign(b"request").to_bytes());
-        assert_eq!(
-            verify_ed25519_base64(&verifying, b"request", &encoded),
-            Ok(())
-        );
-        let wrong = verify_ed25519_base64(&verifying, b"other", &encoded).unwrap_err();
+        assert_eq!(verify_base64(&verifying, b"request", &encoded), Ok(()));
+        let wrong = verify_base64(&verifying, b"other", &encoded).unwrap_err();
         assert_eq!(
             wrong.text("bad encoding", "invalid signature"),
             "invalid signature"
         );
-        let garbled = verify_ed25519_base64(&verifying, b"request", "not base64!").unwrap_err();
+        let garbled = verify_base64(&verifying, b"request", "not base64!").unwrap_err();
         assert_eq!(
             garbled.text("bad encoding", "invalid signature"),
             "bad encoding"

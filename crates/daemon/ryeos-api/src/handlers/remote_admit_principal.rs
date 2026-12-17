@@ -108,7 +108,7 @@ fn cosigned_claim_body(
         claim.nonce,
     );
     let claim_digest = lillux::cas::sha256_hex(claim_text.as_bytes());
-    crate::signature_check::verify_ed25519_base64(
+    crate::signature_check::verify_base64(
         &grant.public_key,
         claim_digest.as_bytes(),
         claim.signature,

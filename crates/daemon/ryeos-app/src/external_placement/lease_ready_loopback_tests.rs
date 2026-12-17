@@ -605,7 +605,7 @@ impl Loopback {
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
             owner_public_key: authority.owner_public_key(),
-            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().raw_bytes()),
             issued_at_ms: issued - 1_000,
             execution_deadline_ms: issued + 59_000,
             expires_at_ms: issued + 120_000,

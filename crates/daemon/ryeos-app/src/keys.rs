@@ -50,12 +50,6 @@ pub(crate) fn raw_key(bytes: &[u8], refusal: &str) -> anyhow::Result<PublicKey> 
         .map_err(|error| anyhow::anyhow!("{refusal}: {}: {error}", error.code()))
 }
 
-/// A trust store's or identity's Ed25519 key as the one path's key.
-pub(crate) fn from_trusted(key: &PublicKey) -> anyhow::Result<PublicKey> {
-    PublicKey::from_ed25519(*key)
-        .map_err(|error| anyhow::anyhow!("trusted key refused: {}: {error}", error.code()))
-}
-
 /// Signature bytes read for verification.
 pub(crate) fn signature(bytes: &[u8], refusal: &str) -> anyhow::Result<KeySignature> {
     KeySignature::from_bytes(bytes)
@@ -121,7 +115,7 @@ mod tests {
         let verifying = signing.public_key();
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         );
         let key = tagged_key(&text, "signer", &REFUSALS).unwrap();
         assert_eq!(

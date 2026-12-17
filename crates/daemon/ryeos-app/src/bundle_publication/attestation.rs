@@ -161,8 +161,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.key.public_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.key.public_key()
         }
     }
 

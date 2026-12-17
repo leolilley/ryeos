@@ -97,7 +97,6 @@ impl ArchiveManifest {
             "archive was signed by `{}`, not by the key offered (`{expected}`)",
             self.source_node
         );
-        let key = crate::keys::from_trusted(key)?;
         let signature = crate::keys::signature(
             &base64::engine::general_purpose::STANDARD
                 .decode(&self.signature)

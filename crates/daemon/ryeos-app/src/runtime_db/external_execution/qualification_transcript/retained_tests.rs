@@ -100,8 +100,8 @@ impl<'a> Fixture<'a> {
             admitted_capsule_hash: coordinate.accepted_capsule_hash.clone(), base_snapshot_hash: "5".repeat(64),
             execution_binding_hash: backend.digest().into(), supervisor_runtime_hash: program.runtime_manifest_hash.clone(),
             candidate_program_digest: program.digest().unwrap(), channel_nonce: "f".repeat(64),
-            owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now, execution_deadline_ms: now+60_000, expires_at_ms: now+120_000,
             candidate_export_max_bytes: 0, max_frames: 100, max_bytes: 1024*1024,
         };

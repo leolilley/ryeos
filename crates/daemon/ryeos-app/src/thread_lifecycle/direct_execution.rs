@@ -5191,7 +5191,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let store =
             crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
                 .unwrap();

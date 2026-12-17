@@ -724,8 +724,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.key.public_key())
-                .expect("a verifying key derived from a signing key is a valid public key")
+            self.key.public_key()
         }
     }
 
@@ -830,7 +829,7 @@ mod tests {
             signer_fingerprint: source.recipe_publisher_fingerprint.clone(),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
         }];
         let recipe_body = "kind: config\nguest_owner_materialization: exact\n";
@@ -1228,7 +1227,7 @@ mod tests {
             signer_fingerprint: lillux::crypto::fingerprint(&verifier),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
         };
         let item = RetainedSignedBundleItem {
@@ -1312,7 +1311,7 @@ mod tests {
             signer_fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
             ),
         };
         let item = RetainedSignedBundleItem {

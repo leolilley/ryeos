@@ -1194,7 +1194,7 @@ mod tests {
             signer_fingerprint: lillux::crypto::fingerprint(&verifier),
             signer_verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifier.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifier.raw_bytes())
             ),
             declaration_id: declaration.id.clone(),
             executables: vec![

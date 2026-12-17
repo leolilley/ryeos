@@ -426,7 +426,7 @@ mod tests {
                 node,
                 principal_fp: lillux::signature::compute_fingerprint(&verifying_key),
                 principal_key_b64: base64::engine::general_purpose::STANDARD
-                    .encode(verifying_key.to_bytes()),
+                    .encode(verifying_key.raw_bytes()),
             }
         }
 

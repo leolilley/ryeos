@@ -442,7 +442,7 @@ pub(crate) fn verify_source_node_cosignature(
     if forwarding_key.configured_origin_site_id.as_deref() != Some(forwarding_site_id) {
         return Err("forwarding-node grant does not match the asserted source site".into());
     }
-    crate::signature_check::verify_ed25519_base64(
+    crate::signature_check::verify_base64(
         &forwarding_key.public_key,
         content_hash.as_bytes(),
         forwarding_signature,
@@ -708,12 +708,8 @@ pub(crate) fn verify_request_arriving(
         request_content_hash(method, &canon, &body_hash, timestamp, nonce, &audience);
 
     // Verify signature
-    crate::signature_check::verify_ed25519_base64(
-        &auth_key.public_key,
-        content_hash.as_bytes(),
-        signature,
-    )
-    .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
+    crate::signature_check::verify_base64(&auth_key.public_key, content_hash.as_bytes(), signature)
+        .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
     // grant without an end is honoured only for the configured operator or a
@@ -1116,7 +1112,7 @@ fn verify_delegated(
         forwarding_key_id,
         forwarding_site_id,
     );
-    crate::signature_check::verify_ed25519_base64(
+    crate::signature_check::verify_base64(
         &node_key.public_key,
         forwarding_content_hash.as_bytes(),
         forwarding_signature,

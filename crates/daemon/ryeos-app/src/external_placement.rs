@@ -14852,9 +14852,9 @@ mod tests {
                     supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
                     guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
                     owner_public_key_hex: hex::encode(
-                        authority.owner_signing_key().public_key().to_bytes(),
+                        authority.owner_signing_key().public_key().raw_bytes(),
                     ),
-                    controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
+                    controller_public_key_hex: hex::encode(root.public_key().raw_bytes()),
                     attachment_deadline_ms: assignment.attachment_deadline_ms,
                 },
                 &root,

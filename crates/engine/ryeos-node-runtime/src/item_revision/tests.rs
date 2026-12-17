@@ -54,7 +54,7 @@ fn trust_with(node: &NodeIdentity, keys: &[(&Ed25519SigningKey, SignerRole)]) ->
             )
         })
         .collect();
-    TrustStore::from_registry(*node.verifying_key(), records).unwrap()
+    TrustStore::from_registry(node.verifying_key().clone(), records).unwrap()
 }
 
 impl Fixture {

@@ -3249,8 +3249,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash.clone(),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -3370,7 +3370,7 @@ pub(super) mod tests {
             supervisor_public_key: STANDARD.encode(
                 Ed25519SigningKey::from_seed(&[23; 32])
                     .public_key()
-                    .as_bytes(),
+                    .raw_bytes(),
             ),
             issued_at_ms: now,
             execution_deadline_ms: now + i64::from(reservation.timeout_seconds) * 1000,
@@ -4861,8 +4861,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash,
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().raw_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().raw_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
