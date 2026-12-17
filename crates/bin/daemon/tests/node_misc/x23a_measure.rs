@@ -407,3 +407,78 @@ async fn measure_entry_ceilings() -> Result<()> {
     }
     Ok(())
 }
+
+fn free_bytes(path: &Path) -> u64 {
+    let out = std::process::Command::new("df")
+        .args(["--output=avail", "-B1"])
+        .arg(path)
+        .output()
+        .expect("df");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .nth(1)
+        .and_then(|l| l.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// The node lives on a small tmpfs so the volume's free space crosses the
+/// core profile's `minimum_free_bytes` as 64 MiB files are imported.
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_free_space() -> Result<()> {
+    use std::process::Command;
+    let limits = profile_limits("core")?;
+    let volume = Path::new("/tmp/x23a-small-volume");
+    std::fs::create_dir_all(volume)?;
+    let size = limits.minimum_free_bytes + 320 * MIB;
+    let status = Command::new("sudo")
+        .args([
+            "mount",
+            "-t",
+            "tmpfs",
+            "-o",
+            &format!("size={size}"),
+            "tmpfs",
+        ])
+        .arg(volume)
+        .status()?;
+    println!(
+        "X23A free mount_ok={} volume_bytes={size}",
+        status.success()
+    );
+    ensure!(status.success(), "mount the small volume");
+    // SAFETY: this test runs alone (--test-threads=1) before any other thread reads the variable.
+    unsafe { std::env::set_var("TMPDIR", volume) };
+    let inputs = tempfile::tempdir()?;
+    let root = inputs.path().to_path_buf();
+    let setup = Limits { ..limits };
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        move |state, _u, fixture| admit(state, fixture, &root, &setup),
+        |_| {},
+    )
+    .await?;
+    println!("X23A free after_start_free_bytes={}", free_bytes(volume));
+    for round in 0..8u64 {
+        let name = format!("free-{round}.bin");
+        write_file(&inputs.path().join(&name), 64 * MIB)?;
+        let before = free_bytes(volume);
+        let (ok, response) = call(
+            &h,
+            "service:external-content/import",
+            json!({"source":"filesystem","root":ROOT,"path":name,"shape":"file",
+                   "storage":"large_content","maximum_bytes":limits.max_total_bytes}),
+        )
+        .await?;
+        let summary: String = response.to_string().chars().take(200).collect();
+        println!(
+            "X23A free round={round} free_before={before} free_after={} ok={ok} response={summary}",
+            free_bytes(volume)
+        );
+        std::fs::remove_file(inputs.path().join(&name))?;
+        if !ok {
+            break;
+        }
+    }
+    drop(h);
+    let _ = Command::new("sudo").arg("umount").arg(volume).status();
+    Ok(())
+}
