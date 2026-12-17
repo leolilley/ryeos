@@ -236,11 +236,15 @@ async fn check_the_family() {
             "{service}: a caller with no capability is refused by the gate",
         );
     }
-    let thread_params = |field: &str, thread: &str| {
-        Value::Object(serde_json::Map::from_iter([(
-            field.to_owned(),
-            json!(thread),
-        )]))
+    // The raw timeline reads a range; its handler validates the range
+    // before it judges the thread, so every call names one.
+    let thread_params = |service: &str, field: &str, thread: &str| {
+        let mut params = serde_json::Map::from_iter([(field.to_owned(), json!(thread))]);
+        if service == "ui/ryeos-ui/timeline/raw" {
+            params.insert("from_chain_seq".to_owned(), json!(1));
+            params.insert("to_chain_seq".to_owned(), json!(1));
+        }
+        Value::Object(params)
     };
 
     for (service, field) in BY_THREAD {
@@ -249,7 +253,7 @@ async fn check_the_family() {
                 &family,
                 &family.none,
                 service,
-                thread_params(field, THREAD_OF_A)
+                thread_params(service, field, THREAD_OF_A)
             )
             .await,
             "refuse:missing_required_capability",
@@ -260,7 +264,7 @@ async fn check_the_family() {
                 &family,
                 &family.own_a,
                 service,
-                thread_params(field, THREAD_OF_A)
+                thread_params(service, field, THREAD_OF_A)
             )
             .await,
             "admit",
@@ -271,7 +275,7 @@ async fn check_the_family() {
                 &family,
                 &family.own_a,
                 service,
-                thread_params(field, THREAD_OF_B)
+                thread_params(service, field, THREAD_OF_B)
             )
             .await,
             "stopped:not_found",
@@ -282,7 +286,7 @@ async fn check_the_family() {
                 &family,
                 &family.own_b,
                 service,
-                thread_params(field, THREAD_OF_B)
+                thread_params(service, field, THREAD_OF_B)
             )
             .await,
             "admit",
@@ -290,7 +294,13 @@ async fn check_the_family() {
         );
         for thread in [THREAD_OF_A, THREAD_OF_B] {
             assert_eq!(
-                cell(&family, &family.any, service, thread_params(field, thread)).await,
+                cell(
+                    &family,
+                    &family.any,
+                    service,
+                    thread_params(service, field, thread)
+                )
+                .await,
                 "admit",
                 "{service}: a scope-any holder reads {thread}",
             );
