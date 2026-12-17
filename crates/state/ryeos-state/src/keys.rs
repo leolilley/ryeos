@@ -133,7 +133,7 @@ mod tests {
         let verifying = signing.public_key();
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         );
         let key = tagged_signer_key(&text, "signer", &REFUSALS).unwrap();
         assert_eq!(

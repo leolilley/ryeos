@@ -235,7 +235,7 @@ mod tests {
     impl OtherSigner {
         fn new() -> Self {
             let key = lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]);
-            let fingerprint = lillux::sha256_hex(key.public_key().as_bytes());
+            let fingerprint = lillux::sha256_hex(key.public_key().raw_bytes());
             Self { key, fingerprint }
         }
     }

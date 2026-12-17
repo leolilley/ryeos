@@ -1078,8 +1078,8 @@ pub(crate) mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().raw_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().raw_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
@@ -1559,8 +1559,8 @@ pub(crate) mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().raw_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().raw_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),
@@ -1591,7 +1591,7 @@ pub(crate) mod tests {
         wrong_lane.lane = QualificationLane::Content;
         assert!(wrong_lane.validate().is_err());
         let mut wrong_key = evidence.clone();
-        wrong_key.attester_verifying_key = f.node.verifying_key().raw_bytes();
+        wrong_key.attester_verifying_key = f.node.verifying_key().raw_bytes().try_into().unwrap();
         assert!(wrong_key.verify().is_err());
         let mut wrong_claims = evidence;
         wrong_claims.accepted_claims = vec!["command_probe".into()];
@@ -1831,8 +1831,8 @@ pub(crate) mod tests {
             product_source: None,
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().raw_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().raw_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),
@@ -1881,8 +1881,8 @@ pub(crate) mod tests {
             product_source: None,
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: f.policy.digest().unwrap(),
-            attester_verifying_key: f.attester.verifying_key().raw_bytes(),
-            origin_node_verifying_key: f.node.verifying_key().raw_bytes(),
+            attester_verifying_key: f.attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: f.node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: f.body.asserted_claims.clone(),
             rederived: QualificationLane::Content.rederived(),
             asserted: QualificationLane::Content.asserted(),

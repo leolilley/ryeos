@@ -2438,7 +2438,7 @@ mod tests {
             }],
             "signer_keys": [{
                 "signer_fingerprint": signer,
-                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.to_bytes()))
+                "verifying_key": format!("ed25519:{}", base64::engine::general_purpose::STANDARD.encode(key.raw_bytes()))
             }],
             "executor": {
                 "bundle_name": "codex",

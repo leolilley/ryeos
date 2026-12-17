@@ -94,7 +94,7 @@ fn receiver_local_qualification_retains_and_authenticates_origin_receipt_chain()
     let receipt = ReceivedProductEvidence {
         schema: RECEIVED_PRODUCT_SCHEMA.into(),
         owner_principal: evidence.product_coordinate.owner_principal.clone(),
-        origin_verifying_key: *origin.verifying_key().raw_bytes(),
+        origin_verifying_key: origin.verifying_key().raw_bytes().try_into().unwrap(),
     }
     .sign_attestation(&admission_hash, &receiver, "2026-09-08T01:00:02Z".into())
     .unwrap();

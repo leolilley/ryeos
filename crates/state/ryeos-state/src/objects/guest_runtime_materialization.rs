@@ -340,7 +340,7 @@ mod tests {
                 signer_fingerprint: fingerprint.clone(),
                 verifying_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
                 ),
             }],
             executor: RetainedBundleExecutorSource {
@@ -438,7 +438,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(
                 lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32])
                     .public_key()
-                    .to_bytes()
+                    .raw_bytes()
             )
         );
         assert!(substituted.validate().is_err());
@@ -448,7 +448,7 @@ mod tests {
             signer_fingerprint: lillux::crypto::fingerprint(&key),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
             ),
         });
         unrelated
