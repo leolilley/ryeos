@@ -392,8 +392,10 @@ mod tests {
         assert!(error.to_string().contains("JSON byte limit"));
     }
 
-    #[test]
-    fn a_checkpoint_of_another_era_is_refused_with_both_eras_named() {
+    #[tokio::test]
+    async fn a_checkpoint_of_another_era_is_refused_typed_before_anything_runs() {
+        use crate::walker::tests::make_recording_callback;
+
         let definition = crate::model::GraphDefinition::from_yaml(
             r#"
 version: "1"
@@ -420,8 +422,10 @@ config:
             retry_attempt: 0,
             written_at: "2026-01-02T03:04:05Z",
         });
-        // Control: the payload as written resumes.
-        crate::resume::from_checkpoint_value(&written, &definition).unwrap();
+        // Control: the payload as written resumes through the launch entry.
+        crate::resume::resume_for_launch(true, Some(&written), &definition, "thread-test")
+            .unwrap()
+            .expect("the current era resumes");
 
         for found in [
             GRAPH_CHECKPOINT_SCHEMA_VERSION - 1,
@@ -432,21 +436,40 @@ config:
             // A field the current era does not know must not turn the
             // refusal into a malformed-payload one.
             other["field_from_another_era"] = json!(true);
-            let error = crate::resume::from_checkpoint_value(&other, &definition).unwrap_err();
-            let refusal = error
-                .downcast_ref::<crate::resume::OtherEraRefusal>()
-                .expect("the refusal is the typed one");
-            assert_eq!(refusal.found, found);
-            assert_eq!(refusal.required, GRAPH_CHECKPOINT_SCHEMA_VERSION);
+
+            let (callback, recorder) = make_recording_callback(Vec::new());
+            let error =
+                crate::resume::resume_for_launch(true, Some(&other), &definition, "thread-test")
+                    .unwrap_err();
+            let answer = crate::resume::settle_other_era_refusal(&callback, "thread-test", &error)
+                .await
+                .unwrap()
+                .expect("another era is settled typed");
+
+            let typed = json!({
+                "code": "resume_snapshot_other_era",
+                "step": "resume",
+                "found": found,
+                "required": GRAPH_CHECKPOINT_SCHEMA_VERSION,
+            });
             assert_eq!(
-                refusal.predecessor_era(),
-                (found < GRAPH_CHECKPOINT_SCHEMA_VERSION).then_some(found)
+                recorder.recorded_finalized_errors(),
+                vec![Some(typed.clone())]
             );
-            assert!(
-                error
-                    .to_string()
-                    .contains(crate::resume::OtherEraRefusal::CODE)
+            assert_eq!(
+                recorder.recorded_finalizations(),
+                vec![(
+                    "thread-test".to_string(),
+                    ryeos_runtime::ThreadTerminalStatus::Failed
+                )]
             );
+            assert_eq!(answer.result, Some(typed));
+            assert!(!answer.success);
+            // The refusal came back from the entry that builds the resume
+            // state: no walker was ever given one, so nothing ran and nothing
+            // was dispatched or spawned.
+            assert_eq!(recorder.dispatch_count(), 0);
+            assert!(recorder.recorded_follow_requests().is_empty());
         }
     }
 }

@@ -85,6 +85,19 @@ pub struct OtherEraRefusal {
 
 impl OtherEraRefusal {
     pub const CODE: &'static str = "resume_snapshot_other_era";
+    /// The step a launch refused here stops at.
+    pub const STEP: &'static str = "resume";
+
+    /// The stored and wire shape: a code and a step, plus the two eras as
+    /// their own fields. Nothing downstream reads the prose.
+    pub fn typed_failure(&self) -> Value {
+        serde_json::json!({
+            "code": Self::CODE,
+            "step": Self::STEP,
+            "found": self.found,
+            "required": self.required,
+        })
+    }
 
     /// The era the checkpoint was written under when it is the predecessor of
     /// the one this runtime reads.
@@ -387,6 +400,72 @@ fn reject_checkpoint_nulls(value: &Value) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// The one place a launch turns a resume request into a resume state. A
+/// refusal returns here, before a walker (and so any dispatch) exists.
+pub(crate) fn resume_for_launch(
+    resume_requested: bool,
+    local_checkpoint: Option<&Value>,
+    definition: &GraphDefinition,
+    thread_id: &str,
+) -> Result<Option<ResumeState>> {
+    match decide_resume_source(resume_requested, local_checkpoint.is_some()) {
+        ResumeSource::ColdStart => Ok(None),
+        ResumeSource::LocalCheckpoint => {
+            tracing::info!("resuming from local checkpoint");
+            from_checkpoint_value(
+                local_checkpoint.expect("LocalCheckpoint variant requires payload"),
+                definition,
+            )
+            .map(Some)
+        }
+        ResumeSource::NoSourceAvailable => {
+            anyhow::bail!(
+                "{RESTART_REQUIRED}: RYEOS_RESUME=1 but thread '{thread_id}' has no \
+                 identity-bearing local checkpoint; event replay cannot reconstruct \
+                 rye-expr/1 state or verify its signed definition; start a new graph run"
+            );
+        }
+    }
+}
+
+/// Settle a launch refused for its checkpoint's era: the thread's terminal
+/// error and the runtime's answer carry the typed failure. Any other launch
+/// error is left to the caller.
+pub(crate) async fn settle_other_era_refusal(
+    callback: &ryeos_runtime::callback_client::CallbackClient,
+    thread_id: &str,
+    error: &anyhow::Error,
+) -> Result<Option<ryeos_runtime::envelope::RuntimeResult>> {
+    let Some(refusal) = error.downcast_ref::<OtherEraRefusal>() else {
+        return Ok(None);
+    };
+    let typed = refusal.typed_failure();
+    callback
+        .finalize_thread(ryeos_runtime::TerminalCompletion {
+            status: ryeos_runtime::ThreadTerminalStatus::Failed,
+            outcome_code: Some(
+                ryeos_runtime::ThreadTerminalStatus::Failed
+                    .as_str()
+                    .to_string(),
+            ),
+            result: None,
+            error: Some(typed.clone()),
+            cost: None,
+            outputs: Value::Null,
+            warnings: Vec::new(),
+        })
+        .await?;
+    Ok(Some(ryeos_runtime::envelope::RuntimeResult {
+        success: false,
+        status: ryeos_runtime::envelope::RuntimeResultStatus::Failed,
+        thread_id: thread_id.to_string(),
+        result: Some(typed),
+        outputs: Value::Null,
+        cost: None,
+        warnings: Vec::new(),
+    }))
 }
 
 /// Parse and verify the current checkpoint schema against the exact graph
