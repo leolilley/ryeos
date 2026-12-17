@@ -115,8 +115,8 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(signing.public_key().raw_bytes())
         );
         let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
-        let signature = signing.sign(b"message").as_bytes();
-        let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
+        let signature = signing.sign(b"message");
+        let encoded = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         assert_eq!(verify_base64(&key, b"message", &encoded), Ok(()));
         assert!(
             verify_base64(&key, b"other", &encoded)

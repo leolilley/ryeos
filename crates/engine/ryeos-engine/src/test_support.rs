@@ -98,12 +98,7 @@ pub fn platform_author_verifying_key() -> PublicKey {
 pub fn dev_publisher_verifying_key() -> PublicKey {
     // ed25519:sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk=
     const B64: &str = "sDKyQ9rFxIduNjGtXq6aTrLlAg39177NzCT1+YYqpRk=";
-    let bytes: [u8; 32] = base64::engine::general_purpose::STANDARD
-        .decode(B64)
-        .expect("dev key base64 decode")
-        .try_into()
-        .expect("dev key must be 32 bytes");
-    PublicKey::from_bytes(&bytes).expect("dev key must be valid Ed25519")
+    PublicKey::parse(&format!("ed25519:{B64}")).expect("dev key must be valid Ed25519")
 }
 
 /// Trust store for verifying live core-bundle artifacts. Includes both

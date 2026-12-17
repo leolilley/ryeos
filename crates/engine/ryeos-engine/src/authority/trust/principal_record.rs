@@ -349,8 +349,8 @@ pub struct SignedPrincipalEvent {
     pub subject_signature: Option<String>,
 }
 
-fn encode_signature(signature: Signature) -> String {
-    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+fn encode_signature(signature: lillux::crypto::KeySignature) -> String {
+    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
 }
 
 impl SignedPrincipalEvent {

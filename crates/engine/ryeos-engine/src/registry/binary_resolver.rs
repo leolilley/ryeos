@@ -139,7 +139,7 @@ pub fn verify_retained_bundle_payload_proof(
     let signed_ref = std::str::from_utf8(&proof.signed_manifest_ref)?;
     let verified_ref = crate::executor_resolution::verify_signed_executor_manifest_ref(
         signed_ref,
-        |fingerprint| (fingerprint == identity.signer_fingerprint).then_some(*verifier),
+        |fingerprint| (fingerprint == identity.signer_fingerprint).then_some(verifier.clone()),
         TrustClass::TrustedBundle,
     )?;
     anyhow::ensure!(
@@ -193,7 +193,7 @@ pub fn verify_retained_bundle_payload_proof(
         &proof.selected_item_ref,
         &proof.item_source_object,
         &proof.signed_sidecar,
-        &|fingerprint| (fingerprint == identity.signer_fingerprint).then_some(*verifier),
+        &|fingerprint| (fingerprint == identity.signer_fingerprint).then_some(verifier.clone()),
     )?;
     anyhow::ensure!(
         sidecar_signer == identity.signer_fingerprint,
@@ -305,7 +305,7 @@ pub fn capture_bundle_binary_ref(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
         None,
@@ -386,7 +386,7 @@ pub fn capture_bundle_payload_for_target(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
         Some(maximum_bytes),
@@ -677,7 +677,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 binary_ref,
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 bundle_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                |fp| trust_store.get(fp).map(|signer| signer.verifying_key.clone()),
                 root_trust_class,
                 None,
             )?;
@@ -736,7 +736,7 @@ fn resolve_runtime_binary_command_ref_verified(
                 &format!("bin:{bin_name}"),
                 env!("RYEOS_ENGINE_HOST_TRIPLE"),
                 &target_root,
-                |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+                |fp| trust_store.get(fp).map(|signer| signer.verifying_key.clone()),
                 root_trust_class,
                 None,
             )?;
@@ -1193,7 +1193,7 @@ pub fn verify_bundle_executor_manifest_ref_identity(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
     )
@@ -1342,7 +1342,7 @@ fn verify_bundle_executor_manifest_items(
         |fingerprint| {
             node_trust_store
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         },
         TrustClass::TrustedBundle,
     )
@@ -1432,7 +1432,7 @@ fn verify_bundle_executor_manifest_items(
             &|fingerprint| {
                 node_trust_store
                     .get(fingerprint)
-                    .map(|signer| signer.verifying_key)
+                    .map(|signer| signer.verifying_key.clone())
             },
         )?;
         if sidecar_signer != verified_manifest_ref.signer_fingerprint {
@@ -2255,7 +2255,7 @@ mod tests {
         expected_fp: &'a str,
         key: &'a Ed25519SigningKey,
     ) -> impl Fn(&str) -> Option<lillux::crypto::PublicKey> + 'a {
-        move |fp| (fp == expected_fp).then(|| key.verifying_key())
+        move |fp| (fp == expected_fp).then(|| key.public_key())
     }
 
     fn trust_store_for(fp: &str, key: &Ed25519SigningKey) -> TrustStore {

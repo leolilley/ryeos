@@ -1679,7 +1679,7 @@ composer: handler:ryeos/core/identity
     }
 
     fn scoped_config() -> ScopedConfig {
-        let kind_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[131u8; 32]);
+        let kind_key = lillux::crypto::Ed25519SigningKey::from_seed(&[131u8; 32]);
         let kind_trust = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&kind_key.verifying_key()),
             verifying_key: kind_key.verifying_key(),
@@ -1693,7 +1693,7 @@ composer: handler:ryeos/core/identity
         )
         .unwrap();
         let kinds = KindRegistry::load_base(&[kind_dir.path().to_path_buf()], &kind_trust).unwrap();
-        let author = lillux::crypto::Ed25519SigningKey::from_bytes(&[132u8; 32]);
+        let author = lillux::crypto::Ed25519SigningKey::from_seed(&[132u8; 32]);
         let document = lillux::signature::sign_content("name: scoped\n", &author, "#", None);
         ScopedConfig {
             kinds,
@@ -1714,7 +1714,7 @@ composer: handler:ryeos/core/identity
         project: &ryeos_state::project_identity::ProjectIdentity,
     ) -> TrustStore {
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
-        let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[133u8; 32]).verifying_key();
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[133u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
             &config.author.public_key(),
             "project-author",
@@ -1812,7 +1812,7 @@ composer: handler:ryeos/core/identity
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
         let app = tempfile::tempdir().unwrap();
         let bundle = app.path().join(".ryeos/bundles/sample");
-        let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[134u8; 32]).verifying_key();
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
             &config.author.public_key(),
             "publisher",
@@ -2146,7 +2146,7 @@ composer: handler:ryeos/core/identity
             .with_file(".ryeos/config/scoped.yaml", config.document.as_bytes());
 
         // A node layer behind the project layer, signed by a node-trusted key.
-        let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[134u8; 32]);
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]);
         let node_store = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&node_key.verifying_key()),
             verifying_key: node_key.verifying_key(),
@@ -2263,7 +2263,7 @@ composer: handler:ryeos/core/identity
     fn a_skipped_project_contributor_that_fails_verification_still_refuses() {
         crate::skip_without_live_bundles!();
         let config = scoped_config();
-        let stranger = lillux::crypto::Ed25519SigningKey::from_bytes(&[134u8; 32]);
+        let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]);
         let unverifiable = lillux::signature::sign_content("name: scoped\n", &stranger, "#", None);
         let content = TestProjectContent::default()
             .with_file(".ryeos/config/scoped.yaml", unverifiable.as_bytes());

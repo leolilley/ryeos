@@ -35,7 +35,7 @@ struct Node {
 }
 
 fn node() -> Node {
-    let kind_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[141u8; 32]);
+    let kind_key = lillux::crypto::Ed25519SigningKey::from_seed(&[141u8; 32]);
     let kind_trust = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
         fingerprint: lillux::signature::compute_fingerprint(&kind_key.verifying_key()),
         verifying_key: kind_key.verifying_key(),
@@ -52,8 +52,8 @@ fn node() -> Node {
 
     let app = tempfile::tempdir().unwrap();
     let bundle = app.path().join(".ryeos/bundles/sample");
-    let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[142u8; 32]);
-    let publisher = lillux::crypto::Ed25519SigningKey::from_bytes(&[143u8; 32]);
+    let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[142u8; 32]);
+    let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[143u8; 32]);
     let mut record = SignerRecord::new(
         &publisher.verifying_key(),
         "publisher",
@@ -138,7 +138,7 @@ fn an_unsigned_or_untrusted_role_is_not_loaded_and_names_its_file() {
     crate::skip_without_live_bundles!();
     let node = node();
     plant(&node.bundle, "unsigned", BODY, None);
-    let stranger = lillux::crypto::Ed25519SigningKey::from_bytes(&[144u8; 32]);
+    let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[144u8; 32]);
     plant(&node.bundle, "stranger", BODY, Some(&stranger));
     for name in ["unsigned", "stranger"] {
         match node.read(name).unwrap_err() {

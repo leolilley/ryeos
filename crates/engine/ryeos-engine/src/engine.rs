@@ -6229,8 +6229,8 @@ formats:
             }
             out
         };
-        let sig: lillux::crypto::Signature = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig = signing_key.sign(hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
 
@@ -6244,7 +6244,7 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[42u8; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
         let verifying_key = signing_key.verifying_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
 
@@ -6517,7 +6517,7 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[42u8; 32]);
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
         let fp = crate::trust::compute_fingerprint(&signing_key.verifying_key());
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";

@@ -590,8 +590,8 @@ mod tests {
     }
 
     fn trusted_key<'a>(key: &'a Ed25519SigningKey) -> impl Fn(&str) -> Option<PublicKey> + 'a {
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
-        move |candidate| (candidate == fingerprint.as_str()).then(|| key.verifying_key())
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
+        move |candidate| (candidate == fingerprint.as_str()).then(|| key.public_key())
     }
 
     #[test]

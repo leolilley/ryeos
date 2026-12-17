@@ -533,7 +533,7 @@ impl TrustStore {
             fingerprint.clone(),
             TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: *key,
+                verifying_key: key.clone(),
                 label: Some(label.to_string()),
             },
         );
@@ -572,7 +572,7 @@ impl TrustStore {
         let index = EndorsementIndex::from_snapshot(snapshot, |fingerprint| {
             self.signers
                 .get(fingerprint)
-                .map(|signer| signer.verifying_key)
+                .map(|signer| signer.verifying_key.clone())
         })
         .map_err(invalid)?;
         self.endorsements = endorsement::EndorsementView::frozen(index);
@@ -741,10 +741,13 @@ impl TrustStore {
     /// restart. Returns the new index identity. A store that is not live (a
     /// snapshot, or one built from raw signers) is not changed.
     pub fn refresh_endorsements(&self, app_root: &Path) -> Result<String, TrustError> {
-        let node_key = self.node_key.ok_or_else(|| TrustError::Unreadable {
-            path: endorsements_dir(app_root),
-            reason: "the store has no node key, so it holds no endorsements".to_string(),
-        })?;
+        let node_key = self
+            .node_key
+            .clone()
+            .ok_or_else(|| TrustError::Unreadable {
+                path: endorsements_dir(app_root),
+                reason: "the store has no node key, so it holds no endorsements".to_string(),
+            })?;
         let ledger = EndorsementLedger::load(app_root, &node_key)?;
         let index = EndorsementIndex::build(&ledger, self)?;
         let identity = index.identity(self.endorsements.gate(), lillux::time::unix_secs_now());
@@ -1174,6 +1177,7 @@ impl TrustStore {
             .collect();
         let node_key = self
             .node_key
+            .clone()
             .filter(|key| compute_fingerprint(key) == fingerprint);
         Self {
             records: self
@@ -1835,8 +1839,8 @@ mod tests {
         envelope: &SignatureEnvelope,
     ) -> String {
         let content_hash = sha256_hex(body.as_bytes());
-        let signature: Signature = signing_key.sign(content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = signing_key.sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let timestamp = "2026-04-10T00:00:00Z";
 
         let payload = format!("ryeos:signed:{timestamp}:{content_hash}:{sig_b64}:{fingerprint}");
@@ -1858,8 +1862,8 @@ mod tests {
         // The signature line is line 2, below the shebang; the content hash
         // covers every byte except that line, shebang included.
         let content_hash = sha256_hex(format!("{shebang}\n{body}").as_bytes());
-        let signature: Signature = signing_key.sign(content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = signing_key.sign(content_hash.as_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let timestamp = "2026-04-10T00:00:00Z";
 
         let payload = format!("ryeos:signed:{timestamp}:{content_hash}:{sig_b64}:{fingerprint}");
