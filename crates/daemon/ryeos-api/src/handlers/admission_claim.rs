@@ -237,12 +237,12 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &token.role,
         state.identity.fingerprint(),
     )
-    .map_err(|refusal| {
+    .map_err(|unreadable| {
         refusal(
             "admission_role_unknown",
             403,
             format!(
-                "the token's role `{}` cannot be read on this node: {refusal}",
+                "the token's role `{}` cannot be read on this node: {unreadable}",
                 token.role
             ),
         )
