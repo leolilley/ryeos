@@ -200,12 +200,12 @@ impl SignedJournalRecord {
 
     pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
         self.body.validate_shape()?;
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("journal record signature does not verify")
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("journal record signature does not verify")
     }
 }
 

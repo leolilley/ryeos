@@ -511,7 +511,7 @@ fn decode_public_key(encoded: &str) -> Result<lillux::crypto::PublicKey> {
     let array: [u8; 32] = bytes
         .try_into()
         .map_err(|_| anyhow::anyhow!("the succession statement's new key is not 32 bytes"))?;
-    lillux::crypto::PublicKey::from_bytes(&array)
+    lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &array)
         .context("the succession statement's new key is not an Ed25519 key")
 }
 

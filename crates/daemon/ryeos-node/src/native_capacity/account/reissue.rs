@@ -1447,16 +1447,15 @@ mod controls {
         let signature =
             crate::offline_operation::contract::decode_signature(&document.signature).unwrap();
         assert!(
-            lillux::crypto::verify_ed25519(&node.verifying_key(), canonical.as_bytes(), &signature)
+            node.verifying_key()
+                .verify(canonical.as_bytes(), &signature)
                 .is_ok()
         );
         assert!(
-            lillux::crypto::verify_ed25519(
-                &f.operator.verifying_key(),
-                canonical.as_bytes(),
-                &signature
-            )
-            .is_err()
+            f.operator
+                .verifying_key()
+                .verify(canonical.as_bytes(), &signature)
+                .is_err()
         );
     }
 

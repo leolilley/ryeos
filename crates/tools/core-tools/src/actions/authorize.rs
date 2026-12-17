@@ -87,7 +87,8 @@ impl AuthorizeClientRequest {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
             .context("invalid base64 public key")?;
-        let public_key = PublicKey::from_bytes(
+        let public_key = PublicKey::from_raw(
+            lillux::crypto::KeyAlgorithm::Ed25519,
             bytes
                 .as_slice()
                 .try_into()

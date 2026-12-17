@@ -426,7 +426,8 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::PublicKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("the public key is not Ed25519")
     }
 }
 

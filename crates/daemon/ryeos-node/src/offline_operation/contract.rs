@@ -260,8 +260,7 @@ impl SignedRequest {
     }
 
     pub fn verify_signature(&self, key: &PublicKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            key,
+        key.verify(
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )
@@ -320,12 +319,12 @@ impl SignedReceipt {
     }
 
     pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("receipt signature does not verify")
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("receipt signature does not verify")
     }
 }
 
@@ -361,12 +360,12 @@ impl SignedCheckpoint {
     }
 
     pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("checkpoint signature does not verify")
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("checkpoint signature does not verify")
     }
 }
 
@@ -544,12 +543,12 @@ impl SignedRefusal {
     }
 
     pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("refusal signature does not verify")
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("refusal signature does not verify")
     }
 }
 

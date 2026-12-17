@@ -184,7 +184,7 @@ fn read_new_key(source: &str) -> Result<lillux::crypto::PublicKey> {
         let array: [u8; 32] = bytes
             .try_into()
             .map_err(|_| anyhow::anyhow!("--new-key must decode to 32 bytes"))?;
-        return lillux::crypto::PublicKey::from_bytes(&array)
+        return lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &array)
             .map_err(|error| anyhow::anyhow!("--new-key is not an ed25519 public key: {error}"));
     }
     let bytes = crate::offline_apply::read_input(

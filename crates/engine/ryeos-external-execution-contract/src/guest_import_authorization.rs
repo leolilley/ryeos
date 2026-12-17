@@ -131,8 +131,9 @@ impl GuestOccurrenceAssignmentDocument {
         let bytes: [u8; 32] = hex::decode(&self.controller_public_key_hex)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("guest assignment controller key changed length"))?;
-        let key = PublicKey::from_bytes(&bytes)?;
-        ensure!(!key.is_weak(), "guest assignment controller key is weak");
+        let key = PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes).map_err(
+            |error| anyhow::anyhow!("guest assignment controller key is refused: {error}"),
+        )?;
         Ok(key)
     }
 
@@ -170,14 +171,14 @@ impl SignedGuestOccurrenceAssignment {
         let signature: [u8; 64] = hex::decode(&self.signature_hex)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("guest assignment signature changed length"))?;
-        lillux::crypto::verify_ed25519(
-            &controller,
-            &self.assignment.signing_bytes()?,
-            &Signature::from_bytes(&signature),
-        )
-        .map_err(|_| {
-            anyhow::anyhow!("guest assignment was not signed by the controller it names")
-        })?;
+        controller
+            .verify(
+                &self.assignment.signing_bytes()?,
+                &lillux::crypto::KeySignature::from_bytes(&signature)?,
+            )
+            .map_err(|_| {
+                anyhow::anyhow!("guest assignment was not signed by the controller it names")
+            })?;
         Ok(controller)
     }
 }
@@ -202,7 +203,7 @@ mod assignment_tests {
             owner_public_key_hex: "2".repeat(64),
             controller_public_key_hex: hex::encode(
                 lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32])
-                    .verifying_key()
+                    .public_key()
                     .to_bytes(),
             ),
             attachment_deadline_ms: 1_800_000_000_000,
@@ -266,21 +267,20 @@ mod assignment_tests {
         let source = document();
         let signed = SignedGuestOccurrenceAssignment {
             signature_hex: hex::encode(
-                controller.sign(&source.signing_bytes().unwrap()).to_bytes(),
+                controller.sign(&source.signing_bytes().unwrap()).as_bytes(),
             ),
             assignment: source.clone(),
         };
         assert_eq!(
             signed.verify_controller_signature().unwrap(),
-            controller.verifying_key()
+            controller.public_key()
         );
         let other = Ed25519SigningKey::from_seed(&[44; 32]);
         let mut renamed = signed.clone();
-        renamed.assignment.controller_public_key_hex =
-            hex::encode(other.verifying_key().to_bytes());
+        renamed.assignment.controller_public_key_hex = hex::encode(other.public_key().to_bytes());
         assert!(renamed.verify_controller_signature().is_err());
         let foreign = SignedGuestOccurrenceAssignment {
-            signature_hex: hex::encode(other.sign(&source.signing_bytes().unwrap()).to_bytes()),
+            signature_hex: hex::encode(other.sign(&source.signing_bytes().unwrap()).as_bytes()),
             assignment: source,
         };
         assert!(foreign.verify_controller_signature().is_err());

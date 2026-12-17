@@ -5248,12 +5248,10 @@ mod tests {
             .decode(&proof.signature)
             .unwrap();
         let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
-        lillux::crypto::verify_ed25519(
-            forwarding.verifying_key(),
-            content_hash.as_bytes(),
-            &signature,
-        )
-        .expect("source-node proof must cover the exact primary request authorization");
+        forwarding
+            .verifying_key()
+            .verify(content_hash.as_bytes(), &signature)
+            .expect("source-node proof must cover the exact primary request authorization");
     }
 
     #[test]

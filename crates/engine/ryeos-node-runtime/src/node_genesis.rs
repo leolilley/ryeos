@@ -148,12 +148,9 @@ pub fn read_node_genesis(app_root: &Path, node_key: &PublicKey) -> Result<Option
     document.body.validate()?;
     let signature = decode_signature(&document.signature)
         .context("genesis_invalid: the genesis signature is not readable")?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .context("genesis_invalid: the genesis is not signed by this node")?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .context("genesis_invalid: the genesis is not signed by this node")?;
     Ok(Some(document.body))
 }
 

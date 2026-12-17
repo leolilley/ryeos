@@ -809,7 +809,8 @@ impl SignedNodeCapabilityReport {
             )?
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid public node key length"))?;
-        let key = lillux::crypto::PublicKey::from_bytes(&key_bytes)?;
+        let key =
+            lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &key_bytes)?;
         if !lillux::signature::verify_signature(
             &signed_message(&self.digest),
             &self.signature,

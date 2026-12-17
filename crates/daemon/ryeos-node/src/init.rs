@@ -3426,8 +3426,11 @@ use ryeos_bundle::plan::{BundlePlanMode, BundleSource, PlanInput, build_plan};
 /// Decode the hardcoded official publisher public key into a `PublicKey`,
 /// guaranteeing the fingerprint matches [`OFFICIAL_PUBLISHER_FP`].
 fn decode_official_publisher_pubkey() -> Result<PublicKey> {
-    let vk = PublicKey::from_bytes(&OFFICIAL_PUBLISHER_PUBKEY)
-        .map_err(|e| anyhow!("hardcoded official publisher key invalid: {e}"))?;
+    let vk = PublicKey::from_raw(
+        lillux::crypto::KeyAlgorithm::Ed25519,
+        &OFFICIAL_PUBLISHER_PUBKEY,
+    )
+    .map_err(|e| anyhow!("hardcoded official publisher key invalid: {e}"))?;
     let fp = compute_fingerprint(&vk);
     if fp != OFFICIAL_PUBLISHER_FP {
         bail!(
@@ -3821,12 +3824,10 @@ fn ensure_operator_genesis_locked(
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-            lillux::crypto::verify_ed25519(
-                &signing_key.verifying_key(),
-                canonical.as_bytes(),
-                &signature,
-            )
-            .context("verify operator genesis signature")?;
+            signing_key
+                .verifying_key()
+                .verify(canonical.as_bytes(), &signature)
+                .context("verify operator genesis signature")?;
             return Ok(());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3966,7 +3967,8 @@ pub(crate) fn install_rotated_operator_genesis(
     )?;
     let canonical = lillux::canonical_json(&document)
         .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-    lillux::crypto::verify_ed25519(new_key, canonical.as_bytes(), &signature)
+    new_key
+        .verify(canonical.as_bytes(), &signature)
         .context("the rotated operator genesis is not signed by the new operator key")?;
     lillux::with_exclusive_file_lock(&path, || {
         let source = String::from_utf8(lillux::read_regular_file_bounded_no_follow(

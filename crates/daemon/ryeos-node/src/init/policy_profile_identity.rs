@@ -152,12 +152,9 @@ fn read_policy_profile_identity(
     validate(&document.body)?;
     let signature = decode_signature(&document.signature)
         .context("the policy profile identity signature is not readable")?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .context("the policy profile identity is not signed by this node")?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .context("the policy profile identity is not signed by this node")?;
     Ok(Some(document.body))
 }
 

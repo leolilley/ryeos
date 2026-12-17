@@ -903,8 +903,7 @@ pub(crate) fn load_existing_capacity_binding(
         .context("capacity signature encoding invalid")?;
     let signature =
         Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
-    lillux::crypto::verify_ed25519(
-        operator,
+    operator.verify(
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
     )?;

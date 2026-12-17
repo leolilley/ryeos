@@ -252,12 +252,9 @@ fn read_signed<T: DeserializeOwned + Serialize>(
         serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))?;
     let signature = decode_signature(&document.signature)
         .with_context(|| format!("the signature of {} is not readable", path.display()))?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .with_context(|| format!("{} is not signed by this node", path.display()))?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .with_context(|| format!("{} is not signed by this node", path.display()))?;
     Ok(Some(document.body))
 }
 
