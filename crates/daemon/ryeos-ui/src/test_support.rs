@@ -857,7 +857,7 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
     )
 }
 
-/// Build an AppState backed by the live workspace core + standard + RyeOS UI bundles.
+/// Build an AppState backed by the live workspace core + standard + ryeos UI bundles.
 /// Suitable for happy-path topology/session tests that need real kind schemas,
 /// verified item resolution, and effective-item composition.
 pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {

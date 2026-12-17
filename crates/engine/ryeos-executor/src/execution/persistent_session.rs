@@ -230,7 +230,7 @@ pub struct ExclusivePersistentSessionIdentity {
 }
 
 /// Typed evidence for the caller that a start failure crossed process
-/// creation and RyeOS could not prove cleanup. The caller must preserve the
+/// creation and ryeos could not prove cleanup. The caller must preserve the
 /// durable worker/profile fence instead of terminalizing the session.
 #[derive(Debug)]
 pub struct ExclusiveWorkerCleanupUnproved;
@@ -3293,7 +3293,7 @@ fn start_capsule_process(
     })
 }
 
-/// Create a daemon-owned execution view under RyeOS's code-enforced
+/// Create a daemon-owned execution view under ryeos's code-enforced
 /// `.ryeos/cache` snapshot exclusion. Disabled-isolation launches can materialize
 /// immutable runtime inputs here without adding them to the project candidate.
 pub(crate) fn create_node_owned_runtime_view(workspace: &Path) -> Result<lillux::PinnedDirectory> {

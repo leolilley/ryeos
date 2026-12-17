@@ -60,7 +60,7 @@ use super::process_attachment::{
 
 #[cfg(all(test, target_os = "linux"))]
 mod detached_input_checkout_tests;
-mod discarded_writes;
+pub(crate) mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -7398,9 +7398,11 @@ pub async fn run_and_wait(
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
-                return Err(anyhow::Error::new(
-                    wait_settlement.into_unsettled_failure(error),
-                ));
+                record_anyhow_diagnostics(&state, &running.thread_id, "settle", &error);
+                return Err(
+                    anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
+                        .context(RunStep("settle")),
+                );
             }
             wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
@@ -7408,16 +7410,18 @@ pub async fn run_and_wait(
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "failed to observe waiting execution");
+            record_anyhow_diagnostics(&state, &running.thread_id, "observe", &join_err);
             if let Err(error) = wait_settlement.settle_after_reap() {
                 return Err(
                     anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
-                        .context(format!("observe waiting execution: {join_err:#}")),
+                        .context(format!("observe waiting execution: {join_err:#}"))
+                        .context(RunStep("observe")),
                 );
             }
             wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
-            return Err(join_err);
+            return Err(join_err.context(RunStep("observe")));
         }
     };
 
@@ -7467,11 +7471,19 @@ pub async fn run_and_wait(
             .unwrap_or_default();
         guard.fail_thread_with_error(outcome_code, failure);
         guard.cleanup();
-        anyhow::bail!(
-            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
-            running.thread_id,
-            named.join(", ")
-        );
+        // The refusal names the caller's own project paths and carries its
+        // code; it is typed so the wire keeps both.
+        return Err(anyhow::Error::new(
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: outcome_code.to_owned(),
+                message: format!(
+                    "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+                    running.thread_id,
+                    named.join(", ")
+                ),
+                binding: None,
+            },
+        ));
     }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
@@ -7601,7 +7613,7 @@ pub async fn run_and_wait(
     // `snapshot_publication` and released it after launch-metadata attachment.
     release_tree_publication(tree_publication, "waited execution completion");
 
-    // A session-bound worker finishing its process is not the terminal RyeOS
+    // A session-bound worker finishing its process is not the terminal ryeos
     // execution boundary. Freeze and durably bind the retained candidate while
     // the ordinary root thread/event chain is still running, then wait for the
     // owner-authorized publish/discard disposition. This keeps validation and
@@ -9634,7 +9646,26 @@ fn integration_view_refusal_within(
 /// non-operator owner, so the reason lives in the operator-side diagnostics
 /// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
-    json!({ "code": "engine_error", "step": step })
+    typed_failure("engine_error", step)
+}
+
+/// The step of a run that failed after its thread existed (`settle`,
+/// `observe`): attached to the error as context, answered as the typed `step`
+/// of `subprocess_run_failed`.
+#[derive(Debug)]
+pub(crate) struct RunStep(pub(crate) &'static str);
+
+impl std::fmt::Display for RunStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "run step {}", self.0)
+    }
+}
+
+/// The stored error of a failed thread: a code and the step that failed, never
+/// a cause chain, path or OS message. The reason goes to the diagnostics
+/// record through [`record_engine_error_diagnostics`].
+pub(crate) fn typed_failure(code: &str, step: &str) -> serde_json::Value {
+    json!({ "code": code, "step": step })
 }
 
 /// The reason a launch ended in `engine_error`: the error's cause chain,
@@ -9679,10 +9710,21 @@ fn bound_reason(reason: String) -> String {
     format!("{}...", &reason[..end])
 }
 
+/// Record a reason given as text (redacted and bounded) for `step`.
+pub(crate) fn record_reason_text(state: &AppState, thread_id: &str, step: &str, reason: &str) {
+    record_failure_reason(state, thread_id, step, redacted_reason(reason));
+}
+
+/// [`record_engine_error_diagnostics`] for an `anyhow` error.
+fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, error: &anyhow::Error) {
+    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+    record_engine_error_diagnostics(state, thread_id, step, cause);
+}
+
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
 /// the failure path it describes.
-fn record_engine_error_diagnostics(
+pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
@@ -11177,6 +11219,19 @@ fn admit_direct_member_launch(state: &AppState, params: &ExecutionParams) -> Res
             params.handler_context.as_ref(),
             Some(&params.resolved.resolved_item.canonical_ref),
             &params.effective_caps,
+        ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            state,
+            &params.acting_principal,
+            params.handler_context.as_ref(),
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &params.effective_caps,
+            &params
+                .pre_minted_thread_id
+                .iter()
+                .chain(params.parent_thread_id.iter())
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
         ),
         &params.resolved.item_ref,
     )
@@ -13178,6 +13233,70 @@ mod tests {
 mod member_recovery_tests {
     use super::*;
 
+    /// A recovered job whose chain carries no owner stamp: the key holds the
+    /// launched item's capability, and the recovery is still refused typed,
+    /// never judged as owned by the key that acts.
+    #[test]
+    fn a_recovery_of_an_unstamped_thread_is_refused_typed() {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let mut record =
+            crate::augmentations::compose_context_positions::tests::augmentation_child_record(
+                "T-unstamped",
+            );
+        let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.item_ref).unwrap();
+        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
+        ryeos_node_runtime::identity::create_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fingerprint,
+            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "recovering key",
+                &[ryeos_runtime::authorizer::canonical_cap(
+                    &launched.kind,
+                    &launched.bare_id,
+                    "execute",
+                )],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+        )
+        .unwrap();
+        record.requested_by = Some(format!("fp:{fingerprint}"));
+        assert!(record.owner.is_none());
+        state.state_store.create_thread_for_test(&record).unwrap();
+        let error = super::super::launch::admit_member_launch_gate(
+            &state,
+            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+                record.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                record.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+                &["T-unstamped"],
+            ),
+            &record.item_ref,
+        )
+        .map_err(direct_gate_error)
+        .expect_err("an unstamped thread's recovery is refused");
+        match error.downcast_ref::<crate::dispatch_error::DispatchError>() {
+            Some(crate::dispatch_error::DispatchError::LaunchPolicyForbidden { code, .. }) => {
+                assert_eq!(code, "thread_owner_missing")
+            }
+            _ => panic!("not a typed launch refusal: {error:#}"),
+        }
+    }
+
     /// A recovered member job whose grant was revoked: the recovery claims
     /// its own row, the gate refuses the key the row records, and the row
     /// ends failed with the gate's code, with no scope reserved and no other
@@ -13224,6 +13343,14 @@ mod member_recovery_tests {
                 None,
                 Some(&launched),
                 &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                row.requested_by.as_deref().unwrap(),
+                None,
+                Some(&launched),
+                &[],
+                &["T-recovered-member"],
             ),
             &row.item_ref,
         )
@@ -13534,5 +13661,94 @@ recording_depth: {depth}\n"
         .expect_err("an untrusted protocol signer was admitted");
         assert!(!is_depth_refusal(&error), "{error:#}");
         assert!(error.to_string().contains("no longer trusted"), "{error:#}");
+    }
+
+    /// A launcher refusal after the target pid, translated by the engine's
+    /// real `translate_result`, reaches `finalize_completion` as
+    /// `engine_error`/`spawn` with the diagnostic as the operator-side reason. The thread's stored terminal and its read carry the
+    /// code and step only; the reason is only in the failure diagnostics.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refusal_after_the_pid_finalizes_as_spawn_failure_with_the_reason_only_in_diagnostics() {
+        use crate::augmentations::compose_context_positions::tests::{
+            augmentation_child_record, lifecycle_test_state,
+        };
+        let (_temp, _store_owner, state) = lifecycle_test_state();
+        let thread_id = "T-00000000-0000-4000-8000-000000000064";
+        state
+            .state_store
+            .create_thread_for_test(&augmentation_child_record(thread_id))
+            .unwrap();
+        let ThreadLaunchClaimOutcome::Claimed(claim) =
+            ThreadLaunchClaim::acquire(&state, thread_id).unwrap()
+        else {
+            panic!("fixture row was already claimed");
+        };
+        let owner = state
+            .state_store
+            .get_launch_claim(thread_id)
+            .unwrap()
+            .unwrap()
+            .claimed_by;
+        let diagnostic = r#"{"code":"launch_refused","message":"sandbox setup failed","details":{"stage":"after_target_pid"}}"#;
+        // The real translation of a finished subprocess whose launcher
+        // refused the launch after the target pid, with an exit status and
+        // stderr that say nothing of it.
+        let result = lillux::SubprocessResult {
+            success: false,
+            stdout: String::new(),
+            stderr: "all well".into(),
+            exit_code: 0,
+            signal: None,
+            duration_ms: 1.0,
+            pid: 4242,
+            timed_out: false,
+            launcher_refusal: Some(diagnostic.to_owned()),
+            aborted_before_attachment: None,
+            target_not_executed: None,
+            output_limit_exceeded: None,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            process_creation_busy: None,
+        };
+        let completion = ryeos_engine::dispatch::translate_result_for_tests(result);
+        assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+        let finalized = finalize_completion(&state, thread_id, completion, None, &owner);
+        assert!(finalized.is_ok(), "the refusal completion finalizes");
+        drop(claim);
+
+        let ended = state.threads.get_thread(thread_id).unwrap().unwrap();
+        assert_eq!(ended.status, "failed");
+        let terminal = state
+            .threads
+            .get_thread_terminal_authority(thread_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            terminal.error,
+            Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+        );
+        for rendered in [
+            serde_json::to_string(&ended).unwrap(),
+            format!("{terminal:?}"),
+        ] {
+            assert!(!rendered.contains("sandbox setup failed"), "{rendered}");
+        }
+        let recorded = state
+            .state_store
+            .read_thread_failure_diagnostics(thread_id)
+            .unwrap()
+            .expect("the reason is recorded for the operator");
+        assert_eq!(recorded.step, "spawn");
+        assert!(
+            recorded.reason.contains("after_target_pid"),
+            "{}",
+            recorded.reason
+        );
+        assert!(
+            recorded.reason.contains("sandbox setup failed"),
+            "{}",
+            recorded.reason
+        );
     }
 }

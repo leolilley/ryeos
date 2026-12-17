@@ -1,6 +1,6 @@
 //! Browser-session adapter for the signed chain-tail source.
 //!
-//! Native `EventSource` cannot attach RyeOS request-signature headers. This
+//! Native `EventSource` cannot attach ryeos request-signature headers. This
 //! UI-owned source accepts the already-verified browser session, restores the
 //! session's authenticated user principal for the chain ownership check, and
 //! emits every upstream envelope as an unnamed SSE message so the browser does

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Shared terminal presentation for operator-facing RyeOS scripts. This file is
+# Shared terminal presentation for operator-facing ryeos scripts. This file is
 # intentionally safe to source: it does not change the caller's shell options.
 
 _RYEOS_TERM_MODE=plain

@@ -1801,7 +1801,7 @@ mod tests {
     }
 
     /// Canonical bytes of one first Ready request, as the controller must
-    /// compose them: RyeOS canonical JSON (keys sorted at every level), the
+    /// compose them: ryeos canonical JSON (keys sorted at every level), the
     /// admitted request embedded whole, and `resume` null.
     const LEASE_READY_REQUEST_FIXTURE: &[u8] =
         include_bytes!("../fixtures/lease-ready-request.json");

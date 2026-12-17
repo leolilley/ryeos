@@ -5,12 +5,14 @@
 //! to avoid duplication.
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::check_principal;
 use crate::routes::invocation::RouteInvocationContext;
 use crate::routes::secret_floor_gate::mask_envelope;
 use ryeos_app::secret_floor::SecretFloor;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_app::stream_envelope::RouteStreamEnvelope;
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::Target;
 
 /// Number of events to replay per batch during lag recovery.
 pub const REPLAY_BATCH_SIZE: usize = 200;
@@ -126,15 +128,18 @@ pub fn require_tail_capability(ctx: &RouteInvocationContext) -> Result<(), Route
         .principal
         .as_ref()
         .ok_or(RouteDispatchError::Unauthorized)?;
-    ctx.state
-        .authorizer
-        .authorize(
-            &principal.scopes,
-            &AuthorizationPolicy::require(TAIL_CAPABILITY),
-        )
-        .map_err(|_| {
-            RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
-        })
+    // The chain the stream reads is named later, by the owner check that
+    // follows, so the capability is judged at no declared owner.
+    check_principal(
+        &ctx.state.authorizer,
+        principal,
+        &AuthorizationPolicy::require(TAIL_CAPABILITY),
+        &Target::undeclared(),
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        RouteDispatchError::Forbidden(format!("missing required capability: {TAIL_CAPABILITY}"))
+    })
 }
 
 pub fn is_ephemeral(ev: &PersistedEventRecord) -> bool {

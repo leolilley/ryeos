@@ -650,7 +650,7 @@ pub fn materialize_executable(target: &Path, data: &[u8], mode: u32) -> Result<(
     Ok(())
 }
 
-/// Failure to encode a value with the RyeOS canonical JSON contract.
+/// Failure to encode a value with the ryeos canonical JSON contract.
 ///
 /// The current `serde_json::Value` domain is fully encodable. The explicit
 /// result keeps failures at this persistence boundary visible if that domain
@@ -666,7 +666,7 @@ impl std::fmt::Display for CanonicalJsonError {
 
 impl std::error::Error for CanonicalJsonError {}
 
-/// Serialize a value using the sole canonical JSON encoding for RyeOS CAS
+/// Serialize a value using the sole canonical JSON encoding for ryeos CAS
 /// objects.
 ///
 /// These bytes are a persistence and signing protocol: object keys use
@@ -865,7 +865,7 @@ fn write_signed_decimal(
     write_unsigned_decimal(value.unsigned_abs(), out, maximum)
 }
 
-/// Cap both the typed JSON serialization and the RyeOS canonical output bytes.
+/// Cap both the typed JSON serialization and the ryeos canonical output bytes.
 /// The intermediate `Value` and object-key sorting workspace can use more
 /// memory than `maximum_bytes`; this is an output-byte bound, not a total
 /// process-memory ceiling. The returned bytes are suitable for exact hashing
@@ -1342,7 +1342,7 @@ impl CasStore {
         if canonical.as_bytes() != data {
             let canonical_hash = sha256_hex(canonical.as_bytes());
             anyhow::bail!(
-                "CAS object bytes satisfy address {hash} but violate the RyeOS canonical JSON contract: {} (canonical bytes would address {canonical_hash})",
+                "CAS object bytes satisfy address {hash} but violate the ryeos canonical JSON contract: {} (canonical bytes would address {canonical_hash})",
                 path.display()
             );
         }

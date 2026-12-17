@@ -4,7 +4,7 @@
 //! `ui.launch.mint` and consumed by the configured `service:ui/launch` route, which
 //! sets a session cookie. Session transport routes (current binding,
 //! binding-coordinate dispatch, seats, and event streams) validate the cookie
-//! against this store. Ordinary UI data routes remain RyeOS-signed and cannot
+//! against this store. Ordinary UI data routes remain ryeos-signed and cannot
 //! be reached with cookie authority alone.
 //!
 //! ## Lifecycle

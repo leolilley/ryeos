@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the exact prebuilt verifier bytes, not RyeOS admission or E2E."""
+"""Exercise the exact prebuilt verifier bytes, not ryeos admission or E2E."""
 import argparse
 import importlib.util
 import json
@@ -142,7 +142,7 @@ def main():
     for path in (ROOT / "project/.ryeos").rglob("*.yaml"):
         assert "expected_manifest_hash:" not in path.read_text()
     print("two unknown manifests, one static verifier, and mismatched-slot refusal checked")
-    print("No Cargo, signing, RyeOS admission, node, capture, composition, or qualification was run")
+    print("No Cargo, signing, ryeos admission, node, capture, composition, or qualification was run")
 
 
 if __name__ == "__main__":

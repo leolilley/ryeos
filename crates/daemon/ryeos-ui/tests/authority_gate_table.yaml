@@ -1566,30 +1566,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs
-  function: CompiledDispatchInvoker::prepare
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs
-  function: CompiledGatewayStreamInvocation::invoke
-  term: .authorize(
-  calls: 3
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
-  function: require_tail_capability
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: admit_execution_with_publication
-  term: .authorize(
-  calls: 5
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: require_admitted_operator(
@@ -1598,21 +1574,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: authorize_terminal_publication
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: authorize_terminal_publication
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: preauthorize_execution_policy_with
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/bundle_event_service.rs
   function: authorize_bundle_event
@@ -1631,6 +1595,12 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/launch_authority.rs
+  function: LaunchInputs::for_launch
+  term: delegated_capabilities(
+  calls: 1
+  callee: membership_judgement::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/live_project_path.rs
   function: admit_handler_live_path
@@ -2151,8 +2121,14 @@ sites:
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: check_authenticated_grants
   term: .authorize(
-  calls: 2
+  calls: 1
   callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
+  function: check_live_grant
+  term: delegated_capabilities(
+  calls: 1
+  callee: membership_judgement::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: revalidate_scheduled_execution
@@ -2345,12 +2321,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch.rs
-  function: dispatch_inner
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
   function: enforce_runtime_caps

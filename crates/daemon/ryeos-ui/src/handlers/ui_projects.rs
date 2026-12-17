@@ -1,4 +1,4 @@
-//! RyeOS UI local project registry and user RyeOS UI config handlers.
+//! Ryeos UI local project registry and user ryeos UI config handlers.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

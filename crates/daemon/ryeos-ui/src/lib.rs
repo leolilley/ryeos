@@ -1,4 +1,4 @@
-//! RyeOS UI service layer.
+//! Ryeos UI service layer.
 //!
 //! Browser sessions, `/ui` service handlers, and UI-specific route invokers
 //! live here so `ryeos-api` can remain generic HTTP/route substrate.

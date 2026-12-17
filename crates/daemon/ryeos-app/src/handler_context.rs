@@ -164,14 +164,14 @@ pub struct HandlerContext {
     /// `false` for anonymous routes and synthetic principals.
     pub verified: bool,
     /// Closed class from the node-signed authorized-key grant. `None` for
-    /// non-RyeOS verifiers and synthetic contexts.
+    /// non-ryeos verifiers and synthetic contexts.
     pub authorized_key_class: Option<ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass>,
     /// Site identity established by a remote-node request, or by a
     /// remote-principal request plus its source-node co-signature. Request
-    /// payloads never populate this field. `None` denotes a local or non-RyeOS
+    /// payloads never populate this field. `None` denotes a local or non-ryeos
     /// caller.
     pub authenticated_origin_site_id: Option<String>,
-    /// Stable target/source grant generations observed by RyeOS signed
+    /// Stable target/source grant generations observed by ryeos signed
     /// verification. This admission-only sideband is intentionally excluded
     /// from sealed invocation serialization.
     #[serde(skip)]

@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::remote::config::{LoadedRemote, ProjectSyncScope, ResolvedRemote, TargetSiteError};
 use crate::route_error::{RouteConfigError, RouteDispatchError};
+use crate::routes::caller_check::{check_caller, launch_target};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
@@ -36,6 +37,7 @@ use ryeos_app::execution_policy::{
 use ryeos_engine::route_raw::{RawRequestBody, RawRouteSpec};
 use ryeos_executor::execution::project_source::{self, NO_PROJECT_SENTINEL, ProjectSource};
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::{CallerGrant, Owner, Target};
 use ryeos_state::ignore::IgnoreMatcher;
 
 // ── Request shape ─────────────────────────────────────────────────────────
@@ -62,7 +64,7 @@ pub struct ExecuteRequest {
     /// lost, without discovering threads globally or risking a relaunch.
     #[serde(default)]
     pub launch_id: Option<String>,
-    /// Signed assertion made by a forwarding RyeOS node. The target compares
+    /// Signed assertion made by a forwarding ryeos node. The target compares
     /// it to origin from the verified source-node proof and target-signed
     /// grant constraints; it is not an origin claim by itself.
     #[serde(default)]
@@ -575,6 +577,7 @@ pub fn resolve_execution_contract(
     state_root: Option<PathBuf>,
     acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<ResolvedExecutionContract> {
     resolve_execution_contract_with_posture(
@@ -585,6 +588,7 @@ pub fn resolve_execution_contract(
         state_root,
         acting_principal,
         caller_scopes,
+        caller_grant,
         state,
         ryeos_engine::contracts::ExecutionPosture::Confined,
     )
@@ -602,6 +606,7 @@ pub fn resolve_execution_contract_with_posture(
     state_root: Option<PathBuf>,
     acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
     posture: ryeos_engine::contracts::ExecutionPosture,
 ) -> anyhow::Result<ResolvedExecutionContract> {
@@ -704,6 +709,7 @@ pub fn resolve_execution_contract_with_posture(
         project_ctx.current_head_destination.as_ref(),
         acting_principal,
         caller_scopes,
+        caller_grant,
         project_ctx.snapshot_hash.as_deref(),
         state,
     )?;
@@ -1156,6 +1162,7 @@ pub fn authorize_terminal_publication(
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
     acting_principal: &str,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     resolved_snapshot_hash: Option<&str>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<()> {
@@ -1205,28 +1212,39 @@ pub fn authorize_terminal_publication(
             current_head
         );
     }
-    state
-        .authorizer
-        .authorize(
-            caller_scopes,
-            &AuthorizationPolicy::require(
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-            ),
+    // The advance writes the destination head's project: judged at that
+    // head's owner, so a scope-own key advances only a head its owner holds.
+    check_caller(
+        state.authorizer.as_ref(),
+        caller_grant,
+        caller_scopes,
+        &AuthorizationPolicy::require(ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY),
+        &Target {
+            owner: Owner::Known(destination.head.owner().clone()),
+            resource: None,
+        },
+    )
+    .map(|_| ())
+    .map_err(|_| {
+        anyhow::anyhow!(
+            "advance-head publication requires fixed capability `{}`",
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
         )
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "advance-head publication requires fixed capability `{}`",
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-            )
-        })
+    })
 }
 
 pub fn preauthorize_execution_policy(
     policy: &ExecutionPolicy,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     state: &ryeos_app::state::AppState,
 ) -> anyhow::Result<()> {
-    preauthorize_execution_policy_with(policy, caller_scopes, state.authorizer.as_ref())
+    preauthorize_execution_policy_with(
+        policy,
+        caller_scopes,
+        caller_grant,
+        state.authorizer.as_ref(),
+    )
 }
 
 /// [`preauthorize_execution_policy`] over the authorizer alone, for callers
@@ -1234,6 +1252,7 @@ pub fn preauthorize_execution_policy(
 pub fn preauthorize_execution_policy_with(
     policy: &ExecutionPolicy,
     caller_scopes: &[String],
+    caller_grant: Option<&CallerGrant>,
     authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> anyhow::Result<()> {
     policy.validate()?;
@@ -1267,19 +1286,24 @@ pub fn preauthorize_execution_policy_with(
             ..
         }
     ) {
-        authorizer
-            .authorize(
-                caller_scopes,
-                &AuthorizationPolicy::require(
-                    ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-                ),
+        // The only head an advance may name is the caller's own, so this early
+        // refusal judges the caller's grant at its own identity; the head's
+        // owner is judged again once the destination is resolved.
+        check_caller(
+            authorizer,
+            caller_grant,
+            caller_scopes,
+            &AuthorizationPolicy::require(
+                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+            ),
+            &launch_target(caller_grant),
+        )
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "advance-head publication requires fixed capability `{}`",
+                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
             )
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "advance-head publication requires fixed capability `{}`",
-                    ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-                )
-            })?;
+        })?;
     }
     Ok(())
 }
@@ -1739,26 +1763,34 @@ async fn admit_execution_with_publication(
         })?;
         let required_cap = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                // A name refused because the chain it was passed on through
-                // broke is refused naming that link. The narrowed context
-                // holds no grant, so the one admission read is used.
-                caller_grant
-                    .as_ref()
-                    .and_then(|grant| {
-                        grant.issuer_broken(&required_cap, |pattern| {
-                            state
-                                .authorizer
-                                .authorize(&[pattern.to_owned()], &policy)
-                                .is_ok()
-                        })
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &launch_target(caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            // A name refused because the chain it was passed on through
+            // broke is refused naming that link. The narrowed context
+            // holds no grant, so the one admission read is used.
+            caller_grant
+                .as_ref()
+                .and_then(|grant| {
+                    grant.issuer_broken(&required_cap, |pattern| {
+                        state
+                            .authorizer
+                            .check(
+                                &CallerGrant::carried(&[pattern.to_owned()]),
+                                &policy,
+                                &Target::undeclared(),
+                            )
+                            .is_ok()
                     })
-                    .map(|refusal| issuer_broken_error(&required_cap, &refusal))
-                    .unwrap_or_else(|| missing_required_capability_error(&required_cap))
-            })?;
+                })
+                .map(|refusal| issuer_broken_error(&required_cap, &refusal))
+                .unwrap_or_else(|| missing_required_capability_error(&required_cap))
+        })?;
     }
     for (name, bound_ref) in &request.ref_bindings {
         let canonical =
@@ -1771,14 +1803,18 @@ async fn admit_execution_with_publication(
             "execute",
         );
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability for ref binding '{name}': {required_cap}"
-                ))
-            })?;
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &launch_target(caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!(
+                "missing required capability for ref binding '{name}': {required_cap}"
+            ))
+        })?;
     }
 
     let usage_subject = request.usage_subject.clone();
@@ -1788,15 +1824,18 @@ async fn admit_execution_with_publication(
             .map_err(|e| RouteDispatchError::BadRequest(format!("{e:#}")))?;
         let required_cap = format!("ryeos.execute.on_behalf_of.{}", subject.namespace);
         let policy = AuthorizationPolicy::require(&required_cap);
-        state
-            .authorizer
-            .authorize(&caller_scopes, &policy)
-            .map_err(|_| {
-                RouteDispatchError::Forbidden(format!(
-                    "missing required capability: {}",
-                    required_cap
-                ))
-            })?;
+        // Acting on behalf of a usage subject names no record, so only a
+        // scope-any entry reaches it.
+        check_caller(
+            &state.authorizer,
+            caller_grant.as_ref(),
+            &caller_scopes,
+            &policy,
+            &Target::undeclared(),
+        )
+        .map_err(|_| {
+            RouteDispatchError::Forbidden(format!("missing required capability: {}", required_cap))
+        })?;
         Some(caller_principal_id.clone())
     } else {
         None
@@ -1805,9 +1844,12 @@ async fn admit_execution_with_publication(
     // Reject unauthorized policy shapes before reserving a durable launch
     // coordinate. Everything above is bounded parsing/authorization; no
     // filesystem capture or execution-capable work has begun.
-    if let Err(error) =
-        preauthorize_execution_policy(&request.execution_policy, &caller_scopes, &state)
-    {
+    if let Err(error) = preauthorize_execution_policy(
+        &request.execution_policy,
+        &caller_scopes,
+        caller_grant.as_ref(),
+        &state,
+    ) {
         return Err(operator_vault_route_error(&error)
             .unwrap_or_else(|| RouteDispatchError::BadRequest(error.to_string())));
     }
@@ -2126,6 +2168,7 @@ async fn admit_execution_with_publication(
         state_root.clone(),
         &caller_principal_id,
         &caller_scopes,
+        caller_grant.as_ref(),
         &state,
     )
     .map_err(|error| RouteDispatchError::BadRequest(format!("{error:#}")))?;
@@ -2156,6 +2199,7 @@ async fn admit_execution_with_publication(
             state_root.clone(),
             &caller_principal_id,
             &caller_scopes,
+            caller_grant.as_ref(),
             &state,
             ryeos_engine::contracts::ExecutionPosture::HostDirect,
         )
@@ -2358,7 +2402,15 @@ async fn admit_execution_with_publication(
         if !required_caps.is_empty() {
             let cap_refs = required_caps.iter().map(String::as_str).collect::<Vec<_>>();
             let policy = AuthorizationPolicy::require_all(&cap_refs);
-            if state.authorizer.authorize(&caller_scopes, &policy).is_err() {
+            if check_caller(
+                &state.authorizer,
+                caller_grant.as_ref(),
+                &caller_scopes,
+                &policy,
+                &launch_target(caller_grant.as_ref()),
+            )
+            .is_err()
+            {
                 return Ok((
                     StatusCode::FORBIDDEN,
                     json!({
@@ -3298,7 +3350,7 @@ mod tests {
             (&vault, scopes(&["ryeos.get.vault.*"])),
             (&vault, Vec::new()),
         ] {
-            let error = preauthorize_execution_policy(policy, &narrow, &state).unwrap_err();
+            let error = preauthorize_execution_policy(policy, &narrow, None, &state).unwrap_err();
             assert_eq!(
                 error.downcast_ref::<OperatorVaultCapabilityRequired>(),
                 Some(&OperatorVaultCapabilityRequired),
@@ -3329,37 +3381,44 @@ mod tests {
         let vault = operator_vault_namespace_policy();
         // The configured operator's bootstrap grant.
         for policy in [&live, &pinned, &vault] {
-            preauthorize_execution_policy(policy, &scopes(&["*"]), &state).unwrap();
+            preauthorize_execution_policy(policy, &scopes(&["*"]), None, &state).unwrap();
         }
         preauthorize_execution_policy(
             &live,
             &scopes(&[LIVE_PROJECT_WRITE_CAPABILITY, OPERATOR_VAULT_CAPABILITY]),
+            None,
             &state,
         )
         .unwrap();
-        preauthorize_execution_policy(&pinned, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
+        preauthorize_execution_policy(&pinned, &scopes(&[OPERATOR_VAULT_CAPABILITY]), None, &state)
             .unwrap();
-        preauthorize_execution_policy(&vault, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
+        preauthorize_execution_policy(&vault, &scopes(&[OPERATOR_VAULT_CAPABILITY]), None, &state)
             .unwrap();
 
         // Without operator-vault exposure the capability is not required.
         preauthorize_execution_policy(
             &live.clone().exclude_operator_vault(),
             &scopes(&[LIVE_PROJECT_WRITE_CAPABILITY]),
+            None,
             &state,
         )
         .unwrap();
         preauthorize_execution_policy(
             &ExecutionPolicy::projectless(ExecutionResponse::Wait),
             &[],
+            None,
             &state,
         )
         .unwrap();
 
         // Any other refusal keeps its own route error shape.
-        let live_refusal =
-            preauthorize_execution_policy(&live, &scopes(&[OPERATOR_VAULT_CAPABILITY]), &state)
-                .unwrap_err();
+        let live_refusal = preauthorize_execution_policy(
+            &live,
+            &scopes(&[OPERATOR_VAULT_CAPABILITY]),
+            None,
+            &state,
+        )
+        .unwrap_err();
         assert!(operator_vault_route_error(&live_refusal).is_none());
     }
 
