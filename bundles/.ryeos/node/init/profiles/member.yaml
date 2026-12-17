@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T17:05:00Z:ba21af88b4c4c01647cac1db6a0eb412191fd61ad2fd3ed1e86b3ea0d7845711:mzfMTTAcwYwLrTo2ZfBFseKLn56FJiKHKEufjyLqOTVTHz8OcdjXm1Y8mfHWKCeelY26fmmgx1XXh4BbNUGdBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T20:28:56Z:6159c0a2c903cb19d685c254db1ad1679202d56f75896a288e4b9dc5c5518867:sViR6DAQomNfC2dF2Abb+fr86N6VsZ6vFxdd589uL8AGZtEwH/GDhTcprQTnaOXahNWZShsaKC8DzTdN93PTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -439,6 +439,16 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # The node's authority log: bodies are kept body_retention_days, envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
   # Which key storage satisfies each key role and each named workload. A host
   # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
   # secret in the host platform's secret store) and memory_only; a role whose

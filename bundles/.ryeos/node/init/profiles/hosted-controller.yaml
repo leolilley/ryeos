@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T17:05:00Z:05333a4ddd2f4d776ecb1ca77e78073d3615d37af4952eed179f42f36765ac76:URE3k1YnCh27WRIDPFPkUCXZItKlV91eQurK5UUIRZpHAP9D9OELbbKYmlzSnRcYmE9bSFdaIaixn3ZMs4LCDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T20:28:56Z:51cc241842aa45d5c16d0ad7169fa85bf7b943e87694ea7fa6722f6cea60ecb9:i95sfDkuwUNP2BZUiVJYhQ8bKFxB64T4YQj2Q2F7uEv603WXZ01bMY+rc8PNGGCJuaBDJT5UgAvQE/6kJThGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -454,6 +454,16 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # The node's authority log: bodies are kept body_retention_days, envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
   # Which key storage satisfies each key role and each named workload. A host
   # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
   # secret in the host platform's secret store) and memory_only; a role whose
