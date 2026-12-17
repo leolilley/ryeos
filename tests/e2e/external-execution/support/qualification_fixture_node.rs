@@ -121,7 +121,7 @@ where
 /// the remote key, so ownership reads name that owner too.
 pub fn admit_remote_operator(
     state: &mut ryeos_app::state::AppState,
-    remote_operator: &lillux::crypto::SigningKey,
+    remote_operator: &lillux::crypto::Ed25519SigningKey,
 ) {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)

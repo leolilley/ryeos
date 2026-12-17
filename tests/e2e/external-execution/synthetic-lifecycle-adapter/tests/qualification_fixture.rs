@@ -211,10 +211,10 @@ struct Release {
 /// the public facts a receiver's operator configures trust from.
 struct Origin {
     testimony: ryeos_state::objects::Attestation,
-    node_key: lillux::crypto::VerifyingKey,
+    node_key: lillux::crypto::PublicKey,
     operator_principal: String,
     operator_key: String,
-    operator_signing_key: lillux::crypto::SigningKey,
+    operator_signing_key: lillux::crypto::Ed25519SigningKey,
     site_id: String,
     coordinate_id: String,
     attestation_hash: String,

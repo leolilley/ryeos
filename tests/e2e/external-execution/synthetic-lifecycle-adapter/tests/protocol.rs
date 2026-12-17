@@ -3107,7 +3107,7 @@ fn install_signed_test_bundle_with_guests(
     independent_guest_runtime_admission: bool,
     static_guests: bool,
 ) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
-    let key = lillux::crypto::SigningKey::from_bytes(&[61; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[61; 32]);
     let supervisor_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-supervisor");
     let launcher_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-launcher");
     let connector_dynamic = env!("CARGO_BIN_EXE_ryeos-synthetic-external-candidate-connector");
@@ -3756,7 +3756,7 @@ fn composed_controller_attachment_on(
     )
     .unwrap();
     let controller = serve_production_controller_tls(listener, state.clone(), 3);
-    let supervisor = lillux::crypto::SigningKey::from_bytes(&[53; 32]);
+    let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
     let supervisor_public_key =
         ryeos_state::external_execution::encode_channel_public_key(&supervisor.verifying_key())
             .unwrap();
@@ -7641,7 +7641,7 @@ fn exercise_activation_fault(fault: &str) {
         guest_input_identity: guest_inputs.identity_digest().unwrap(),
         guest_inputs: guest_inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::SigningKey::from_bytes(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),

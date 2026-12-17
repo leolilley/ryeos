@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 pub struct SyntheticExternalArtifacts<'a> {
     pub adapter: &'a Path,
@@ -20,7 +20,7 @@ pub fn install_signed_test_bundle_with_guest_admission(
     root: &Path,
     connector_new_group: bool,
     independent_guest_runtime_admission: bool,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     artifacts: &SyntheticExternalArtifacts<'_>,
 ) -> (PathBuf, ryeos_engine::trust::TrustStore, PathBuf) {
     let bundle = root.join("synthetic-external");
