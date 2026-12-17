@@ -1566,30 +1566,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs
-  function: CompiledDispatchInvoker::prepare
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/gateway_stream_invocation.rs
-  function: CompiledGatewayStreamInvocation::invoke
-  term: .authorize(
-  calls: 3
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/invokers/stream_helpers.rs
-  function: require_tail_capability
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
-  function: admit_execution_with_publication
-  term: .authorize(
-  calls: 5
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: require_admitted_operator(
@@ -2351,12 +2327,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch.rs
-  function: dispatch_inner
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
   function: enforce_runtime_caps

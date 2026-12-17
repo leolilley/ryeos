@@ -119,6 +119,7 @@ pub mod recording_observation;
 pub mod recovery_execution_gate;
 pub mod recovery_nudge;
 pub mod remote_consumer_launch;
+pub mod remote_http_error;
 pub mod resolution_cache;
 pub mod restart_skipped_report;
 mod retained_bundle_evidence;
