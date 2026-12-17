@@ -189,8 +189,8 @@ mod tests {
     /// A node store holding one publisher record in `status`, and that
     /// publisher's fingerprint. A retired publisher holds [`HELD_DIGEST`].
     fn node_store_with_contributor(status: SignerStatus) -> (TrustStore, String) {
-        let node = Ed25519SigningKey::from_seed(&[3; 32]).verifying_key();
-        let contributor = Ed25519SigningKey::from_seed(&[4; 32]).verifying_key();
+        let node = Ed25519SigningKey::from_seed(&[3; 32]).public_key();
+        let contributor = Ed25519SigningKey::from_seed(&[4; 32]).public_key();
         let mut record = SignerRecord::new(
             &contributor,
             "contributor",

@@ -2162,8 +2162,8 @@ mod offline_fixture_tests {
                     activation_request_digest: authorization.activation_request_digest.clone(),
                     supervisor_runtime_hash: authorization.supervisor_runtime_hash.clone(),
                     guest_runtime_manifest_hash: authorization.guest_runtime_manifest_hash.clone(),
-                    owner_public_key_hex: hex::encode(owner.public_key().to_bytes()),
-                    controller_public_key_hex: hex::encode(node.public_key().to_bytes()),
+                    owner_public_key_hex: hex::encode(owner.public_key().raw_bytes()),
+                    controller_public_key_hex: hex::encode(node.public_key().raw_bytes()),
                     attachment_deadline_ms: authorization.attachment_deadline_ms,
                 },
                 &node,
@@ -2223,7 +2223,7 @@ mod offline_fixture_tests {
         bad_owner.assignment.owner_public_key_hex = hex::encode(
             Ed25519SigningKey::from_seed(&[42; 32])
                 .public_key()
-                .to_bytes(),
+                .raw_bytes(),
         );
         assert!(
             verify_signed_assignment_handoff(&canonical_json(&bad_owner).unwrap(), &signed)
@@ -2236,7 +2236,7 @@ mod offline_fixture_tests {
         );
         let mut renamed_controller = assignment.clone();
         renamed_controller.assignment.controller_public_key_hex =
-            hex::encode(owner.public_key().to_bytes());
+            hex::encode(owner.public_key().raw_bytes());
         assert!(
             verify_signed_assignment_handoff(
                 &canonical_json(&renamed_controller).unwrap(),

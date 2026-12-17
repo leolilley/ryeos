@@ -169,7 +169,7 @@ impl BackupManifest {
             self.kind,
             self.schema
         );
-        let expected = format!("fp:{}", lillux::sha256_hex(key.as_bytes()));
+        let expected = format!("fp:{}", lillux::sha256_hex(key.raw_bytes()));
         ensure!(
             self.source_node == expected,
             "credential_backup_signature: backup names `{}`, but its public identity is `{expected}`",
@@ -802,7 +802,7 @@ fn open_sealed_files(
     let node_key = lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(node_pem)
         .context("credential_backup_key_mismatch: the node signing key does not decode")?;
     ensure!(
-        lillux::crypto::fingerprint(&node_key.verifying_key()) == fingerprint,
+        lillux::crypto::fingerprint(&node_key.public_key()) == fingerprint,
         "credential_backup_key_mismatch: the sealed node signing key is not node fp:{fingerprint}"
     );
     if let Some(vault_text) = opened.get(PRIVATE_KEYS[1].1) {

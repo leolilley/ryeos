@@ -1298,7 +1298,7 @@ mod tests {
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &Ed25519SigningKey, dir: &std::path::Path) -> NodeIdentity {
-        let pem = sk.to_pkcs8_pem(Default::default()).unwrap();
+        let pem = sk.to_pkcs8_pem().unwrap();
         let key_path = dir.join("node_key.pem");
         std::fs::write(&key_path, pem.as_bytes()).unwrap();
         NodeIdentity::load(&key_path).unwrap()
@@ -2473,7 +2473,7 @@ mod tests {
     fn configured_operator_key_is_never_accepted_as_remote_node() {
         let (_tmp, _store_owner, state) = build_test_state();
         let operator_key = Ed25519SigningKey::from_seed(&[27u8; 32]);
-        let pem = operator_key.to_pkcs8_pem(Default::default()).unwrap();
+        let pem = operator_key.to_pkcs8_pem().unwrap();
         let operator_pem = _tmp.path().join("operator-27.pem");
         std::fs::write(&operator_pem, pem.as_bytes()).unwrap();
         let operator = NodeIdentity::load(&operator_pem).unwrap();

@@ -670,7 +670,7 @@ fn fixture() -> Result<Fixture> {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("qualification fixture", &scopes),
         "2026-09-29T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
@@ -871,8 +871,8 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(bundle);
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-        fingerprint: lillux::signature::compute_fingerprint(&signer.verifying_key()),
-        verifying_key: signer.verifying_key(),
+        fingerprint: lillux::signature::compute_fingerprint(&signer.public_key()),
+        verifying_key: signer.public_key(),
         label: Some("qualification fixture".into()),
     }]);
     let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];

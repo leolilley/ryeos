@@ -136,7 +136,7 @@ impl HomeRecord {
             "home record names bundle `{}`, not `{bundle_id}`",
             self.bundle_id
         );
-        let expected_signer = format!("fp:{}", lillux::sha256_hex(node_key.as_bytes()));
+        let expected_signer = format!("fp:{}", lillux::sha256_hex(node_key.raw_bytes()));
         anyhow::ensure!(
             self.signer == expected_signer,
             "home record was signed by `{}`, not this node (`{expected_signer}`)",

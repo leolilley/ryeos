@@ -961,8 +961,8 @@ impl RetainedExternalExecutionBinding {
         };
         let id = "fixture".to_owned();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer_verifying_key = key.public_key().to_bytes();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document).unwrap();
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -1116,8 +1116,8 @@ impl RetainedExternalExecutionBinding {
         })?;
         let id = "composed-test".to_owned();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer_verifying_key = key.public_key().to_bytes();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document)?;
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-21T00:00:00Z");
@@ -1246,7 +1246,7 @@ pub fn provision_installed_test_placement_credential(
     )?;
     ensure!(
         binding.signer == identity.fingerprint()
-            && binding.signer_verifying_key == identity.verifying_key().to_bytes(),
+            && binding.signer_verifying_key == identity.verifying_key().raw_bytes(),
         "test placement credential binding is not owned by the current node"
     );
     let access = binding.credential_access()?;
@@ -1494,7 +1494,7 @@ impl InstalledExternalExecutionBinding {
         binding.document.timeout_seconds = timeout_seconds;
         binding.document.validate().unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        assert_eq!(key.verifying_key().to_bytes(), binding.signer_verifying_key);
+        assert_eq!(key.public_key().to_bytes(), binding.signer_verifying_key);
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             &key,
@@ -2429,7 +2429,7 @@ mod persistent_placement_credential_tests {
         .unwrap();
         let mut binding = InstalledExternalExecutionBinding::test_fixture();
         binding.signer = identity.fingerprint().to_owned();
-        binding.signer_verifying_key = identity.verifying_key().to_bytes();
+        binding.signer_verifying_key = identity.verifying_key().raw_bytes();
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             identity.signing_key(),

@@ -194,8 +194,8 @@ fn signed_native_assignment(
         activation_request_digest: assignment.activation_request_digest.into(),
         supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
         guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-        owner_public_key_hex: hex::encode(owner.public_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
+        owner_public_key_hex: hex::encode(owner.public_key().raw_bytes()),
+        controller_public_key_hex: hex::encode(root.public_key().raw_bytes()),
         attachment_deadline_ms: assignment.attachment_deadline_ms,
     };
     let signed = sign_guest_occurrence_assignment(document, &root)?;

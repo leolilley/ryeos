@@ -97,10 +97,7 @@ impl AuthorizeClientRequest {
         .context("invalid ed25519 public key")?;
         // The key enters the authorized-key role: judge it from the key-role
         // table, keeping the typed refusal.
-        lillux::crypto::admit_key(
-            lillux::crypto::PublicKey::from_ed25519(public_key)?,
-            lillux::crypto::role::AUTHORIZED_KEY,
-        )?;
+        lillux::crypto::admit_key(public_key.clone(), lillux::crypto::role::AUTHORIZED_KEY)?;
         let scopes: Vec<String> = self
             .scopes
             .split(',')
@@ -476,7 +473,7 @@ fn reconcile_client_grant(
         bail!("remote grants require exact, non-wildcard scopes");
     }
     let fp = lillux::crypto::fingerprint(&params.public_key);
-    let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.raw_bytes());
 
     let now = lillux::time::iso8601_from_unix_secs(params.issued_at);
     // The grant is held by the identity the authorized key acts for.
@@ -778,10 +775,7 @@ admission_enabled: {admission_enabled}
         } else {
             std::fs::write(
                 &identity_path,
-                fallback_key
-                    .to_pkcs8_pem(Default::default())
-                    .unwrap()
-                    .as_bytes(),
+                fallback_key.to_pkcs8_pem().unwrap().as_bytes(),
             )
             .unwrap();
             ryeos_node_runtime::identity::NodeIdentity::load(&identity_path).unwrap()
@@ -855,7 +849,7 @@ admission_enabled: {admission_enabled}
     /// volume and through the daemon alike (both read this request).
     #[test]
     fn a_request_asking_for_offline_bind_is_refused() {
-        let key = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let error = serde_json::from_value::<AuthorizeClientRequest>(serde_json::json!({
             "public_key": base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
             "scopes": "ryeos.offline.node.allow-restart",
@@ -870,7 +864,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_can_emit_exact_scope_remote_principal_grant() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let result = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -900,7 +894,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_reports_and_requires_explicit_semantic_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let local = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -998,7 +992,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_maintains_remote_node_subject_without_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().public_key();
         let subject = AuthorizeClientSubject::RemoteNode {
             origin_site_id: "site:source".to_owned(),
         };
@@ -1122,7 +1116,7 @@ admission_enabled: {admission_enabled}
         let key = lillux::crypto::Ed25519SigningKey::generate();
         AuthorizeClientRequest {
             public_key: base64::engine::general_purpose::STANDARD
-                .encode(key.verifying_key().as_bytes()),
+                .encode(key.public_key().as_bytes()),
             scopes: scopes.to_owned(),
             label: "remote operator".to_owned(),
             merge_scopes: false,

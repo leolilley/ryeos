@@ -159,11 +159,7 @@ allow_loopback_http: true
         let identity_dir = app_root.join(".ryeos/node/identity");
         std::fs::create_dir_all(&identity_dir).unwrap();
         let identity_path = identity_dir.join("private_key.pem");
-        std::fs::write(
-            &identity_path,
-            key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),
-        )
-        .unwrap();
+        std::fs::write(&identity_path, key.to_pkcs8_pem().unwrap().as_bytes()).unwrap();
         ryeos_node_runtime::identity::NodeIdentity::load(&identity_path)
             .unwrap()
             .write_public_identity(&ryeos_engine::trust::node_public_identity_path(app_root))

@@ -8668,7 +8668,7 @@ mod tests {
 
     #[test]
     fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
-        let official = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+        let official = lillux::crypto::Ed25519SigningKey::generate();
         let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
             &official.verifying_key(),
         ));
@@ -8685,7 +8685,7 @@ mod tests {
 
     #[test]
     fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
-        let third_party = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+        let third_party = lillux::crypto::Ed25519SigningKey::generate();
         let root = node_with_bundle_signed_by(&third_party);
         let row = known_public_row(root.path());
         assert_eq!(

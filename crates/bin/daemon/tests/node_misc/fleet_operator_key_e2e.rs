@@ -106,7 +106,7 @@ fn init_report(app_root: &Path, home: &Path, key: &Path) -> Value {
 
 /// Every byte sequence of the key's private material a file could hold.
 fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
-    let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
+    let pem = key.to_pkcs8_pem().expect("encode key");
     let body: String = pem
         .lines()
         .filter(|line| !line.starts_with("-----"))

@@ -307,7 +307,7 @@ fn valid_signature_for_owner(
     else {
         return false;
     };
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     lillux::signature::is_valid_signature_for(
         &header.content_hash,
@@ -331,7 +331,7 @@ fn verify_published_unit(
     {
         bail!("source unit changed while signatures were being published");
     }
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     let mut seen = BTreeMap::new();
     for (entry, blob) in candidate.manifest.entries.iter().zip(&candidate.blobs) {
@@ -538,13 +538,13 @@ mod tests {
         )
         .unwrap();
         let header = header.unwrap();
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         assert!(lillux::signature::is_valid_signature_for(
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &key.verifying_key(),
+            &key.public_key(),
             &fingerprint,
         ));
     }

@@ -532,8 +532,8 @@ mod tests {
                 supervisor_runtime_hash: activation.supervisor_runtime_hash,
                 candidate_program_digest: "0".repeat(64),
                 channel_nonce: "9".repeat(64),
-                owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-                supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+                owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
+                supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
                 issued_at_ms: now,
                 execution_deadline_ms: now + 60_000,
                 expires_at_ms: now + 180_000,
@@ -693,7 +693,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
             .unwrap()
     }

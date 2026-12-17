@@ -399,7 +399,10 @@ fn open_store(
         identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let owner =
         crate::state_store::test_native::TestStateStore::open(root, signer, Arc::new(trust))
             .unwrap();
@@ -483,7 +486,7 @@ impl Loopback {
         let authority = access
             .decode(vault.ensure_external_channel_authority(&access).unwrap())
             .unwrap();
-        let owner_key = authority.owner_signing_key().to_bytes();
+        let owner_key = *authority.owner_signing_key().expose_seed();
 
         let retained = RetainedExternalExecutionBinding::test_fixture();
         let now = now_ms();
@@ -602,7 +605,7 @@ impl Loopback {
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
             owner_public_key: authority.owner_public_key(),
-            supervisor_public_key: STANDARD.encode(supervisor_key.verifying_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor_key.public_key().as_bytes()),
             issued_at_ms: issued - 1_000,
             execution_deadline_ms: issued + 59_000,
             expires_at_ms: issued + 120_000,

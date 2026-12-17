@@ -154,7 +154,7 @@ fn run_content_pin_prepared(
     )?;
 
     let signing_key = context.signing_key.clone();
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
     if !context.trust_store.is_trusted(&signer_fingerprint) {
         bail!("operator signing key is not trusted for this project");
     }
@@ -270,7 +270,7 @@ fn run_content_pin_prepared(
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &signing_key.verifying_key(),
+            &signing_key.public_key(),
             &signer_fingerprint,
         )
     });

@@ -864,8 +864,8 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     fx.node
         .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
         .unwrap();
-    let first = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
-    let second = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let first = Ed25519SigningKey::generate();
+    let second = Ed25519SigningKey::generate();
     let before = fx.facts()[FACT_TRUST_REGISTRY].clone();
 
     let (body, document) = trust_pin_body(&fx, &first);
@@ -930,7 +930,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     );
 
     // That signer, signing under its own grant, cannot pin a second.
-    let second = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let second = Ed25519SigningKey::generate();
     let (mut body, document) = operator_pin(&fx, &second);
     body.signer_fingerprint = fingerprint(&signer);
     body.signer_grant_digest = Some(grant);

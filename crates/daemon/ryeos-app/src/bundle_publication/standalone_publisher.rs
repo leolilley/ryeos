@@ -2180,7 +2180,7 @@ mod declared_publisher_tests {
         tool: &ObservedPublisherToolIdentity,
     ) -> BundlePublicationPolicy {
         use ryeos_bundle_publication_contract as contract;
-        let signer_key = publisher.verifying_key().to_bytes();
+        let signer_key = publisher.verifying_key().raw_bytes();
         let signer_fingerprint = lillux::crypto::fingerprint(publisher.verifying_key());
         BundlePublicationPolicy {
             schema: 2,

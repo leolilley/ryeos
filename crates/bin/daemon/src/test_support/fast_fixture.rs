@@ -1164,7 +1164,7 @@ fn write_pem_signing_key(path: &Path, sk: &Ed25519SigningKey) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     let pem = sk
-        .to_pkcs8_pem(Default::default())
+        .to_pkcs8_pem()
         .context("encode signing key to PKCS8 PEM")?;
     fs::write(path, pem.as_bytes()).with_context(|| format!("write {}", path.display()))?;
     Ok(())

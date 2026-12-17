@@ -627,7 +627,7 @@ impl StateStore {
             supervisor_runtime_hash: intent.supervisor_runtime_hash.clone(),
             guest_runtime_manifest_hash: contract.guest_runtime_manifest_hash.clone(),
             owner_public_key_hex: hex::encode(owner_bytes),
-            controller_public_key_hex: hex::encode(node_key.to_bytes()),
+            controller_public_key_hex: hex::encode(node_key.raw_bytes()),
             attachment_deadline_ms: intent.attachment_deadline_ms,
         };
         let signature = g.signer.sign(&assignment.signing_bytes()?);
@@ -641,7 +641,7 @@ impl StateStore {
         };
         signed.validate_shape()?;
         anyhow::ensure!(
-            signed.assignment.controller_public_key_hex == hex::encode(node_key.to_bytes())
+            signed.assignment.controller_public_key_hex == hex::encode(node_key.raw_bytes())
                 && signed.verify_controller_signature()? == node_key,
             "guest assignment does not verify under this node's own key"
         );

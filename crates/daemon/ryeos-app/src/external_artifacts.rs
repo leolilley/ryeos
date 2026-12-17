@@ -867,7 +867,7 @@ pub fn resolve_external_execution_artifacts(
                 bundle_manifest_digest: verified.body_digest.clone(),
                 signer_fingerprint: verified.signer_fingerprint.clone(),
                 signed_bundle_manifest: signed_manifest.signed_bytes,
-                bundle_verifying_key: verifier.verifying_key.to_bytes(),
+                bundle_verifying_key: verifier.verifying_key.raw_bytes(),
                 adapter: capture_declared_executable(
                     root,
                     node_trust_store,
@@ -1119,7 +1119,7 @@ mod tests {
     #[test]
     fn historical_lifecycle_roles_and_specs_must_match_signed_bundle() {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[31u8; 32]);
-        let verifier = signing_key.verifying_key();
+        let verifier = signing_key.public_key();
         let target = "x86_64-unknown-linux-gnu";
         let spec_bytes = b"{}";
         let spec_hash = lillux::sha256_hex(spec_bytes);

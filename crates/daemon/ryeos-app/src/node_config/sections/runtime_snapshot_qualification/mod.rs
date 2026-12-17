@@ -321,8 +321,8 @@ impl InstalledRuntimeSnapshotQualificationBinding {
             BTreeMap::new(),
         );
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        fixture.signer = lillux::signature::compute_fingerprint(&key.verifying_key());
-        fixture.signer_verifying_key = key.verifying_key().to_bytes();
+        fixture.signer = lillux::signature::compute_fingerprint(&key.public_key());
+        fixture.signer_verifying_key = key.public_key().to_bytes();
         let signed = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&fixture.document).unwrap(),
             &key,

@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn classify_trust_does_not_trust_tampered_signed_content() {
         let signing_key = Ed25519SigningKey::from_seed(&[11u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let verifying_key = signing_key.public_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         let trust_store = TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fingerprint.clone(),
@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn classify_trust_of_source_shows_a_signer_only_for_a_pinned_key() {
         let signing_key = Ed25519SigningKey::from_seed(&[12u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let verifying_key = signing_key.public_key();
         let fingerprint = compute_fingerprint(&verifying_key);
         let envelope = SignatureEnvelope {
             prefix: "#".into(),

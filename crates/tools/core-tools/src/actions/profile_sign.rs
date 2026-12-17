@@ -43,7 +43,7 @@ pub fn profile_sign(profile: &Path, signing_key: &Ed25519SigningKey) -> Result<P
     let parsed: NodeInitProfile = serde_yaml::from_str(&body)
         .with_context(|| format!("parse init profile {}", profile.display()))?;
     parsed.validate(&NodePolicyTable::new(), profile)?;
-    let signer_fingerprint = compute_fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = compute_fingerprint(&signing_key.public_key());
     let signed =
         lillux::signature::try_sign_content_with_options(&body, signing_key, "#", None, false)?;
     // Ed25519 is deterministic and the signature covers the body hash only, so
@@ -88,7 +88,7 @@ mod tests {
 
     fn store_for(key: &Ed25519SigningKey) -> TrustStore {
         use base64::Engine as _;
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         TrustStore::from_signer_entries(&[TrustedSignerEntry {
             fingerprint: compute_fingerprint(&vk),
             public_key: format!(
@@ -145,7 +145,7 @@ mod tests {
         assert!(report.changed);
         assert_eq!(
             report.signer_fingerprint,
-            compute_fingerprint(&signer.verifying_key())
+            compute_fingerprint(&signer.public_key())
         );
         let signed = std::fs::read_to_string(&path).unwrap();
         assert!(verify(&signed, &store_for(&signer)));

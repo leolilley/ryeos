@@ -12175,7 +12175,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         // The owner holds this root's operator lock; the controller lifetime
         // is a lease on that same lock.
         let store_owner =
@@ -12442,7 +12445,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let reopened_owner =
             crate::state_store::test_native::TestStateStore::open(&root, signer, Arc::new(trust))
                 .unwrap();
@@ -14539,7 +14545,7 @@ mod tests {
             channel_nonce: "8".repeat(64),
             owner_public_key: reservation.channel_owner_public_key.clone(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now,
@@ -14555,7 +14561,7 @@ mod tests {
         assert!(!existing_external_channel_matches(None, &reservation, &occurrence).unwrap());
         let mut substituted = binding;
         substituted.owner_public_key = ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[64; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[64; 32]).public_key(),
         )
         .unwrap();
         assert!(
@@ -14582,10 +14588,8 @@ mod tests {
             &occurrence,
             &program,
             &retained.backend_contract(),
-            &ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
-            )
-            .unwrap(),
+            &ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
+                .unwrap(),
             lillux::time::timestamp_millis(),
             "8".repeat(64),
         )
@@ -14659,10 +14663,8 @@ mod tests {
             &occurrence,
             &program,
             &contract,
-            &ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
-            )
-            .unwrap(),
+            &ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
+                .unwrap(),
             lillux::time::timestamp_millis(),
             "8".repeat(64),
         )
@@ -14850,9 +14852,9 @@ mod tests {
                     supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
                     guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
                     owner_public_key_hex: hex::encode(
-                        authority.owner_signing_key().verifying_key().to_bytes(),
+                        authority.owner_signing_key().public_key().to_bytes(),
                     ),
-                    controller_public_key_hex: hex::encode(root.verifying_key().to_bytes()),
+                    controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
                     attachment_deadline_ms: assignment.attachment_deadline_ms,
                 },
                 &root,
@@ -16230,7 +16232,7 @@ mod tests {
             channel_nonce: "8".repeat(64),
             owner_public_key: reservation.channel_owner_public_key.clone(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now,
@@ -16347,7 +16349,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         let contacted_owner =
             crate::state_store::test_native::TestStateStore::open(&root, signer, Arc::new(trust))
                 .unwrap();

@@ -317,7 +317,7 @@ pub(super) fn sign_bundle_items_with_trust_in_place(
     base_trust_store: Option<&TrustStore>,
 ) -> Result<SignBundleReport> {
     let bundle_name = read_bundle_source_name(source)?;
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
 
     // 1. Build a TrustStore seeded with the author's key plus any
     //    caller-provided registry/dependency trust.

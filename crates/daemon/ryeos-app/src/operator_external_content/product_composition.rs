@@ -1448,8 +1448,8 @@ mod tests {
         let core = ryeos_engine::test_support::core_bundle_root();
         let roots = vec![core.clone(), bundle];
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&signer.verifying_key()),
-            verifying_key: signer.verifying_key(),
+            fingerprint: lillux::signature::compute_fingerprint(&signer.public_key()),
+            verifying_key: signer.public_key(),
             label: Some("product fixture".into()),
         }]);
         let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(

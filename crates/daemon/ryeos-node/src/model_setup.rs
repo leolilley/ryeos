@@ -206,8 +206,8 @@ mod tests {
         let root = temp.path().to_path_buf();
         let key_path = root.join(".ryeos/node/operator/signing/private_key.pem");
         fs::create_dir_all(key_path.parent().expect("key parent")).expect("key directory");
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
-        let pem = key.to_pkcs8_pem(Default::default()).expect("encode key");
+        let key = lillux::crypto::Ed25519SigningKey::generate();
+        let pem = key.to_pkcs8_pem().expect("encode key");
         lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
         (temp, root)
     }

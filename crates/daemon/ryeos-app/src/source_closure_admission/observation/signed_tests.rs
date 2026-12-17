@@ -161,7 +161,7 @@ external_content:
         let mut roots = vec![core.clone()];
         roots.extend(workflow.iter().cloned());
         roots.push(self.bundle.clone());
-        let key = self.signer.verifying_key();
+        let key = self.signer.public_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&key),
             verifying_key: key,
@@ -288,7 +288,7 @@ fn signed_observer_matches_admission_and_preserves_missing_helpers_without_write
     assert!(!observed.bundle_generation_identity.is_empty());
     assert_eq!(
         observed.publisher_fingerprint,
-        lillux::signature::compute_fingerprint(&fixture.signer.verifying_key())
+        lillux::signature::compute_fingerprint(&fixture.signer.public_key())
     );
     assert_eq!(
         observed.expected_source_content_manifest_hash.as_deref(),

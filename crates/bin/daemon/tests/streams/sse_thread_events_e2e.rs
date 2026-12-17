@@ -467,7 +467,7 @@ async fn sse_thread_events_returns_404_for_non_owner() {
     // verifier accepts the second key's request. That puts the
     // request through the source's principal-mismatch branch, which
     // is the path we want to assert returns 404 (not 401).
-    let other_sk = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let other_sk = Ed25519SigningKey::generate();
     let (_keep, h, _user_sk, node_fp, thread_id) =
         boot_and_run_directive_with_extra_keys(std::slice::from_ref(&other_sk)).await;
 

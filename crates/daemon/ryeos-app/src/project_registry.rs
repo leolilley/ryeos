@@ -464,7 +464,7 @@ mod quarantine_skip_tests {
         let app = tempfile::tempdir().unwrap();
         let root = projects_dir(app.path());
         std::fs::create_dir_all(&root).unwrap();
-        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]).public_key();
         std::fs::write(root.join(".ryeos-quarantine.4242.1.YS5qc29u"), "q").unwrap();
         assert!(load_registrations(app.path(), &key).unwrap().is_empty());
         std::fs::write(root.join(".ryeos-quarantine.4242.01.YS5qc29u"), "q").unwrap();

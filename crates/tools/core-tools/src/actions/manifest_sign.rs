@@ -80,7 +80,7 @@ fn manifest_sign_in_place(
         generate_and_sign_manifest_in_place(bundle_source, effective_name, signing_key)
             .context("manifest generation failed")?;
 
-    let author_fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let author_fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
 
     Ok(ManifestSignReport {
         bundle_source: bundle_source.to_path_buf(),

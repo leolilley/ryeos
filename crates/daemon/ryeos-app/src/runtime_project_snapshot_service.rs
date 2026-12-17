@@ -839,12 +839,12 @@ mod tests {
         let added = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]);
         let added_key = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&added.verifying_key())
+            lillux::signature::compute_fingerprint(&added.public_key())
         );
         let stranger = lillux::crypto::Ed25519SigningKey::from_seed(&[0x62; 32]);
         let stranger_key = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&stranger.verifying_key())
+            lillux::signature::compute_fingerprint(&stranger.public_key())
         );
         let mut engine = (*state.engine).clone();
         engine.trust_store = engine.trust_store.with_pinned_record_for_tests(

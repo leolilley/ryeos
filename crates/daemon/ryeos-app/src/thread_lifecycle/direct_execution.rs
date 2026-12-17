@@ -5218,8 +5218,8 @@ mod tests {
         .unwrap();
         let kind_trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: Some("isolated current tool contract fixture".into()),
             },
         ]);
@@ -5787,8 +5787,8 @@ execution:
         .unwrap();
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -6101,7 +6101,7 @@ execution:
         .unwrap();
         let body = serde_yaml::to_string(&descriptor).unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
-        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer_fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let raw_content_digest = lillux::signature::content_hash(&body);
         let descriptor_path = root.path().join("protocol.yaml");
         std::fs::write(
@@ -6121,7 +6121,7 @@ execution:
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: signer_fingerprint,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

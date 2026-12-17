@@ -91,7 +91,7 @@ impl ArchiveManifest {
             "archive schema {} is not the supported schema {ARCHIVE_SCHEMA}",
             self.schema
         );
-        let expected = format!("fp:{}", lillux::sha256_hex(key.as_bytes()));
+        let expected = format!("fp:{}", lillux::sha256_hex(key.raw_bytes()));
         ensure!(
             self.source_node == expected,
             "archive was signed by `{}`, not by the key offered (`{expected}`)",

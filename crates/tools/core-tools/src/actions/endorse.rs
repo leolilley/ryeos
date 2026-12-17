@@ -185,7 +185,7 @@ mod tests {
 
     fn record(key: &Ed25519SigningKey, role: SignerRole, scope: SignerScope) -> SignerRecord {
         let mut record =
-            SignerRecord::new(&key.verifying_key(), "t", role, scope, SignerStatus::Active);
+            SignerRecord::new(&key.public_key(), "t", role, scope, SignerStatus::Active);
         record.event = "e".repeat(64);
         record
     }
@@ -222,11 +222,9 @@ mod tests {
             SignerRole::Authoring,
             SignerScope::authoring_default(),
         ));
-        let trust = TrustStore::from_registry(
-            Ed25519SigningKey::from_seed(&[1; 32]).verifying_key(),
-            records,
-        )
-        .unwrap();
+        let trust =
+            TrustStore::from_registry(Ed25519SigningKey::from_seed(&[1; 32]).public_key(), records)
+                .unwrap();
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
         let kind_roots: Vec<_> = std::iter::once(&core)

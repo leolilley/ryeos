@@ -195,7 +195,7 @@ mod tests {
         let (tmp, owner, state) = crate::test_support::build_test_state();
         // The fixture directories and store owner live as long as the guard.
         let guard: Box<dyn std::any::Any> = Box::new((owner, tmp));
-        let grantee = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+        let grantee = lillux::crypto::Ed25519SigningKey::generate();
         let public = grantee.verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         ryeos_node_runtime::identity::create_authorized_key_toml(

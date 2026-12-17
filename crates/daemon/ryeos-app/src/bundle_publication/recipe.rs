@@ -743,7 +743,7 @@ mod tests {
     fn substrate_recipe_response_rejects_other_receipts_and_bodies() {
         let request = substrate_request();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
-        let publisher = lillux::crypto::fingerprint(&key.verifying_key());
+        let publisher = lillux::crypto::fingerprint(&key.public_key());
         let body = request.config_body().unwrap();
         let signed = lillux::signature::sign_content(&body, &key, "#", None);
         let response = json!({

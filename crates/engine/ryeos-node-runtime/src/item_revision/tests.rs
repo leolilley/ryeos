@@ -43,7 +43,7 @@ fn trust_with(node: &NodeIdentity, keys: &[(&Ed25519SigningKey, SignerRole)]) ->
         .iter()
         .map(|(key, role)| {
             SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 *role,
                 match role {
@@ -185,7 +185,7 @@ fn author_upsert_and_remove_chain_by_digest() {
         Some(
             format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&f.authoring.verifying_key())
+                lillux::signature::compute_fingerprint(&f.authoring.public_key())
             )
             .as_str()
         )

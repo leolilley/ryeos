@@ -6,7 +6,7 @@ use super::*;
 
 fn capsule_with_origin(origin: Option<&str>) -> ryeos_state::objects::AdmittedLaunchCapsule {
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
-    let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+    let fingerprint = lillux::crypto::fingerprint(&key.public_key());
     let mut capsule = rooted_bundle_proof_fixture(&key, &fingerprint);
     capsule.evaluator_origin_chain = origin.map(str::to_owned);
     capsule

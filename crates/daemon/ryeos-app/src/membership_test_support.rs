@@ -98,7 +98,7 @@ pub fn retain_claimed_token(
 pub fn register_member_key(state: &AppState, seed: u8, class: &str, scopes: &[String]) -> String {
     use base64::Engine as _;
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-    let verifying_key = key.verifying_key();
+    let verifying_key = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     let granted_by = retain_claimed_token(
         state,

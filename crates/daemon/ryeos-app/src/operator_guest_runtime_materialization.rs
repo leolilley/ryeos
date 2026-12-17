@@ -402,7 +402,7 @@ fn verify_retained_executor_source(
     let signed_ref = std::str::from_utf8(signed_manifest_ref)?;
     let verified_ref = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         signed_ref,
-        |fingerprint| (fingerprint == signer.signer_fingerprint).then_some(key),
+        |fingerprint| (fingerprint == signer.signer_fingerprint).then_some(key.clone()),
         TrustClass::TrustedBundle,
     )?;
     ensure!(
@@ -606,7 +606,7 @@ pub fn prepare_current_guest_owner_runtime(
                     verifying_key: format!(
                         "ed25519:{}",
                         base64::engine::general_purpose::STANDARD
-                            .encode(key.verifying_key.to_bytes())
+                            .encode(key.verifying_key.raw_bytes())
                     ),
                 })
             })
@@ -716,7 +716,7 @@ mod tests {
     impl ryeos_state::Signer for FixtureNodeSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.key.sign(data).to_bytes().to_vec()
+            self.key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
@@ -724,7 +724,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.key.verifying_key())
+            lillux::crypto::PublicKey::from_ed25519(self.key.public_key())
                 .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
@@ -816,13 +816,13 @@ mod tests {
         let node_signer = FixtureNodeSigner {
             key: Ed25519SigningKey::from_seed(&[7u8; 32]),
             fingerprint: lillux::crypto::fingerprint(
-                &Ed25519SigningKey::from_seed(&[7u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[7u8; 32]).public_key(),
             ),
         };
         source.node_site_id = format!("site:{}", node_signer.fingerprint);
         source.operator_authority.origin_site_id = source.node_site_id.clone();
         let signing_key = Ed25519SigningKey::from_seed(&[11u8; 32]);
-        let verifier = signing_key.verifying_key();
+        let verifier = signing_key.public_key();
         let payload = b"exact owner bytes";
         source.owner_executable_sha256 = lillux::sha256_hex(payload);
         source.recipe_publisher_fingerprint = lillux::crypto::fingerprint(&verifier);
@@ -1146,7 +1146,7 @@ mod tests {
             retained::verify_testimony(
                 &cas,
                 &attestation,
-                &Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key(),
+                &Ed25519SigningKey::from_seed(&[9u8; 32]).public_key(),
             )
             .is_err()
         );
@@ -1220,7 +1220,7 @@ mod tests {
     #[test]
     fn retained_recipe_rechecks_exact_signature_without_live_bundle() {
         let key = Ed25519SigningKey::from_seed(&[21u8; 32]);
-        let verifier = key.verifying_key();
+        let verifier = key.public_key();
         let body = "kind: config\nvalue: exact\n";
         let signed =
             lillux::signature::sign_content_at(body, &key, "#", None, "2026-09-29T00:00:00Z");
@@ -1309,10 +1309,10 @@ mod tests {
             true,
         );
         let signer = RetainedBundleSignerKey {
-            signer_fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            signer_fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             verifying_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
             ),
         };
         let item = RetainedSignedBundleItem {

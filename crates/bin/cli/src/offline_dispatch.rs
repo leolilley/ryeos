@@ -1432,7 +1432,7 @@ mod tests {
                  limits:\n  open_files: 128\n  stdout_bytes: 8388608\n  stderr_bytes: 8388608\n  verified_artifact_file_bytes: 67108864\n  verified_artifact_total_bytes: 268435456\n  verified_artifact_files: 4096\n",
             )
             .unwrap();
-            let pem = node_key.to_pkcs8_pem(Default::default()).unwrap();
+            let pem = node_key.to_pkcs8_pem().unwrap();
             std::fs::write(node_identity_dir.join("private_key.pem"), pem.as_bytes()).unwrap();
             ryeos_engine::test_support::pin_signer(
                 &system,

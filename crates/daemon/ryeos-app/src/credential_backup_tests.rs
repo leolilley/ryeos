@@ -90,9 +90,7 @@ fn node() -> Node {
     std::fs::create_dir_all(operator_path.parent().unwrap()).unwrap();
     std::fs::write(
         &operator_path,
-        lillux::crypto::EncodePrivateKey::to_pkcs8_pem(&operator_key, Default::default())
-            .unwrap()
-            .as_bytes(),
+        operator_key.to_pkcs8_pem().unwrap().as_bytes(),
     )
     .unwrap();
     node

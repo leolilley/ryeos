@@ -704,8 +704,8 @@ pub fn accept_testimony_for_owner(
         product_source,
         acceptance_policy_ref: verified.body.acceptance_policy_ref.clone(),
         acceptance_policy_digest: policy.digest()?,
-        attester_verifying_key: grant.key.to_bytes(),
-        origin_node_verifying_key: origin_node_key.to_bytes(),
+        attester_verifying_key: grant.key.raw_bytes(),
+        origin_node_verifying_key: origin_node_key.raw_bytes(),
         accepted_claims: accepted.claims.clone(),
         rederived: verified.lane().rederived(),
         asserted: verified.lane().asserted(),
@@ -1489,7 +1489,7 @@ fn find_received_acceptance(
         ) else {
             continue;
         };
-        if received.origin_verifying_key != origin_key.to_bytes() {
+        if received.origin_verifying_key != origin_key.raw_bytes() {
             continue;
         }
         let Ok(admission_value) =
@@ -1643,7 +1643,7 @@ mod tests {
     impl KeySigner {
         fn new(seed: u8) -> Self {
             let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let fingerprint = lillux::crypto::fingerprint(&key.public_key());
             Self(key, fingerprint)
         }
     }
@@ -1651,13 +1651,13 @@ mod tests {
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            lillux::crypto::PublicKey::from_ed25519(self.0.verifying_key())
+            lillux::crypto::PublicKey::from_ed25519(self.0.public_key())
                 .expect("a verifying key derived from a signing key is a valid public key")
         }
     }
@@ -1720,8 +1720,8 @@ mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: "b".repeat(64),
-            attester_verifying_key: attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: origin_node.verifying_key().to_bytes(),
+            attester_verifying_key: attester.verifying_key().raw_bytes(),
+            origin_node_verifying_key: origin_node.verifying_key().raw_bytes(),
             accepted_claims: body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),

@@ -380,7 +380,7 @@ fn admit_signed_production(
         id: id.to_owned(),
         document,
         signer,
-        signer_verifying_key: identity.verifying_key().to_bytes(),
+        signer_verifying_key: identity.verifying_key().raw_bytes(),
         signed_source: signed.into(),
         digest,
     })

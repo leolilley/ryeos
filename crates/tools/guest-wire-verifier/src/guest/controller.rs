@@ -865,7 +865,7 @@ mod tests {
             guest_input_identity,
             guest_inputs,
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &owner.verifying_key(),
+                &owner.public_key(),
             )
             .unwrap(),
             bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),

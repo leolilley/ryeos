@@ -1696,7 +1696,7 @@ impl RuntimeDb {
             );
             ensure!(
                 ryeos_state::external_execution::encode_channel_public_key(
-                    &signing_key.verifying_key()
+                    &signing_key.public_key()
                 )? == binding.owner_public_key,
                 "protected external readiness signer changed its channel binding"
             );
@@ -3249,8 +3249,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash.clone(),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -3369,7 +3369,7 @@ pub(super) mod tests {
             owner_public_key: reservation.channel_owner_public_key.clone(),
             supervisor_public_key: STANDARD.encode(
                 Ed25519SigningKey::from_seed(&[23; 32])
-                    .verifying_key()
+                    .public_key()
                     .as_bytes(),
             ),
             issued_at_ms: now,
@@ -4861,8 +4861,8 @@ pub(super) mod tests {
             supervisor_runtime_hash: activation.supervisor_runtime_hash,
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "9".repeat(64),
-            owner_public_key: STANDARD.encode(owner.verifying_key().as_bytes()),
-            supervisor_public_key: STANDARD.encode(supervisor.verifying_key().as_bytes()),
+            owner_public_key: STANDARD.encode(owner.public_key().as_bytes()),
+            supervisor_public_key: STANDARD.encode(supervisor.public_key().as_bytes()),
             issued_at_ms: now,
             execution_deadline_ms: now + 60_000,
             expires_at_ms: now + 120_000,
@@ -7509,7 +7509,7 @@ pub(super) mod tests {
         db.register_external_execution_channel(&binding).unwrap();
         let mut wrong = binding.clone();
         wrong.supervisor_public_key = ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::generate_signing_key().verifying_key(),
+            &lillux::crypto::generate_signing_key().public_key(),
         )
         .unwrap();
         assert!(db.register_external_execution_channel(&wrong).is_err());

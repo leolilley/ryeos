@@ -3684,7 +3684,7 @@ fn load_or_create_operator_key(
             .map_err(|_| anyhow!("derive operator signing seed"))?;
         let signing_key = Ed25519SigningKey::from_seed(&seed);
         let pem = signing_key
-            .to_pkcs8_pem(Default::default())
+            .to_pkcs8_pem()
             .map_err(|error| anyhow!("encode generated operator key: {error}"))?;
         lillux::atomic_write_private(path, pem.as_bytes())
             .map_err(|error| anyhow!("write generated operator key {}: {error}", path.display()))?;

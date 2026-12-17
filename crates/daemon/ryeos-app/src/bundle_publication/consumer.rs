@@ -218,14 +218,14 @@ impl CurrentConsumerPublicationPolicy {
         Ok(Self {
             namespace: namespace.to_owned(),
             publisher_fingerprint: catalog.publisher_fingerprint.clone(),
-            publisher_key: publisher.verifying_key,
+            publisher_key: publisher.verifying_key.clone(),
             publisher_trust: trust_store.restricted_to(&catalog.publisher_fingerprint),
             generation_claim: catalog.generation_claim.clone(),
             set_claim: catalog.set_claim.clone(),
             catalog_claim: catalog.catalog_publication_claim.clone(),
             publication_policy: catalog.policy.clone(),
             operator_fingerprint: operator_fingerprint.to_owned(),
-            operator_key: operator.verifying_key,
+            operator_key: operator.verifying_key.clone(),
             release_proof_policy,
         })
     }
@@ -1065,8 +1065,8 @@ mod tests {
         status: ryeos_engine::trust::SignerStatus,
         held: &[&Attestation],
     ) -> (ryeos_engine::trust::TrustStore, String) {
-        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key();
-        let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[52; 32]).verifying_key();
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key();
+        let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[52; 32]).public_key();
         let mut record = ryeos_engine::trust::SignerRecord::new(
             &publisher,
             "catalog-publisher",

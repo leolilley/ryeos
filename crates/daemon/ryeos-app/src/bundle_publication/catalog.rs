@@ -925,9 +925,12 @@ mod transport_binding_tests {
         let mut trust = ryeos_state::TrustStore::new();
         trust.insert(
             publisher.fingerprint().to_owned(),
-            *publisher.verifying_key(),
+            publisher.verifying_key().clone(),
         );
-        trust.insert(uploader.fingerprint().to_owned(), *uploader.verifying_key());
+        trust.insert(
+            uploader.fingerprint().to_owned(),
+            uploader.verifying_key().clone(),
+        );
         let policy = BundlePublicationPolicy {
             schema: 2,
             catalogs: vec![],

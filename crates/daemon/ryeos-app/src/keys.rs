@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn an_ed25519_key_reads_and_keeps_its_fingerprint() {
         let signing = lillux::crypto::signing_key_from_seed(&[9u8; 32]);
-        let verifying = signing.verifying_key();
+        let verifying = signing.public_key();
         let text = format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())

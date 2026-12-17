@@ -136,7 +136,7 @@ pub(crate) fn load_offline_authoring(
         Arc::clone(&isolation),
     )?;
     ensure_operator_key_is_trusted(&node_trust_store, signing_key)?;
-    let signing_key = Ed25519SigningKey::from_seed(&signing_key.to_bytes());
+    let signing_key = signing_key.clone();
     Ok(OfflineAuthoring {
         isolation,
         kinds,
@@ -252,7 +252,7 @@ fn ensure_operator_key_is_trusted(
     trust_store: &TrustStore,
     signing_key: &Ed25519SigningKey,
 ) -> Result<()> {
-    let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
     if !trust_store.is_trusted(&fingerprint) {
         bail!("operator signing key is not trusted for this project");
     }
@@ -1222,7 +1222,7 @@ pub(super) fn sign_in_place_with_key(
         bail!("sign refuses a source item with set-id or sticky permission bits");
     }
     let incumbent_mode = observation.permission_mode()?;
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
 
     let (stripped, _) = lillux::signature::strip_canonical_signature_with_envelope(
@@ -1511,7 +1511,7 @@ mod tests {
     use rand::rngs::OsRng;
 
     fn live_bundle_engine(operator: &Ed25519SigningKey) -> ryeos_engine::engine::Engine {
-        let operator_vk = operator.verifying_key();
+        let operator_vk = operator.public_key();
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: lillux::signature::compute_fingerprint(
@@ -1634,7 +1634,7 @@ mod tests {
         assert_eq!(bodies.len(), 3);
         let fingerprint = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         );
         assert!(bodies.iter().all(|body| {
             body.actor.fingerprint == fingerprint
@@ -1813,13 +1813,13 @@ mod tests {
                 .unwrap();
         assert_eq!(stripped, body);
         let header = header.unwrap();
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         assert!(lillux::signature::is_valid_signature_for(
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &stripped,
-            &key.verifying_key(),
+            &key.public_key(),
             &fingerprint,
         ));
         assert!(signed.contains("\r\nversion: \"1.0.0\"\r\n"));

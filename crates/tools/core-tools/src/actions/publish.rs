@@ -298,8 +298,7 @@ fn run_publish_in_place(
         (None, false)
     };
 
-    let author_fingerprint =
-        lillux::signature::compute_fingerprint(&opts.signing_key.verifying_key());
+    let author_fingerprint = lillux::signature::compute_fingerprint(&opts.signing_key.public_key());
 
     Ok(PublishReport {
         bundle_source: bundle_source.to_path_buf(),
@@ -447,7 +446,7 @@ fn already_signed_for_body(
     let Some(header) = lillux::signature::parse_signature_line(first_line, prefix, suffix) else {
         return false;
     };
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     lillux::signature::is_valid_signature_for(
         &header.content_hash,
@@ -913,7 +912,7 @@ fn write_publisher_trust_doc(
     signing_key: &Ed25519SigningKey,
     owner: &str,
 ) -> Result<(PathBuf, bool)> {
-    let vk = signing_key.verifying_key();
+    let vk = signing_key.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 

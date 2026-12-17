@@ -393,7 +393,7 @@ async fn thread_tail_descriptor_defaults_to_braid() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn thread_tail_descriptor_denied_for_non_owner() {
-    let other_sk = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let other_sk = Ed25519SigningKey::generate();
     let (_keep, h, _user_sk, node_fp, thread_id, project_path) =
         boot_and_run_directive(std::slice::from_ref(&other_sk)).await;
 

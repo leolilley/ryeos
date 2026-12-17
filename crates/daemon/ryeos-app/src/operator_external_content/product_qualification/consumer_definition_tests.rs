@@ -53,7 +53,7 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(codex);
     roots.push(test_bundle);
-    let verifier = signer.verifying_key();
+    let verifier = signer.public_key();
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
         fingerprint: lillux::signature::compute_fingerprint(&verifier),
         verifying_key: verifier,
@@ -423,7 +423,7 @@ product_qualification_policy:
     roots.extend(workflow.iter().cloned());
     roots.push(codex);
     roots.push(test_bundle);
-    let verifier = signer.verifying_key();
+    let verifier = signer.public_key();
     let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
         fingerprint: lillux::signature::compute_fingerprint(&verifier),
         verifying_key: verifier,
@@ -494,7 +494,7 @@ product_qualification_policy:
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "fixture operator",
             &["ryeos.execute.service.node/status".into()],

@@ -33,7 +33,7 @@ struct Keys {
 
 fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "seat-authority-test",
         SignerRole::ProjectAuthor,
         SignerScope::authoring_default(),
@@ -42,7 +42,7 @@ fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
 }
 
 fn fp(key: &Ed25519SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+    compute_fingerprint(&key.public_key())
 }
 
 fn solo(fingerprint: &str) -> PrincipalId {
@@ -53,7 +53,7 @@ fn solo(fingerprint: &str) -> PrincipalId {
 }
 
 fn keys() -> Keys {
-    let node = Ed25519SigningKey::from_seed(&[1u8; 32]).verifying_key();
+    let node = Ed25519SigningKey::from_seed(&[1u8; 32]).public_key();
     let alpha_root = Ed25519SigningKey::from_seed(&[2u8; 32]);
     let alpha_now = Ed25519SigningKey::from_seed(&[3u8; 32]);
     let beta = Ed25519SigningKey::from_seed(&[4u8; 32]);

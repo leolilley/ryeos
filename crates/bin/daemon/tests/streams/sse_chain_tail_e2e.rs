@@ -350,7 +350,7 @@ async fn chain_tail_tails_root_chain_and_delivers_terminal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chain_tail_returns_404_for_non_owner() {
-    let other_sk = Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+    let other_sk = Ed25519SigningKey::generate();
     let (_keep, h, _user_sk, node_fp, thread_id) =
         boot_and_run_directive_with_extra_keys(std::slice::from_ref(&other_sk)).await;
 

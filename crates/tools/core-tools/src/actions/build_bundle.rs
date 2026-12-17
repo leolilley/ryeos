@@ -94,7 +94,7 @@ pub(super) fn rebuild_bundle_manifest_in_place(
 
     let cas = CasStore::new(cas_root);
 
-    let fp = compute_fingerprint(&signing_key.verifying_key());
+    let fp = compute_fingerprint(&signing_key.public_key());
 
     let mut all_entries: HashMap<String, String> = HashMap::new();
     let mut report_entries: Vec<RebuiltEntry> = Vec::new();
@@ -317,7 +317,7 @@ fn already_signed_manifest_ref(
     expected_manifest_hash: &str,
     signing_key: &Ed25519SigningKey,
 ) -> bool {
-    let verifying_key = signing_key.verifying_key();
+    let verifying_key = signing_key.public_key();
     let fingerprint = compute_fingerprint(&verifying_key);
     ryeos_engine::executor_resolution::verify_signed_manifest_ref_in_domain(
         existing,
@@ -572,8 +572,7 @@ mod tests {
         let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
             &signed_ref,
             |candidate| {
-                (candidate == compute_fingerprint(&key.verifying_key()))
-                    .then_some(key.verifying_key())
+                (candidate == compute_fingerprint(&key.public_key())).then_some(key.public_key())
             },
             ryeos_engine::resolution::TrustClass::TrustedBundle,
         )
@@ -626,8 +625,8 @@ mod tests {
 
     fn trust_of(key: &Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: compute_fingerprint(&key.verifying_key()),
-            verifying_key: key.verifying_key(),
+            fingerprint: compute_fingerprint(&key.public_key()),
+            verifying_key: key.public_key(),
             label: None,
         }])
     }

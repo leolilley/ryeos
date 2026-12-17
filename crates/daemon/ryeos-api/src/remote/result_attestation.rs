@@ -169,7 +169,7 @@ mod tests {
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
         let key = Ed25519SigningKey::from_seed(&[seed; 32]);
-        let pem = key.to_pkcs8_pem(Default::default()).unwrap();
+        let pem = key.to_pkcs8_pem().unwrap();
         let path = dir.join(format!("node-{seed}.pem"));
         std::fs::write(&path, pem.as_bytes()).unwrap();
         NodeIdentity::load(&path).unwrap()

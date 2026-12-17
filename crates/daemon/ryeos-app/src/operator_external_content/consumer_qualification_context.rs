@@ -847,7 +847,7 @@ product_qualification_policy:
         roots.extend(workflow.iter().cloned());
         roots.push(codex);
         roots.push(test_bundle);
-        let verifier = signer.verifying_key();
+        let verifier = signer.public_key();
         let trust = crate::state::test_support::live_trust_store_with(vec![TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&verifier),
             verifying_key: verifier,
