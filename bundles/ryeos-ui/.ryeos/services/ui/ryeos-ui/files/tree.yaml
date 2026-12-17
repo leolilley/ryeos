@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:836676779368c6148572f2674aee0b159a79cf64fcaa3e74d079c5fbe5787f3c:LbAZi3D7LWw2RLQnhFqjkT545zksSVm34Ng1O5KMlJ7lKMARwkcX/n1pdXAN3A044+d46puD4l+ss9JVZjoOCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:ba44d36a030befac9abf99265d7a35ebadbba7a0443bc28d02e5f5a91585d8eb:UeddeMfphHLmeeFy8aslVCCVXlmqyazAPPehheaYYtVqxHPWr43Z04bCujK80RyL7pho6F86wHT0xKizW3mOBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/tree"]
 name: ryeos-ui/files/tree
 version: "1.0.0"
 description: Bounded file-space tree snapshot for RyeOS UI — constrained to session project roots with traversal caps and built-in heavy-directory skips.

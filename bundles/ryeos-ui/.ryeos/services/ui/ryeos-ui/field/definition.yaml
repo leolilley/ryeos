@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:e12492c2a4480dd6fef7dfcdf1743c5a0f4c7eaf93c23e07e0790f89ce498333:xQ3Vj1Wic8u8qMPBiuzVdrJgprD6fCttoStU5dE4zyywIsHf7RaaOPzPuNl9oTQJFtwM76Vb/e87DvSSAbQPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:0791e565413c6b3e3a89d32d0ca866194e5ce4927e35b268f8b4f5c98309e8d9:cqX/GumavFDaieuiM5q8Givw8Fex+cgbehxP5XTvOBKS14YQe/A6w83XxhEQHRLSyM1lYO71f8C4eVY4Go8rDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/definition"]
 name: ryeos-ui/field/definition
 version: "1.0.0"
 description: Returns exact graph-definition facts proven by a thread's CAS-rooted admitted program.

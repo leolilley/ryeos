@@ -103,7 +103,7 @@ fn seat_project_path(
     }
     let named = params.get("project_path").and_then(|v| v.as_str());
     match (caller, named) {
-        (crate::seat_auth::SeatCaller::Operator { .. }, named) => Ok(named.map(PathBuf::from)),
+        (crate::seat_auth::SeatCaller::Direct { .. }, named) => Ok(named.map(PathBuf::from)),
         (crate::seat_auth::SeatCaller::Attachment(_), None) => Ok(None),
         (crate::seat_auth::SeatCaller::Attachment(_), Some(_)) => Err(HandlerError::Forbidden(
             "no_project_bound: no project is bound to this invocation".to_owned(),

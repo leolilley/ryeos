@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:b6c66ba05e7b726d4cce2aaf269ac400099296dbe23e43e7c75b95fae9c4511a:6J8UFXvRKxYOzjs1GOS/HtAkFaLEsI9lTJS8FfyN+x88y69L+9i2irJOKcTA2mFKjZ9uDBBY3u68Z/GNIwEGBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:e6c27c97fdbc7f2465c7d0cbf297dabddf403aee32417811b3fc93885583fb5e:zkw1cYCPTcBuHdJn4IZEBrv4YtdrjOSAYqW8trCBy2Ez1H6zE0lBnprZKg5ZPpJXpWQyee9MgMzfRw5RLBtcCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/list"]
 name: ryeos-ui/files/list
 version: "1.0.0"
 description: Safe scoped file listing for RyeOS UI — constrained to session project root or project .ryeos directory. No arbitrary path access.

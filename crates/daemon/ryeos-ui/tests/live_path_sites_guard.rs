@@ -685,8 +685,9 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
     let end = projects[start..].find("\n}\n").expect("the function ends") + start;
     let body = &projects[start..end];
     assert!(
-        body.contains("require_admitted_operator(") && body.contains("project_seat_operator_only"),
-        "authorize_launch_project admits only the operator and refuses every other key"
+        body.contains("require_local_configured_operator(")
+            && body.contains("project_seat_operator_only"),
+        "authorize_launch_project admits only the configured local operator and refuses every other key"
     );
 
     let items = read("crates/daemon/ryeos-ui/src/handlers/ui_items.rs");
@@ -702,7 +703,7 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
         "the request's project_path is read only in seat_project_path"
     );
     assert!(
-        items.contains("SeatCaller::Operator { .. }, named)"),
-        "only the operator's seat may name a project"
+        items.contains("SeatCaller::Direct { .. }, named)"),
+        "only a signed direct caller, which the gate has judged, may name a project"
     );
 }

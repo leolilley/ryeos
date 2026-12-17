@@ -2282,9 +2282,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: authorize_launch_project
-  term: require_admitted_operator(
+  term: require_local_configured_operator(
   calls: 1
-  callee: operator_authority::require_admitted_operator
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_surface_resume
@@ -2303,18 +2303,6 @@ sites:
   term: .authorize(
   calls: 1
   callee: CompletedSeatIngressRead::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: lock_launch_project_registration
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: require_local_store_principal
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_seat.rs
   function: CompletedSeatIngressRead::require_prepared
@@ -2351,12 +2339,6 @@ sites:
   term: require_local_configured_operator(
   calls: 1
   callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/seat_auth.rs
-  function: require_seat_caller
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/engine/ryeos-engine/src/authority/trust/endorsement.rs
   function: record_endorsement

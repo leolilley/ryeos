@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:13Z:d3701c3110bf2c7f23bd46a1ff38b91af80d877c21e58ba1d6b78acb1b9fb3ea:+djjtqNmtxMJt7ePFWsJq6P9pjbXym6BoGLKMd6fFMI5veG6FhGwBlhin1xwW5xdmBPsrgiS3mFybjX3mt39Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:bcfdd69d01ed9cbb642327a4ca6fd75f8e52d6fecc3f7471ccae7fa82e658bb7:fD8XmbR9hswLM4NPCy9oupOGEzj/1x6uAvJJo/CaLZfYgYTW2+FAz/c5r/PX1M6YKxfae/JFAYHE7eDYTfwFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/schedules/list"]
 name: ryeos-ui/schedules/list
 version: "1.0.0"
 description: Schedule listing for RyeOS UI — returns schedules with last-fire and fire-count data.

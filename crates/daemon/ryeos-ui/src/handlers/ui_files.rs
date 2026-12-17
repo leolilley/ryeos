@@ -578,7 +578,7 @@ mod tests {
         let named = project.path().to_str().unwrap();
         let app_root = state.config.app_root.clone();
 
-        let other = crate::seat_auth::SeatCaller::Operator {
+        let other = crate::seat_auth::SeatCaller::Direct {
             principal_id: "fp:not-the-operator".to_owned(),
         };
         for root in ["project", "project_ai"] {
@@ -590,7 +590,7 @@ mod tests {
             );
         }
 
-        let operator_seat = crate::seat_auth::SeatCaller::Operator {
+        let operator_seat = crate::seat_auth::SeatCaller::Direct {
             principal_id: operator.principal_id(),
         };
         resolve_allowed_root("project", &operator_seat, Some(named), &app_root)

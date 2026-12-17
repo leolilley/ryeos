@@ -155,7 +155,7 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
         // The seat may see this chain only when the signed subject of its root
         // thread says so. An absent chain, a thread that is not a chain root
         // and an unauthorized chain are the same answer.
-        let caller = SeatCaller::Operator {
+        let caller = SeatCaller::Direct {
             principal_id: session.principal_id.clone(),
         };
         let subjects = crate::thread_authorization::authorize_exact_thread_subjects_for(

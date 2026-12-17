@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:8f2610326d7463b98858ab7f82f6e61004b07adadb83ded00f749ba54a982472:VbRsRLTaTYtesajoWJCEaWeWTYALW2PzsUDD0R7nHWg2myibPfilrbKhJIJUMXVojB/c4Fw8KUQa0GxWxOX4Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:13a3eaf535e7ca0471e4111839f46459d30ecc1b7f7ffd62955169ccdee7b666:wltmFglTuqElcltw+eqBUoqvSvDczk4RRaIF69xbhwoFwAnSUGjImXIA8Pta07UgxP9MnUXf+T2api0t6vcHAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/comparison"]
 name: ryeos-ui/field/comparison
 version: "1.0.0"
 description: Returns bounded exact-definition, execution-realization, and run-cost comparison facts for two authorized threads.

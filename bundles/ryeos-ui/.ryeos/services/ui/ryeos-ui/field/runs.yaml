@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:366dab6c053d06ea041bda3380b8fa27ef2c4741eae8f96a928c7d121fad8ca7:z6xhMjnNpssrhUHJNG5mUCYoisU4iTIpBKgmlazOJj8UdlRx7WOHYVC62N9KxFABmuB2SQlaQrTAFJnHnCnuBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:b0cee7116e389e9fb471c0c37da2fef8a7038a8f083970ef2c1ac629b477103b:BqI5ySj2+9xwOig8EcyeodjU7IftEQeHJsDCDqeZa7fOp6HTk6UR/tI1qg0mC0LwhyeZmlK80UBMijSvuwzcDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/runs"]
 name: ryeos-ui/field/runs
 version: "1.0.0"
 description: Returns bounded project, item, definition, and opaque-facet scoped run-summary facts.

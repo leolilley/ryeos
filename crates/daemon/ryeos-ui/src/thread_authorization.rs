@@ -32,7 +32,7 @@ pub(crate) fn thread_reader(caller: &SeatCaller) -> Result<ThreadReader, Handler
                 crate::seat_auth::compiled_ui_source_is_project_authored(),
             )
         }
-        SeatCaller::Operator { principal_id } => ThreadReader::for_signed_key(principal_id),
+        SeatCaller::Direct { principal_id } => ThreadReader::for_signed_key(principal_id),
     })
 }
 

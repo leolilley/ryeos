@@ -419,7 +419,11 @@ fn resolve_compiled_ui_session(
 
 pub enum SeatCaller {
     Attachment(std::sync::Arc<AdmittedBindingAttachment>),
-    Operator { principal_id: String },
+    /// A signed direct caller. The service gate has judged its capability
+    /// and the owner of what it names before the handler runs.
+    Direct {
+        principal_id: String,
+    },
 }
 
 impl SeatCaller {
@@ -429,7 +433,7 @@ impl SeatCaller {
     pub fn principal_id(&self) -> &str {
         match self {
             Self::Attachment(attachment) => &attachment.compiled_binding.binding.principal_id,
-            Self::Operator { principal_id } => principal_id,
+            Self::Direct { principal_id } => principal_id,
         }
     }
 
@@ -478,6 +482,8 @@ pub fn seat_thread_reader(
 
 /// Require the verified principal restored by signed execution or compiled
 /// binding dispatch. Raw browser-session principals are deliberately refused.
+/// A signed direct caller is not tested for being the operator: the service
+/// gate has already judged its capability and the owner of what it names.
 pub fn require_seat_caller(
     ctx: &HandlerContext,
     state: &AppState,
@@ -497,12 +503,9 @@ pub fn require_seat_caller(
             "session expired or invalid".into()
         }));
     }
-    let fingerprint = ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
-    // Admission answers with the bare key fingerprint; durable owners, thread
-    // subjects and compiled bindings all name principals in `fp:` form.
-    Ok(SeatCaller::Operator {
-        principal_id: format!("fp:{fingerprint}"),
+    ctx.require_verified()?;
+    Ok(SeatCaller::Direct {
+        principal_id: ctx.fingerprint.clone(),
     })
 }
 
@@ -526,7 +529,7 @@ pub fn require_local_operator_seat(
         }),
     };
     match caller {
-        SeatCaller::Operator { .. } => {
+        SeatCaller::Direct { .. } => {
             ryeos_app::operator_authority::require_local_configured_operator(state, ctx)
                 .map(|_| ())
                 .map_err(|_| refusal())
@@ -684,11 +687,11 @@ mod tests {
         // A signed caller that is not the configured local operator is refused.
         let stranger =
             HandlerContext::new("fp:".to_string() + &"ab".repeat(32), vec!["*".into()], true);
-        let signed = SeatCaller::Operator {
+        let signed = SeatCaller::Direct {
             principal_id: stranger.fingerprint.clone(),
         };
         assert!(require_local_operator_seat(&signed, &stranger, &state).is_err());
-        let signed_operator = SeatCaller::Operator {
+        let signed_operator = SeatCaller::Direct {
             principal_id: operator_principal,
         };
         require_local_operator_seat(&signed_operator, &operator_ctx, &state)

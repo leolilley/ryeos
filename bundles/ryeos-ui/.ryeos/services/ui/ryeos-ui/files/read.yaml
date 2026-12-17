@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:6b543dce4c097a7be1f1493dcb013d3b07049b52c13f993056dc43b9a3225c88:6y9sNnYp1UOHqBA/Q1oa9ezXnE0RyOUCoI6ARkpjQRq+46fOG55PyOXeNo1SgEpwCsFnalV1R0q2wujPut9qBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:9d2e1d340e779f87786e4ad313576ed80b332636630f477b08409fa0467e1a99:y9WvOGi6vKS9I6uXlW1PNbkRxAWb1yc1rI6KKSGOFyH3ir37r9lLESpntDZnaYw4hKUqCPu1Tcanml3pNsGrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/read"]
 name: ryeos-ui/files/read
 version: "1.0.0"
 description: Safe scoped file reading for RyeOS UI — constrained to session project root or project .ryeos directory. Truncated at 256 KiB.
