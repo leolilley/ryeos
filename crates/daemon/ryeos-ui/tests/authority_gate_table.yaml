@@ -1596,6 +1596,12 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
+- file: crates/daemon/ryeos-app/src/launch_authority.rs
+  function: LaunchInputs::for_launch
+  term: delegated_capabilities(
+  calls: 1
+  callee: membership_judgement::delegated_capabilities
+  changes_with: ''
 - file: crates/daemon/ryeos-app/src/live_project_path.rs
   function: admit_handler_live_path
   term: require_admitted_operator(
@@ -2115,8 +2121,14 @@ sites:
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: check_authenticated_grants
   term: .authorize(
-  calls: 2
+  calls: 1
   callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
+  function: check_live_grant
+  term: delegated_capabilities(
+  calls: 1
+  callee: membership_judgement::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: revalidate_scheduled_execution
