@@ -167,9 +167,12 @@ async fn a_kill_between_the_quarantine_move_and_its_unlink_is_settled_at_the_nex
     );
     assert_eq!(settled.removed.len(), 0, "{settled:?}");
     assert_eq!(settled.restored.len(), 1, "{settled:?}");
-    assert!(
-        settled.restored[0].ends_with(&original),
-        "the leftover is renamed back to {original}: {settled:?}"
+    let copy_after = entries(&copy_pending)?;
+    println!("copy after the settlement: {copy_after:?}");
+    assert_eq!(
+        copy_after,
+        vec![original.clone()],
+        "the leftover is renamed back to {original} and nothing else remains"
     );
 
     // The real node starts again and leaves no leftover.
