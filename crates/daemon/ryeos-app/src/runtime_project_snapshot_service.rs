@@ -19,6 +19,7 @@ use crate::state_store::NodeIdentitySigner;
 use ryeos_bundle::manifest::ProjectSnapshotOperation;
 use ryeos_bundle::runtime_authority::project_snapshot_cap;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::grant_check::ThreadCaps;
 use ryeos_state::objects::{ProjectFile, ProjectSnapshot, ProjectSnapshotPolicy, ProjectTree};
 use ryeos_state::project_sync::ProjectSyncScope;
 
@@ -84,8 +85,8 @@ fn authorize_snapshot_operation(
         ProjectSnapshotOperation::Create => LIVE_PROJECT_WRITE_CAPABILITY,
     };
     authorizer
-        .authorize(
-            project_capability_ceiling,
+        .check_thread(
+            &ThreadCaps::from_minted(project_capability_ceiling),
             &AuthorizationPolicy::require(required_project_capability),
         )
         .with_context(|| {
@@ -97,8 +98,8 @@ fn authorize_snapshot_operation(
 
     let required_runtime_capability = project_snapshot_cap(operation);
     authorizer
-        .authorize(
-            runtime_caps,
+        .check_thread(
+            &ThreadCaps::from_minted(runtime_caps),
             &AuthorizationPolicy::require(&required_runtime_capability),
         )
         .with_context(|| {
