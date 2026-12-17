@@ -202,9 +202,9 @@ pub mod test_support {
     /// identity where the registry resolves none.
     pub fn holder_identity(
         app_root: &Path,
-        key: &VerifyingKey,
+        key: &lillux::crypto::PublicKey,
     ) -> ryeos_state::principal_id::PrincipalId {
-        let fingerprint = lillux::sha256_hex(key.as_bytes());
+        let fingerprint = lillux::sha256_hex(key.raw_bytes());
         ryeos_engine::trust::TrustStore::load_node_registry(app_root)
             .ok()
             .and_then(|trust| trust.owner_for(&fingerprint).ok())
