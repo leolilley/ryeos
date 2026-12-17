@@ -60,7 +60,7 @@ use super::process_attachment::{
 
 #[cfg(all(test, target_os = "linux"))]
 mod detached_input_checkout_tests;
-mod discarded_writes;
+pub(crate) mod discarded_writes;
 mod external_direct;
 
 // ── Resume-specific error type ────────────────────────────────────
@@ -7398,6 +7398,7 @@ pub async fn run_and_wait(
             // Unproved settlement keeps the guard armed: its owner-drop stop
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
+                record_anyhow_diagnostics(&state, &running.thread_id, "settle", &error);
                 return Err(anyhow::Error::new(
                     wait_settlement.into_unsettled_failure(error),
                 ));
@@ -7408,6 +7409,7 @@ pub async fn run_and_wait(
         }
         Err(join_err) => {
             tracing::error!(error = %join_err, "failed to observe waiting execution");
+            record_anyhow_diagnostics(&state, &running.thread_id, "observe", &join_err);
             if let Err(error) = wait_settlement.settle_after_reap() {
                 return Err(
                     anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
@@ -7467,11 +7469,19 @@ pub async fn run_and_wait(
             .unwrap_or_default();
         guard.fail_thread_with_error(outcome_code, failure);
         guard.cleanup();
-        anyhow::bail!(
-            "execution {} wrote files its private workspace discards ({outcome_code}): {}",
-            running.thread_id,
-            named.join(", ")
-        );
+        // The refusal names the caller's own project paths and carries its
+        // code; it is typed so the wire keeps both.
+        return Err(anyhow::Error::new(
+            crate::dispatch_error::DispatchError::LaunchPolicyForbidden {
+                code: outcome_code.to_owned(),
+                message: format!(
+                    "execution {} wrote files its private workspace discards ({outcome_code}): {}",
+                    running.thread_id,
+                    named.join(", ")
+                ),
+                binding: None,
+            },
+        ));
     }
     if !state.state_store.process_attachment_admission_is_open() {
         let _ = state.state_store.reset_resume_attempts(&running.thread_id);
@@ -9634,7 +9644,14 @@ fn integration_view_refusal_within(
 /// non-operator owner, so the reason lives in the operator-side diagnostics
 /// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
-    json!({ "code": "engine_error", "step": step })
+    typed_failure("engine_error", step)
+}
+
+/// The stored error of a failed thread: a code and the step that failed, never
+/// a cause chain, path or OS message. The reason goes to the diagnostics
+/// record through [`record_engine_error_diagnostics`].
+pub(crate) fn typed_failure(code: &str, step: &str) -> serde_json::Value {
+    json!({ "code": code, "step": step })
 }
 
 /// The reason a launch ended in `engine_error`: the error's cause chain,
@@ -9679,10 +9696,21 @@ fn bound_reason(reason: String) -> String {
     format!("{}...", &reason[..end])
 }
 
+/// Record a reason given as text (redacted and bounded) for `step`.
+pub(crate) fn record_reason_text(state: &AppState, thread_id: &str, step: &str, reason: &str) {
+    record_failure_reason(state, thread_id, step, redacted_reason(reason));
+}
+
+/// [`record_engine_error_diagnostics`] for an `anyhow` error.
+fn record_anyhow_diagnostics(state: &AppState, thread_id: &str, step: &str, error: &anyhow::Error) {
+    let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+    record_engine_error_diagnostics(state, thread_id, step, cause);
+}
+
 /// Record the operator-side reason for an `engine_error` launch failure,
 /// before the thread is finalized. A failed write is logged and never fails
 /// the failure path it describes.
-fn record_engine_error_diagnostics(
+pub(crate) fn record_engine_error_diagnostics(
     state: &AppState,
     thread_id: &str,
     step: &str,
