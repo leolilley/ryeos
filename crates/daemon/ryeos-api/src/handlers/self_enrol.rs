@@ -612,7 +612,7 @@ mod tests {
     fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     }
 
@@ -957,7 +957,7 @@ mod tests {
                 ),
             ];
             engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 records,
             )
             .unwrap()

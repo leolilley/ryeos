@@ -348,7 +348,7 @@ mod tests {
             Request {
                 public_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(public.as_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(public.raw_bytes())
                 ),
                 label: "grantee".to_string(),
                 scopes: vec![scope],
@@ -383,7 +383,7 @@ mod tests {
             Request {
                 public_key: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(public.as_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(public.raw_bytes())
                 ),
                 label: "grantee".to_string(),
                 scopes: vec![scope.to_string()],

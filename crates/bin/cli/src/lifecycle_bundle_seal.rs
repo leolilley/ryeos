@@ -176,7 +176,7 @@ pub(crate) fn seal_with_key(
     let doc = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
         ),
         fingerprint: fingerprint.clone(),
         owner: owner.to_owned(),

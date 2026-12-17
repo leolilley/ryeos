@@ -1018,7 +1018,7 @@ fn test_signing_key(seed: u8) -> String {
     let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().raw_bytes())
     )
 }
 

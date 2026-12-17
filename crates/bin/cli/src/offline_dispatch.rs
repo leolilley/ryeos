@@ -1705,7 +1705,7 @@ mod tests {
                         |candidate| {
                             trust_store
                                 .get(candidate)
-                                .map(|signer| signer.verifying_key)
+                                .map(|signer| signer.verifying_key.clone())
                         },
                         ryeos_engine::resolution::TrustClass::TrustedBundle,
                     )

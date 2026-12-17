@@ -4462,7 +4462,7 @@ mod tests {
             principal_id: format!("fp:{}", lillux::crypto::fingerprint(&verifying_key)),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             site_id: site_id.to_string(),
             vault_fingerprint: "sha256:test".into(),

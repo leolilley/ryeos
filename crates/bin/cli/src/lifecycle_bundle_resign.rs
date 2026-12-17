@@ -431,7 +431,7 @@ pub(crate) fn verify_manifest_signer(
     let verifying = key.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &text,
-        |candidate| (candidate == fingerprint).then_some(verifying),
+        |candidate| (candidate == fingerprint).then_some(verifying.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .map_err(|error| {
@@ -807,7 +807,7 @@ printf '%s\n' "$response"
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.public_key().as_bytes()
+                    key.public_key().raw_bytes()
                 )
             ),
             label: label.to_owned(),

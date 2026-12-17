@@ -68,7 +68,7 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
     // A grant the operator issued directly: no class judges it, and it is not
     // the operator.
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x52; 32]);
-    let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&key.public_key());
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -77,7 +77,7 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
         &fp,
         &base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            key.verifying_key().as_bytes(),
+            key.public_key().as_bytes(),
         ),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "classless",

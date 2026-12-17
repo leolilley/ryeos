@@ -45,9 +45,12 @@ fn node(
         }))
         .collect();
     std::sync::Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[]);
+        ryeos_engine::trust::TrustStore::from_registry(
+            state.identity.verifying_key().clone(),
+            records,
+        )
+        .unwrap()
+        .with_succession_chain(&[]);
     (tmp, store_owner, state)
 }
 
@@ -86,7 +89,7 @@ fn grant_requiring(
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
-        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         &GrantContent {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),
@@ -392,8 +395,11 @@ fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_
     // which identity any key acts for.
     let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     std::sync::Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap();
+        ryeos_engine::trust::TrustStore::from_registry(
+            state.identity.verifying_key().clone(),
+            records,
+        )
+        .unwrap();
     let uri: axum::http::Uri = "/execute".parse().unwrap();
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -457,7 +463,7 @@ fn pass_read_on(
     let request = crate::handlers::authorize_key::Request {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(receiver.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(receiver.public_key().raw_bytes())
         ),
         label: "receiver".to_owned(),
         scopes: vec![READ.to_owned()],
@@ -603,7 +609,7 @@ fn never_expiring(state: &AppState, key: &Ed25519SigningKey, issued: Issuance) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
-        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         &GrantContent {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),

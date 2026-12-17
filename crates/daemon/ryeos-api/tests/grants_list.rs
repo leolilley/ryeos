@@ -34,7 +34,7 @@ fn bare(key: &Ed25519SigningKey) -> String {
 }
 
 fn encoded(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn site() -> String {

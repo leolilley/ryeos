@@ -36,7 +36,7 @@ async fn push_to_a_remote_pinned_without_ingest_rules_is_refused_before_any_netw
         node: RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes())
             ),
             fingerprint,
         },

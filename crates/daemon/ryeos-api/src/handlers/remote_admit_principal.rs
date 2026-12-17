@@ -258,7 +258,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "test-principal",
                 &["ryeos.execute.service.remote/admit-principal".to_string()],

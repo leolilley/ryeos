@@ -315,16 +315,16 @@ pub fn validate_profile_bundle_records(
 
 impl FastFixture {
     pub fn publisher_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.publisher.verifying_key())
+        lillux::signature::compute_fingerprint(&self.publisher.public_key())
     }
     pub fn node_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.node.verifying_key())
+        lillux::signature::compute_fingerprint(&self.node.public_key())
     }
     pub fn user_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.user.verifying_key())
+        lillux::signature::compute_fingerprint(&self.user.public_key())
     }
     pub fn authoring_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.authoring.verifying_key())
+        lillux::signature::compute_fingerprint(&self.authoring.public_key())
     }
     pub fn site_id(&self) -> String {
         format!("site:{}", self.node_fp())
@@ -397,7 +397,7 @@ pub fn install_signed_bundle_binary(
     )?;
 
     let manifest_ref_path = ai_dir.join("refs").join("bundles").join("manifest");
-    let signer_key = signer.verifying_key();
+    let signer_key = signer.public_key();
     let signer_fingerprint = lillux::signature::compute_fingerprint(&signer_key);
     let mut item_source_hashes = match fs::read_to_string(&manifest_ref_path) {
         Ok(signed_ref) => {
@@ -578,7 +578,7 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // The operator's public genesis, which the daemon reads in place of the key.
     ryeos_node_runtime::operator_identity::test_support::write_genesis(
         state_path,
-        &ryeos_engine::trust::compute_fingerprint(&user.verifying_key()),
+        &ryeos_engine::trust::compute_fingerprint(&user.public_key()),
         &user,
     );
 
@@ -604,19 +604,19 @@ pub fn populate_initialized_state_with_profile_and_identities(
     // The node key is the implicit root of the registry and needs no record.
     super::pin_signer(
         state_path,
-        &publisher.verifying_key(),
+        &publisher.public_key(),
         ryeos_engine::trust::SignerRole::Publisher,
         ryeos_engine::trust::SignerScope::everywhere(),
     );
     super::pin_signer(
         state_path,
-        &user.verifying_key(),
+        &user.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
     super::pin_signer(
         state_path,
-        &authoring.verifying_key(),
+        &authoring.public_key(),
         ryeos_engine::trust::SignerRole::Authoring,
         ryeos_engine::trust::SignerScope::authoring_default(),
     );
@@ -661,7 +661,7 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
         .join("node/auth/authorized_keys")
         .join(format!(
             "{}.toml",
-            lillux::signature::compute_fingerprint(&operator.verifying_key())
+            lillux::signature::compute_fingerprint(&operator.public_key())
         ));
     if !operator_grant.exists() {
         let node = lillux::crypto::load_signing_key(
@@ -1105,7 +1105,7 @@ pub fn write_authorized_key_with_capabilities(
     signer_sk: &Ed25519SigningKey,
     capabilities: &[ryeos_node_runtime::grant_body::GrantCapability],
 ) -> Result<()> {
-    let vk = subject_sk.verifying_key();
+    let vk = subject_sk.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let auth_dir = state_path
         .join(AI_DIR)
@@ -1130,14 +1130,14 @@ pub fn write_authorized_key_with_capabilities(
         &ryeos_node_runtime::identity::GrantTerms {
             expires_at: ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800),
             authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
-                &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+                &lillux::signature::compute_fingerprint(&signer_sk.public_key()),
                 None,
             ),
             // An admission by the node: a fixture key's grant stands on its
             // own, so it holds what it names whoever else holds what.
             issued: ryeos_node_runtime::identity::Issuance::admission(
                 solo_identity(&lillux::signature::compute_fingerprint(
-                    &signer_sk.verifying_key(),
+                    &signer_sk.public_key(),
                 ))?,
                 "fast-fixture",
             ),

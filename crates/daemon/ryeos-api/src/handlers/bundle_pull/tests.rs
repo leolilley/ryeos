@@ -229,7 +229,7 @@ fn key_doc(fingerprint: &str) -> PublicKeyDoc {
         fingerprint: fingerprint.to_owned(),
         signing_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(node_key().public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(node_key().public_key().raw_bytes())
         ),
     }
 }

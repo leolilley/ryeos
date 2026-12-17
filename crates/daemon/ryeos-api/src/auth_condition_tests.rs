@@ -38,7 +38,7 @@ fn grant_shaped(
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         &content,
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {

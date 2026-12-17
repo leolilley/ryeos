@@ -28,7 +28,7 @@ fn grant_for(state: &AppState, key: &lillux::crypto::Ed25519SigningKey) -> Strin
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "retained owner test key",
             &["ryeos.execute.service.external-content/import".to_owned()],

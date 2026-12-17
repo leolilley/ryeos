@@ -742,7 +742,7 @@ impl DaemonHarness {
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let fingerprint = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         );
         let owner = trust
             .owner_for(&fingerprint)
@@ -1391,7 +1391,7 @@ impl DaemonHarness {
         // requests — unless the `plant` closure already wrote an authorized
         // key for it (e.g. a capability-restricted key for a cap-rejection
         // test), in which case we must not clobber it.
-        let user_fp = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+        let user_fp = lillux::signature::compute_fingerprint(&fixture.user.public_key());
         let user_key_path = state_path
             .join(ryeos_engine::AI_DIR)
             .join("node")
@@ -2410,7 +2410,7 @@ pub fn build_signed_headers_for_bytes(
     path: &str,
     body: &[u8],
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&user_key.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -2421,7 +2421,7 @@ pub fn build_signed_headers_for_bytes(
     // Audience = daemon's principal_id (from node key).
     let audience = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&node_key.verifying_key())
+        lillux::signature::compute_fingerprint(&node_key.public_key())
     );
 
     let body_hash = lillux::cas::sha256_hex(body);
@@ -2429,7 +2429,7 @@ pub fn build_signed_headers_for_bytes(
         method, path, &body_hash, &timestamp, &nonce, &audience,
     );
     let sig = user_key.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),
@@ -2470,7 +2470,10 @@ pub fn open_stopped_node_store(
         &identity,
     ));
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     ryeos_app::test_support::TestStateStore::open(state_path, signer, std::sync::Arc::new(trust))
 }
 

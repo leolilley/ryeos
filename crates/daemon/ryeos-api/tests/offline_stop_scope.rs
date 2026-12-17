@@ -92,7 +92,8 @@ impl Rig {
     /// A remote principal's grant that lets it sign the restart operation.
     fn grant(&self, key: &Ed25519SigningKey) -> String {
         let fp = fingerprint(key);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let directory = authorized_keys_dir(self.root());
         reconcile_authorized_key_toml_scopes(
             &directory,
@@ -334,7 +335,7 @@ fn only_the_local_operator_can_write_the_stop_scope_into_a_grant() {
     let request = |scopes: &str| -> ryeos_api::handlers::authorize_client::Request {
         serde_json::from_value(json!({
             "public_key": base64::engine::general_purpose::STANDARD
-                .encode(key.public_key().as_bytes()),
+                .encode(key.public_key().raw_bytes()),
             "scopes": scopes,
             "origin_site_id": SITE,
         }))

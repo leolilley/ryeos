@@ -765,7 +765,7 @@ mod tests {
         let new = throwaway(66);
         let encoded = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(new.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(new.public_key().raw_bytes())
         );
         assert_eq!(read_new_key(&encoded).unwrap(), new.public_key());
         let dir = tempfile::tempdir().unwrap();

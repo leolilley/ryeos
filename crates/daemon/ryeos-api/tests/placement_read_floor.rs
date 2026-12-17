@@ -50,7 +50,7 @@ fn a_third_node_is_refused_a_placement_root_it_is_not_named_on() {
             principal_id: principal_of(&peer_b),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(peer_b.public_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(peer_b.public_key().raw_bytes())
             ),
             site_id: "site:node-b".to_owned(),
             vault_fingerprint: "sha256:vault".to_owned(),

@@ -162,8 +162,8 @@ fn calibration_environment() -> Value {
 /// executes a release.
 pub fn catalog_policy_entry(authority: &CatalogAuthority<'_>) -> Value {
     let publisher_fingerprint = lillux::crypto::fingerprint(authority.publisher);
-    let qualification_signer = Ed25519SigningKey::from_seed(&[0x71; 32]).verifying_key();
-    let substrate_signer = Ed25519SigningKey::from_seed(&[0x72; 32]).verifying_key();
+    let qualification_signer = Ed25519SigningKey::from_seed(&[0x71; 32]).public_key();
+    let substrate_signer = Ed25519SigningKey::from_seed(&[0x72; 32]).public_key();
     let policy_publisher = digest("qualification policy publisher");
     json!({
         "namespace": authority.namespace,

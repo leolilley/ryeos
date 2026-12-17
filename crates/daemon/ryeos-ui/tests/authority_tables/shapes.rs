@@ -67,12 +67,12 @@ pub fn key(seed: u8) -> Ed25519SigningKey {
 }
 
 pub fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 pub fn public_b64(key: &Ed25519SigningKey) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
 }
 
 pub fn terms(expires_at: GrantExpiry) -> GrantTerms {

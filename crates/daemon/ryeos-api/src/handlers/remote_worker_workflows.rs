@@ -4389,7 +4389,7 @@ mod tests {
             target_principal_id: format!("fp:{}", lillux::crypto::fingerprint(&target_key)),
             target_signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(target_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(target_key.raw_bytes())
             ),
             local_project_path: "/source".into(),
             target_project_path: "/target".into(),

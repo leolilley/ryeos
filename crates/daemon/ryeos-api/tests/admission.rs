@@ -606,7 +606,7 @@ fn write_local_client_token_file(state: &ryeos_app::state::AppState, token: &str
 fn public_key_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 
@@ -743,7 +743,7 @@ fn signed_claim_request(
 ) -> admission_claim::Request {
     let public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(claimant.public_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(claimant.public_key().raw_bytes())
     );
     let mut scopes = scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     scopes.sort();
@@ -982,7 +982,7 @@ fn admit_forwarding_node(
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("forwarding-node", scopes),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),

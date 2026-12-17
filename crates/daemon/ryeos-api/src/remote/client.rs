@@ -5177,7 +5177,7 @@ mod tests {
             fingerprint,
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             vault_fingerprint: "sha256:vault".into(),
             site_id: "site:test".into(),

@@ -124,7 +124,7 @@ fn the_added_keys_own_grant_expiry_ends_what_it_may_do_while_the_record_names_it
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "record key test",
             &["ryeos.fetch.item.read".to_owned()],

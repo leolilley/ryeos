@@ -772,7 +772,7 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let signer = |key: &Ed25519SigningKey, status| {
         let mut record = SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "identity-test-signer",
             SignerRole::Operator,
             SignerScope {
@@ -790,7 +790,7 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
     let fp_of = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         )
     };
     let (root_fp, successor_fp) = (fp_of(&root), fp_of(&successor));

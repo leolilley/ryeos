@@ -1503,7 +1503,7 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     let key = Ed25519SigningKey::from_seed(&[131u8; 32]);
     let key_fp = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     );
     let fixture = session_with_presentations_as(&state, 1, Some(&key_fp));
     let seat = live_seat(&state, &fixture, 0, "S-retired", 'c');
@@ -1511,7 +1511,7 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     // The key retires after its seat opened, with no successor named.
     let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "retired-seat-key",
         SignerRole::Operator,
         SignerScope {

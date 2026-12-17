@@ -826,7 +826,7 @@ async fn import_admitted_head_rejects_wrong_pinned_key() {
     let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]).public_key();
     cfg.signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(wrong_key.raw_bytes())
     );
     cfg.principal_id = format!("fp:{}", lillux::crypto::fingerprint(&wrong_key));
     install_remote(&local_state, cfg);
@@ -869,7 +869,7 @@ async fn sync_admitted_heads_rejects_wrong_pinned_key_before_importing() {
     let wrong_key = lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32]).public_key();
     cfg.signing_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(wrong_key.as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(wrong_key.raw_bytes())
     );
     cfg.principal_id = format!("fp:{}", lillux::crypto::fingerprint(&wrong_key));
     install_remote(&local_state, cfg);

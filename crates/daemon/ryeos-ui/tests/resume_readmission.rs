@@ -26,13 +26,13 @@ fn requested_by(key: &str) -> EffectivePrincipal {
 
 fn key_of(seed: u8) -> (lillux::crypto::Ed25519SigningKey, String) {
     let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-    let fingerprint = compute_fingerprint(&signing.verifying_key());
+    let fingerprint = compute_fingerprint(&signing.public_key());
     (signing, fingerprint)
 }
 
 fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "resume-readmission-test",
         SignerRole::ProjectAuthor,
         SignerScope::authoring_default(),
@@ -100,7 +100,7 @@ fn a_revoked_key_is_refused() {
     let (revoked, revoked_fp) = key_of(12);
     let (active, active_fp) = key_of(13);
     let trust = TrustStore::from_registry(
-        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&revoked, SignerStatus::Revoked),
             record(&active, SignerStatus::Active),
@@ -139,7 +139,7 @@ fn a_retired_key_is_refused_while_its_successor_keeps_the_checkout() {
         predecessor: Some(retired_fp.clone()),
     };
     let trust = TrustStore::from_registry(
-        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&retired, SignerStatus::Retired),
             record(&successor, SignerStatus::Active),
