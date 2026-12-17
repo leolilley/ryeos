@@ -703,7 +703,7 @@ impl OperatorLineage {
     pub(crate) fn single(fingerprint: &str, key: &PublicKey) -> Self {
         Self {
             node_key: Self::test_node_key().public_key(),
-            members: vec![(fingerprint.to_owned(), *key)],
+            members: vec![(fingerprint.to_owned(), key.clone())],
             broken: Vec::new(),
         }
     }
@@ -841,7 +841,7 @@ impl OperatorLineage {
         operations: &[&str],
         claimed_operator: &str,
     ) -> Result<()> {
-        let lookup = |fingerprint: &str| self.resolve(fingerprint).copied();
+        let lookup = |fingerprint: &str| self.resolve(fingerprint).cloned();
         let established = crate::apply_authority::verify(
             canonical,
             signature,

@@ -209,7 +209,7 @@ mod tests {
         }
 
         fn principal_fp(&self) -> String {
-            lillux::signature::compute_fingerprint(&self.principal.verifying_key())
+            lillux::signature::compute_fingerprint(&self.principal.public_key())
         }
 
         fn trust(&self) -> ryeos_engine::trust::TrustStore {
@@ -218,7 +218,7 @@ mod tests {
                     fingerprint: lillux::signature::compute_fingerprint(
                         self.identity.verifying_key(),
                     ),
-                    verifying_key: *self.identity.verifying_key(),
+                    verifying_key: self.identity.verifying_key().clone(),
                     label: Some("node".to_owned()),
                 },
             ])
@@ -226,7 +226,7 @@ mod tests {
 
         fn grant(&self, created_at: &str) {
             let key = base64::engine::general_purpose::STANDARD
-                .encode(self.principal.verifying_key().to_bytes());
+                .encode(self.principal.public_key().to_bytes());
             create_authorized_key_toml(
                 &self.auth_dir(),
                 &self.principal_fp(),

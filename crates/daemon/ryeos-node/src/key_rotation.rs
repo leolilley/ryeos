@@ -805,7 +805,7 @@ mod tests {
                 "principal_id": format!("fp:{}", ryeos_engine::trust::compute_fingerprint(&vk)),
                 "signing_key": format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
                 ),
             });
             std::fs::write(dir.join("public-identity.json"), doc.to_string()).unwrap();
@@ -1156,7 +1156,7 @@ mod tests {
             &old_fp,
             &base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                old.public_key().as_bytes(),
+                old.public_key().raw_bytes(),
             ),
             &content,
             "2026-01-01T00:00:00Z",

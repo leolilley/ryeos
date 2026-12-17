@@ -237,7 +237,7 @@ mod tests {
         create_authorized_key_toml(
             &rig.auth_dir,
             &fp(subject),
-            &base64::engine::general_purpose::STANDARD.encode(subject.public_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(subject.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "fixture",
                 &["ryeos.execute.service.vault/list".to_owned()],

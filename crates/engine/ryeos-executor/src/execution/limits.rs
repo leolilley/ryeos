@@ -994,7 +994,7 @@ mod tests {
             fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: "limits-test".to_string(),
             scope: ryeos_engine::trust::SignerScope::everywhere(),

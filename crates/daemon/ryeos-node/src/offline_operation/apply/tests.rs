@@ -186,7 +186,8 @@ impl Fixture {
     }
 
     fn local_wildcard_grant_for(&self, key: &Ed25519SigningKey) {
-        let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         reconcile_authorized_key_toml_scopes(
             &authorized_keys_dir(self.path()),
             &fingerprint(key),
@@ -214,7 +215,8 @@ impl Fixture {
         wildcard: WildcardPolicy,
     ) -> anyhow::Result<String> {
         let fp = fingerprint(key);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
         let directory = authorized_keys_dir(self.path());
         reconcile_authorized_key_toml_scopes(
@@ -563,7 +565,7 @@ fn a_remote_node_grant_may_not_sign() {
     let fx = fixture();
     let key = lillux::crypto::generate_signing_key();
     let fp = fingerprint(&key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,
@@ -840,7 +842,7 @@ fn trust_pin_body(fx: &Fixture, key: &Ed25519SigningKey) -> (RequestBody, Vec<u8
     let document = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
@@ -957,7 +959,7 @@ fn pin_signer(fx: &Fixture, key: &Ed25519SigningKey) {
 /// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
 fn write_grant_granted_by(fx: &Fixture, key: &Ed25519SigningKey, granter: &str) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     let directory = authorized_keys_dir(fx.path());
     reconcile_authorized_key_toml_scopes(
         &directory,
@@ -2030,7 +2032,7 @@ fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
 
 fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
     json!({
-        "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+        "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         "scopes": scopes,
         "label": "origin node",
         "class": class,

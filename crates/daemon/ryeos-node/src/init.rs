@@ -1247,7 +1247,7 @@ fn run_init_under_lock_on_storage(
             )?;
             (
                 None,
-                *operator.verifying_key(),
+                operator.verifying_key().clone(),
                 operator.fingerprint().to_owned(),
             )
         }
@@ -1304,7 +1304,7 @@ fn run_init_under_lock_on_storage(
         .iter()
         .map(|(key, label)| {
             (
-                *key,
+                key.clone(),
                 label.clone(),
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),
@@ -1312,7 +1312,7 @@ fn run_init_under_lock_on_storage(
         })
         .collect();
     registry_pins.push((
-        user_vk,
+        user_vk.clone(),
         "user".to_owned(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
@@ -4188,8 +4188,8 @@ mod tests {
         assert!(first_created && second_created);
         assert_eq!(first_digest, second_digest);
         assert_ne!(
-            first.public_key().as_bytes(),
-            second.public_key().as_bytes(),
+            first.public_key().raw_bytes(),
+            second.public_key().raw_bytes(),
             "equal human input must not reproduce an operator key"
         );
 
@@ -5438,7 +5438,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &grants,
             &old_fp,
-            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
             &ryeos_node_runtime::identity::GrantTerms {
