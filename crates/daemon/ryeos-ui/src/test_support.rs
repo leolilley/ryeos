@@ -1251,3 +1251,24 @@ pub fn session_handler_context(
     principal.scopes = scopes;
     principal.handler_context()
 }
+
+/// Call a seat service as a compiled binding dispatches it: the binding
+/// holds `ryeos.execute.service.<ref>` for every service its sources and
+/// affordances name, so the seat's context carries the called service's
+/// capability before the gate judges it.
+pub fn call_seat_service(
+    descriptor: &ryeos_app::service_registry::ServiceDescriptor,
+    params: serde_json::Value,
+    mut ctx: ryeos_app::handler_context::HandlerContext,
+    state: Arc<AppState>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>>
+{
+    let capability = format!(
+        "ryeos.execute.service.{}",
+        descriptor.service_ref.trim_start_matches("service:")
+    );
+    if !ctx.scopes.contains(&capability) {
+        ctx.scopes.push(capability);
+    }
+    ryeos_app::state::test_support::call_service(descriptor, params, ctx, state)
+}

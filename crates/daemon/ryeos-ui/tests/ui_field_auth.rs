@@ -90,7 +90,7 @@ async fn every_field_handler_rejects_before_parsing_an_unauthenticated_request()
         &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
     ] {
-        let result = ryeos_app::state::test_support::call_service(
+        let result = ryeos_ui::test_support::call_seat_service(
             descriptor,
             malformed.clone(),
             unauthenticated.clone(),
@@ -99,7 +99,7 @@ async fn every_field_handler_rejects_before_parsing_an_unauthenticated_request()
         .await;
         let error = result.expect_err("field reads require seat authority");
         assert!(
-            format!("{error:#}").contains("admitted operator required"),
+            format!("{error:#}").contains("verified caller context required"),
             "{} parsed or executed before authenticating",
             descriptor.service_ref,
         );
@@ -117,7 +117,7 @@ async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() 
     let foreign = append_fixture_event(&state, "T-foreign");
     let state = Arc::new(state);
 
-    let cross_chain = ryeos_app::state::test_support::call_service(
+    let cross_chain = ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         serde_json::json!({
             "thread_id": "T-selected",
@@ -137,7 +137,7 @@ async fn execution_handler_rejects_cross_chain_and_hash_mismatched_braid_cuts() 
     .expect_err("a foreign braid must not become the selected cut");
     assert!(format!("{cross_chain:#}").contains("outside the authorized execution closure"));
 
-    let hash_mismatch = ryeos_app::state::test_support::call_service(
+    let hash_mismatch = ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         serde_json::json!({
             "thread_id": "T-selected",
@@ -166,7 +166,7 @@ async fn admitted_operator_cannot_read_a_foreign_signed_thread() {
     assert_ne!(foreign, operator.fingerprint);
     create_running_thread(&state, "T-foreign-owner", &foreign);
     let event = append_fixture_event(&state, "T-foreign-owner");
-    let error = ryeos_app::state::test_support::call_service(&ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
+    let error = ryeos_ui::test_support::call_seat_service(&ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         serde_json::json!({
             "thread_id":"T-foreign-owner",
             "cursor":{"mode":"braid_cut","anchor":{
@@ -190,7 +190,7 @@ async fn execution_handler_applies_expansion_to_a_valid_braid_cut() {
     create_running_thread(&state, "T-cut", &operator.fingerprint);
     let event = append_fixture_event(&state, "T-cut");
     let state = Arc::new(state);
-    let response = ryeos_app::state::test_support::call_service(
+    let response = ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
         serde_json::json!({
             "thread_id": "T-cut",
