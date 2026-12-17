@@ -4,7 +4,7 @@
 //! with no capability.
 //!
 //! - A caller with no capability is refused by the service gate with its
-//!   typed refusal before any handler runs.
+//!   typed refusal before any handler runs, for every UI service.
 //! - A scope-own holder reads and lists its own threads and gets not found
 //!   for the other identity's.
 //! - A scope-any holder reaches both identities' threads.
@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
-use route::{api_state, call, plant_thread, request_body, send};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant};
+use route::{api_state, call, placeholder_params, plant_thread, request_body, send};
+use shapes::{Planted, fingerprint, key, local_grant, planted_node, repo, scoped_grant};
 
 const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000b1";
 const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000b2";
@@ -56,6 +56,39 @@ fn every_cap() -> Vec<String> {
         .chain(OF_CALLER)
         .map(cap)
         .collect()
+}
+
+/// Every UI service item: its id and its schema.
+fn ui_services() -> Vec<(String, Value)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                out.push(path);
+            }
+        }
+    }
+    let root = repo().join("bundles/ryeos-ui/.ryeos/services");
+    let mut files = Vec::new();
+    walk(&root.join("ui"), &mut files);
+    let mut services: Vec<(String, Value)> = files
+        .into_iter()
+        .map(|file| {
+            let id = file
+                .strip_prefix(&root)
+                .unwrap()
+                .with_extension("")
+                .to_string_lossy()
+                .into_owned();
+            let body: Value = serde_yaml::from_str(&std::fs::read_to_string(&file).unwrap())
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            (id, body.get("schema").cloned().unwrap_or(Value::Null))
+        })
+        .collect();
+    services.sort();
+    services
 }
 
 struct Family {
@@ -141,6 +174,16 @@ async fn listed(family: &Family, signer: &SigningKey) -> BTreeSet<String> {
 
 async fn check_the_family() {
     let family = plant();
+
+    let services = ui_services();
+    assert!(services.len() > 40, "the UI services are found");
+    for (service, schema) in &services {
+        assert_eq!(
+            cell(&family, &family.none, service, placeholder_params(schema)).await,
+            "refuse:missing_required_capability",
+            "{service}: a caller with no capability is refused by the gate",
+        );
+    }
     let thread_params = |field: &str, thread: &str| {
         Value::Object(serde_json::Map::from_iter([(
             field.to_owned(),

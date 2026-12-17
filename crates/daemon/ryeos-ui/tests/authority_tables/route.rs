@@ -102,6 +102,32 @@ pub fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
         .unwrap();
 }
 
+/// Placeholder parameters built from the item's own `schema`: every required
+/// field gets a value of its declared type; optional fields are left out.
+pub fn placeholder_params(schema: &Value) -> Value {
+    let mut params = serde_json::Map::new();
+    if let Some(fields) = schema.as_object() {
+        for (name, kind) in fields {
+            let Some(kind) = kind.as_str() else {
+                params.insert(name.clone(), json!({}));
+                continue;
+            };
+            if kind.ends_with('?') {
+                continue;
+            }
+            let value = match kind.split('|').next().unwrap_or(kind) {
+                "string" => json!("answer-table"),
+                "integer" | "number" => json!(1),
+                "boolean" => json!(false),
+                "array" | "string[]" | "object[]" => json!([]),
+                _ => json!({}),
+            };
+            params.insert(name.clone(), value);
+        }
+    }
+    Value::Object(params)
+}
+
 /// One call through the real route, as the cell text: `admit` for a 2xx
 /// answer, `refuse:<code>` for a 401 or 403, `stopped:<code>` for any other
 /// answer (past the request's authentication, refused later), and

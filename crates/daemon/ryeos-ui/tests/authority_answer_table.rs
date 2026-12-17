@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 
 use ryeos_api::api_state::ApiState;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[path = "authority_tables/route.rs"]
 mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
-use route::{api_state, call, plant_thread, request_body};
+use route::{api_state, call, placeholder_params, plant_thread, request_body};
 use shapes::{
     EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
     repo, signers,
@@ -147,32 +147,6 @@ fn gap_of(service: &Service) -> String {
     } else {
         gaps.join("+")
     }
-}
-
-/// Placeholder parameters built from the item's own `schema`: every required
-/// field gets a value of its declared type; optional fields are left out.
-fn placeholder_params(schema: &Value) -> Value {
-    let mut params = serde_json::Map::new();
-    if let Some(fields) = schema.as_object() {
-        for (name, kind) in fields {
-            let Some(kind) = kind.as_str() else {
-                params.insert(name.clone(), json!({}));
-                continue;
-            };
-            if kind.ends_with('?') {
-                continue;
-            }
-            let value = match kind.split('|').next().unwrap_or(kind) {
-                "string" => json!("answer-table"),
-                "integer" | "number" => json!(1),
-                "boolean" => json!(false),
-                "array" | "string[]" | "object[]" => json!([]),
-                _ => json!({}),
-            };
-            params.insert(name.clone(), value);
-        }
-    }
-    Value::Object(params)
 }
 
 /// A `params` string naming a value the run decides: `$operator` (the
