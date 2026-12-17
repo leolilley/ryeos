@@ -2518,7 +2518,7 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let trust_store = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
         .context("load the node trust registry")?;
     let own_fingerprint = ctx.node.principal_id();
-    let own_key = *ctx.node.verifying_key();
+    let own_key = ctx.node.verifying_key().clone();
     let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
             return Some(own_key);

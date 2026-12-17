@@ -224,7 +224,7 @@ async fn post_execute_with_extras(
             "POST", "/execute", body_hash, timestamp, nonce, audience,
         );
         let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-        let sig: lillux::crypto::Signature = user_key.sign(content_hash.as_bytes());
+        let sig = user_key.sign(content_hash.as_bytes());
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
         req = req.header("x-ryeos-key-id", format!("fp:{fp}"));
         req = req.header("x-ryeos-timestamp", &timestamp);

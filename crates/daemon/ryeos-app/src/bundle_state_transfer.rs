@@ -282,7 +282,7 @@ pub fn export_archive(
         namespaces: manifest_namespaces,
         signature: String::new(),
     };
-    let signature: Signature = node.signing_key().sign(&manifest.payload()?);
+    let signature = node.signing_key().sign(&manifest.payload()?);
     manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
 
     let mut builder = tar::Builder::new(Vec::new());
@@ -795,7 +795,7 @@ mod tests {
 
         // A fresh node that pinned the source node's key installs it.
         let target = node();
-        let source_key = *source.identity.verifying_key();
+        let source_key = source.identity.verifying_key().clone();
         let source_fp = source.identity.principal_id();
         let trust = move |fp: &str| (fp == source_fp).then_some(source_key.clone());
         let imported = import_archive(
@@ -876,7 +876,7 @@ mod tests {
         // Trusting the wrong key for the claimed signer fails the signature
         // binding, as does tampering with the manifest body.
         let other = node();
-        let other_key = *other.identity.verifying_key();
+        let other_key = other.identity.verifying_key().clone();
         let claimed = source.identity.principal_id();
         let wrong_key = move |fp: &str| (fp == claimed).then_some(other_key.clone());
         assert!(
@@ -891,7 +891,7 @@ mod tests {
 
         // Rewriting the manifest (here, the bundle id) without the source's
         // key breaks the signature; so does corrupting a file's bytes.
-        let source_key = *source.identity.verifying_key();
+        let source_key = source.identity.verifying_key().clone();
         let source_fp = source.identity.principal_id();
         let trust = move |fp: &str| (fp == source_fp).then_some(source_key.clone());
         let parsed = parse_archive(&archive).unwrap();
@@ -953,9 +953,9 @@ mod tests {
         seed(&source, "central-auth", "realm-a", &[("x", b"new")]);
         let (archive, _) =
             export_archive(source.app.path(), &source.identity, "central-auth", None).unwrap();
-        let key = *source.identity.verifying_key();
+        let key = source.identity.verifying_key().clone();
         let fp = source.identity.principal_id();
-        let trust = move |candidate: &str| (candidate == fp).then_some(key);
+        let trust = move |candidate: &str| (candidate == fp).then_some(key.clone());
 
         let target = node();
         let landed = seed(

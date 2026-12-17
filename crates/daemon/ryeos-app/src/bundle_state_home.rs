@@ -112,7 +112,7 @@ impl HomeRecord {
             created_by_generation,
         ))?
         .into_bytes();
-        let signature: Signature = identity.signing_key().sign(&payload);
+        let signature = identity.signing_key().sign(&payload);
         Ok(Self {
             schema: HOME_RECORD_SCHEMA,
             bundle_id: bundle_id.to_owned(),

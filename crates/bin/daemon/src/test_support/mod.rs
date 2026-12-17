@@ -2428,7 +2428,7 @@ pub fn build_signed_headers_for_bytes(
     let content_hash = ryeos_request_signing::content_hash(
         method, path, &body_hash, &timestamp, &nonce, &audience,
     );
-    let sig: lillux::crypto::Signature = user_key.sign(content_hash.as_bytes());
+    let sig = user_key.sign(content_hash.as_bytes());
     let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
 
     vec![

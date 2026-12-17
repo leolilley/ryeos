@@ -51,7 +51,7 @@ fn signed_post(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let signature: lillux::crypto::Signature = signer.sign(content_hash.as_bytes());
+    let signature = signer.sign(content_hash.as_bytes());
     reqwest::Client::new()
         .post(format!("http://{}{}", harness.bind, path))
         .header("content-type", "application/json")

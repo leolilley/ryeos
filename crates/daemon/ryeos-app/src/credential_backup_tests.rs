@@ -229,7 +229,7 @@ fn a_manifest_signed_by_another_key_is_refused() {
             return Some(body);
         }
         let mut manifest: BackupManifest = serde_json::from_slice(&body).unwrap();
-        let signature: Signature = other.signing_key().sign(&manifest.payload().unwrap());
+        let signature = other.signing_key().sign(&manifest.payload().unwrap());
         manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
         Some(serde_json::to_vec(&manifest).unwrap())
     });

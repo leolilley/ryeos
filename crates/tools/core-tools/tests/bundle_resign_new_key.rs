@@ -90,7 +90,7 @@ fn trusting(keys: &[&Ed25519SigningKey]) -> ryeos_engine::trust::TrustStore {
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.public_key().as_bytes()
+                    key.public_key().raw_bytes()
                 )
             ),
             label: "test".to_string(),
@@ -210,7 +210,7 @@ fn a_tree_resigned_under_a_new_key_verifies_under_it_and_carries_no_old_signatur
     let verifying_b = key_b.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &manifest,
-        |candidate| (candidate == fp_b).then_some(verifying_b),
+        |candidate| (candidate == fp_b).then_some(verifying_b.clone()),
         ryeos_engine::resolution::TrustClass::TrustedBundle,
     )
     .unwrap();

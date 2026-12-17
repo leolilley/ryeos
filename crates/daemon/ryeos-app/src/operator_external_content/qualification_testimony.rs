@@ -722,7 +722,7 @@ pub fn accept_testimony_for_owner(
     )
     .sign(&signer)?;
 
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     // A coordinate is accepted once. A testimony signed again for it, or the
     // same testimony under an edited policy, is refused here with the
     // incumbent named; re-qualification is the remedy, not a supersede.

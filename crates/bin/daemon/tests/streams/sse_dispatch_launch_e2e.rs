@@ -153,7 +153,7 @@ fn build_ryeos_signed_auth_headers(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let sig: lillux::crypto::Signature = sk.sign(content_hash.as_bytes());
+    let sig = sk.sign(content_hash.as_bytes());
     let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
 
     vec![
