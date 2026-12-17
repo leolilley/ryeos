@@ -484,7 +484,7 @@ async fn measure_free_space() -> Result<()> {
     let started_free = free_bytes(volume);
     println!("X23A free after_start_free_bytes={started_free}");
     // A ballast file leaves the volume 320 MiB above the profile's floor.
-    let target = limits.minimum_free_bytes + 320 * MIB;
+    let target = limits.minimum_free_bytes + 768 * MIB;
     ensure!(
         started_free > target,
         "volume too small to leave the target free"
@@ -501,7 +501,7 @@ async fn measure_free_space() -> Result<()> {
         free_bytes(volume),
         limits.minimum_free_bytes
     );
-    for round in 0..8u64 {
+    for round in 0..10u64 {
         let name = format!("free-{round}.bin");
         write_file(&inputs.path().join(&name), 64 * MIB)?;
         let before = free_bytes(volume);
