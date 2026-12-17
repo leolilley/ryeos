@@ -455,6 +455,17 @@ pub(super) fn spawn_runtime(params: SpawnRuntimeParams<'_>) -> Result<SpawnedRun
         thread_id,
         verbatim_env_names: &verbatim_env_names,
     };
+    #[cfg(feature = "test-support")]
+    if let Some(text) =
+        super::super::fault_injection::take(super::super::fault_injection::Site::PreRuntime)
+    {
+        return Err(settle_unattached_runtime_failure(
+            state,
+            thread_id,
+            launch_owner,
+            anyhow::anyhow!(text),
+        ));
+    }
     let mut resource_scope = ryeos_app::execution_resources::prepare_process_resource_scope(
         state,
         &selected_resources,
