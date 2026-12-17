@@ -1,4 +1,5 @@
 pub mod abs_path;
+pub(crate) mod caller_check;
 pub mod compile;
 pub mod dispatcher;
 pub mod interpolation;
