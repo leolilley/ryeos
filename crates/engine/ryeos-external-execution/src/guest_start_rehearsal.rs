@@ -989,7 +989,7 @@ fn prepare(
         guest_input_identity: guest_input_identity.clone(),
         guest_inputs: projection.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &controller_key.verifying_key(),
+            &controller_key.public_key(),
         )?,
         bootstrap_capability: STANDARD.encode(lillux::crypto::generate_random_bytes::<32>()),
         attachment_deadline_ms,
@@ -1097,8 +1097,8 @@ fn prepare(
         activation_request_digest: activation_request_digest.clone(),
         supervisor_runtime_hash: supervisor_runtime_hash.clone(),
         guest_runtime_manifest_hash: runtime_manifest_hash.clone(),
-        owner_public_key_hex: hex::encode(controller_key.verifying_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root_key.verifying_key().to_bytes()),
+        owner_public_key_hex: hex::encode(controller_key.public_key().to_bytes()),
+        controller_public_key_hex: hex::encode(root_key.public_key().to_bytes()),
         attachment_deadline_ms,
     };
     let signed_assignment = ryeos_external_execution_contract::canonical_json(
@@ -1147,7 +1147,7 @@ fn prepare(
         answer_attach: if request.answer_attach {
             let lillux::GuestRuntimeAccount::Unix { uid, gid } = request.profile.account;
             Some(AttachAnswer {
-                controller_key_hex: hex::encode(controller_key.to_bytes()),
+                controller_key_hex: hex::encode(*controller_key.expose_seed()),
                 bootstrap_b64: STANDARD.encode(&bootstrap_bytes),
                 uid,
                 gid,

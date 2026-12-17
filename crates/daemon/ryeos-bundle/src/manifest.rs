@@ -1184,7 +1184,7 @@ mod tests {
     #[test]
     fn retained_manifest_verifies_historical_signature_without_live_bundle() {
         let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[29u8; 32]);
-        let fingerprint = lillux::crypto::fingerprint(&signer.verifying_key());
+        let fingerprint = lillux::crypto::fingerprint(&signer.public_key());
         let signed = lillux::signature::sign_content_at(
             "name: example\nversion: 1.0.0\nprovides_kinds: []\nrequires_kinds: []\n",
             &signer,
@@ -1196,7 +1196,7 @@ mod tests {
             signed.as_bytes(),
             "example",
             &fingerprint,
-            &signer.verifying_key(),
+            &signer.public_key(),
         )
         .unwrap();
         assert_eq!(verified.manifest.name, "example");
@@ -1205,7 +1205,7 @@ mod tests {
                 signed.as_bytes(),
                 "other",
                 &fingerprint,
-                &signer.verifying_key(),
+                &signer.public_key(),
             )
             .is_err()
         );
@@ -1215,7 +1215,7 @@ mod tests {
                 changed.as_bytes(),
                 "example",
                 &fingerprint,
-                &signer.verifying_key(),
+                &signer.public_key(),
             )
             .is_err()
         );

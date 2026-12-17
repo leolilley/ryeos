@@ -953,17 +953,13 @@ fn verify_signed_assignment_handoff(
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest assignment owner key changed length"))?;
     let owner_key = PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &owner_bytes)?;
-    ensure!(
-        !owner_key.is_weak(),
-        "signed guest assignment owner key is weak"
-    );
     let signature_bytes: [u8; 64] = hex::decode(&import.signature_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest import signature changed length"))?;
     owner_key
         .verify(
             &authorization.signing_bytes()?,
-            &Signature::from_bytes(&signature_bytes),
+            &lillux::crypto::KeySignature::from_bytes(&signature_bytes)?,
         )
         .context("signed guest import differs from the assigned occurrence owner")?;
     Ok(())

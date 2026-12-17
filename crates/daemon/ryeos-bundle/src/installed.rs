@@ -112,10 +112,10 @@ mod tests {
             let root = tmp.path().to_path_buf();
             let user = root.join("user");
             fs::create_dir_all(&user).unwrap();
-            let key = Ed25519SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &user,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -179,7 +179,7 @@ mod tests {
             let user = self.root.join("user");
             ryeos_engine::test_support::pin_signer(
                 &user,
-                &development_key().verifying_key(),
+                &development_key().public_key(),
                 "development",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -189,7 +189,7 @@ mod tests {
     }
 
     fn official(key: &Ed25519SigningKey) -> ryeos_engine::trust::TreatedAsOfficial {
-        ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(&key.verifying_key()))
+        ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(&key.public_key()))
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
         let _official = official(&layout.key);
         let core = layout.write_bundle_signed_by("core", &layout.key);
         let web = layout.write_bundle_signed_by("web", &development_key());
-        let dev_fp = lillux::crypto::fingerprint(&development_key().verifying_key());
+        let dev_fp = lillux::crypto::fingerprint(&development_key().public_key());
         // Recorded as retirement records it: every digest that identifies
         // the held manifest.
         let held = ryeos_engine::trust::held_content_digests(
@@ -239,7 +239,7 @@ mod tests {
         );
         let record = |key: &Ed25519SigningKey, label: &str, role, status| {
             let mut record = SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 label,
                 role,
                 SignerScope::everywhere(),
@@ -248,9 +248,9 @@ mod tests {
             record.event = "e".repeat(64);
             record
         };
-        let node = Ed25519SigningKey::generate(&mut OsRng);
+        let node = Ed25519SigningKey::generate();
         let trust = TrustStore::from_registry(
-            node.verifying_key(),
+            node.public_key(),
             vec![
                 record(
                     &layout.key,

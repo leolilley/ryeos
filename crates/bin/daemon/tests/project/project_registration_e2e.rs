@@ -245,7 +245,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
         "{error:#}"
     );
 
-    let authoring = Ed25519SigningKey::generate(&mut OsRng);
+    let authoring = Ed25519SigningKey::generate();
     let trust = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",

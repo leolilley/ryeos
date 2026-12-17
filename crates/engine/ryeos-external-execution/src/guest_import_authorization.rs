@@ -281,14 +281,14 @@ pub fn sign_guest_occurrence_assignment(
     controller: &Ed25519SigningKey,
 ) -> Result<SignedGuestOccurrenceAssignment> {
     ensure!(
-        assignment.controller_public_key_hex == hex::encode(controller.verifying_key().to_bytes()),
+        assignment.controller_public_key_hex == hex::encode(controller.public_key().to_bytes()),
         "guest assignment names a controller key other than its signer's"
     );
     assignment.validate_shape()?;
     let signature = controller.sign(&assignment.signing_bytes()?);
     Ok(SignedGuestOccurrenceAssignment {
         assignment,
-        signature_hex: hex::encode(signature.to_bytes()),
+        signature_hex: hex::encode(signature.as_bytes()),
     })
 }
 
@@ -300,7 +300,6 @@ pub fn verify_signed_guest_occurrence_assignment(
         .try_into()
         .map_err(|_| anyhow::anyhow!("guest owner key changed length"))?;
     let owner_key = PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &owner_bytes)?;
-    ensure!(!owner_key.is_weak(), "guest owner key is weak");
     Ok(VerifiedGuestOccurrenceAssignment {
         assignment: signed.assignment,
         controller_key,
@@ -367,7 +366,10 @@ fn verify_guest_import_authorization(
         .map_err(|_| anyhow::anyhow!("guest import signature changed length"))?;
     let signed_bytes = signed.authorization.signing_bytes()?;
     trusted_controller
-        .verify(&signed_bytes, &Signature::from_bytes(&signature_bytes))
+        .verify(
+            &signed_bytes,
+            &lillux::crypto::KeySignature::from_bytes(&signature_bytes)?,
+        )
         .context("guest import authorization signature differs from trusted controller")?;
     Ok(VerifiedGuestImportAuthorization {
         identity_digest: signed.authorization.identity_digest()?,
@@ -443,7 +445,7 @@ fn sign_guest_import_authorization_at(
     let signature = controller.sign(&authorization.signing_bytes()?);
     Ok(SignedGuestImportAuthorization {
         authorization,
-        signature_hex: hex::encode(signature.to_bytes()),
+        signature_hex: hex::encode(signature.as_bytes()),
     })
 }
 
@@ -608,8 +610,8 @@ mod tests {
                 activation_request_digest: assignment.activation_request_digest.into(),
                 supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
                 guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-                owner_public_key_hex: hex::encode(owner_key.verifying_key().to_bytes()),
-                controller_public_key_hex: hex::encode(root_key.verifying_key().to_bytes()),
+                owner_public_key_hex: hex::encode(owner_key.public_key().to_bytes()),
+                controller_public_key_hex: hex::encode(root_key.public_key().to_bytes()),
                 attachment_deadline_ms: assignment.attachment_deadline_ms,
             },
             &root_key,
@@ -656,7 +658,7 @@ mod tests {
             sign_guest_import_authorization_at(authorization, &controller, &assignment, 1).unwrap();
         let verified = verify_guest_import_authorization(
             signed.clone(),
-            &controller.verifying_key(),
+            &controller.public_key(),
             &assignment,
         )
         .unwrap();
@@ -668,7 +670,7 @@ mod tests {
 
         let other = Ed25519SigningKey::from_seed(&[42; 32]);
         assert!(
-            verify_guest_import_authorization(signed.clone(), &other.verifying_key(), &assignment,)
+            verify_guest_import_authorization(signed.clone(), &other.public_key(), &assignment,)
                 .is_err()
         );
         // The signed deadline is 10 000 ms; the authorization declares no
@@ -687,7 +689,7 @@ mod tests {
         assert!(
             verify_guest_import_authorization(
                 signed.clone(),
-                &controller.verifying_key(),
+                &controller.public_key(),
                 &different_occurrence,
             )
             .is_err()
@@ -706,13 +708,13 @@ mod tests {
             signed.authorization.guest_inputs.identity_digest().unwrap()
         );
         assert!(
-            verify_guest_import_authorization(changed, &controller.verifying_key(), &assignment,)
+            verify_guest_import_authorization(changed, &controller.public_key(), &assignment,)
                 .is_err()
         );
         let mut malformed = signed;
         malformed.signature_hex.push('0');
         assert!(
-            verify_guest_import_authorization(malformed, &controller.verifying_key(), &assignment,)
+            verify_guest_import_authorization(malformed, &controller.public_key(), &assignment,)
                 .is_err()
         );
     }
@@ -735,8 +737,8 @@ mod tests {
             activation_request_digest: assignment.activation_request_digest.into(),
             supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
             guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-            owner_public_key_hex: hex::encode(controller.verifying_key().to_bytes()),
-            controller_public_key_hex: hex::encode(root.verifying_key().to_bytes()),
+            owner_public_key_hex: hex::encode(controller.public_key().to_bytes()),
+            controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
             attachment_deadline_ms: assignment.attachment_deadline_ms,
         };
         let signed_bytes = ryeos_external_execution_contract::canonical_json(&signed).unwrap();
@@ -780,7 +782,7 @@ mod tests {
         let mut wrong_owner = assignment_document;
         wrong_owner.owner_public_key_hex = hex::encode(
             Ed25519SigningKey::from_seed(&[42; 32])
-                .verifying_key()
+                .public_key()
                 .to_bytes(),
         );
         let wrong_owner = sign_guest_occurrence_assignment(wrong_owner, &root).unwrap();
@@ -815,7 +817,7 @@ mod tests {
         let mut renamed_controller = signed_assignment;
         renamed_controller.assignment.controller_public_key_hex = hex::encode(
             Ed25519SigningKey::from_seed(&[42; 32])
-                .verifying_key()
+                .public_key()
                 .to_bytes(),
         );
         assert!(
@@ -842,7 +844,7 @@ mod tests {
         occurrence.tighten_owner_private_directory().unwrap();
         let stale = verify_guest_import_authorization(
             signed.clone(),
-            &controller.verifying_key(),
+            &controller.public_key(),
             &assignment,
         )
         .unwrap();
@@ -860,14 +862,14 @@ mod tests {
 
         let fresh = verify_guest_import_authorization(
             signed.clone(),
-            &controller.verifying_key(),
+            &controller.public_key(),
             &assignment,
         )
         .unwrap();
         let owner = GuestOccurrenceOwner::begin_authorized_at(&occurrence, fresh, 1).unwrap();
         drop(owner);
         let recovery =
-            verify_guest_import_authorization(signed, &controller.verifying_key(), &assignment)
+            verify_guest_import_authorization(signed, &controller.public_key(), &assignment)
                 .unwrap();
         assert!(recovery.require_fresh_admission_at(70_000).is_err());
         assert!(matches!(

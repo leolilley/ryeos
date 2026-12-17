@@ -561,7 +561,7 @@ mod tests {
         std::fs::write(&helper, "#!/usr/bin/python3\nVALUE = 1\n").unwrap();
         std::fs::write(&ignored, "VALUE = 2\n").unwrap();
         let owner_digest = lillux::sha256_hex(&std::fs::read(&owner).unwrap());
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let schema = schema(4096, 16 * 1024);
 
         let result = sign_owner_signed_source_unit(
@@ -591,7 +591,7 @@ mod tests {
         let owner = namespace.join("program.yaml");
         let original = "name: program\n";
         std::fs::write(&owner, original).unwrap();
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
 
         let result = sign_owner_signed_source_unit(
             temp.path(),
@@ -620,7 +620,7 @@ mod tests {
         let helper_body = "VALUE = 1\n";
         std::fs::write(&owner, owner_body).unwrap();
         std::fs::write(&helper, helper_body).unwrap();
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let ceiling = owner_body.len().max(helper_body.len()) as u64;
 
         let error = sign_owner_signed_source_unit(
@@ -652,7 +652,7 @@ mod tests {
         let owner_body = "name: program\n";
         let retained_body = "VALUE = 1\n";
         let new_body = "VALUE = 2\n";
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         let long_timestamp = "x".repeat(1024);
         let owner_signed = lillux::signature::sign_content_at_with_options(
             owner_body,
@@ -711,7 +711,7 @@ mod tests {
         std::fs::write(&owner, owner_body).unwrap();
         std::fs::write(&sibling, sibling_body).unwrap();
         std::fs::write(&helper, helper_body).unwrap();
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
 
         let error = sign_owner_signed_source_unit(
             temp.path(),

@@ -1417,8 +1417,8 @@ mod tests {
             let system = tmp.path().join("system");
             let project = tmp.path().join("project");
             std::fs::create_dir_all(project.join(ryeos_engine::AI_DIR)).unwrap();
-            let key = Ed25519SigningKey::generate(&mut OsRng);
-            let node_key = Ed25519SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
+            let node_key = Ed25519SigningKey::generate();
             let node_identity_dir = system
                 .join(ryeos_engine::AI_DIR)
                 .join("node")
@@ -2566,7 +2566,7 @@ config:
     fn project_sign_refuses_an_untrusted_selected_key() {
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
-        let untrusted = Ed25519SigningKey::generate(&mut OsRng);
+        let untrusted = Ed25519SigningKey::generate();
 
         let error = ryeos_core_tools::actions::sign::run_sign_batch(
             &fixture.system,

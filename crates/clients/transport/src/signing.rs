@@ -151,7 +151,7 @@ impl Signer {
         format!(
             "ed25519:{}",
             base64::engine::general_purpose::STANDARD
-                .encode(self.signing_key.public_key().as_bytes())
+                .encode(self.signing_key.public_key().raw_bytes())
         )
     }
 

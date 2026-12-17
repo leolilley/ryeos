@@ -148,7 +148,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let key_path = tmp.path().join("identity/private_key.pem");
         std::fs::create_dir_all(key_path.parent().unwrap()).unwrap();
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         std::fs::write(
             &key_path,
             key.to_pkcs8_pem(Default::default()).unwrap().as_bytes(),

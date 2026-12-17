@@ -147,7 +147,7 @@ impl StoppedNode {
 }
 
 fn author_key() -> Ed25519SigningKey {
-    Ed25519SigningKey::generate(&mut OsRng)
+    Ed25519SigningKey::generate()
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {

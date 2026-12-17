@@ -204,7 +204,7 @@ mod assignment_tests {
             controller_public_key_hex: hex::encode(
                 lillux::crypto::Ed25519SigningKey::from_seed(&[43; 32])
                     .public_key()
-                    .to_bytes(),
+                    .raw_bytes(),
             ),
             attachment_deadline_ms: 1_800_000_000_000,
         }
@@ -277,7 +277,7 @@ mod assignment_tests {
         );
         let other = Ed25519SigningKey::from_seed(&[44; 32]);
         let mut renamed = signed.clone();
-        renamed.assignment.controller_public_key_hex = hex::encode(other.public_key().to_bytes());
+        renamed.assignment.controller_public_key_hex = hex::encode(other.public_key().raw_bytes());
         assert!(renamed.verify_controller_signature().is_err());
         let foreign = SignedGuestOccurrenceAssignment {
             signature_hex: hex::encode(other.sign(&source.signing_bytes().unwrap()).as_bytes()),

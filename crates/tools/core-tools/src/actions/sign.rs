@@ -1603,7 +1603,7 @@ mod tests {
         let item = project.join(".ryeos/knowledge/notes/a.yaml");
         std::fs::create_dir_all(item.parent().unwrap()).unwrap();
         std::fs::write(&item, "title: first\n").unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore = no_ignore();
         let sign = || {
@@ -1665,7 +1665,7 @@ mod tests {
     #[test]
     fn revision_records_cannot_be_signed_or_removed_by_hand() {
         let project_dir = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore = no_ignore();
         let error = run_sign_online(
@@ -1728,7 +1728,7 @@ mod tests {
             "not-a-ref",
             None,
             SignSource::Project,
-            &Ed25519SigningKey::generate(&mut OsRng),
+            &Ed25519SigningKey::generate(),
         )
         .unwrap_err();
         assert!(
@@ -1769,7 +1769,7 @@ mod tests {
     #[test]
     fn sign_in_place_refuses_bytes_that_moved_after_validation() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
 
         let item_path = tmp.path().join("item.yaml");
         std::fs::write(&item_path, "name: unvalidated\n").unwrap();
@@ -1793,7 +1793,7 @@ mod tests {
     #[test]
     fn sign_in_place_preserves_crlf_and_verifies_the_exact_resolution_body() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\r\nname: fixture\r\n";
         std::fs::write(&item_path, body.as_bytes()).unwrap();
@@ -1828,7 +1828,7 @@ mod tests {
     #[test]
     fn phase_two_refuses_a_source_owner_replaced_after_phase_one() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\nname: fixture\n";
         std::fs::write(&item_path, body).unwrap();
@@ -1937,7 +1937,7 @@ printf '%s\n' fixture
             "#!/usr/bin/env bash\nprintf '%s\\n' fixture\n",
         )
         .unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let engine = live_bundle_engine(&key);
         let ignore =
             ryeos_state::ignore::IgnoreMatcher::from_config(&ryeos_state::ignore::IgnoreConfig {
@@ -1992,7 +1992,7 @@ printf '%s\n' fixture
     #[test]
     fn sign_in_place_keeps_canonical_source_authority_during_quarantine() {
         let tmp = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let item_path = tmp.path().join("item.yaml");
         let body = "version: \"1.0.0\"\nname: fixture\n";
         std::fs::write(&item_path, body).unwrap();

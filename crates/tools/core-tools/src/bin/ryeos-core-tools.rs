@@ -1594,7 +1594,7 @@ mod tests {
     /// and a bundle source with no registry roots named.
     fn node_and_source() -> (tempfile::TempDir, tempfile::TempDir) {
         let node = tempfile::tempdir().unwrap();
-        let operator = Ed25519SigningKey::generate(&mut OsRng);
+        let operator = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
             &operator.verifying_key(),
@@ -1683,7 +1683,7 @@ mod tests {
     #[test]
     fn bundle_verify_excludes_a_laned_bundle_that_boot_skips_from_dependency_roots() {
         let (node, source) = node_and_source();
-        let publisher = Ed25519SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
             &publisher.verifying_key(),
@@ -1833,7 +1833,7 @@ mod tests {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let system = tmp.path().join("system");
-            let key = Ed25519SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &system,
                 &key.verifying_key(),
@@ -1964,7 +1964,7 @@ mod tests {
 
         // One installed bundle, `dep`: a publisher-signed manifest, registered
         // by the node.
-        let publisher = Ed25519SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             &fixture.system,
             &publisher.verifying_key(),
@@ -2015,7 +2015,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_pinned_signer_label() {
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let fp = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
@@ -2030,7 +2030,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_local_dev_when_unpinned() {
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(resolve_publish_owner(None, &key, &trust_store), "local-dev");
@@ -2038,7 +2038,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_explicit_value_wins() {
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(

@@ -737,7 +737,7 @@ mod tests {
 
     impl HostedPolicyFixture {
         fn new(root: &std::path::Path) -> Self {
-            let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate();
             write_node_bootstrap(root, &key);
             Self { key }
         }
@@ -855,7 +855,7 @@ admission_enabled: {admission_enabled}
     /// volume and through the daemon alike (both read this request).
     #[test]
     fn a_request_asking_for_offline_bind_is_refused() {
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
         let error = serde_json::from_value::<AuthorizeClientRequest>(serde_json::json!({
             "public_key": base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
             "scopes": "ryeos.offline.node.allow-restart",
@@ -870,7 +870,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_can_emit_exact_scope_remote_principal_grant() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
         let result = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -900,7 +900,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_reports_and_requires_explicit_semantic_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
         let local = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
@@ -998,7 +998,7 @@ admission_enabled: {admission_enabled}
     fn authorize_client_maintains_remote_node_subject_without_conversion() {
         let tmp = tempfile::tempdir().unwrap();
         let _fixture = HostedPolicyFixture::new(tmp.path());
-        let client = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng).verifying_key();
+        let client = lillux::crypto::Ed25519SigningKey::generate().verifying_key();
         let subject = AuthorizeClientSubject::RemoteNode {
             origin_site_id: "site:source".to_owned(),
         };
@@ -1119,7 +1119,7 @@ admission_enabled: {admission_enabled}
     }
 
     fn offline_scope_request(scopes: &str) -> AuthorizeClientRequest {
-        let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+        let key = lillux::crypto::Ed25519SigningKey::generate();
         AuthorizeClientRequest {
             public_key: base64::engine::general_purpose::STANDARD
                 .encode(key.verifying_key().as_bytes()),

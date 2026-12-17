@@ -674,8 +674,8 @@ mod tests {
 
     fn test_trust_store(key: [u8; 32]) -> ryeos_engine::trust::TrustStore {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
-        let verifying_key = lillux::crypto::PublicKey::from(&signing_key);
-        let fingerprint = lillux::cas::sha256_hex(verifying_key.to_bytes().as_ref());
+        let verifying_key = signing_key.public_key();
+        let fingerprint = lillux::cas::sha256_hex(verifying_key.raw_bytes().as_ref());
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint,
             verifying_key,
@@ -685,7 +685,7 @@ mod tests {
 
     fn test_fp(key: [u8; 32]) -> String {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
-        lillux::cas::sha256_hex(signing_key.verifying_key().to_bytes().as_ref())
+        lillux::cas::sha256_hex(signing_key.public_key().raw_bytes())
     }
 
     /// A schedule signed by a pinned key that is not the node key is refused

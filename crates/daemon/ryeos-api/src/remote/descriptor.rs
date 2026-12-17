@@ -706,7 +706,7 @@ mod tests {
         let (_dir, identity) = identity();
         let (descriptor, _) = build("https://node.example.com", &identity);
         let forged = descriptor
-            .render_signed(&Ed25519SigningKey::generate(&mut OsRng))
+            .render_signed(&Ed25519SigningKey::generate())
             .unwrap();
         let err = RemoteDescriptor::parse_signed(&forged).unwrap_err();
         assert_eq!(err.code(), "remote_descriptor_wrong_signer");

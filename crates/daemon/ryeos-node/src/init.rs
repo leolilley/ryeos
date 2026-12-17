@@ -4232,7 +4232,7 @@ mod tests {
     fn pins_with_the_development_key() -> Vec<(PublicKey, String)> {
         vec![
             (
-                Ed25519SigningKey::generate(&mut OsRng).verifying_key(),
+                Ed25519SigningKey::generate().verifying_key(),
                 "official".to_owned(),
             ),
             read_trust_file(&dev_trust_file()).unwrap(),
@@ -4252,7 +4252,7 @@ mod tests {
 
     #[test]
     fn init_refuses_the_development_trust_file_beside_an_official_signed_bundle() {
-        let official = Ed25519SigningKey::generate(&mut OsRng);
+        let official = Ed25519SigningKey::generate();
         let _official =
             ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.verifying_key()));
         let source = source_with_bundle_signed_by(&official);
@@ -4290,7 +4290,7 @@ mod tests {
 
     #[test]
     fn init_accepts_the_development_trust_file_beside_a_third_party_signed_bundle() {
-        let third_party = Ed25519SigningKey::generate(&mut OsRng);
+        let third_party = Ed25519SigningKey::generate();
         let source = source_with_bundle_signed_by(&third_party);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());
@@ -4311,7 +4311,7 @@ mod tests {
 
     #[test]
     fn init_accepts_an_official_signed_set_with_no_development_trust_file() {
-        let official = Ed25519SigningKey::generate(&mut OsRng);
+        let official = Ed25519SigningKey::generate();
         let source = source_with_bundle_signed_by(&official);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());

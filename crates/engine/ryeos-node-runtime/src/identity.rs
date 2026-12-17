@@ -2189,7 +2189,7 @@ mod tests {
     }
 
     fn test_signing_key() -> Ed25519SigningKey {
-        Ed25519SigningKey::generate(&mut OsRng)
+        Ed25519SigningKey::generate()
     }
 
     #[test]

@@ -130,7 +130,7 @@ allow_loopback_http: true
     impl Fixture {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::Ed25519SigningKey::generate(&mut OsRng);
+            let key = lillux::crypto::Ed25519SigningKey::generate();
             let system = tmp.path().join("system");
             write_node_bootstrap(&system, &key);
 

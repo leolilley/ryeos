@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn startup_reconciles_activated_present_transaction() {
         let root = tempfile::tempdir().unwrap();
-        let key = Ed25519SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let tx = BundleTransaction::acquire(root.path(), "demo").unwrap();
         let staging = root.path().join(".ryeos/bundles/.demo.staging");
         std::fs::create_dir_all(staging.join(".ryeos")).unwrap();

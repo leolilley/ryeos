@@ -1768,11 +1768,11 @@ mod tests {
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "f".repeat(64),
             owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &owner.verifying_key(),
+                &owner.public_key(),
             )
             .unwrap(),
             supervisor_public_key: ryeos_state::external_execution::encode_channel_public_key(
-                &supervisor.verifying_key(),
+                &supervisor.public_key(),
             )
             .unwrap(),
             issued_at_ms: now - 1_000,
