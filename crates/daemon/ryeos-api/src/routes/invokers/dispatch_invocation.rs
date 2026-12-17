@@ -16,6 +16,7 @@
 use serde::Deserialize;
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::{check_caller, launch_target};
 use crate::routes::invocation::{
     CompiledRouteInvocation, PrincipalPolicy, RouteInvocationContext, RouteInvocationContract,
     RouteInvocationOutput, RouteInvocationResult,
@@ -326,14 +327,27 @@ impl CompiledDispatchInvoker {
                 "execute",
             );
             let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-            ctx.state
-                .authorizer
-                .authorize(&principal_scopes, &policy)
-                .map_err(|_| {
-                    RouteDispatchError::Forbidden(format!(
-                        "missing required capability for ref binding '{name}': {required}"
-                    ))
-                })?;
+            // A fixed route principal holds no grant of its own beyond its
+            // scopes; a caller principal brings the grant its request was
+            // admitted with.
+            let grant = match (&self.authority, ctx.principal.as_ref()) {
+                (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                    principal.handler_context().caller_grant
+                }
+                _ => None,
+            };
+            check_caller(
+                &ctx.state.authorizer,
+                grant.as_ref(),
+                &principal_scopes,
+                &policy,
+                &launch_target(grant.as_ref()),
+            )
+            .map_err(|_| {
+                RouteDispatchError::Forbidden(format!(
+                    "missing required capability for ref binding '{name}': {required}"
+                ))
+            })?;
         }
 
         // A caller principal runs the standard profile, operator vault
