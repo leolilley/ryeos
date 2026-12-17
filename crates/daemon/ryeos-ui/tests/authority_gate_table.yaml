@@ -648,6 +648,12 @@ sites:
   calls: 1
   callee: membership_judgement::admit_member_callback_start
   changes_with: ''
+- file: crates/bin/daemon/src/uds/server/workload_client.rs
+  function: require_listed_capability
+  term: .authorize(
+  calls: 1
+  callee: Authorizer::authorize
+  changes_with: AR-16c
 - file: crates/daemon/ryeos-api/src/auth.rs
   function: judge_membership
   term: judge_membership(
@@ -2322,6 +2328,12 @@ sites:
   calls: 1
   callee: CallbackRuntimeMethodSurface::authorize
   changes_with: ''
+- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
+  function: prepare_or_verify_evidence_attachments
+  term: .authorize(
+  calls: 1
+  callee: Authorizer::authorize
+  changes_with: AR-4c
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified
   term: service_gate::judge(

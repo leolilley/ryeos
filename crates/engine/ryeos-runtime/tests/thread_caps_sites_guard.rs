@@ -14,7 +14,6 @@ const SITES: &[&str] = &[
     "daemon/ryeos-app/src/runtime_item_author_service.rs",
     "daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
     "daemon/ryeos-app/src/runtime_vault_service.rs",
-    "engine/ryeos-executor/src/execution/persistent_session.rs",
     "engine/ryeos-executor/src/execution/runtime_dispatch.rs",
     "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
 ];
