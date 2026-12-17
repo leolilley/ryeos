@@ -239,6 +239,53 @@ impl<'a> GrantReader<'a> {
     }
 }
 
+/// Whether `identity` holds every one of `capabilities` through its own
+/// grants: some live grant of a key that acts for `identity`, other than
+/// `except` (a fingerprint), admits each of them through the one check, with
+/// `identity` as the owner of what is acted on and no live request's facts.
+/// A grant that cannot be read or judged holds nothing.
+pub fn identity_holds(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<bool> {
+    let reader = GrantReader::from_state(state);
+    let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
+    for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )? {
+        let fingerprint = inspection.name.as_str();
+        if Some(fingerprint) == except
+            || !matches!(
+                inspection.state,
+                ryeos_node_runtime::identity::GrantFileState::Current(_)
+            )
+        {
+            continue;
+        }
+        let acts_for = state
+            .engine
+            .trust_store
+            .owner_for(fingerprint)
+            .is_ok_and(|owner| &owner.principal == identity);
+        if !acts_for {
+            continue;
+        }
+        let inputs = LaunchInputs {
+            acting_principal: fingerprint.to_owned(),
+            capabilities: capabilities.to_vec(),
+            owner: Ok(Owner::Known(identity.clone())),
+            request_facts: None,
+        };
+        if judge_launch(&reader, &inputs).is_ok() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// [`admit_launch`] over a [`GrantReader`].
 pub fn judge_launch(reader: &GrantReader<'_>, inputs: &LaunchInputs) -> Result<(), LaunchRefusal> {
     let principal = inputs.acting_principal.as_str();

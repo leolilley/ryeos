@@ -132,12 +132,6 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                 site,
             );
         }
-        if let Some(class) = principal.member_class {
-            metadata.insert(
-                crate::routes::invocation::MEMBER_CLASS_METADATA_KEY.to_owned(),
-                class,
-            );
-        }
         if let Some(identity) = &principal.identity {
             metadata.insert(
                 crate::routes::invocation::IDENTITY_METADATA_KEY.to_owned(),

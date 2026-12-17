@@ -12,19 +12,18 @@ schema:
   limit: integer?
   cursor: string?
   if_revision: string?
-description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. A token-admitted member's row also names its membership class and that class's scope ceiling."
+description: "List the node's authorized-key grants, ordered by fingerprint. The operator sees every grant; any other key sees only the grants of keys with its own owner, its own grant and those of the other keys its owner's principal record adds. Each row names the roles its grant holds."
 disclosure:
   max_result_bytes: 1048576
   principal:
     - "/rows/*/fingerprint"
     - "/rows/*/label"
     - "/rows/*/principal_class"
-    - "/rows/*/membership_class"
+    - "/rows/*/roles"
     - "/rows/*/scopes"
     - "/rows/*/created_at"
     - "/rows/*/expires_at"
     - "/rows/*/state"
-    - "/rows/*/scope_ceiling"
     - "/schema"
     - "/as_of"
     - "/revision"

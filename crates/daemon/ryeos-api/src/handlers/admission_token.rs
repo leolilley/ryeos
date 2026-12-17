@@ -26,16 +26,15 @@ pub async fn handle(
 ) -> Result<Value> {
     ryeos_app::operator_authority::require_local_configured_operator(&state, &context)
         .context("admission-token minting requires the configured local operator")?;
-    // A `remote_node` token admits a peer node outside membership, so only the
-    // local configured operator acting for itself may mint one: never a
-    // member, never a delegated request.
+    // A `remote_node` token admits a peer node, so only the local configured
+    // operator acting for itself may mint one: never a delegated request.
     if request.class == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode
-        && (context.member_class.is_some() || context.delegated_via.is_some())
+        && context.delegated_via.is_some()
     {
         return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
             "remote_node_token_operator_only",
             403,
-            "a remote_node admission token is minted only by the local configured operator, never by a member or on a delegated request",
+            "a remote_node admission token is minted only by the local configured operator, never on a delegated request",
         )));
     }
     let params = request.into_params(state.config.app_root.clone())?;

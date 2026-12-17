@@ -89,8 +89,7 @@ fn unmet(result: Result<Principal, RequestAuthError>) -> ConditionUnmet {
 
 #[test]
 fn a_grant_requiring_the_local_socket_is_refused_over_the_network_naming_the_fact() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[121u8; 32]);
     let fp = grant_requiring(&state, &key, vec![Condition::LocalSocket {}]);
 
@@ -106,8 +105,7 @@ fn a_grant_requiring_the_local_socket_is_refused_over_the_network_naming_the_fac
 
 #[test]
 fn a_request_carries_its_verified_facts_and_no_others() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[122u8; 32]);
     let fp = grant_requiring(&state, &key, Vec::new());
     let principal = send(&state, Arrival::Network, &key, &fp, "nonce-facts").unwrap();
@@ -123,8 +121,7 @@ fn a_request_carries_its_verified_facts_and_no_others() {
 
 #[test]
 fn a_key_with_no_stated_custody_is_refused_where_custody_is_required() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[123u8; 32]);
     let fp = grant_requiring(
         &state,
@@ -140,8 +137,7 @@ fn a_key_with_no_stated_custody_is_refused_where_custody_is_required() {
 
 #[test]
 fn an_algorithm_condition_refuses_a_key_of_another_algorithm() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[124u8; 32]);
     let fp = grant_requiring(
         &state,
@@ -174,8 +170,7 @@ fn the_node_key_is_found_on_the_volume_by_the_node() {
 
 #[test]
 fn one_signed_request_is_spent_once_across_both_transports() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[125u8; 32]);
     let fp = grant_requiring(&state, &key, Vec::new());
     send(&state, Arrival::Network, &key, &fp, "nonce-once").expect("first send");
@@ -187,8 +182,7 @@ fn one_signed_request_is_spent_once_across_both_transports() {
 
 #[test]
 fn a_request_carries_the_identity_its_key_acts_for() {
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[126u8; 32]);
     let fp = grant_requiring(&state, &key, Vec::new());
     let principal = send(&state, Arrival::Network, &key, &fp, "nonce-identity").unwrap();
@@ -224,7 +218,6 @@ fn signer(
 #[test]
 fn two_keys_of_one_identity_carry_that_one_identity() {
     let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -244,7 +237,6 @@ fn two_keys_of_one_identity_carry_that_one_identity() {
 #[test]
 fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed() {
     let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
     let root = SigningKey::from_bytes(&[128u8; 32]);
     let successor = SigningKey::from_bytes(&[129u8; 32]);
     let root_fp = grant_requiring(&state, &root, Vec::new());
@@ -304,8 +296,7 @@ fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed
 #[test]
 fn a_key_acting_in_its_own_right_carries_its_whole_grant_and_hands_on_only_scope_any_names() {
     const OWN: &str = "ryeos.execute.service.project/list";
-    let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-    crate::test_support::set_membership_classes(&mut state, &[]);
+    let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
     let key = SigningKey::from_bytes(&[131u8; 32]);
     let fp = grant_shaped(&state, &key, |content| {
         content

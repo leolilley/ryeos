@@ -376,3 +376,33 @@ fn every_route_invoker_form_is_still_made_by_its_producer() {
         }
     }
 }
+
+#[test]
+fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 21, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&holder)
+        .unwrap()
+        .principal;
+    let wanted = [CAPABILITY.to_owned()];
+    assert!(identity_holds(&state, &identity, &wanted, None).unwrap());
+    // Not a capability no grant of the identity holds.
+    let other = ["ryeos.execute.tool.test/other".to_owned()];
+    assert!(!identity_holds(&state, &identity, &other, None).unwrap());
+    // Not through the grant it is told to leave out.
+    assert!(!identity_holds(&state, &identity, &wanted, Some(&holder)).unwrap());
+    // Not another identity's grant.
+    let stranger = lillux::signature::compute_fingerprint(
+        &lillux::crypto::SigningKey::from_bytes(&[22; 32]).verifying_key(),
+    );
+    let stranger = state
+        .engine
+        .trust_store
+        .owner_for(&stranger)
+        .unwrap()
+        .principal;
+    assert!(!identity_holds(&state, &stranger, &wanted, None).unwrap());
+}
