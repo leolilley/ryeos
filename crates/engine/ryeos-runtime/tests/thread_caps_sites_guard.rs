@@ -18,6 +18,12 @@ const SITES: &[&str] = &[
     "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
 ];
 
+/// Whether `source` builds a `ThreadCaps` from a bare list. The whole file is
+/// read: a test item early in a file does not hide a later call.
+fn builds_thread_caps(source: &str) -> bool {
+    source.contains("ThreadCaps::from_minted(") && !source.contains("fn from_minted(")
+}
+
 fn source_files(directory: &Path, files: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(directory).expect("read source directory") {
         let path = entry.expect("directory entry").path();
@@ -40,8 +46,7 @@ fn a_thread_caps_list_is_built_only_at_the_thread_record_sites() {
     let mut found: Vec<String> = Vec::new();
     for path in files {
         let source = std::fs::read_to_string(&path).expect("read source");
-        let body = &source;
-        if body.contains("ThreadCaps::from_minted(") && !body.contains("fn from_minted(") {
+        if builds_thread_caps(&source) {
             let relative = path
                 .strip_prefix(&crates)
                 .expect("under crates")
@@ -55,4 +60,11 @@ fn a_thread_caps_list_is_built_only_at_the_thread_record_sites() {
     found.sort();
     let expected: Vec<String> = SITES.iter().map(|s| (*s).to_owned()).collect();
     assert_eq!(found, expected);
+}
+
+#[test]
+fn a_call_after_an_early_test_item_is_still_seen() {
+    let source = "#[cfg(test)]\nfn helper() {}\n\nfn site(c: &[String]) {\n    let _ = ThreadCaps::from_minted(c);\n}\n";
+    assert!(builds_thread_caps(source));
+    assert!(!builds_thread_caps("fn other() {}\n"));
 }
