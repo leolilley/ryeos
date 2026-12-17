@@ -136,9 +136,6 @@ pub(crate) fn authenticated_schedule_authority_for_site(
 }
 
 fn require_scope(caller: &HandlerContext, capability: &str) -> Result<()> {
-    if caller.scopes.is_empty() {
-        anyhow::bail!("verified scheduler caller has no capabilities");
-    }
     // The act names no project owner here, so only a scope-any entry reaches it.
     crate::routes::caller_check::check_caller(
         &ryeos_runtime::authorizer::Authorizer::new(),
@@ -841,6 +838,12 @@ mod require_scope_tests {
     fn the_capability_at_scope_any_is_admitted_and_its_absence_refused() {
         assert!(require_scope(&caller(&[CAP], None), CAP).is_ok());
         assert!(require_scope(&caller(&["ryeos.execute.service.other/x"], None), CAP).is_err());
+    }
+
+    #[test]
+    fn a_caller_with_no_scopes_is_refused_by_the_one_check_with_the_same_error() {
+        let error = require_scope(&caller(&[], None), CAP).unwrap_err();
+        assert!(error.to_string().contains("is not granted"), "{error}");
     }
 
     #[test]
