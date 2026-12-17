@@ -119,6 +119,10 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("resource_budget_transition_v1", RECORD),
     ("resource_precontact_budget_transition_v1", RECORD),
     ("hosted_bounded_execution.terminal_outcome", OUTCOME),
+    (
+        "hosted_candidate.integration_process_completed",
+        "durable proof that the sealed integration process exited, not an action the run took",
+    ),
 ];
 
 /// Whether an event type records something the run did.
