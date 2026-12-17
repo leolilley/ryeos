@@ -2942,26 +2942,37 @@ mod tests {
     }
 
     /// A frame that arrives after the thread's terminal frame is keyed by its
-    /// thread like any other: the refetch it asks for names the thread's chain,
-    /// never a project.
+    /// thread like any other: the refetch the terminal frame asked for names
+    /// the thread's chain, never a project, and the late frame arriving while
+    /// that fetch is pending adds no fetch for any other chain or project.
     #[test]
     fn a_tail_frame_after_the_terminal_frame_refetches_the_thread_chain() {
         let mut core = timeline_core();
-        let mut fetches = Vec::new();
-        for event_type in ["thread_completed", "hosted_candidate.captured"] {
-            let effects = core.dispatch(RyeosEvent::ThreadTail {
-                thread_id: "T-1".to_string(),
-                event_type: event_type.to_string(),
-                payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
-            });
-            let fetch = effects
+        let fetches = |effects: &[RyeosEffect]| {
+            effects
                 .iter()
-                .find(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
-                .unwrap_or_else(|| panic!("{event_type} refetches the timeline"));
-            fetches.push(format!("{fetch:?}"));
-        }
-        assert!(fetches[1].contains("C-1"), "{}", fetches[1]);
-        assert!(!fetches[1].contains("project"), "{}", fetches[1]);
+                .filter(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
+                .map(|effect| format!("{effect:?}"))
+                .collect::<Vec<_>>()
+        };
+        let terminal = fetches(&core.dispatch(RyeosEvent::ThreadTail {
+            thread_id: "T-1".to_string(),
+            event_type: "thread_completed".to_string(),
+            payload: json!({"payload": {}}),
+        }));
+        assert_eq!(terminal.len(), 1, "{terminal:?}");
+        assert!(terminal[0].contains("C-1"), "{}", terminal[0]);
+        assert!(!terminal[0].contains("project"), "{}", terminal[0]);
+        let late = fetches(&core.dispatch(RyeosEvent::ThreadTail {
+            thread_id: "T-1".to_string(),
+            event_type: "hosted_candidate.captured".to_string(),
+            payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
+        }));
+        assert!(
+            late.iter()
+                .all(|fetch| fetch.contains("C-1") && !fetch.contains("project")),
+            "{late:?}"
+        );
     }
 
     #[test]
