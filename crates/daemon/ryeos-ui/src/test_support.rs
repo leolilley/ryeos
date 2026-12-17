@@ -1279,13 +1279,12 @@ pub fn call_seat_service(
     );
     Box::pin(async move {
         let mut params = params;
-        if reads_named_project {
-            if let Some(attachment) = crate::seat_auth::compiled_ui_attachment() {
-                crate::seat_project_field::fill_seat_project(
-                    &mut params,
-                    crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
-                )?;
-            }
+        if reads_named_project && let Some(attachment) = crate::seat_auth::compiled_ui_attachment()
+        {
+            crate::seat_project_field::fill_seat_project(
+                &mut params,
+                crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+            )?;
         }
         ryeos_app::state::test_support::call_service(&descriptor, params, ctx, state).await
     })
