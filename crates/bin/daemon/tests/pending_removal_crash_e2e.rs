@@ -48,7 +48,7 @@ fn start_launch(h: &DaemonHarness) -> tokio::task::JoinHandle<Result<(u16, Strin
         "project_path": null,
         "parameters": {},
         "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
-            ryeos_app::execution_policy::ExecutionResponse::Wait,
+            ryeos_app::execution_policy::ExecutionResponse::Accepted,
         ),
     });
     let bytes = serde_json::to_vec(&body).expect("serialize launch request");
