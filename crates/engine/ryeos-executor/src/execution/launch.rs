@@ -16774,7 +16774,7 @@ mod launch_gate_tests {
     fn a_launch_gate_refusal_is_a_typed_launch_policy_refusal() {
         let root = tempfile::tempdir().unwrap();
         let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        let key = ryeos_app::grant_test_support::register_granted_key(
+        let key = ryeos_app::test_support_grants::register_granted_key(
             &state,
             71,
             &["ryeos.fetch.item.*".to_owned()],

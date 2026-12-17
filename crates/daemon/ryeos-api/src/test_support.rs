@@ -240,7 +240,10 @@ fn set_hosted_policy(state: &mut AppState, admission_enabled: bool, token_ttl_se
                     allow_loopback_http: true,
                 },
             ),
-        ]),
+        ])
+        .with_test_source::<ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy>(
+            std::path::PathBuf::from("node/policy/hosted.yaml"),
+        ),
     );
 }
 

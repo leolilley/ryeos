@@ -58,8 +58,6 @@ pub mod external_qualification_local;
 pub mod external_qualification_transcript;
 pub(crate) mod external_supervisor_native;
 pub mod federated_follow;
-#[cfg(any(test, feature = "test-support"))]
-pub mod grant_test_support;
 pub mod graph_replay_report;
 pub mod guest_runtime_upload;
 pub mod handler_context;
@@ -157,6 +155,8 @@ pub mod state_store;
 pub mod stream_envelope;
 pub mod sync_apply_quarantine_report;
 pub mod temp_dir_guard;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support_grants;
 pub mod thread_lifecycle;
 pub mod thread_list_read;
 pub mod thread_tree_read;

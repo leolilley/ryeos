@@ -13278,7 +13278,7 @@ mod member_recovery_tests {
     fn a_refused_recovery_ends_its_own_row_with_the_gate_code() {
         let root = tempfile::tempdir().unwrap();
         let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        let member = ryeos_app::grant_test_support::register_granted_key(
+        let member = ryeos_app::test_support_grants::register_granted_key(
             &state,
             72,
             &["ryeos.fetch.item.*".to_owned()],
@@ -13289,7 +13289,7 @@ mod member_recovery_tests {
             );
         record.requested_by = Some(member.clone());
         state.state_store.create_thread_for_test(&record).unwrap();
-        ryeos_app::grant_test_support::revoke_grant(&state, &member);
+        ryeos_app::test_support_grants::revoke_grant(&state, &member);
 
         let ThreadLaunchClaimOutcome::Claimed(claim) =
             ThreadLaunchClaim::acquire(&state, "T-recovered-member").unwrap()

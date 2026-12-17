@@ -580,11 +580,23 @@ mod tests {
         .unwrap();
         let operator_b64 =
             base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes());
+        let owner_principal = state
+            .engine
+            .trust_store
+            .owner_for(operator.fingerprint())
+            .unwrap()
+            .principal;
+        // The genesis grant is held by the operator's own identity: a genesis
+        // grant naming another holder is refused as moved.
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
             &operator_b64,
-            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_owned()]),
+            &ryeos_node_runtime::identity::GrantContent::direct_any(
+                owner_principal.clone(),
+                "operator",
+                &["*".to_owned()],
+            ),
             "2026-01-01T00:00:00Z",
             &GrantTerms {
                 expires_at: GrantExpiry::None,
@@ -597,13 +609,7 @@ mod tests {
             WildcardPolicy::AllowBootstrap,
         )
         .unwrap();
-        let owner = state
-            .engine
-            .trust_store
-            .owner_for(operator.fingerprint())
-            .unwrap()
-            .principal
-            .to_string();
+        let owner = owner_principal.to_string();
         let record = SelfEnrolmentRecord::Configured(SelfEnrolmentPolicy {
             schema: 1,
             principals: vec![owner.clone()],

@@ -174,7 +174,7 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
     )));
 
     // The grant gives the role the token names.
-    assert!(grant.contains("roles = [\"guest\"]"), "{grant}");
+    assert!(grant.contains("roles = [\"full\"]"), "{grant}");
 
     let reused = admission_claim::handle(
         signed_claim_request(&state, token, &claimant, PUSH_SCOPES, Some("dev-machine")),
