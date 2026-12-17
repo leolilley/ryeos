@@ -391,4 +391,62 @@ mod tests {
         let error = validate_checkpoint_payload(&payload).unwrap_err();
         assert!(error.to_string().contains("JSON byte limit"));
     }
+
+    #[test]
+    fn a_checkpoint_of_another_era_is_refused_with_both_eras_named() {
+        let definition = crate::model::GraphDefinition::from_yaml(
+            r#"
+version: "1"
+category: test
+config:
+  start: done
+  nodes:
+    done:
+      node_type: return
+"#,
+            Some("era.yaml"),
+        )
+        .unwrap();
+        let state = json!({"answer": 42});
+        let written = checkpoint_payload(CheckpointCursor {
+            definition_ref: &definition.definition_ref,
+            effective_definition_digest: &definition.effective_definition_digest,
+            graph_run_id: "run-1",
+            next_node: "done",
+            next_step: 1,
+            state: &state,
+            accounting: json!({"total": null, "nodes": [], "hooks": []}),
+            suppressed_errors: &[],
+            retry_attempt: 0,
+            written_at: "2026-01-02T03:04:05Z",
+        });
+        // Control: the payload as written resumes.
+        crate::resume::from_checkpoint_value(&written, &definition).unwrap();
+
+        for found in [
+            GRAPH_CHECKPOINT_SCHEMA_VERSION - 1,
+            GRAPH_CHECKPOINT_SCHEMA_VERSION + 1,
+        ] {
+            let mut other = written.clone();
+            other["schema_version"] = json!(found);
+            // A field the current era does not know must not turn the
+            // refusal into a malformed-payload one.
+            other["field_from_another_era"] = json!(true);
+            let error = crate::resume::from_checkpoint_value(&other, &definition).unwrap_err();
+            let refusal = error
+                .downcast_ref::<crate::resume::OtherEraRefusal>()
+                .expect("the refusal is the typed one");
+            assert_eq!(refusal.found, found);
+            assert_eq!(refusal.required, GRAPH_CHECKPOINT_SCHEMA_VERSION);
+            assert_eq!(
+                refusal.predecessor_era(),
+                (found < GRAPH_CHECKPOINT_SCHEMA_VERSION).then_some(found)
+            );
+            assert!(
+                error
+                    .to_string()
+                    .contains(crate::resume::OtherEraRefusal::CODE)
+            );
+        }
+    }
 }

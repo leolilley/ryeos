@@ -74,6 +74,40 @@ struct CheckpointPayload {
     written_at: String,
 }
 
+/// A checkpoint written under another schema era than this runtime reads.
+/// It is refused whole: never converted and never resumed best-effort. The
+/// fields, not the text, are what a caller reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OtherEraRefusal {
+    pub found: u32,
+    pub required: u32,
+}
+
+impl OtherEraRefusal {
+    pub const CODE: &'static str = "resume_snapshot_other_era";
+
+    /// The era the checkpoint was written under when it is the predecessor of
+    /// the one this runtime reads.
+    pub fn predecessor_era(&self) -> Option<u32> {
+        (self.found < self.required).then_some(self.found)
+    }
+}
+
+impl std::fmt::Display for OtherEraRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{RESTART_REQUIRED}: {}: checkpoint written under era {} but this runtime reads era {}; \
+             start a new graph run",
+            Self::CODE,
+            self.found,
+            self.required
+        )
+    }
+}
+
+impl std::error::Error for OtherEraRefusal {}
+
 fn restart_required(detail: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{RESTART_REQUIRED}: {detail}; start a new graph run")
 }
@@ -314,13 +348,6 @@ pub(crate) fn from_injected_value(
 }
 
 fn checkpoint_to_resume(payload: CheckpointPayload) -> Result<ResumeState> {
-    if payload.schema_version != crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION {
-        return Err(restart_required(format!(
-            "checkpoint schema {} does not match required schema {}",
-            payload.schema_version,
-            crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION
-        )));
-    }
     require_non_empty(&payload.written_at, "written_at")?;
     Ok(ResumeState {
         definition_ref: payload.definition_ref,
@@ -368,6 +395,21 @@ fn reject_checkpoint_nulls(value: &Value) -> Result<()> {
 pub fn from_checkpoint_value(value: &Value, definition: &GraphDefinition) -> Result<ResumeState> {
     crate::evaluation::validate_runtime_shape(value, "graph checkpoint")
         .map_err(restart_required)?;
+    // The era is read from the raw document before any other field: a payload
+    // of another era may carry fields this one does not know, and must still
+    // be refused as another era, not as a malformed one.
+    if let Some(found) = value
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .and_then(|found| u32::try_from(found).ok())
+        && found != crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION
+    {
+        return Err(OtherEraRefusal {
+            found,
+            required: crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION,
+        }
+        .into());
+    }
     reject_checkpoint_nulls(value)?;
     let payload: CheckpointPayload = serde_json::from_value(value.clone())
         .map_err(|error| restart_required(format!("invalid checkpoint payload: {error}")))?;
