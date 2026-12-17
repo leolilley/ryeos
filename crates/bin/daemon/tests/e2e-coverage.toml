@@ -316,6 +316,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/**", "crates/daemon/ryeos-app/src/t
 covers = ["ryeos-effect-contract", "ryeos-knowledge-runtime", "ryeos-scheduler", "ryeos-scheduler-contract", "ryeos-scheduler-service", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/execution_history_reset.rs", "crates/daemon/ryeos-app/src/execution_history_reset/**"]
 
+[tests.epoch_cut_survival_e2e]
+covers = ["ryeos-state"]
+paths = ["crates/daemon/ryeos-app/src/execution_history_reset.rs", "crates/daemon/ryeos-app/src/execution_history_reset/**"]
+
 [tests.external_adapter_restart_e2e]
 covers = ["lillux", "ryeos-codex-external-configuration", "ryeos-codex-runtime-verifier", "ryeos-external-candidate-connector", "ryeos-external-candidate-launcher", "ryeos-external-candidate-supervisor", "ryeos-external-execution", "ryeos-external-execution-contract", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-state", "ryeos-synthetic-external-lifecycle-adapter"]
 paths = ["crates/daemon/ryeos-app/src/external_*.rs", "crates/daemon/ryeos-app/src/operator_external_content/**", "crates/daemon/ryeos-app/src/persistent_session*"]
@@ -859,6 +863,7 @@ paths = [
     "crates/bin/daemon/tests/common/stub_rig.rs",
     "crates/bin/daemon/tests/directive_compaction_crash_e2e.rs",
     "crates/bin/daemon/tests/directive_crash_recovery_e2e.rs",
+    "crates/bin/daemon/tests/epoch_cut_survival_e2e.rs",
     "crates/bin/daemon/tests/execution_history_reset_scheduler_e2e.rs",
     "crates/bin/daemon/tests/full-ci-subjects.toml",
     "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
