@@ -4369,7 +4369,10 @@ fn prepare_remote_consumer_verifier_from_admitted_sources_in_generation(
             {
                 bail!("remote verifier public verifier differs from captured signer");
             }
-            Ok((fingerprint, key.verifying_key.raw_bytes()))
+            Ok((
+                fingerprint,
+                key.verifying_key.raw_bytes().try_into().unwrap(),
+            ))
         })
         .collect::<anyhow::Result<BTreeMap<_, _>>>()?;
     Ok(PreparedRemoteConsumerVerifier {
