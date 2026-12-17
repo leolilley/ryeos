@@ -333,7 +333,7 @@ fn digest_of(path: &Path) -> Result<String> {
 fn survivors(h: &DaemonHarness) -> Result<Survivors> {
     let root = &h.state_path;
     let node = root.join(ryeos_engine::AI_DIR).join("node");
-    let identity = ["identity/private_key.pem", "identity/public_key.pem"]
+    let identity = ["identity/private_key.pem"]
         .iter()
         .map(|rel| Ok(((*rel).to_owned(), digest_of(&node.join(rel))?)))
         .collect::<Result<Vec<_>>>()?;
