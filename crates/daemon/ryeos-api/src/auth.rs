@@ -2719,6 +2719,100 @@ mod tests {
         );
     }
 
+    /// The acting principal of a signed request is the key that signed it:
+    /// a key id in a route invoker's form is refused before any grant is
+    /// read, and a key whose grant is labelled like a route, signing a body
+    /// that names a route as its requester, still acts as its fingerprint.
+    #[test]
+    fn a_signed_request_never_acts_for_a_route_invoker_principal() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let key = SigningKey::from_bytes(&[71u8; 32]);
+        let vk = key.verifying_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        ryeos_node_runtime::identity::write_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "route:anonymous",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+            ryeos_node_runtime::identity::WildcardPolicy::Reject,
+        )
+        .unwrap();
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/execute".parse().unwrap();
+        let body = br#"{"item_ref":"test","requested_by":"route:anonymous"}"#;
+
+        let mut headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            body,
+            unix_now(),
+            "nonce-route-key-id",
+            &audience,
+        );
+        headers.insert("x-ryeos-key-id", "route:anonymous".parse().unwrap());
+        let error = verify_request(&state, "POST", &uri, &headers, body)
+            .expect_err("a key id in a route form is refused");
+        assert!(
+            error.to_string().contains("invalid key ID format"),
+            "{error}"
+        );
+
+        let headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            body,
+            unix_now(),
+            "nonce-route-label",
+            &audience,
+        );
+        let principal = verify_request(&state, "POST", &uri, &headers, body)
+            .expect("the key's own signed request verifies");
+        assert_eq!(principal.fingerprint, fp);
+        assert!(lillux::crypto::Fingerprint::parse(&principal.fingerprint).is_ok());
+    }
+
+    /// A forwarded request acts for the delegator the delegation names, and
+    /// only for a key: a delegation naming a route invoker's principal as
+    /// its delegator is refused, never acted for.
+    #[test]
+    fn a_delegation_naming_a_route_invoker_principal_is_refused() {
+        use ryeos_node_runtime::remote_delegation::{
+            DelegationBody, DelegationParties, SignedDelegation,
+        };
+        let node = Delegated::new(46);
+        let scopes = vec!["ryeos.execute.service.remote/run".to_owned()];
+        let body = DelegationBody::new(
+            "route:anonymous",
+            DelegationParties {
+                delegate_site: SITE_A,
+                delegate_node: &format!("fp:{}", node.node_fp),
+                audience_site: node.state.threads.site_id(),
+                audience_node: &node.state.identity.principal_id(),
+            },
+            &scopes,
+            unix_now() + 600,
+        );
+        let delegation = SignedDelegation::sign(body, &node.user_key).unwrap();
+        let error = node
+            .verify("nonce-route-delegator", Some(&delegation), true)
+            .expect_err("a route-form delegator is refused");
+        assert_eq!(
+            refusal_code(&error),
+            Some("remote_delegation_malformed"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn delegated_request_scopes_are_grant_and_delegation_intersection() {
         let node = Delegated::new(44);
