@@ -15,6 +15,7 @@ pub mod item_hints;
 mod phase_timing;
 pub mod seat_auth;
 mod seat_project;
+mod seat_project_field;
 pub mod seat_read_policy;
 mod seat_store;
 mod seat_stream_policy;

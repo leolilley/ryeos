@@ -156,20 +156,8 @@ fn registered_to_key(state: &AppState, key: &str, canonical: &Path) -> bool {
 pub fn registered_checkout_identities(
     state: &AppState,
 ) -> Vec<(PathBuf, ryeos_state::project_identity::ProjectIdentity)> {
-    match crate::project_registry::load_registrations(
-        &state.config.app_root,
-        state.identity.verifying_key(),
-    ) {
-        Ok(registrations) => registrations
-            .iter()
-            .flat_map(|loaded| {
-                loaded
-                    .registration
-                    .paths
-                    .iter()
-                    .map(|path| (path.clone(), loaded.registration.identity.clone()))
-            })
-            .collect(),
+    match read_checkout_identities(state) {
+        Ok(identities) => identities,
         Err(error) => {
             tracing::warn!(
                 error = %format!("{error:#}"),
@@ -201,6 +189,38 @@ pub fn registered_identity_for_checkout(
     canonical: &Path,
 ) -> Option<ryeos_state::project_identity::ProjectIdentity> {
     sole_identity_for_checkout(&registered_checkout_identities(state), canonical)
+}
+
+/// [`registered_identity_for_checkout`], with a registry the node cannot
+/// read as `Err` rather than as no registration, for a reader that must not
+/// take an unreadable registry for an absent project.
+pub fn read_identity_for_checkout(
+    state: &AppState,
+    canonical: &Path,
+) -> anyhow::Result<Option<ryeos_state::project_identity::ProjectIdentity>> {
+    Ok(sole_identity_for_checkout(
+        &read_checkout_identities(state)?,
+        canonical,
+    ))
+}
+
+/// Every registered checkout path with its registration's identity.
+fn read_checkout_identities(
+    state: &AppState,
+) -> anyhow::Result<Vec<(PathBuf, ryeos_state::project_identity::ProjectIdentity)>> {
+    Ok(crate::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )?
+    .iter()
+    .flat_map(|loaded| {
+        loaded
+            .registration
+            .paths
+            .iter()
+            .map(|path| (path.clone(), loaded.registration.identity.clone()))
+    })
+    .collect())
 }
 
 impl LiveProjectPathRefusal {

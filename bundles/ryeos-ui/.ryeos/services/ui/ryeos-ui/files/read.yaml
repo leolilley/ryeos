@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:9d2e1d340e779f87786e4ad313576ed80b332636630f477b08409fa0467e1a99:y9WvOGi6vKS9I6uXlW1PNbkRxAWb1yc1rI6KKSGOFyH3ir37r9lLESpntDZnaYw4hKUqCPu1Tcanml3pNsGrCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T06:01:08Z:61752356be6125c204ac8f713517fdc5098d1cd0fd71daa6118cd829c283e1f6:Csa7AblG+yiyX9V0o6rJHShZ4SZqOEC6zITxRbtoFfPxaat0JTlupO5R1jQbz5flANMf39xD37qg6jw+ByxkAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/read"]
 name: ryeos-ui/files/read
@@ -6,7 +6,10 @@ version: "1.0.0"
 description: Safe scoped file reading for RyeOS UI — constrained to session project root or project .ryeos directory. Truncated at 256 KiB.
 endpoint: ui.ryeos.files.read
 owner:
-  none: true
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

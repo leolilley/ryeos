@@ -373,6 +373,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?,
     };
 
+    // A service owned by the project its request names reads the seat's
+    // bound project: the field is filled here, before the gate judges the
+    // project's owner, so the handler opens the project the gate judged.
+    if crate::seat_project_field::reads_named_project(&verified.resolved.metadata.extra) {
+        crate::seat_project_field::fill_seat_project(
+            &mut bound.params,
+            crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+        )?;
+    }
+
     let invocation_id = uuid::Uuid::new_v4().to_string();
     // The one place a seat's reader is attached to a call: a core thread read
     // then judges this seat, not its bare key.

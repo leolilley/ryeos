@@ -8,6 +8,9 @@
 //! - A scope-own holder reads and lists its own threads and gets not found
 //!   for the other identity's.
 //! - A scope-any holder reaches both identities' threads.
+//! - A project-reading service is judged by the owner of the project its
+//!   request names: a scope-own holder reads its own registered project and
+//!   gets not found for the other identity's, a scope-any holder reads both.
 
 use std::collections::BTreeSet;
 
@@ -33,6 +36,9 @@ const BY_THREAD: [(&str, &str); 3] = [
     ("ui/ryeos-ui/timeline/raw", "chain_root_id"),
 ];
 
+/// Services that read the registered project their request names.
+const BY_PROJECT: [&str; 2] = ["ui/ryeos-ui/files/list", "ui/ryeos-ui/files/tree"];
+
 /// Services over the caller's own records.
 const OF_CALLER: [&str; 4] = [
     "ui/ryeos-ui/work/list",
@@ -54,6 +60,7 @@ fn every_cap() -> Vec<String> {
         .iter()
         .map(|(service, _)| *service)
         .chain(OF_CALLER)
+        .chain(BY_PROJECT)
         .map(cap)
         .collect()
 }
@@ -97,6 +104,8 @@ struct Family {
     own_b: SigningKey,
     any: SigningKey,
     none: SigningKey,
+    project_of_a: tempfile::TempDir,
+    project_of_b: tempfile::TempDir,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
@@ -122,15 +131,53 @@ fn plant() -> Family {
     );
     plant_thread(&state, THREAD_OF_A, &fingerprint(&own_a));
     plant_thread(&state, THREAD_OF_B, &fingerprint(&own_b));
+    let project_of_a = register_project(&state, &own_a, "family-a");
+    let project_of_b = register_project(&state, &own_b, "family-b");
     Family {
         api: api_state(state),
         own_a,
         own_b,
         any,
         none,
+        project_of_a,
+        project_of_b,
         _owner,
         _tmp,
     }
+}
+
+/// A checkout registered on the node for the identity `key` acts for, as
+/// `node.project.register` registers one.
+fn register_project(
+    state: &ryeos_app::state::AppState,
+    key: &SigningKey,
+    name: &str,
+) -> tempfile::TempDir {
+    let checkout = tempfile::tempdir().expect("a checkout");
+    let canonical = checkout.path().canonicalize().expect("canonical checkout");
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
+    std::fs::write(
+        canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        format!("name: {name}\n"),
+    )
+    .expect("declare the project name");
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the key's identity")
+        .principal;
+    let identity =
+        ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse().expect("a name"));
+    ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"0".repeat(64),
+        path: &canonical,
+        identity: &identity,
+    })
+    .expect("register the checkout");
+    checkout
 }
 
 async fn cell(family: &Family, signer: &SigningKey, service: &str, params: Value) -> String {
@@ -258,6 +305,61 @@ async fn check_the_family() {
                 "{service}: a holder lists its records",
             );
         }
+    }
+
+    let project_params = |project: &tempfile::TempDir| {
+        json!({
+            "root": "project",
+            "project_path": project.path().to_str().unwrap(),
+        })
+    };
+    for service in BY_PROJECT {
+        assert_eq!(
+            cell(
+                &family,
+                &family.none,
+                service,
+                project_params(&family.project_of_a)
+            )
+            .await,
+            "refuse:missing_required_capability",
+            "{service}: a caller with no capability is refused by the gate",
+        );
+        assert_eq!(
+            cell(
+                &family,
+                &family.own_a,
+                service,
+                project_params(&family.project_of_a)
+            )
+            .await,
+            "admit",
+            "{service}: a scope-own holder reads its own project",
+        );
+        assert_eq!(
+            cell(
+                &family,
+                &family.own_a,
+                service,
+                project_params(&family.project_of_b)
+            )
+            .await,
+            "stopped:not_found",
+            "{service}: a scope-own holder gets not found for another identity's project",
+        );
+        for project in [&family.project_of_a, &family.project_of_b] {
+            assert_eq!(
+                cell(&family, &family.any, service, project_params(project)).await,
+                "admit",
+                "{service}: a scope-any holder reads every registered project",
+            );
+        }
+        let unregistered = tempfile::tempdir().expect("a folder");
+        assert_eq!(
+            cell(&family, &family.any, service, project_params(&unregistered)).await,
+            "stopped:not_found",
+            "{service}: a folder no registration lists is not found to any scope",
+        );
     }
 
     let only = |thread: &str| BTreeSet::from([thread.to_owned()]);
