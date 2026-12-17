@@ -166,8 +166,8 @@ async fn admission_claim_writes_authorized_key_and_rejects_reuse() {
     assert!(grant.contains(&format!("principal = \"fp:{fingerprint}\"")));
     assert!(grant.contains("request_digest = \""));
     assert!(grant.contains(&format!("origin_site_id = \"{}\"", state.threads.site_id())));
-    // The token's minter is the grant's issuer.
-    assert!(grant.contains(&format!("issuer = \"pid:v1:{}\"", "7".repeat(64))));
+    // The token's minter, the node itself here, is the grant's issuer.
+    assert!(grant.contains(&format!("issuer = \"{}\"", node_minter(&state))));
     assert!(grant.contains(&format!(
         "evidence = \"admission:{}\"",
         &lillux::cas::sha256_hex(token.as_bytes())[..12]
@@ -634,8 +634,9 @@ fn write_admission_token_file_with_issued_at(
         .join("tokens");
     std::fs::create_dir_all(&token_dir).unwrap();
     let expires_at_unix = issued_at_unix + ttl_secs;
+    let minted_by = node_minter(state);
     let mut doc = format!(
-        "version = 5\nminted_by = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nclass = \"remote_node\"\nrole = \"full\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = {ttl_secs}\nexpires_at_unix = {expires_at_unix}\n",
+        "version = 5\nminted_by = \"{minted_by}\"\nclass = \"remote_node\"\nrole = \"full\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = {ttl_secs}\nexpires_at_unix = {expires_at_unix}\n",
         scopes
             .iter()
             .map(|scope| format!("\"{scope}\""))
@@ -665,8 +666,9 @@ fn write_local_client_token_file(state: &ryeos_app::state::AppState, token: &str
         .join("tokens");
     std::fs::create_dir_all(&token_dir).unwrap();
     let issued_at_unix = now_unix();
+    let minted_by = node_minter(state);
     let doc = format!(
-        "version = 5\nminted_by = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nclass = \"local_client\"\nrole = \"full\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = 600\nexpires_at_unix = {}\n",
+        "version = 5\nminted_by = \"{minted_by}\"\nclass = \"local_client\"\nrole = \"full\"\ntoken_hash = \"{token_hash}\"\nscopes = [{}]\nissued_at_unix = {issued_at_unix}\nttl_secs = 600\nexpires_at_unix = {}\n",
         scopes
             .iter()
             .map(|scope| format!("\"{scope}\""))
@@ -897,6 +899,16 @@ fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::SigningKey) -> 
     base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
 }
 
+/// The node's own identity: the minter a token minted on disk names.
+fn node_minter(state: &ryeos_app::state::AppState) -> String {
+    ryeos_node_runtime::identity::identity_of_key(
+        &state.engine.trust_store,
+        state.identity.fingerprint(),
+    )
+    .expect("the node's identity")
+    .to_string()
+}
+
 fn admission_token_path(app_root: &Path, token_hash: &str) -> std::path::PathBuf {
     app_root
         .join(ryeos_engine::AI_DIR)
@@ -1016,7 +1028,7 @@ fn write_class_token(state: &ryeos_app::state::AppState, fixture: &ClassFixture,
         doc.push_str("role = \"full\"\n");
     }
     if version >= 4 {
-        doc.push_str("minted_by = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\n");
+        doc.push_str(&format!("minted_by = \"{}\"\n", node_minter(state)));
     }
     if let Some(origin) = fixture.origin {
         doc.push_str(&format!("origin_site_id = \"{origin}\"\n"));
