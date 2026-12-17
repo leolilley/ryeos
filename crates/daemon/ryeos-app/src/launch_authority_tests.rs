@@ -277,3 +277,86 @@ fn a_schedule_capability_outside_the_live_grant_is_typed_narrowed() {
     );
     assert_eq!(refusal.kind.fire_outcome(), "authority_narrowed");
 }
+
+fn job_record(thread_id: &str, acting: &str) -> crate::state_store::NewThreadRecord {
+    crate::state_store::NewThreadRecord {
+        thread_id: thread_id.to_owned(),
+        chain_root_id: thread_id.to_owned(),
+        kind: "runtime".to_owned(),
+        item_ref: "runtime:test/callback-job".to_owned(),
+        executor_ref: "executor:test/callback-job".to_owned(),
+        launch_mode: "wait".to_owned(),
+        current_site_id: "site:test".to_owned(),
+        origin_site_id: "site:test".to_owned(),
+        upstream_thread_id: None,
+        requested_by: Some(format!("fp:{acting}")),
+        backend_kind: None,
+        project_root: None,
+        project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+        base_project_snapshot_hash: None,
+        usage_subject: None,
+        usage_subject_asserted_by: None,
+        captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+            retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+            canonical_item_ref: "runtime:test/callback-job".to_owned(),
+            item_content_hash: "a".repeat(64),
+            item_signer_fingerprint: Some("b".repeat(64)),
+            item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+            kind_schema_content_hash: "c".repeat(64),
+            resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                node_policy: ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(
+                ),
+            },
+        }),
+        owner: Some(ryeos_node_runtime::grant_body::test_identity()),
+    }
+}
+
+/// A process a running job starts through its callback is judged as the
+/// job's own acting key, read from the job's thread row: admitted while
+/// that key's grant holds the capabilities, refused typed once it does not.
+#[test]
+fn a_callback_start_is_judged_as_the_jobs_own_key() {
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 21, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    state
+        .state_store
+        .create_thread_for_test(&job_record("T-callback-holder", &holder))
+        .unwrap();
+    admit_callback_start(&state, "T-callback-holder", &[CAPABILITY.to_owned()]).unwrap();
+
+    let narrow = grant(
+        &state,
+        22,
+        &direct(&["ryeos.execute.tool.test/other"]),
+        &GrantTerms::for_tests(),
+    );
+    state
+        .state_store
+        .create_thread_for_test(&job_record("T-callback-narrow", &narrow))
+        .unwrap();
+    assert_eq!(
+        code(admit_callback_start(
+            &state,
+            "T-callback-narrow",
+            &[CAPABILITY.to_owned()]
+        )),
+        "capability_missing"
+    );
+
+    let lapsed = lillux::signature::compute_fingerprint(
+        &lillux::crypto::SigningKey::from_bytes(&[23; 32]).verifying_key(),
+    );
+    state
+        .state_store
+        .create_thread_for_test(&job_record("T-callback-lapsed", &lapsed))
+        .unwrap();
+    assert_eq!(
+        code(admit_callback_start(
+            &state,
+            "T-callback-lapsed",
+            &[CAPABILITY.to_owned()]
+        )),
+        "launch_grant_missing"
+    );
+}
