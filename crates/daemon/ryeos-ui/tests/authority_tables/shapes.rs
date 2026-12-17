@@ -145,6 +145,18 @@ pub fn scoped_grant(
     caps: &[String],
     scope: ryeos_node_runtime::identity::GrantScope,
 ) {
+    scoped_grant_until(state, key, caps, scope, GrantExpiry::None);
+}
+
+/// [`scoped_grant`] with an end: a lane that honours a grant without one
+/// only for the operator reads this one.
+pub fn scoped_grant_until(
+    state: &AppState,
+    key: &SigningKey,
+    caps: &[String],
+    scope: ryeos_node_runtime::identity::GrantScope,
+    expiry: GrantExpiry,
+) {
     let identity = state
         .engine
         .trust_store
@@ -166,7 +178,7 @@ pub fn scoped_grant(
             .collect(),
         conditions: Vec::new(),
     };
-    write_local_grant(state, key, &content, GrantExpiry::None);
+    write_local_grant(state, key, &content, expiry);
 }
 
 fn write_local_grant(

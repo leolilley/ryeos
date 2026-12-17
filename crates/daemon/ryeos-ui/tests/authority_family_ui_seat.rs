@@ -24,7 +24,7 @@ mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 use route::{api_state, call, placeholder_params, plant_thread, request_body, send};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, repo, scoped_grant};
+use shapes::{Planted, fingerprint, key, local_grant, planted_node, repo, scoped_grant_until};
 
 const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000b1";
 const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000b2";
@@ -120,9 +120,12 @@ fn plant() -> Family {
         ..
     } = planted_node(&cap_refs);
     let (own_a, own_b, any, none) = (key(0xb1), key(0xb2), key(0xb3), key(0xb4));
-    scoped_grant(&state, &own_a, &caps, GrantScope::Own);
-    scoped_grant(&state, &own_b, &caps, GrantScope::Own);
-    scoped_grant(&state, &any, &caps, GrantScope::Any);
+    // Expiring grants: the dispatch lane honours a grant without an end
+    // only for the operator.
+    let until = ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800);
+    scoped_grant_until(&state, &own_a, &caps, GrantScope::Own, until);
+    scoped_grant_until(&state, &own_b, &caps, GrantScope::Own, until);
+    scoped_grant_until(&state, &any, &caps, GrantScope::Any, until);
     local_grant(
         &state,
         &none,
