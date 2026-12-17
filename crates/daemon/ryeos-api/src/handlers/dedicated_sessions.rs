@@ -12493,6 +12493,9 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
+#[path = "dedicated_sessions/candidate_ref_check_tests.rs"]
+mod candidate_ref_check_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
 mod ceiling_preflight_tests;
 #[cfg(test)]

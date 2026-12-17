@@ -820,3 +820,43 @@ schedules:
         assert!(session.plan(omission_request(staging.path())).is_err());
     }
 }
+
+#[cfg(test)]
+mod require_scope_tests {
+    use super::*;
+    use ryeos_runtime::grant_check::{CallerGrant, EntrySource, GrantEntry, Judged, Scope};
+
+    const CAP: &str = "ryeos.execute.service.scheduler/register";
+
+    fn caller(scopes: &[&str], grant: Option<CallerGrant>) -> HandlerContext {
+        HandlerContext::new(
+            "fp:test".to_owned(),
+            scopes.iter().map(|s| (*s).to_owned()).collect(),
+            true,
+        )
+        .with_caller_grant(grant)
+    }
+
+    #[test]
+    fn the_capability_at_scope_any_is_admitted_and_its_absence_refused() {
+        assert!(require_scope(&caller(&[CAP], None), CAP).is_ok());
+        assert!(require_scope(&caller(&["ryeos.execute.service.other/x"], None), CAP).is_err());
+    }
+
+    #[test]
+    fn a_scope_own_entry_alone_does_not_reach_a_project_with_no_declared_owner() {
+        let identity: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "a".repeat(64)).parse().unwrap();
+        let own = CallerGrant {
+            identity: Some(identity),
+            entries: vec![GrantEntry {
+                capability: CAP.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        assert!(require_scope(&caller(&["x"], Some(own)), CAP).is_err());
+    }
+}
