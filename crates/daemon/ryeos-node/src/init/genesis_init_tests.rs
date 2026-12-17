@@ -382,13 +382,7 @@ fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, Ed25519Signing
     use lillux::crypto::EncodePublicKey as _;
     let key = Ed25519SigningKey::from_seed(&[seed; 32]);
     let path = dir.join(name);
-    fs::write(
-        &path,
-        key.public_key()
-            .to_public_key_pem(Default::default())
-            .unwrap(),
-    )
-    .unwrap();
+    fs::write(&path, key.public_key().to_public_key_pem().unwrap()).unwrap();
     (path, key)
 }
 
@@ -508,14 +502,7 @@ fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
     let (again, _) = {
         use lillux::crypto::EncodePublicKey as _;
         let path = keys.path().join("operator-public.pem");
-        fs::write(
-            &path,
-            operator
-                .public_key()
-                .to_public_key_pem(Default::default())
-                .unwrap(),
-        )
-        .unwrap();
+        fs::write(&path, operator.public_key().to_public_key_pem().unwrap()).unwrap();
         (path, ())
     };
     let mut ceremony = holders_ceremony(vec![

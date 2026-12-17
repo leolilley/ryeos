@@ -226,7 +226,7 @@ mod tests {
 
         fn grant(&self, created_at: &str) {
             let key = base64::engine::general_purpose::STANDARD
-                .encode(self.principal.public_key().to_bytes());
+                .encode(self.principal.public_key().raw_bytes());
             create_authorized_key_toml(
                 &self.auth_dir(),
                 &self.principal_fp(),

@@ -1145,7 +1145,7 @@ mod tests {
         let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let fp = ryeos_engine::trust::compute_fingerprint(&vk);
         let pin_authoring = |scope: SignerScope| Change::Pin {
-            key: vk,
+            key: vk.clone(),
             label: "authoring".into(),
             role: SignerRole::Authoring,
             scope,

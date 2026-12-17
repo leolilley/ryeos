@@ -3820,7 +3820,7 @@ fn ensure_operator_genesis_locked(
             let signature_bytes = base64::engine::general_purpose::STANDARD
                 .decode(signature)
                 .context("decode operator genesis signature")?;
-            let signature = Signature::from_slice(&signature_bytes)
+            let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes)
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;

@@ -2521,7 +2521,7 @@ pub(super) fn bundle_state_import(ctx: &HandlerContext<'_>) -> Result<Value> {
     let own_key = ctx.node.verifying_key().clone();
     let signer_key = |signer: &str| -> Option<lillux::crypto::PublicKey> {
         if signer == own_fingerprint {
-            return Some(own_key);
+            return Some(own_key.clone());
         }
         trust_store
             .get(signer.strip_prefix("fp:").unwrap_or(signer))
