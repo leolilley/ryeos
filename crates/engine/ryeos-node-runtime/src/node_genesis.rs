@@ -155,21 +155,22 @@ pub fn read_node_genesis(app_root: &Path, node_key: &PublicKey) -> Result<Option
 }
 
 /// `ed25519:<base64>` of `signature`.
-pub fn encode_signature(signature: &Signature) -> String {
+pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
-fn decode_signature(encoded: &str) -> Result<Signature> {
+fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
     let encoded = encoded
         .strip_prefix("ed25519:")
         .context("signature is not `ed25519:<base64>`")?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .context("signature is not base64")?;
-    Signature::from_slice(&bytes).context("signature is not an Ed25519 signature")
+    lillux::crypto::KeySignature::from_bytes(&bytes)
+        .context("signature is not an Ed25519 signature")
 }
 
 /// The custody genesis states for the key `fingerprint` (bare hex), when

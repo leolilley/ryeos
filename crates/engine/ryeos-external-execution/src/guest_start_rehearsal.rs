@@ -1097,8 +1097,8 @@ fn prepare(
         activation_request_digest: activation_request_digest.clone(),
         supervisor_runtime_hash: supervisor_runtime_hash.clone(),
         guest_runtime_manifest_hash: runtime_manifest_hash.clone(),
-        owner_public_key_hex: hex::encode(controller_key.public_key().to_bytes()),
-        controller_public_key_hex: hex::encode(root_key.public_key().to_bytes()),
+        owner_public_key_hex: hex::encode(controller_key.public_key().raw_bytes()),
+        controller_public_key_hex: hex::encode(root_key.public_key().raw_bytes()),
         attachment_deadline_ms,
     };
     let signed_assignment = ryeos_external_execution_contract::canonical_json(

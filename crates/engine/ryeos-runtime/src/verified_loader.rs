@@ -1277,7 +1277,7 @@ mod tests {
             fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: "test".to_string(),
             scope,
@@ -1727,7 +1727,7 @@ mod tests {
         let fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
         let planted = format!(
             "fingerprint = \"{fingerprint}\"\npem = \"ed25519:{}\"\nowner = \"planted\"\n",
-            base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().raw_bytes())
         );
         create_file(&project, ".ryeos/config/keys/trusted/x.toml", &planted);
         create_file(

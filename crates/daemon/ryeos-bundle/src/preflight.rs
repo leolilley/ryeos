@@ -2136,7 +2136,7 @@ mod tests {
 
         fn write_publisher_trust_doc(&self, owner: &str) {
             let vk = self.signing_key.public_key();
-            let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+            let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
             let doc = ryeos_engine::trust::PublisherTrustDoc {
                 public_key: format!("ed25519:{key_b64}"),
                 fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),

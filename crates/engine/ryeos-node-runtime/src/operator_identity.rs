@@ -114,8 +114,7 @@ impl OperatorPublicIdentity {
 
         let canonical = lillux::canonical_json(&document)
             .map_err(|error| invalid(format!("cannot canonicalize: {error}")))?;
-        PublicKey::from_ed25519(verifying_key)
-            .map_err(|error| not_pinned(format!("{}: {error}", error.code())))?
+        verifying_key
             .verify_tagged(canonical.as_bytes(), &signature)
             .map_err(|_| OperatorIdentityError::GenesisSignatureInvalid {
                 path: genesis_path.clone(),
@@ -192,7 +191,7 @@ pub mod test_support {
         let signature = signer.sign(canonical.as_bytes());
         genesis["signature"] = serde_json::Value::String(format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ));
         let path = runtime.operator_genesis_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -210,7 +209,7 @@ pub mod test_support {
         node_key: &lillux::crypto::Ed25519SigningKey,
         operator_key: &lillux::crypto::Ed25519SigningKey,
     ) {
-        let verifying = operator_key.verifying_key();
+        let verifying = operator_key.public_key();
         write_genesis(
             app_root,
             &lillux::sha256_hex(verifying.as_bytes()),

@@ -269,7 +269,7 @@ impl SignedDelegation {
         let signature = delegator_key.sign(&body.signing_bytes()?);
         Ok(Self {
             body,
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 
@@ -299,8 +299,7 @@ impl SignedDelegation {
             .body
             .signing_bytes()
             .map_err(|error| DelegationError::Malformed(format!("{error:#}")))?;
-        lillux::crypto::PublicKey::from_ed25519(*delegator_key)
-            .map_err(|_| DelegationError::BadSignature)?
+        delegator_key
             .verify(&signing_bytes, &signature)
             .map_err(|_| DelegationError::BadSignature)
     }
@@ -682,7 +681,7 @@ mod tests {
     fn principal(seed: u8) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key(seed).verifying_key())
+            lillux::signature::compute_fingerprint(&key(seed).public_key())
         )
     }
 
@@ -748,7 +747,7 @@ mod tests {
     fn delegation_sign_verify_round_trip() {
         let parties = Parties::new();
         let delegation = signed(&parties, 2_000);
-        delegation.verify(&key(5).verifying_key()).unwrap();
+        delegation.verify(&key(5).public_key()).unwrap();
         delegation.validate_at(1_000, parties.view()).unwrap();
         let header = delegation.to_header_value().unwrap();
         let parsed = SignedDelegation::from_header_value(&header).unwrap();
@@ -806,25 +805,19 @@ mod tests {
         let mut delegation = signed(&parties, 2_000);
         delegation.body.not_after = 9_999_999;
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         let mut widened = signed(&parties, 2_000);
         widened.body.scopes = vec!["*".to_owned()];
         assert_eq!(
-            widened.verify(&key(5).verifying_key()).unwrap_err().code(),
+            widened.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
         // Another principal's key never verifies it, even with a good signature.
         let delegation = signed(&parties, 2_000);
         assert_eq!(
-            delegation
-                .verify(&key(6).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(6).public_key()).unwrap_err().code(),
             "remote_delegation_bad_signature"
         );
     }
@@ -837,10 +830,7 @@ mod tests {
         body.scopes = vec!["b.c".to_owned(), "a.b".to_owned()];
         let delegation = SignedDelegation::sign(body, &key(5)).unwrap();
         assert_eq!(
-            delegation
-                .verify(&key(5).verifying_key())
-                .unwrap_err()
-                .code(),
+            delegation.verify(&key(5).public_key()).unwrap_err().code(),
             "remote_delegation_malformed"
         );
     }

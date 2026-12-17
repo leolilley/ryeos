@@ -476,16 +476,16 @@ mod tests {
                 &root.path().join(".ryeos/node/identity/private_key.pem"),
             )
             .unwrap();
-            let publisher = lillux::crypto::Ed25519SigningKey::generate(&mut rand::rngs::OsRng);
+            let publisher = lillux::crypto::Ed25519SigningKey::generate();
             let trust = TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
                     fingerprint: identity.fingerprint().to_owned(),
-                    verifying_key: identity.signing_key().verifying_key(),
+                    verifying_key: identity.signing_key().public_key(),
                     label: None,
                 },
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::crypto::fingerprint(&publisher.verifying_key()),
-                    verifying_key: publisher.verifying_key(),
+                    fingerprint: lillux::crypto::fingerprint(&publisher.public_key()),
+                    verifying_key: publisher.public_key(),
                     label: None,
                 },
             ]);
@@ -570,7 +570,7 @@ mod tests {
     }
 
     fn fingerprint_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
-        lillux::crypto::fingerprint(&key.verifying_key())
+        lillux::crypto::fingerprint(&key.public_key())
     }
 
     #[test]
@@ -908,12 +908,12 @@ mod tests {
     };
 
     fn publisher_fingerprint(node: &Node) -> String {
-        lillux::crypto::fingerprint(&node.publisher.verifying_key())
+        lillux::crypto::fingerprint(&node.publisher.public_key())
     }
 
     fn publisher_record(node: &Node, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &node.publisher.verifying_key(),
+            &node.publisher.public_key(),
             "demo-publisher",
             SignerRole::Publisher,
             SignerScope::publisher_default(),
@@ -924,7 +924,7 @@ mod tests {
     /// The node key plus a publisher the registry holds with `status`.
     fn registry_store(node: &Node, status: SignerStatus) -> TrustStore {
         TrustStore::from_registry(
-            node.identity.signing_key().verifying_key(),
+            node.identity.signing_key().public_key(),
             vec![publisher_record(node, status)],
         )
         .unwrap()

@@ -519,7 +519,7 @@ pub fn append(
         actor: RevisionActor {
             fingerprint: format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&signer.verifying_key())
+                lillux::signature::compute_fingerprint(&signer.public_key())
             ),
             role,
         },
@@ -909,7 +909,7 @@ impl RevisionHeads {
         Self {
             directory: ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf())
                 .revision_heads_dir(),
-            node_key: *node.verifying_key(),
+            node_key: node.verifying_key().clone(),
             signer: Some(node.signing_key().clone()),
         }
     }

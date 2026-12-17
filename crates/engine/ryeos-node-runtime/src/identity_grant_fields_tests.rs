@@ -17,8 +17,10 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let auth_dir = dir.path().join("authorized_keys");
-    let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[41; 32])).unwrap();
-    let client = SigningKey::from_bytes(&[42; 32]).verifying_key();
+    let node =
+        NodeIdentity::from_signing_key(lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]))
+            .unwrap();
+    let client = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]).public_key();
     Fixture {
         _dir: dir,
         auth_dir,

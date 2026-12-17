@@ -243,7 +243,7 @@ mod tests {
     }
 
     fn fingerprint_of(key: &Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn hash(byte: u8) -> String {
@@ -261,7 +261,7 @@ mod tests {
             app_root,
             &grants,
             &fingerprint_of(operator),
-            &key(9).verifying_key(),
+            &key(9).public_key(),
         )
     }
 
@@ -307,7 +307,7 @@ mod tests {
         let operator = key(1);
         let configured = root.path().join("configured-grants");
         let default = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
-        let node_key = key(9).verifying_key();
+        let node_key = key(9).public_key();
         let ended = |directory: &Path| {
             admit_end_for(
                 root.path(),

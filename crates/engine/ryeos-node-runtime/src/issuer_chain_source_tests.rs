@@ -23,7 +23,7 @@ fn id(digit: char) -> PrincipalId {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 /// A node with two keys: A acts for identity `a`, B for identity `b`. A
@@ -71,7 +71,7 @@ impl Node {
         crate::identity::write_authorized_key_toml(
             &self.auth,
             &fingerprint(key),
-            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
             &content,
             "2026-01-01T00:00:00Z",
             &GrantTerms {

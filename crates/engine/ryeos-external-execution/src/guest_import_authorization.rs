@@ -281,7 +281,7 @@ pub fn sign_guest_occurrence_assignment(
     controller: &Ed25519SigningKey,
 ) -> Result<SignedGuestOccurrenceAssignment> {
     ensure!(
-        assignment.controller_public_key_hex == hex::encode(controller.public_key().to_bytes()),
+        assignment.controller_public_key_hex == hex::encode(controller.public_key().raw_bytes()),
         "guest assignment names a controller key other than its signer's"
     );
     assignment.validate_shape()?;
@@ -610,8 +610,8 @@ mod tests {
                 activation_request_digest: assignment.activation_request_digest.into(),
                 supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
                 guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-                owner_public_key_hex: hex::encode(owner_key.public_key().to_bytes()),
-                controller_public_key_hex: hex::encode(root_key.public_key().to_bytes()),
+                owner_public_key_hex: hex::encode(owner_key.public_key().raw_bytes()),
+                controller_public_key_hex: hex::encode(root_key.public_key().raw_bytes()),
                 attachment_deadline_ms: assignment.attachment_deadline_ms,
             },
             &root_key,
@@ -737,8 +737,8 @@ mod tests {
             activation_request_digest: assignment.activation_request_digest.into(),
             supervisor_runtime_hash: assignment.supervisor_runtime_hash.into(),
             guest_runtime_manifest_hash: assignment.guest_runtime_manifest_hash.into(),
-            owner_public_key_hex: hex::encode(controller.public_key().to_bytes()),
-            controller_public_key_hex: hex::encode(root.public_key().to_bytes()),
+            owner_public_key_hex: hex::encode(controller.public_key().raw_bytes()),
+            controller_public_key_hex: hex::encode(root.public_key().raw_bytes()),
             attachment_deadline_ms: assignment.attachment_deadline_ms,
         };
         let signed_bytes = ryeos_external_execution_contract::canonical_json(&signed).unwrap();
@@ -783,7 +783,7 @@ mod tests {
         wrong_owner.owner_public_key_hex = hex::encode(
             Ed25519SigningKey::from_seed(&[42; 32])
                 .public_key()
-                .to_bytes(),
+                .raw_bytes(),
         );
         let wrong_owner = sign_guest_occurrence_assignment(wrong_owner, &root).unwrap();
         assert!(
@@ -818,7 +818,7 @@ mod tests {
         renamed_controller.assignment.controller_public_key_hex = hex::encode(
             Ed25519SigningKey::from_seed(&[42; 32])
                 .public_key()
-                .to_bytes(),
+                .raw_bytes(),
         );
         assert!(
             verify_guest_import_documents(

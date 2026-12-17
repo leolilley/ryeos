@@ -2,7 +2,7 @@ use super::*;
 
 fn fp(seed: u8) -> String {
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-    ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+    ryeos_engine::trust::compute_fingerprint(&key.public_key())
 }
 
 fn identity(digit: char) -> PrincipalId {
