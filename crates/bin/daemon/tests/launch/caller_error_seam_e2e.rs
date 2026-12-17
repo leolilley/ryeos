@@ -158,7 +158,10 @@ async fn a_spawn_fault_fails_the_thread_and_answers_without_the_cause() {
         .await
         .expect("threads/get");
     assert_no_planted_text(&thread);
-    // The fault fires once, so the first run failing is the fault: the probe
-    // tool itself cannot fail.
-    assert_ne!(thread["thread"]["status"], "completed", "{thread}");
+    // The fault fired: the thread's stored error is the panic code, with no
+    // cause text.
+    assert_eq!(
+        thread["result"]["result"]["error"]["code"], "task_panic",
+        "{thread}"
+    );
 }
