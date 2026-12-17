@@ -2007,7 +2007,7 @@ impl RemoteClient {
             "scopes": scopes,
             "signed_at": signed_at,
             "nonce": nonce,
-            "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         });
         if let Some(label) = label {
             body["label"] = Value::String(label.to_string());
@@ -2310,7 +2310,7 @@ impl RemoteClient {
             &self.audience,
         );
         let sig = self.identity.signing_key().sign(content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let key_id = self.identity.principal_id();
         let forwarding = match (
@@ -2338,7 +2338,7 @@ impl RemoteClient {
                     key_id: forwarding_key_id,
                     site_id: forwarding_site_id.to_string(),
                     signature: base64::engine::general_purpose::STANDARD
-                        .encode(signature.to_bytes()),
+                        .encode(signature.as_bytes()),
                 })
             }
             (None, None) => None,

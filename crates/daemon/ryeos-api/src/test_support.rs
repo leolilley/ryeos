@@ -429,7 +429,7 @@ pub fn admit_key_into_class(
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "member-test",
             &scopes
@@ -500,10 +500,12 @@ pub fn add_operator_role_signer(
     record.event = "e".repeat(64);
     let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     records.push(record);
-    let store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .expect("trust store")
-            .with_succession_chain(&[]);
+    let store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .expect("trust store")
+    .with_succession_chain(&[]);
     Arc::make_mut(&mut state.engine).trust_store = store;
     format!(
         "fp:{}",
@@ -549,7 +551,7 @@ pub fn signed_request_headers(
         ("x-ryeos-nonce".to_owned(), nonce),
         (
             "x-ryeos-signature".to_owned(),
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ),
     ]
 }
@@ -597,7 +599,7 @@ pub fn forwarding_proof_headers(
         ("x-ryeos-forwarding-site-id".to_owned(), site_id.to_owned()),
         (
             "x-ryeos-forwarding-signature".to_owned(),
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ),
     ]
 }

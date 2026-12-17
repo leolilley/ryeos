@@ -87,7 +87,7 @@ pub fn attest(
         "request_digest": request_digest,
         "item_ref": item_ref,
         "result_digest": result_digest,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
     });
     body.as_object_mut()
         .ok_or_else(|| ResultAttestationError::Invalid("result is not a JSON object".into()))?
