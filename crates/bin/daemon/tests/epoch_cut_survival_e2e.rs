@@ -323,6 +323,7 @@ struct Survivors {
     signers: String,
     endorsement_index: String,
     accounting_db: Option<String>,
+    accounting_rows: Vec<(String, i64)>,
     journal: Vec<String>,
 }
 
@@ -330,6 +331,27 @@ fn digest_of(path: &Path) -> Result<String> {
     Ok(lillux::sha256_hex(
         &std::fs::read(path).with_context(|| path.display().to_string())?,
     ))
+}
+
+/// Row count of every table in the accounting store, by name.
+fn accounting_rows(db: &Path) -> Vec<(String, i64)> {
+    ryeos_app::test_support::read_existing_accounting(db, |connection| {
+        let mut tables = connection.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )?;
+        let names = tables
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut counts = Vec::new();
+        for name in names {
+            let count: i64 =
+                connection.query_row(&format!("SELECT COUNT(*) FROM \"{name}\""), [], |row| {
+                    row.get(0)
+                })?;
+            counts.push((name, count));
+        }
+        Ok(counts)
+    })
 }
 
 fn survivors(h: &DaemonHarness) -> Result<Survivors> {
@@ -370,6 +392,11 @@ fn survivors(h: &DaemonHarness) -> Result<Survivors> {
         endorsements: registry.endorsement_index().len(),
         signers: format!("{:?}", registry.signer_entries()),
         endorsement_index: format!("{:?}", registry.endorsement_index()),
+        accounting_rows: if accounting_db.is_some() {
+            accounting_rows(&accounting)
+        } else {
+            Vec::new()
+        },
         accounting_db,
         journal,
     })
@@ -547,6 +574,15 @@ async fn the_cuts_keep_identity_trust_vault_endorsements_accounting_and_journal(
         "the journal keeps every record: {:?} then {:?}",
         before.journal,
         after.journal
+    );
+    assert!(
+        before.accounting_rows.iter().any(|(_, count)| *count > 0),
+        "the node holds accounting rows before the cuts: {:?}",
+        before.accounting_rows
+    );
+    assert_eq!(
+        after.accounting_rows, before.accounting_rows,
+        "accounting rows survive"
     );
     if let Some(digest) = &before.accounting_db {
         assert!(
