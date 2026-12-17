@@ -958,7 +958,7 @@ impl RetainedExternalExecutionBinding {
         };
         let id = "fixture".to_owned();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
-        let signer_verifying_key = key.public_key().raw_bytes();
+        let signer_verifying_key = key.public_key().raw_bytes().try_into().unwrap();
         let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document).unwrap();
         let signed_source =

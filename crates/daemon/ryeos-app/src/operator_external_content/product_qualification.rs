@@ -4380,7 +4380,7 @@ fn prepare_remote_consumer_verifier_from_admitted_sources_in_generation(
         archive_members,
         signed_sources,
         signed_bundle_manifests,
-        historical_verifying_keys.try_into().unwrap(),
+        historical_verifying_keys,
     })
 }
 
@@ -5773,7 +5773,12 @@ pub fn measure_current_qualification_authority_with_project_context_resolver(
             .product_coordinate
             .owner_principal
             .clone(),
-        qualification_signer_public_key: state.identity.verifying_key().raw_bytes().try_into().unwrap(),
+        qualification_signer_public_key: state
+            .identity
+            .verifying_key()
+            .raw_bytes()
+            .try_into()
+            .unwrap(),
         qualification_signer_fingerprint: state.identity.fingerprint().to_owned(),
         qualification_policy: current_policy,
         qualification_verifier_effective_definition_digest: current_verifier
