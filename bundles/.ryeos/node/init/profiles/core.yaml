@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T00:11:54Z:6cf8dd13c433179f8e3f64902b3cdd3f2078cb1b735de7de9f147e0415746c61:mO9TfqQjMfqF1Bzg+b1rLwaBnFV8XbtqoNOwoXUfyz2x77b5eyF1o6PPLgOEkGc7xwTvW4J2kYEAI0Ahd0jYCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:08:00Z:9dd7e5944481c8a9494d3bfa741f1dec48e11ec231582001dd9b9fb417b7336e:Ss0hiny+sMWE9AQ5s+UOHBiIMjoCM8gOJX2iETMzj4aVpWPgb3wFMYfH+OweIKu8qvuspvTe27Ps5kGWiXqbCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -290,9 +290,6 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []

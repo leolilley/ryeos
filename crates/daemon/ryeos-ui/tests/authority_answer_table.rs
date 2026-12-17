@@ -475,19 +475,14 @@ struct Node {
 }
 
 /// A fresh node with every shape planted but the per-service grants.
-fn plant_node(services: &[Service]) -> Node {
-    let every_cap: Vec<&str> = services
-        .iter()
-        .flat_map(|service| service.required_caps.iter().flatten())
-        .map(String::as_str)
-        .collect();
+fn plant_node() -> Node {
     let Planted {
         _tmp,
         _owner,
         state,
         keys,
         operator_id,
-    } = planted_node(&every_cap);
+    } = planted_node();
     for thread in PLANTED_THREADS {
         plant_thread(&state, thread, &operator_id);
     }
@@ -506,7 +501,7 @@ async fn live_rows(
     checked_in: Option<&Table>,
     details: &mut BTreeMap<String, String>,
 ) -> Vec<Row> {
-    let mut node = plant_node(services);
+    let mut node = plant_node();
     let mut served = 0;
     let mut family = String::new();
 
@@ -518,7 +513,7 @@ async fn live_rows(
             // One native test state per thread at a time: the old node goes
             // before the next opens.
             drop(node);
-            node = plant_node(services);
+            node = plant_node();
             served = 0;
         }
         served += 1;

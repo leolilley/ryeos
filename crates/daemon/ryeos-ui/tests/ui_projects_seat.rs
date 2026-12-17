@@ -97,8 +97,8 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     let ui = ryeos_ui::state::get_ui_state(&state).unwrap();
     let session = ui.browser_sessions.get_session(&session_id).unwrap();
     let second = tempfile::TempDir::new().expect("second project");
-    // The session's principal is not the node operator: its registry is the
-    // principal-owned one, and `projects/add` is a local-operator act, so the
+    // The session is a hosted-lane seat: its registry is the principal-owned
+    // one, and `projects/add` is the operator's own seat's act, so the
     // registry is seeded directly.
     let local_id = test_state::add_fixture_project(&state, second.path()).await;
     let local_id = local_id.as_str();

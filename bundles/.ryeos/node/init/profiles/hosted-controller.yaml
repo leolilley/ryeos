@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T00:11:54Z:22ea3b7c50687fd12ed7797bc6d9d6c4c7f2829029a1fd83c7c589b0db9f4150:3w9p7AnXQvvQXFZFtHHPM9+fONgzwcJc7xwwZsq9eqxwUre94yoEKhp6TLvOrEEs+hx7uuvycVdE23AEKhErAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:08:00Z:34e67ee768ded77f35b208e1e414fdc37c083f14ea67e4ccd6d4993de2fe0ae0:q6QK+xO4D2wtEmN549fMfFyg9Us65vQIsK/wC53Swg9LhOPxuPkD70raadsxiV7bWHtJv50Ui2R5EgBcLfOVCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -332,9 +332,6 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []

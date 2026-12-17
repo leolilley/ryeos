@@ -125,16 +125,7 @@ fn callee_of(term: &str) -> Option<&'static str> {
         }
         "admit_signer(" => "offline_operation::envelope::admit_signer",
         "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
-        "running_class_enforces_member_tools(" => {
-            "membership_judgement::running_class_enforces_member_tools"
-        }
-        "refuse_member_launch_capability(" => {
-            "membership_judgement::refuse_member_launch_capability"
-        }
-        "member_class_and_ceiling(" => "membership_judgement::member_class_and_ceiling",
-        "judge_membership(" => "membership_judgement::judge_membership",
         "delegated_capabilities(" => "launch_authority::delegated_capabilities",
-        "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
         "service_gate::judge(" => "service_gate::judge",
         _ => return None,
     })
@@ -394,7 +385,7 @@ async fn live_probes() -> Vec<Probe> {
         state,
         keys,
         operator_id: _,
-    } = planted_node(&[PROBE_CAP]);
+    } = planted_node();
     plant_grants(&state, &keys, &[PROBE_CAP.to_owned()]);
     let operator_key = format!("fp:{}", fingerprint(&keys.operator));
     let mut cells: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();

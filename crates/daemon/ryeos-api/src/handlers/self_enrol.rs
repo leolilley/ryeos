@@ -614,8 +614,7 @@ mod tests {
         state.node_policy = Arc::new(
             (*state.node_policy)
                 .clone()
-                .with_test_record(Arc::new(record.clone()))
-                .with_test_record(crate::test_support::empty_membership_record()),
+                .with_test_record(Arc::new(record.clone())),
         );
         state
             .extensions

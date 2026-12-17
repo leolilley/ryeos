@@ -172,8 +172,7 @@ impl CallerGrant {
     /// What the gate judges for a context holding `scopes`, the unnarrowed
     /// capability names it may hand on, and `grant`, the grant behind it when
     /// it has one. The scope-any part is `scopes` exactly, so whatever
-    /// narrowed that list (a membership ceiling, a forwarding node's own
-    /// grant) narrows the gate too; the grant adds only its entries that are
+    /// narrowed that list (a forwarding node's own grant) narrows the gate too; the grant adds only its entries that are
     /// not unnarrowed (scope own or named owners, narrowed to resources, or
     /// with an unmet condition), each judged by its own scope.
     pub fn at_gate(grant: Option<&CallerGrant>, scopes: &[String]) -> Self {

@@ -106,7 +106,6 @@ impl NodePolicyTable {
             Box::new(sections::key_custody::KeyCustodyPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
-            Box::new(sections::membership::MembershipPolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),

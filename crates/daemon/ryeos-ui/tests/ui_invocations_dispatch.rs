@@ -389,7 +389,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
         "expected the operator-only refusal, got: {refused:#}"
     );
     // The refusal comes before any effect: nothing was registered.
-    let registered = test_state::non_operator_registered_roots(&state).await;
+    let registered = test_state::seat_registered_roots(&state).await;
     assert!(
         !registered
             .iter()

@@ -7,9 +7,7 @@
 # Probe cells, per grant shape of authority_answer_table.yaml: admit;
 # refuse:<code> (the check's typed refusal; untyped when it carries no
 # code; false when the check answers no); before:<code> (the node's
-# signed-request verifier refuses the request, so no check runs);
-# not_judged (membership does not judge the caller's grant, so the check
-# leaves it to the others).
+# signed-request verifier refuses the request, so no check runs).
 # A callee that judges another credential has one cell per case.
 #
 # A family row that changes a check edits its rows in the same branch:
@@ -283,62 +281,6 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: membership_judgement::judge_membership
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'grant: the caller''s own, read as request authentication reads it; not_judged when membership does not judge the grant, admit when it places it in a class'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
-- callee: membership_judgement::member_class_and_ceiling
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'grant: the caller''s own; not_judged when no class is reported, admit when one is'
-  today:
-    g01_full: not_judged
-    g02_exact: not_judged
-    g03_none: not_judged
-    g04_other: not_judged
-    g05_second_key: not_judged
-    g06_remote_principal: not_judged
-    g07_remote_node: not_judged
-    g08_class: admit
-    g09_lapsed: before:grant_expired
-    g10_no_key: before:status_401
-  after:
-    g01_full: deleted
-    g02_exact: deleted
-    g03_none: deleted
-    g04_other: deleted
-    g05_second_key: deleted
-    g06_remote_principal: deleted
-    g07_remote_node: deleted
-    g08_class: deleted
-    g09_lapsed: deleted
-    g10_no_key: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
 - callee: seat_auth::require_local_operator_seat
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'seat caller: the signed caller (a browser seat''s case is the operator seat the compiled UI binding names, which a signed request cannot present)'
@@ -367,20 +309,6 @@ probes:
   differs: true
   why: 'no check names a kind of caller (decisions 202, 215, 231): registering a host folder needs a capability the caller holds, so every shape takes the one capability check''s answer for it'
   changes_with: AR-19
-- callee: membership_judgement::refuse_member_launch_capability
-  probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
-  setup: 'cases: whether the running class enforces a member''s tools, and whether the member''s scopes hold a launch capability'
-  today:
-    enforcing_class_launch_scope: admit
-    other_class_launch_scope: refuse:membership_launch_capability_refused
-    other_class_no_launch_scope: admit
-  after:
-    enforcing_class_launch_scope: deleted
-    other_class_launch_scope: deleted
-    other_class_no_launch_scope: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
 - callee: CompletedSeatIngressRead::authorize
   probe: crates/daemon/ryeos-ui/src/handlers/ui_seat/gate_probe_tests.rs
   setup: 'cases: a browser session and producer presented to one completed read of a live seat'
@@ -426,14 +354,6 @@ probes:
 - callee: launch_authority::delegated_capabilities
   probe: none
   none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate judges the result with the one check of the acting key's live grant
-  today: {}
-  after: {}
-  differs: false
-  why: ''
-  changes_with: ''
-- callee: membership_judgement::running_class_enforces_member_tools
-  probe: none
-  none: reads the isolation the node booted under (its running host class), not a caller or a credential; the callers that refuse on its answer are probed as membership_judgement::refuse_member_launch_capability
   today: {}
   after: {}
   differs: false
@@ -487,20 +407,6 @@ probes:
   differs: false
   why: a caller with no key acts under the role node policy names for it (decision 185), so a keyless route's service is judged by the one capability check against that role
   changes_with: AR-5
-- callee: self_enrol::member_ceilings_hold
-  probe: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  setup: 'cases: the owner of a key asking to enrol, and the policy scopes judged against that owner''s membership class ceiling'
-  today:
-    owner_class_ceiling_below_the_scopes: refuse:self_enrolment_not_eligible
-    owner_class_ceiling_holds_the_scopes: admit
-    owner_in_no_class: admit
-  after:
-    owner_class_ceiling_below_the_scopes: deleted
-    owner_class_ceiling_holds_the_scopes: deleted
-    owner_in_no_class: deleted
-  differs: true
-  why: 'membership classes are gone (decisions 202, 215): each class''s answers become role data and every launch path calls the one capability check, so this judgement is deleted'
-  changes_with: AR-4c
 - callee: service_gate::judge
   probe: none
   none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator''s stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
@@ -593,30 +499,6 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: judge_membership
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: membership_class_for_key
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: verify_delegated
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/auth.rs
-  function: verify_request_arriving
-  term: judge_membership(
-  calls: 1
-  callee: membership_judgement::judge_membership
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/admission_claim.rs
   function: ensure_scope_subset
@@ -1020,12 +902,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/grants_list.rs
-  function: current_row
-  term: member_class_and_ceiling(
-  calls: 1
-  callee: membership_judgement::member_class_and_ceiling
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/maintenance_gc.rs
   function: <item>
   term: require_admitted_operator_or_this_node(
@@ -1296,18 +1172,6 @@ sites:
   calls: 1
   callee: HandlerContext::require_owner
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  function: eligibility
-  term: member_ceilings_hold(
-  calls: 1
-  callee: self_enrol::member_ceilings_hold
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/self_enrol.rs
-  function: member_ceilings_hold
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/sync_jobs_inspect.rs
   function: handle_for_operator
   term: require_admitted_operator(
@@ -1541,18 +1405,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: member_class_and_scopes
-  term: refuse_member_launch_capability(
-  calls: 1
-  callee: membership_judgement::refuse_member_launch_capability
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/membership_judgement.rs
-  function: member_class_and_scopes
-  term: running_class_enforces_member_tools(
-  calls: 1
-  callee: membership_judgement::running_class_enforces_member_tools
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_authority.rs
   function: disclosure_class_for
