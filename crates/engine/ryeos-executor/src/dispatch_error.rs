@@ -205,7 +205,13 @@ pub enum DispatchError {
     /// Subprocess run failed — the waited or detached run encountered
     /// an error after resolution succeeded.
     #[error("subprocess run failed for '{item_ref}': {detail}")]
-    SubprocessRunFailed { item_ref: String, detail: String },
+    SubprocessRunFailed {
+        item_ref: String,
+        /// The step that failed (`run`, `settle`, `observe`, `join`, ...),
+        /// answered as a typed field.
+        step: String,
+        detail: String,
+    },
     /// A daemon-owned restartable launch resolved only mutable node-policy
     /// executable authority. Refuse before thread birth rather than silently
     /// weakening its lifecycle contract.

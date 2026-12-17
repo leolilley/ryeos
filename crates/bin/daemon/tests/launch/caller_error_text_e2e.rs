@@ -99,5 +99,6 @@ async fn a_launch_that_fails_in_the_daemon_answers_with_a_fixed_step_and_no_node
             .is_some_and(|text| text.contains("step `run`")),
         "the answer names the step: {refused}"
     );
+    assert_eq!(refused["details"]["step"], "run", "{refused}");
     assert_no_node_text(&refused);
 }
