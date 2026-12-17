@@ -1681,8 +1681,8 @@ composer: handler:ryeos/core/identity
     fn scoped_config() -> ScopedConfig {
         let kind_key = lillux::crypto::Ed25519SigningKey::from_seed(&[131u8; 32]);
         let kind_trust = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&kind_key.verifying_key()),
-            verifying_key: kind_key.verifying_key(),
+            fingerprint: lillux::signature::compute_fingerprint(&kind_key.public_key()),
+            verifying_key: kind_key.public_key(),
             label: None,
         }]);
         let kind_dir = tempfile::tempdir().unwrap();
@@ -1714,7 +1714,7 @@ composer: handler:ryeos/core/identity
         project: &ryeos_state::project_identity::ProjectIdentity,
     ) -> TrustStore {
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
-        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[133u8; 32]).verifying_key();
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[133u8; 32]).public_key();
         let mut record = SignerRecord::new(
             &config.author.public_key(),
             "project-author",
@@ -1812,7 +1812,7 @@ composer: handler:ryeos/core/identity
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
         let app = tempfile::tempdir().unwrap();
         let bundle = app.path().join(".ryeos/bundles/sample");
-        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]).verifying_key();
+        let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]).public_key();
         let mut record = SignerRecord::new(
             &config.author.public_key(),
             "publisher",
@@ -2148,8 +2148,8 @@ composer: handler:ryeos/core/identity
         // A node layer behind the project layer, signed by a node-trusted key.
         let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[134u8; 32]);
         let node_store = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
-            fingerprint: lillux::signature::compute_fingerprint(&node_key.verifying_key()),
-            verifying_key: node_key.verifying_key(),
+            fingerprint: lillux::signature::compute_fingerprint(&node_key.public_key()),
+            verifying_key: node_key.public_key(),
             label: None,
         }]);
         let node_dir = tempfile::tempdir().unwrap();

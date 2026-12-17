@@ -491,7 +491,7 @@ mod tests {
     }
 
     fn record(byte: u8, role: SignerRole, status: SignerStatus) -> SignerRecord {
-        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]).public_key();
         let mut record = SignerRecord::new(
             &key,
             &format!("k{byte}"),

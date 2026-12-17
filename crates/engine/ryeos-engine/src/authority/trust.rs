@@ -639,7 +639,7 @@ impl TrustStore {
         Ok(Self {
             signers,
             records: by_fingerprint,
-            node_key: Some(node_key),
+            node_key: Some(node_key.clone()),
             entry_scopes: HashMap::new(),
             endorsements: endorsement::EndorsementView::default(),
             launch_endorsements: None,
@@ -2195,9 +2195,11 @@ mod tests {
     fn publisher_scope_bundle_only_makes_project_item_untrusted() {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
-                .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Active)],
+        )
+        .unwrap();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
 
         let (bundle_class, _) =
@@ -2224,7 +2226,7 @@ mod tests {
             SignerStatus::Active,
         );
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![
                 publisher_record(&publisher_vk, SignerStatus::Active),
                 operator,
@@ -2258,7 +2260,7 @@ mod tests {
             &[],
             SignerStatus::Active,
         );
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
         let err =
             verify_item_signature(&content, &header, &envelope, &store, &bundle_ctx()).unwrap_err();
@@ -2284,7 +2286,7 @@ mod tests {
             &[],
             SignerStatus::Active,
         );
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
         let ok = SignerContext::project("knowledge", absent_project());
         let (class, _) = verify_item_signature(&content, &header, &envelope, &store, &ok).unwrap();
@@ -2307,7 +2309,7 @@ mod tests {
         );
         assert!(record.scope.kinds.is_empty());
         record.scope.validate().unwrap();
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
         for kind in ["knowledge", "directive", "tool"] {
             let ctx = SignerContext::project(kind, stated_project("p"));
@@ -2331,7 +2333,7 @@ mod tests {
             SignerScope::authoring_default(),
             SignerStatus::Active,
         );
-        let live = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let live = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let entries = live.launch_signer_entries(&live, stated_project("p"));
         assert!(entries.iter().all(|entry| entry.endorsements.is_none()));
         let store = TrustStore::from_signer_entries(&entries).unwrap();
@@ -2358,7 +2360,7 @@ mod tests {
             &[],
             SignerStatus::Active,
         );
-        let error = TrustStore::from_registry(node_vk, vec![record]).unwrap_err();
+        let error = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap_err();
         assert_eq!(error.code(), "trust_authoring_scope_retired");
         let text = error.to_string();
         assert!(text.contains(&fp), "{text}");
@@ -2378,7 +2380,7 @@ mod tests {
             &[],
             SignerStatus::Revoked,
         );
-        TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
     }
 
     #[test]
@@ -2409,7 +2411,7 @@ mod tests {
             &["pid:v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/listed"],
             SignerStatus::Active,
         );
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
 
         let listed = SignerContext::project("tool", stated_project("listed"));
@@ -2505,7 +2507,7 @@ mod tests {
         let publisher_fp = compute_fingerprint(&publisher_vk);
         let core_project = format!("{PROJECT_OWNER}/core");
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![
                 record_for(
                     &author_vk,
@@ -2571,7 +2573,7 @@ mod tests {
         };
         let store_with = |root_status: SignerStatus| {
             TrustStore::from_registry(
-                node_vk,
+                node_vk.clone(),
                 vec![
                     record_for(
                         &root_vk,
@@ -2634,7 +2636,7 @@ mod tests {
             &[alpha.as_str()],
             SignerStatus::Active,
         );
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         let entry_for = |project: &LogicalProject| {
             store
                 .launch_signer_entries(&store, project)
@@ -2709,7 +2711,7 @@ mod tests {
             record,
         };
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![record_for(
                 &author_vk,
                 SignerRole::ProjectAuthor,
@@ -2775,7 +2777,7 @@ mod tests {
             crate::authority::trust::principal_pin_for_tests(&person, &[&author_sk]);
         let person_principal = person_record.principal.clone();
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![record_for(
                 &author_vk,
                 SignerRole::ProjectAuthor,
@@ -2808,9 +2810,11 @@ mod tests {
     fn revoked_signer_does_not_verify() {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Revoked)])
-                .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Revoked)],
+        )
+        .unwrap();
         assert!(!store.is_trusted(&fp));
         let (content, envelope, header) = signed_with_header(&sk, &fp);
         let err =
@@ -2841,7 +2845,7 @@ mod tests {
         let publisher_fp = compute_fingerprint(&publisher_sk.public_key());
         let author_fp = compute_fingerprint(&author_sk.public_key());
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![
                 publisher_record(&active_vk, SignerStatus::Active),
                 publisher_record(&publisher_sk.public_key(), SignerStatus::Retired),
@@ -2903,9 +2907,11 @@ mod tests {
     fn a_retired_publisher_without_a_holdings_record_carries_empty_holdings() {
         let (_, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap();
         let entry = store
             .runtime_signer_entries()
             .into_iter()
@@ -2950,9 +2956,11 @@ mod tests {
     fn a_revoked_signer_never_reaches_a_runtime_list() {
         let (_, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Revoked)])
-                .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Revoked)],
+        )
+        .unwrap();
         assert!(
             store
                 .runtime_signer_entries()
@@ -2965,9 +2973,11 @@ mod tests {
     fn a_store_with_no_retired_signer_lists_and_digests_as_before() {
         let (_, vk, _) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
-                .unwrap();
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Active)],
+        )
+        .unwrap();
         let launch = store.launch_signer_entries(&store, stated_project("p"));
         let release = crate::launch::launch_envelope_types::trusted_signer_entries(&store);
         assert_eq!(release, store.signer_entries());
@@ -3019,7 +3029,7 @@ mod tests {
         let author_header =
             crate::item_resolution::parse_signature_header(&author_item, &envelope).unwrap();
         let daemon = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![
                 publisher_record(&publisher_sk.public_key(), SignerStatus::Retired),
                 record_for(
@@ -3157,13 +3167,15 @@ mod tests {
 
         // A retired publisher's retirement binds holdings: held content
         // verifies, content signed after retirement is refused.
-        let publisher =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap()
-                .with_retired_holdings(RetiredHoldings::new(
-                    &fp,
-                    held_content_digests(&held, &envelope),
-                ));
+        let publisher = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &fp,
+            held_content_digests(&held, &envelope),
+        ));
         let (class, _) =
             verify_item_signature(&held, &held_header, &envelope, &publisher, &bundle_ctx())
                 .unwrap();
@@ -3179,7 +3191,7 @@ mod tests {
         // A retired signer whose role does not bind holdings (a rotated
         // authoring key) still verifies anything it signed.
         let author = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![record_for(
                 &vk,
                 SignerRole::ProjectAuthor,
@@ -3203,7 +3215,7 @@ mod tests {
         let (_, retired_vk, retired_fp) = gen_key3();
         let (_, node_vk, node_fp) = gen_key2();
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![
                 publisher_record(&active_vk, SignerStatus::Active),
                 publisher_record(&retired_vk, SignerStatus::Retired),
@@ -3272,13 +3284,15 @@ mod tests {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
         let (content, envelope, header) = signed_with_header(&sk, &fp);
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap()
-                .with_retired_holdings(RetiredHoldings::new(
-                    &fp,
-                    held_content_digests(&content, &envelope),
-                ));
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &fp,
+            held_content_digests(&content, &envelope),
+        ));
         assert!(store.is_retired(&fp));
         let whole = crate::item_resolution::content_hash(&content);
         assert!(store.retired_holds(&fp, &whole));
@@ -3307,7 +3321,7 @@ mod tests {
             SignerStatus::Retired,
         );
         assert!(!record.retirement_binds_holdings());
-        let store = TrustStore::from_registry(node_vk, vec![record]).unwrap();
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record]).unwrap();
         // No holdings record exists for it, and none is needed: a rotated
         // key whose private half is not public keeps "retired verifies".
         store
@@ -3330,7 +3344,7 @@ mod tests {
         );
         assert!(record.retirement_binds_holdings());
         let held = "a".repeat(64);
-        let store = TrustStore::from_registry(node_vk, vec![record])
+        let store = TrustStore::from_registry(node_vk.clone(), vec![record])
             .unwrap()
             .with_retired_holdings(RetiredHoldings::new(&fp, [held.clone()].into()));
         store
@@ -3347,13 +3361,15 @@ mod tests {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
         let (held, held_envelope, _) = signed_with_header(&sk, &fp);
-        let store =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap()
-                .with_retired_holdings(RetiredHoldings::new(
-                    &fp,
-                    held_content_digests(&held, &held_envelope),
-                ));
+        let store = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &fp,
+            held_content_digests(&held, &held_envelope),
+        ));
 
         // A file the retired key signed after retirement: valid signature,
         // trusted key, but not content the node held.
@@ -3379,9 +3395,11 @@ mod tests {
         assert!(text.contains(&signed_body), "{text}");
 
         // Without a holdings record the retired signer holds nothing.
-        let bare =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap();
+        let bare = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap();
         let held_whole = crate::item_resolution::content_hash(&held);
         assert!(!bare.retired_holds(&fp, &held_whole));
         assert_eq!(
@@ -3391,9 +3409,11 @@ mod tests {
             "trust_signer_retired_unheld"
         );
         // An active signer is never judged by holdings.
-        let active =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
-                .unwrap();
+        let active = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Active)],
+        )
+        .unwrap();
         assert!(!active.retired_holds(&fp, &whole));
         active
             .refuse_retired_unheld(&fp, &whole, "tool:test/held")
@@ -3405,13 +3425,15 @@ mod tests {
         let (sk, vk, fp) = gen_key();
         let (_, node_vk, _) = gen_key2();
         let (held, envelope, _) = signed_with_header(&sk, &fp);
-        let base =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap()
-                .with_retired_holdings(RetiredHoldings::new(
-                    &fp,
-                    held_content_digests(&held, &envelope),
-                ));
+        let base = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap()
+        .with_retired_holdings(RetiredHoldings::new(
+            &fp,
+            held_content_digests(&held, &envelope),
+        ));
         let (_, extra_vk, extra_fp) = gen_key3();
         let derived = base
             .with_added_signer(&extra_vk, "extra", SignerScope::publisher_default())
@@ -3441,12 +3463,16 @@ mod tests {
     fn registry_digest_changes_with_status() {
         let (_, vk, _) = gen_key();
         let (_, node_vk, _) = gen_key2();
-        let active =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Active)])
-                .unwrap();
-        let retired =
-            TrustStore::from_registry(node_vk, vec![publisher_record(&vk, SignerStatus::Retired)])
-                .unwrap();
+        let active = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Active)],
+        )
+        .unwrap();
+        let retired = TrustStore::from_registry(
+            node_vk.clone(),
+            vec![publisher_record(&vk, SignerStatus::Retired)],
+        )
+        .unwrap();
         assert_ne!(active.digest(), retired.digest());
         assert_ne!(active.fingerprint(), retired.fingerprint());
     }
@@ -3781,7 +3807,7 @@ mod tests {
     fn own_demo_store(root: &PublicKey) -> (TrustStore, PrincipalId) {
         let (_, node_vk, _) = gen_key2();
         let store = TrustStore::from_registry(
-            node_vk,
+            node_vk.clone(),
             vec![record_for(
                 root,
                 SignerRole::ProjectAuthor,

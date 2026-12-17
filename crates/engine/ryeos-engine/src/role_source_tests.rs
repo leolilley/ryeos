@@ -37,8 +37,8 @@ struct Node {
 fn node() -> Node {
     let kind_key = lillux::crypto::Ed25519SigningKey::from_seed(&[141u8; 32]);
     let kind_trust = TrustStore::from_signers(vec![crate::trust::TrustedSigner {
-        fingerprint: lillux::signature::compute_fingerprint(&kind_key.verifying_key()),
-        verifying_key: kind_key.verifying_key(),
+        fingerprint: lillux::signature::compute_fingerprint(&kind_key.public_key()),
+        verifying_key: kind_key.public_key(),
         label: None,
     }]);
     let kind_dir = tempfile::tempdir().unwrap();
@@ -55,7 +55,7 @@ fn node() -> Node {
     let node_key = lillux::crypto::Ed25519SigningKey::from_seed(&[142u8; 32]);
     let publisher = lillux::crypto::Ed25519SigningKey::from_seed(&[143u8; 32]);
     let mut record = SignerRecord::new(
-        &publisher.verifying_key(),
+        &publisher.public_key(),
         "publisher",
         SignerRole::Publisher,
         SignerScope {
@@ -72,7 +72,7 @@ fn node() -> Node {
         vec![bundle.clone()],
     )
     .with_node_config_root(app.path().to_path_buf());
-    engine.trust_store = TrustStore::from_registry(node_key.verifying_key(), vec![record]).unwrap();
+    engine.trust_store = TrustStore::from_registry(node_key.public_key(), vec![record]).unwrap();
     Node {
         engine,
         node_key,

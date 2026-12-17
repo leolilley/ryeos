@@ -6245,7 +6245,7 @@ formats:
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let verifying_key = signing_key.public_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
@@ -6518,7 +6518,7 @@ formats:
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
-        let fp = crate::trust::compute_fingerprint(&signing_key.verifying_key());
+        let fp = crate::trust::compute_fingerprint(&signing_key.public_key());
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
         let content = signed_tool_content(body, &signing_key, &fp);
