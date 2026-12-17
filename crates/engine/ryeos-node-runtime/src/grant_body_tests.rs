@@ -100,14 +100,35 @@ fn only_any_scope_with_no_narrowing_reaches_the_gate() {
 }
 
 #[test]
-fn only_an_admission_may_name_a_role() {
+fn only_an_admission_or_a_token_claim_may_name_a_role() {
     let mut content = GrantContent::for_tests("g", &["ryeos.execute.service.x".to_owned()]);
     let passed = Issuance::passed_on(test_identity(), &"a".repeat(64));
     let admitted = Issuance::admission(test_identity(), "token");
+    let claimed = Issuance::passed_on_by_token(
+        test_identity(),
+        &"a".repeat(64),
+        format!("{TOKEN_EVIDENCE_PREFIX}0123456789ab"),
+    );
     assert!(passes_on_no_role(&passed, &content));
     content.roles = vec!["full".to_owned()];
     assert!(!passes_on_no_role(&passed, &content));
     assert!(passes_on_no_role(&admitted, &content));
+    assert!(passes_on_no_role(&claimed, &content));
+}
+
+#[test]
+fn a_passed_on_grant_states_evidence_only_from_a_token_claim() {
+    let claimed = Issuance::passed_on_by_token(
+        test_identity(),
+        &"a".repeat(64),
+        format!("{TOKEN_EVIDENCE_PREFIX}0123456789ab"),
+    );
+    assert!(claimed.validate().is_ok());
+    assert!(claimed.is_token_passed_on());
+    let mut other = claimed.clone();
+    other.evidence = Some("genesis".to_owned());
+    assert_eq!(other.validate().unwrap_err().field, "issued.evidence");
+    assert!(!other.is_token_passed_on());
 }
 
 #[test]
