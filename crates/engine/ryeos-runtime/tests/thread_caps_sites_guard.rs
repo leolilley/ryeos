@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 
 /// Every non-test file allowed to call `ThreadCaps::from_minted`, relative to
-/// the `crates` directory.
+/// the `crates` directory. Each reads a list sealed with the thread, callback
+/// token or browser session it acts for; none builds one from a request.
 const SITES: &[&str] = &[
     "bin/daemon/src/uds/server/dedicated_sessions.rs",
     "bin/daemon/src/uds/server/workload_client.rs",
@@ -14,6 +15,7 @@ const SITES: &[&str] = &[
     "daemon/ryeos-app/src/runtime_item_author_service.rs",
     "daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
     "daemon/ryeos-app/src/runtime_vault_service.rs",
+    "daemon/ryeos-ui/src/compiled_binding.rs",
     "engine/ryeos-executor/src/execution/runtime_dispatch.rs",
     "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
 ];
