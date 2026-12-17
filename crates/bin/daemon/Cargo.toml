@@ -47,6 +47,7 @@ test-support = [
   "dep:tempfile",
   "ryeos-app/test-support",
   "ryeos-engine/test-support",
+  "ryeos-executor/test-support",
   "ryeos-node/test-support",
   "ryeos-node-runtime/test-support",
 ]
