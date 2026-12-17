@@ -969,6 +969,11 @@ fn request_facts(
             .flatten(),
         // Signed requests verify only Ed25519 keys today.
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        host_enforces_tool_limits: state
+            .isolation
+            .inspection()
+            .member_tool_enforcement_gap()
+            .is_none(),
     }
 }
 

@@ -66,6 +66,8 @@ pub struct ScheduleAuthorityParts {
     pub app_root: std::path::PathBuf,
     pub site_id: String,
     pub engine: std::sync::Arc<ryeos_engine::engine::Engine>,
+    /// The node's running host class enforces what a member's tool needs.
+    pub host_enforces_tool_limits: bool,
 }
 
 impl ScheduleAuthorityParts {
@@ -77,6 +79,7 @@ impl ScheduleAuthorityParts {
             app_root: state.config.app_root.clone(),
             site_id: state.threads.site_id().to_owned(),
             engine: std::sync::Arc::clone(&state.engine),
+            host_enforces_tool_limits: crate::launch_authority::host_enforces_tool_limits(state),
         }
     }
 }
@@ -161,6 +164,7 @@ pub fn check_live_grant(
         node: &parts.identity,
         engine: &parts.engine,
         app_root: &parts.app_root,
+        host_enforces_tool_limits: parts.host_enforces_tool_limits,
     };
     crate::launch_authority::judge_launch(
         &reader,

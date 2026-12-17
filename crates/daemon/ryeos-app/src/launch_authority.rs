@@ -8,8 +8,8 @@
 //! only what its issuers still hold. Conditions are judged against the facts
 //! of the request that reaches the launch; a launch no live request reaches
 //! has only the facts the node establishes itself (where the key is held,
-//! its algorithm), so an entry that needs a fact only a request carries is
-//! unmet there.
+//! its algorithm, whether its host class enforces a member's tool limits),
+//! so an entry that needs a fact only a request carries is unmet there.
 
 use ryeos_engine::trust::{OwnerRefusal, ResolvedOwner};
 use ryeos_node_runtime::condition::{RequestFacts, judge_all, key_custody, names_custody};
@@ -226,6 +226,8 @@ pub struct GrantReader<'a> {
     pub node: &'a ryeos_node_runtime::identity::NodeIdentity,
     pub engine: &'a ryeos_engine::engine::Engine,
     pub app_root: &'a std::path::Path,
+    /// The node's running host class enforces what a member's tool needs.
+    pub host_enforces_tool_limits: bool,
 }
 
 impl<'a> GrantReader<'a> {
@@ -235,6 +237,7 @@ impl<'a> GrantReader<'a> {
             node: &state.identity,
             engine: &state.engine,
             app_root: &state.config.app_root,
+            host_enforces_tool_limits: host_enforces_tool_limits(state),
         }
     }
 }
@@ -417,9 +420,20 @@ fn live_caller_grant(
     judge_issuer_chain(reader, grant, caller).map_err(LaunchRefusal::Unavailable)
 }
 
+/// Whether the node's running host class enforces what a member's tool
+/// needs, from the isolation policy it booted under.
+pub fn host_enforces_tool_limits(state: &AppState) -> bool {
+    state
+        .isolation
+        .inspection()
+        .member_tool_enforcement_gap()
+        .is_none()
+}
+
 /// The facts the node establishes itself for a launch no request reaches:
-/// where the key is held and its algorithm. Arrival, origin site,
-/// forwarding and delegation are facts of a request and are absent.
+/// where the key is held, its algorithm, and whether the host enforces a
+/// member's tool limits. Arrival, origin site, forwarding and delegation are
+/// facts of a request and are absent.
 fn node_facts(
     reader: &GrantReader<'_>,
     fingerprint: &str,
@@ -439,6 +453,7 @@ fn node_facts(
             })
             .flatten(),
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        host_enforces_tool_limits: reader.host_enforces_tool_limits,
         ..RequestFacts::default()
     }
 }

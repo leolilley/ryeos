@@ -406,3 +406,37 @@ fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
         .principal;
     assert!(!identity_holds(&state, &stranger, &wanted, None).unwrap());
 }
+
+#[test]
+fn a_launch_asking_for_a_host_that_enforces_tool_limits_is_refused_where_none_does() {
+    let (_root, _store, state) = state();
+    // The test node runs without an enforcing backend.
+    assert!(!host_enforces_tool_limits(&state));
+    let mut content = direct(&[CAPABILITY]);
+    content.conditions = vec![Condition::HostEnforcesToolLimits {}];
+    let holder = grant(&state, 18, &content, &GrantTerms::for_tests());
+    for facts in [
+        None,
+        Some(RequestFacts {
+            local_socket: true,
+            ..RequestFacts::default()
+        }),
+    ] {
+        match admit_launch(&state, &inputs(&holder, &[CAPABILITY], facts.clone())) {
+            Err(LaunchRefusal::Refused { code, message }) => {
+                assert_eq!(code, "condition_unmet");
+                assert!(
+                    message.contains("host_enforces_tool_limits") && message.contains("absent"),
+                    "{message}"
+                );
+            }
+            other => panic!("{facts:?}: not refused for the absent fact: {other:?}"),
+        }
+    }
+    // The same grant on a host that enforces them.
+    let facts = RequestFacts {
+        host_enforces_tool_limits: true,
+        ..RequestFacts::default()
+    };
+    admit_launch(&state, &inputs(&holder, &[CAPABILITY], Some(facts))).unwrap();
+}

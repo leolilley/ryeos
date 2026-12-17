@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:45:36Z:d03d5cac3f91f54f8c21b70db31508803c164a56572bf8a8884c199ac526c645:/adcFxIOoPgB9ZdeeVYAGc9pnHyWeNHshLq1NDFCil6P/NeXnYxY7cOYSKfaPqQeD0gKRFcpAuV2z91AGSAjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:50:49Z:527c07fa20de145d8cc2bcc1fbbcbc102a988f530c446b5800aef144de56e9ad:78TwuCJHzBcLo56W4vpACGt5lupedmcYnrjuh+dxyoNo9zhX70CD7bPQBso0fWFSivwx+JVrS/jLEC3d55qgCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -13,18 +13,25 @@
 # signed with the node key, giving exactly SCOPES_CSV at scope any. Each
 # entry carries the custody condition of the shipped `full` role the
 # operator holds, so the operator holds every entry with leave to pass it on
-# and may mint a token for the role. The node reads the role at each check,
-# so no restart is needed.
+# and may mint a token for the role. An entry that launches (a tool,
+# directive or graph, or a wildcard reaching them) also asks that the node's
+# host class enforce a member's tool limits. The node reads the role at each
+# check, so no restart is needed.
 member_role() {
     local node_pem="$app_root/.ryeos/node/identity/private_key.pem"
     mkdir -p "$app_root/.ryeos/node/roles"
     python3 -I - "$1" "$node_pem" "$work" "$app_root/.ryeos/node/roles/member.yaml" <<'PY'
 import base64, datetime, hashlib, subprocess, sys, tempfile
 scopes, node_pem, work, path = sys.argv[1].split(","), sys.argv[2], sys.argv[3], sys.argv[4]
+def launches(scope):
+    return scope.split(".")[:3] in (
+        ["ryeos", "execute", "tool"], ["ryeos", "execute", "directive"], ["ryeos", "execute", "graph"]
+    ) or scope in ("*", "ryeos.*", "ryeos.execute.*")
 body = "capabilities:\n" + "".join(
     f'  - name: "{scope}"\n    scope: any\n    conditions:\n'
     "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
-    "    pass_on: false\n"
+    + ("      - fact: host_enforces_tool_limits\n" if launches(scope) else "")
+    + "    pass_on: false\n"
     for scope in scopes
 ) + "expiry_required: false\n"
 text = open(node_pem).read()

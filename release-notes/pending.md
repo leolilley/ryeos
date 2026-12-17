@@ -366,6 +366,15 @@ is refused. `ryeos policy-apply membership` is refused with
 `node_policy_section_unknown`. A remote node or remote principal claim states
 no custody, so a token for such a key names a role whose entries ask for none.
 
+A grant or role entry can require `fact: host_enforces_tool_limits`: met only
+when the node's running host class enforces what a member's tool needs (an
+enforcing isolation backend, required process scopes, no trusted
+process-group sessions, and the member tool floor required outright). It is
+judged at every launch, attended or not, and an unmet one is refused
+`condition_unmet` saying the fact is absent. A role that gives a member a
+launch capability on a hosted node should carry it on those entries; the
+shipped roles do not.
+
 ## Error text for callers
 
 A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
