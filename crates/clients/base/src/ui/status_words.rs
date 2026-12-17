@@ -87,6 +87,7 @@ mod tests {
         let odd = response(json!({
             "status": "exploded", "status_label": "exploded", "status_tone": null,
             "unworded": true, "item_ref": "directive:ops/scan"
+        }));
         let line = status_line(&odd);
         assert!(line.text.contains("exploded"), "{}", line.text);
         assert!(line.text.contains("unworded"), "{}", line.text);
