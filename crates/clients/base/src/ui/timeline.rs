@@ -2941,23 +2941,27 @@ mod tests {
         );
     }
 
-    /// A late frame is keyed by its thread: the refetch it asks for names the
-    /// thread's chain, never a project.
+    /// A frame that arrives after the thread's terminal frame is keyed by its
+    /// thread like any other: the refetch it asks for names the thread's chain,
+    /// never a project.
     #[test]
-    fn a_late_tail_frame_refetches_the_thread_chain_it_came_from() {
+    fn a_tail_frame_after_the_terminal_frame_refetches_the_thread_chain() {
         let mut core = timeline_core();
-        let effects = core.dispatch(RyeosEvent::ThreadTail {
-            thread_id: "T-1".to_string(),
-            event_type: "hosted_candidate.published".to_string(),
-            payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
-        });
-        let fetch = effects
-            .iter()
-            .find(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
-            .expect("a durable tail frame refetches the timeline");
-        let named = format!("{fetch:?}");
-        assert!(named.contains("C-1"), "{named}");
-        assert!(!named.contains("project"), "{named}");
+        let mut fetches = Vec::new();
+        for event_type in ["thread_completed", "hosted_candidate.captured"] {
+            let effects = core.dispatch(RyeosEvent::ThreadTail {
+                thread_id: "T-1".to_string(),
+                event_type: event_type.to_string(),
+                payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
+            });
+            let fetch = effects
+                .iter()
+                .find(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
+                .unwrap_or_else(|| panic!("{event_type} refetches the timeline"));
+            fetches.push(format!("{fetch:?}"));
+        }
+        assert!(fetches[1].contains("C-1"), "{}", fetches[1]);
+        assert!(!fetches[1].contains("project"), "{}", fetches[1]);
     }
 
     #[test]
