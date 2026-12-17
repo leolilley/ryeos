@@ -59,6 +59,14 @@ mod tests {
     use super::*;
     use crate::ui::timeline::timeline_text;
 
+    fn status_line(response: &Value) -> crate::ui::timeline::TimelineTextLine {
+        let text = timeline_text(response);
+        text.lead
+            .into_iter()
+            .find(|line| line.id == "status")
+            .expect("the status line leads")
+    }
+
     fn response(summary: Value) -> Value {
         json!({"chain_root_id": "T-1", "older": 0, "items": [], "summary": summary})
     }
@@ -69,9 +77,9 @@ mod tests {
             "status": "completed", "status_label": "Completed", "status_tone": "good",
             "unworded": false, "item_ref": "directive:ops/scan"
         }));
-        let text = timeline_text(&done);
-        assert_eq!(text.lead[0].text, "Completed: directive:ops/scan");
-        assert_eq!(text.lead[0].tone, RyeosTone::Good);
+        let line = status_line(&done);
+        assert_eq!(line.text, "Completed: directive:ops/scan");
+        assert_eq!(line.tone, RyeosTone::Good);
     }
 
     #[test]
@@ -79,19 +87,10 @@ mod tests {
         let odd = response(json!({
             "status": "exploded", "status_label": "exploded", "status_tone": null,
             "unworded": true, "item_ref": "directive:ops/scan"
-        }));
-        let text = timeline_text(&odd);
-        assert!(
-            text.lead[0].text.contains("exploded"),
-            "{}",
-            text.lead[0].text
-        );
-        assert!(
-            text.lead[0].text.contains("unworded"),
-            "{}",
-            text.lead[0].text
-        );
-        assert_eq!(text.lead[0].tone, RyeosTone::Neutral);
+        let line = status_line(&odd);
+        assert!(line.text.contains("exploded"), "{}", line.text);
+        assert!(line.text.contains("unworded"), "{}", line.text);
+        assert_eq!(line.tone, RyeosTone::Neutral);
     }
 
     #[test]
