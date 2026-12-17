@@ -113,13 +113,12 @@ struct Family {
 
 fn plant() -> Family {
     let caps = every_cap();
-    let cap_refs: Vec<&str> = caps.iter().map(String::as_str).collect();
     let Planted {
         _tmp,
         _owner,
         state,
         ..
-    } = planted_node(&cap_refs);
+    } = planted_node();
     let (own_a, own_b, any, none) = (key(0xb1), key(0xb2), key(0xb3), key(0xb4));
     // Expiring grants: the dispatch lane honours a grant without an end
     // only for the operator.
