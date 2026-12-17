@@ -53,7 +53,11 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        require_scope(&self.caller, "ryeos.execute.service.scheduler/register")
+        require_scope(
+            &self.caller,
+            "ryeos.execute.service.scheduler/register",
+            &self.engine.trust_store,
+        )
     }
 
     fn require_owner(
@@ -85,7 +89,7 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        require_scope(&self.caller, capability)
+        require_scope(&self.caller, capability, &self.engine.trust_store)
     }
 
     fn authenticated_execution_authority(
@@ -135,14 +139,28 @@ pub(crate) fn authenticated_schedule_authority_for_site(
     )
 }
 
-fn require_scope(caller: &HandlerContext, capability: &str) -> Result<()> {
-    // The act names no project owner here, so only a scope-any entry reaches it.
+/// A deploy writes schedules the caller registers for its own owner: the
+/// caller's whole grant judged at the owner the registering key acts for. A
+/// key whose owner cannot be resolved names no owner, so only scope any
+/// reaches it.
+fn require_scope(
+    caller: &HandlerContext,
+    capability: &str,
+    trust: &ryeos_engine::trust::TrustStore,
+) -> Result<()> {
+    let target = match crate::schedule_admission::registering_owner(caller, trust) {
+        Ok(owner) => ryeos_runtime::grant_check::Target {
+            owner: ryeos_runtime::grant_check::Owner::Known(owner),
+            resource: None,
+        },
+        Err(_) => ryeos_runtime::grant_check::Target::undeclared(),
+    };
     crate::routes::caller_check::check_caller(
         &ryeos_runtime::authorizer::Authorizer::new(),
         caller.caller_grant.as_ref(),
         &caller.scopes,
         &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
-        &ryeos_runtime::grant_check::Target::undeclared(),
+        &target,
     )
     .map(|_| ())
     .map_err(|_| anyhow::anyhow!("scheduler capability {capability:?} is not granted"))
@@ -834,20 +852,31 @@ mod require_scope_tests {
         .with_caller_grant(grant)
     }
 
+    fn trust() -> ryeos_engine::trust::TrustStore {
+        ryeos_engine::trust::TrustStore::empty()
+    }
+
     #[test]
     fn the_capability_at_scope_any_is_admitted_and_its_absence_refused() {
-        assert!(require_scope(&caller(&[CAP], None), CAP).is_ok());
-        assert!(require_scope(&caller(&["ryeos.execute.service.other/x"], None), CAP).is_err());
+        assert!(require_scope(&caller(&[CAP], None), CAP, &trust()).is_ok());
+        assert!(
+            require_scope(
+                &caller(&["ryeos.execute.service.other/x"], None),
+                CAP,
+                &trust()
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn a_caller_with_no_scopes_is_refused_by_the_one_check_with_the_same_error() {
-        let error = require_scope(&caller(&[], None), CAP).unwrap_err();
+        let error = require_scope(&caller(&[], None), CAP, &trust()).unwrap_err();
         assert!(error.to_string().contains("is not granted"), "{error}");
     }
 
     #[test]
-    fn a_scope_own_entry_alone_does_not_reach_a_project_with_no_declared_owner() {
+    fn a_scope_own_entry_alone_does_not_reach_a_caller_whose_owner_cannot_be_resolved() {
         let identity: ryeos_state::principal_id::PrincipalId =
             format!("pid:v1:{}", "a".repeat(64)).parse().unwrap();
         let own = CallerGrant {
@@ -860,6 +889,6 @@ mod require_scope_tests {
                 source: EntrySource::Direct,
             }],
         };
-        assert!(require_scope(&caller(&["x"], Some(own)), CAP).is_err());
+        assert!(require_scope(&caller(&["x"], Some(own)), CAP, &trust()).is_err());
     }
 }

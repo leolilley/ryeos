@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:45:36Z:f53dc33c674d61e8567bab3d929542b52b24d496855cd44c7f0b497e6de9480a:pYSL/P3LUthW/hpnbwj1ZCXVuk5ckpfuclj2FcUTwRutRParJ7nmf25gXb+2NyEhUaD5R/VYz70cx5K0ozO2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T09:59:44Z:475c59091b9b699178d957e0b54bb3ed8a17b2043ef58315306706adce876871:HzTJbtWLmmX8U5hJ8M56o3DyfH17N7FJPGQ8GG56zLSWSex84TeCznZ95IbSa+VmhEemN+gB6aNiff4cIsJiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -134,7 +134,17 @@ request names the node's own identity) and the role the admitted key's grant
 gives (`role`, required at mint and naming a role installed on this node; the
 minter must hold every capability of the role with leave to pass it on). The
 claim writes the grant with that role, read live at each request like any
-grant's role.
+grant's role. A token minted through the daemon also records the minting key
+(`minted_key`), and the minter must hold the token's direct scopes with leave
+to pass them on too. Its claim writes the grant as passed on by that key
+(`issued.kind = passed_on`, `issued.key` the minting key, `issued.evidence`
+the token's `admission:<hash prefix>`), carrying the conditions of the
+minter's entries that cover its scopes; at each request the grant's role and
+scopes hold only while the minting key still holds them with leave to pass
+them on, as for any passed-on grant. A token with no `minted_key` must be the
+node's own (`admission_token_unbound_minter` otherwise), and a minting key
+that no longer acts for `minted_by` is refused
+(`admission_token_minter_moved`).
 
 The claim signature covers:
 

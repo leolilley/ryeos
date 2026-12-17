@@ -548,6 +548,26 @@ mod tests {
         );
     }
 
+    /// A fire acts for the key a schedule was sealed with: a sealed
+    /// authenticated principal in a route invoker's form names no grant
+    /// and is refused before the launch check, never passed as a route.
+    #[test]
+    fn a_schedule_sealed_for_a_route_invoker_principal_is_refused() {
+        let fixture = Fixture::new();
+        fixture.grant(&[CAPABILITY], "2026-11-13T00:00:00Z");
+        let mut execution = fixture.pinned_execution();
+        let ScheduleExecutionAuthority::Authenticated { principal_id, .. } =
+            &mut execution.authority
+        else {
+            unreachable!("the fixture pins an authenticated schedule");
+        };
+        *principal_id = "route:anonymous".to_owned();
+        let error = fixture
+            .check_on(&execution, SITE)
+            .expect_err("a route-form scheduled principal is refused");
+        assert!(format!("{error:#}").contains("not canonical"), "{error:#}");
+    }
+
     #[test]
     fn node_owned_schedule_pins_no_grant() {
         let fixture = Fixture::new();
