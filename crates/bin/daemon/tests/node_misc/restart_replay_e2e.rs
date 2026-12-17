@@ -63,8 +63,8 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
 
     // Before the restart the capture is a fresh request: it passes
     // authentication (whatever the route then does with its body).
-    let (before, body) = send(&h, &captured).await;
-    assert_ne!(before, reqwest::StatusCode::UNAUTHORIZED, "{body}");
+    let (before, before_body) = send(&h, &captured).await;
+    assert_ne!(before, reqwest::StatusCode::UNAUTHORIZED, "{before_body}");
 
     // The node starts within the capture's own second when the machine is fast;
     // the freshness rule works in whole seconds, so let the second turn.
@@ -80,8 +80,8 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
 
     // Signed again after the restart, the same request is not refused for that.
     let again = capture(&h, path, body);
-    let (fresh, body) = send(&h, &again).await;
-    assert_ne!(fresh, reqwest::StatusCode::UNAUTHORIZED, "{body}");
+    let (fresh, fresh_body) = send(&h, &again).await;
+    assert_ne!(fresh, reqwest::StatusCode::UNAUTHORIZED, "{fresh_body}");
 
     h.stop_gracefully().await.expect("final stop");
 }
