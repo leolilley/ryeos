@@ -415,6 +415,14 @@ probes:
   differs: false
   why: ''
   changes_with: ''
+- callee: session_surface_policy::require_surface_admitted
+  probe: none
+  none: opens a Surface or a presentation root only for a seat key the node admits as its operator, by is_operator_key; it names a kind of caller and reads no grant, so no grant shape has a cell until Surfaces carry their own capability
+  today: {}
+  after: {}
+  differs: false
+  why: ''
+  changes_with: AR-19
 sites:
 - file: bundles/core/.ryeos/node/routes/admission-claim.yaml
   function: admission/claim
@@ -2156,3 +2164,21 @@ sites:
   calls: 1
   callee: AuthorizationPolicy::Public
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 1
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
+- file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 2
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
+- file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
+  function: handle_open_surface
+  term: require_surface_admitted(
+  calls: 1
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19

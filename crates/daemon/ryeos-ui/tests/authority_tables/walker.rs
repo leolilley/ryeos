@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// The checks searched for, as call text. A term that starts with a name is
 /// matched only at a name boundary, and never at its own definition.
-pub const TERMS: [&str; 16] = [
+pub const TERMS: [&str; 17] = [
     "require_admitted_operator(",
     "require_admitted_operator_or_this_node(",
     "require_local_configured_operator(",
@@ -36,6 +36,7 @@ pub const TERMS: [&str; 16] = [
     "AuthorizationPolicy::Public",
     "delegated_capabilities(",
     "service_gate::judge(",
+    "require_surface_admitted(",
 ];
 
 /// Refusal codes that name a kind of caller, searched as string literals: a
