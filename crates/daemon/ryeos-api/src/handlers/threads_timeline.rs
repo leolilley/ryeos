@@ -52,7 +52,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     // The chain can hold threads other principals requested; only the admitted
     // operator sees those entries.
     if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_ok() {
-        return timeline_response(&state, &params, &root.status, None);
+        return timeline_response(&state, &params, &root.status, &root.item_ref, None);
     }
     let owns = |thread_id: &str| {
         state
@@ -71,7 +71,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
             .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
-    timeline_response(&state, &params, &root.status, Some(&filter))
+    timeline_response(&state, &params, &root.status, &root.item_ref, Some(&filter))
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
@@ -159,7 +159,7 @@ mod tests {
     fn a_missing_definition_is_refused_clearly() {
         let (_dir, _store, state) = build_test_state();
         let params = TimelineParams::parse(serde_json::json!({"chain_root_id": "T-1"})).unwrap();
-        let error = timeline_response(&state, &params, "running", None).unwrap_err();
+        let error = timeline_response(&state, &params, "running", "", None).unwrap_err();
         assert!(
             error
                 .to_string()

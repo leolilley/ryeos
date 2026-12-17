@@ -127,6 +127,7 @@ fn callee_of(term: &str) -> Option<&'static str> {
         "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
         "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "service_gate::judge(" => "service_gate::judge",
+        "require_surface_admitted(" => "session_surface_policy::require_surface_admitted",
         _ => return None,
     })
 }

@@ -1,5 +1,5 @@
 //! Bundle Tool entrypoint for the exact daemon-owned direct-target diagnostic.
-//! Its result proposes finite claims; RyeOS must independently join the
+//! Its result proposes finite claims; ryeos must independently join the
 //! scoped attempt and verifier terminal before publishing qualification.
 
 use anyhow::{Context as _, Result, bail, ensure};

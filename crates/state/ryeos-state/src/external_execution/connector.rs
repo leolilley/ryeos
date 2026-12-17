@@ -1,5 +1,5 @@
 //! Bounded local transport between a trusted controller-side connector and
-//! RyeOS's durable external-execution owner.
+//! Ryeos's durable external-execution owner.
 //!
 //! This is deliberately not the occurrence transport. The connector has no
 //! cloud, node, signing, publication, or candidate authority. It authenticates

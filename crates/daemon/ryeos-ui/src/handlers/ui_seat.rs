@@ -1,4 +1,4 @@
-//! Session-authenticated RyeOS UI seat services for browser renderers.
+//! Session-authenticated ryeos UI seat services for browser renderers.
 //!
 //! Renderers arrive through a `session:<id>` wrapper and open a seat against
 //! one exact retained binding-attachment triple. The triple is only a lookup

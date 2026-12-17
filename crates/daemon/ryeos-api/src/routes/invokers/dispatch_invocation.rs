@@ -364,6 +364,14 @@ impl CompiledDispatchInvoker {
             })?;
         let site_id = ctx.state.threads.site_id().to_string();
         let origin_site_id = authenticated_origin_site_id.unwrap_or_else(|| site_id.clone());
+        // A caller principal brings the grant its request was admitted with; a
+        // fixed route principal holds none beyond its scopes.
+        let live_grant = match (&self.authority, ctx.principal.as_ref()) {
+            (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                principal.handler_context().caller_grant
+            }
+            _ => None,
+        };
         let project_ctx = ryeos_executor::execution::project_source::resolve_project_context(
             &ctx.state,
             &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
@@ -380,6 +388,7 @@ impl CompiledDispatchInvoker {
             logical_project: ryeos_app::project_registry::live_logical_project(
                 &ctx.state,
                 &principal_id,
+                live_grant.as_ref(),
                 &principal_scopes,
                 &project_path,
             ),

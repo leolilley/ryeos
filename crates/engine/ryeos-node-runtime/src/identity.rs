@@ -370,7 +370,7 @@ pub fn reject_offline_scope_wildcards(scopes: &[String]) -> Result<()> {
 /// co-sign a configured operator's forwarded request.
 pub const FORWARDED_OPERATOR_ATTESTATION_SCOPE: &str = "ryeos.attest.request.forwarded-operator";
 
-/// Validate the one wire spelling accepted for authenticated RyeOS site
+/// Validate the one wire spelling accepted for authenticated ryeos site
 /// identities. Site ids are protocol identifiers, not display names: keeping
 /// the alphabet deliberately small makes the value byte-stable across TOML,
 /// JSON, signatures, and remote admission claims.
@@ -734,7 +734,7 @@ pub enum AuthorizedKeySubject<'a> {
     RemoteNode {
         origin_site_id: &'a str,
     },
-    /// A configured operator key forwarded by another RyeOS node. The key
+    /// A configured operator key forwarded by another ryeos node. The key
     /// remains the workflow owner, while the node-signed grant constrains the
     /// one source site whose separately admitted node key may co-sign it.
     RemotePrincipal {
@@ -1190,7 +1190,7 @@ pub fn create_authorized_key_toml(
     Ok(auth_dir.join(format!("{fingerprint}.toml")))
 }
 
-/// Write a node-signed grant for a remote RyeOS node. Unlike a normal client
+/// Write a node-signed grant for a remote ryeos node. Unlike a normal client
 /// grant, this binds the admitted signing key to the node's authenticated site
 /// identity. The binding is consumed by remote execution admission; it never
 /// comes from an execute request body or header.

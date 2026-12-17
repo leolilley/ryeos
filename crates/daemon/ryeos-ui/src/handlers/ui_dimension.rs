@@ -1,9 +1,9 @@
-//! `ui.ryeos.dimension.get` — bounded read-only RyeOS UI Dimension projection.
+//! `ui.ryeos.dimension.get` — bounded read-only ryeos UI Dimension projection.
 //!
 //! Aggregates daemon health, node identity, project context, spaces/bundles,
 //! remotes (configured only, no probes), threads, schedules, GC state, and
 //! service catalog into a single JSON response. Designed to render the
-//! RyeOS UI Home/Workbench without any graph interaction.
+//! Ryeos UI Home/Workbench without any graph interaction.
 //!
 //! Read-only. No remote probes. No pseudo item kinds.
 
@@ -154,6 +154,7 @@ pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -
     let signer_project = super::signed_item_topology::seat_live_project(
         &state,
         &attachment.compiled_binding.binding.principal_id,
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
         project_access.as_ref().map(|access| access.path()),
     );

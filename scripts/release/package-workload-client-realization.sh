@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
-# Package the restricted workload-local RyeOS client as one immutable external
+# Package the restricted workload-local ryeos client as one immutable external
 # realization. This is a release-construction step, not a package manager: the
-# resulting tree is consumed by RyeOS's ordinary external-content import and
+# resulting tree is consumed by ryeos's ordinary external-content import and
 # target-local binding authorities.
 
 set -euo pipefail

@@ -35,12 +35,12 @@ pub struct RoutePrincipal {
     pub verifier_key: &'static str,
     /// Whether the principal was cryptographically verified.
     pub verified: bool,
-    /// Closed node-signed authorized-key class. `None` for non-RyeOS
+    /// Closed node-signed authorized-key class. `None` for non-ryeos
     /// verifiers; policies must not infer this class from origin presence.
     pub authorized_key_class: Option<ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass>,
     /// Site identity cryptographically established by a remote-node request,
     /// or by a remote-principal request plus its source-node co-signature.
-    /// `None` for local clients and non-RyeOS verifiers. Execute routes must
+    /// `None` for local clients and non-ryeos verifiers. Execute routes must
     /// never populate this from request data.
     pub authenticated_origin_site_id: Option<String>,
     pub authenticated_grant_authority:
@@ -167,7 +167,7 @@ impl RoutePrincipal {
 }
 
 /// Select execution origin exclusively from authenticated route authority.
-/// Remote request payloads never participate; local and non-RyeOS principals
+/// Remote request payloads never participate; local and non-ryeos principals
 /// resolve to the serving node.
 pub(crate) fn authenticated_execution_origin(
     principal: Option<&RoutePrincipal>,

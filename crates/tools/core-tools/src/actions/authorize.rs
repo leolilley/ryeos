@@ -39,7 +39,7 @@ pub struct AuthorizeClientRequest {
     pub merge_scopes: bool,
     #[serde(default)]
     pub origin_site_id: Option<String>,
-    /// Bind this key as the authenticated identity of a remote RyeOS node.
+    /// Bind this key as the authenticated identity of a remote ryeos node.
     /// Mutually exclusive with `origin_site_id`, which selects a forwarded
     /// remote operator.
     #[serde(default)]

@@ -40,6 +40,7 @@ pub mod seat;
 pub mod seat_digest;
 pub mod seat_project;
 pub mod source_key;
+mod status_words;
 #[cfg(test)]
 mod surface_discovery_tests;
 pub mod timeline;

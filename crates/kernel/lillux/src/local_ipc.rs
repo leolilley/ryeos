@@ -1,6 +1,6 @@
 //! Owner-private local byte-stream endpoints.
 //!
-//! Higher RyeOS layers name protocol and authority. Lillux alone owns the
+//! Higher ryeos layers name protocol and authority. Lillux alone owns the
 //! platform socket, descriptor-inheritance, pathname publication, and exact
 //! cleanup mechanics used by a process-local broker.
 

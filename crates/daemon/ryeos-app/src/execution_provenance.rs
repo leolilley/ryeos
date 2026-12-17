@@ -1252,7 +1252,7 @@ impl ExecutionProvenance {
     /// project/workspace authority, and the lifeline that keeps that exact
     /// workspace present. It does not copy the parent's prepared runtime
     /// launch, process environment, executable dependencies, effect grant, or
-    /// resource limits. The child is an ordinary RyeOS execution and must
+    /// resource limits. The child is an ordinary ryeos execution and must
     /// resolve and admit its own effective program under those borrowed
     /// project coordinates. Do not turn provenance into a deferred child
     /// environment carrier; that would create a second program authority.

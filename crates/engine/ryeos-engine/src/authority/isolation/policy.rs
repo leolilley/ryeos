@@ -253,7 +253,7 @@ pub struct IsolationPolicy {
     /// grades that capability no higher than trusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_lifetime_bound: Option<lillux::process_control::HostLifetimeBound>,
-    /// Explicit opt-in for trusted dedicated workers that use RyeOS's direct
+    /// Explicit opt-in for trusted dedicated workers that use ryeos's direct
     /// process-group lifecycle without claiming qualified containment.
     pub trusted_process_group_sessions: bool,
     /// Whether this host class offers the host-direct execution posture at

@@ -3,7 +3,7 @@ name = "ryeos-external-execution"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Protected guest runtime for RyeOS external candidate execution"
+description = "Protected guest runtime for ryeos external candidate execution"
 
 [dependencies]
 anyhow = { workspace = true }

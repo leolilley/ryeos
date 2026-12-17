@@ -1,4 +1,4 @@
-//! Principal path and YAML helpers for RyeOS UI state.
+//! Principal path and YAML helpers for ryeos UI state.
 //!
 //! This module is the local-install seam for future principal/tenant-aware
 //! resolution. Callers should use logical `config/*` and `state/*` paths here
@@ -61,7 +61,7 @@ impl PrincipalPaths {
 
 /// Resolves logical storage space for a principal.
 ///
-/// Local RyeOS maps every caller to the same local space. Future hosted
+/// Local ryeos maps every caller to the same local space. Future hosted
 /// mode can replace this with a resolver backed by per-principal filesystem,
 /// database, or object storage while preserving the logical config/state paths.
 pub trait PrincipalResolver {

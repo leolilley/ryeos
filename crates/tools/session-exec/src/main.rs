@@ -1,7 +1,7 @@
 //! Minimal target bridge for admitted persistent sessions.
 //!
 //! The bridge resolves one workspace-relative executable and replaces itself
-//! with it. It has no RyeOS configuration, item, network, or filesystem
+//! with it. It has no ryeos configuration, item, network, or filesystem
 //! discovery surface; bundle publication requires this binary to be fully
 //! static so the bridge itself adds no ambient dynamic-loader closure.
 

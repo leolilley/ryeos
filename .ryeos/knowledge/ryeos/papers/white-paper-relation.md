@@ -55,7 +55,7 @@ Three additions from the series work, applied directly to the thesis doc:
 2. **The branch-point paragraph** (in "Adjacent systems and distinction").
    Sharper than the layer distinction: the verified-execution lineage
    verifies by recomputation and therefore requires spec-carrying
-   executors; RyeOS verifies by signed testimony. The adjacent systems are
+   executors; ryeos verifies by signed testimony. The adjacent systems are
    mostly on the other branch of verification theory, not merely at a
    different layer. Points to `testimony-not-determinism.md` for the full
    argument.
@@ -69,7 +69,7 @@ Three additions from the series work, applied directly to the thesis doc:
 
 The series adopts the white paper's guardrails wholesale: identity does not
 mean safety; do not overstate deterministic replay; distinguish identity,
-trust, authorization, isolation, and execution; do not reduce RyeOS to a
+trust, authorization, isolation, and execution; do not reduce ryeos to a
 registry or package manager.
 
 ## The one recorded divergence

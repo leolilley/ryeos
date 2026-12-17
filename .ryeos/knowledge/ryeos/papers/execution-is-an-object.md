@@ -24,7 +24,7 @@ Short version:
 
 Expanded version:
 
-> RyeOS separates logical work from its current interpreter by retaining its
+> Ryeos separates logical work from its current interpreter by retaining its
 > admitted capability, authority and history as an object graph. This gives
 > restart, inspection and transfer a shared identity model. Each operation still
 > needs an explicit implementation and qualification contract.

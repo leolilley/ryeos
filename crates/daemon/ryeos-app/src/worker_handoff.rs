@@ -1,6 +1,6 @@
 //! Generic cross-site worker-placement authority.
 //!
-//! The wire object remains RyeOS's ordinary signed `Attestation`. These
+//! The wire object remains ryeos's ordinary signed `Attestation`. These
 //! structures make the evidence under the two handoff policies exhaustive and
 //! typed so mutable sync-job phases or mere trust-store membership can never
 //! be interpreted as placement or chain-writer authority.
@@ -3546,7 +3546,7 @@ pub struct CredentialGenerationReservation {
     pub generation: u64,
     pub reservation_id: String,
     /// Opaque workload-session coordinate that the target worker must recover.
-    /// It is provider-neutral and never interpreted by RyeOS.
+    /// It is provider-neutral and never interpreted by ryeos.
     pub upstream_session_id: String,
     pub subject_contract_digest: String,
     pub subject_digest: String,

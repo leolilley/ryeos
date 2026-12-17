@@ -126,7 +126,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         ),
     )
     .await
-    .expect("items/effective should resolve RyeOS UI surface");
+    .expect("items/effective should resolve ryeos UI surface");
     assert_eq!(effective["canonical_ref"], "surface:ryeos/ui/base");
 
     let session_id = ctx
@@ -145,7 +145,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         ),
     )
     .await
-    .expect("RyeOS UI dimension should succeed");
+    .expect("Ryeos UI dimension should succeed");
     assert_eq!(dimension["schema_version"], "ryeos.ui.dimension.v1");
 
     let inspection = ryeos_ui::seat_auth::with_compiled_ui_attachment(
