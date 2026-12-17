@@ -1218,6 +1218,7 @@ pub fn authorize_terminal_publication(
         caller_scopes,
         destination.head.owner(),
     )
+    .map(|_| ())
     .map_err(|_| {
         anyhow::anyhow!(
             "advance-head publication requires fixed capability `{}`",
