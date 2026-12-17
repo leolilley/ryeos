@@ -478,6 +478,7 @@ async fn dispatch_managed_subprocess(
             state,
             acting_principal,
             handler_context.as_ref(),
+            &ctx.caller_scopes,
             &runtime_ref,
             &verified_runtime.yaml.required_caps,
         )?;
@@ -1267,6 +1268,7 @@ async fn dispatch_tool_subprocess(
             state,
             request.acting_principal,
             handler_context.as_ref(),
+            &ctx.caller_scopes,
             &item_ref_for_error,
             &required_caps,
         )?;

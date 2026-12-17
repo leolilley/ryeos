@@ -33,11 +33,13 @@ pub(super) fn require_terminal_executor_id(
 
 /// Admit the capabilities an item declares it needs (a runtime's
 /// `required_caps`, a method target's execute capability) by the one check of
-/// the acting key's live grant, at the owner a launch by that key runs as.
+/// the acting key's live grant, at the owner a launch by that key runs as; a
+/// route invoker's against `caller_scopes`, the list its signed route sealed.
 pub(super) fn enforce_runtime_caps(
     state: &ryeos_app::state::AppState,
     acting_principal: &str,
     handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
+    caller_scopes: &[String],
     item_ref: &str,
     needed: &[String],
 ) -> Result<(), DispatchError> {
@@ -50,6 +52,7 @@ pub(super) fn enforce_runtime_caps(
         handler_context,
         &[],
         needed,
+        caller_scopes,
     )
     .map_err(|refusal| match refusal {
         ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
@@ -221,5 +224,51 @@ mod tests {
             "tools/runtime"
         );
         assert!(strip_binary_ref_prefix("runtime").is_err());
+    }
+
+    /// A route invoker's declared-capability check reads the list its route
+    /// sealed: covered is admitted, uncovered is insufficient_caps.
+    #[test]
+    fn a_route_invokers_runtime_caps_are_judged_against_its_sealed_list() {
+        let root = tempfile::tempdir().unwrap();
+        let (_owner, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let needed = vec!["ryeos.execute.tool.test/runtime".to_owned()];
+        let sealed = vec!["ryeos.execute.tool.test/*".to_owned()];
+        enforce_runtime_caps(
+            &state,
+            "route:test/route",
+            None,
+            &sealed,
+            "runtime:test",
+            &needed,
+        )
+        .unwrap();
+        let refused = enforce_runtime_caps(
+            &state,
+            "route:test/route",
+            None,
+            &["ryeos.execute.tool.other/*".to_owned()],
+            "runtime:test",
+            &needed,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(refused, DispatchError::InsufficientCaps { .. }),
+            "{refused:?}"
+        );
+        // A key with no grant on the node is refused the same way.
+        let keyless = enforce_runtime_caps(
+            &state,
+            &format!("fp:{}", "5".repeat(64)),
+            None,
+            &sealed,
+            "runtime:test",
+            &needed,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(keyless, DispatchError::InsufficientCaps { .. }),
+            "{keyless:?}"
+        );
     }
 }

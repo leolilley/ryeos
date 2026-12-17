@@ -468,8 +468,8 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
         &GrantTerms::for_tests(),
     );
     let acting = format!("fp:{holder}");
-    admit_launch_capabilities(&state, &acting, None, &[], &needs(CAPABILITY)).unwrap();
-    admit_launch_capabilities(&state, &acting, None, &[], &needs(&scan)).unwrap();
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(CAPABILITY), &[]).unwrap();
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(&scan), &[]).unwrap();
 
     let lacking = grant(&state, 32, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
     assert_eq!(
@@ -478,7 +478,8 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
             &format!("fp:{lacking}"),
             None,
             &[],
-            &needs(&scan)
+            &needs(&scan),
+            &[]
         )),
         "capability_missing"
     );
@@ -505,7 +506,8 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
             &acting,
             None,
             &[],
-            &needs(CAPABILITY)
+            &needs(CAPABILITY),
+            &[]
         )),
         "grant_revoked"
     );
@@ -519,7 +521,8 @@ fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
             &format!("fp:{conditioned}"),
             None,
             &[],
-            &needs(CAPABILITY)
+            &needs(CAPABILITY),
+            &[]
         )),
         "condition_unmet"
     );
@@ -592,4 +595,37 @@ fn a_forwarding_nodes_attestation_is_judged_by_its_live_grant() {
             ScheduledAuthorityRefusalKind::ForwardingAttestationNotCovered
         );
     }
+}
+
+/// A route invoker holds no grant: what a launch needs beyond its routed item
+/// is judged against the capability list its signed route sealed, never
+/// admitted for being a route.
+#[test]
+fn a_route_invokers_extra_capabilities_are_judged_against_its_sealed_list() {
+    let (_root, _store, state) = state();
+    let route = "route:test/route";
+    let sealed = vec!["ryeos.execute.tool.test/*".to_owned()];
+    admit_launch_capabilities(&state, route, None, &[], &[CAPABILITY.to_owned()], &sealed).unwrap();
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            route,
+            None,
+            &[],
+            &["ryeos.execute.tool.other/job".to_owned()],
+            &sealed,
+        )),
+        "capability_missing"
+    );
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            route,
+            None,
+            &[],
+            &[CAPABILITY.to_owned()],
+            &[],
+        )),
+        "capability_missing"
+    );
 }

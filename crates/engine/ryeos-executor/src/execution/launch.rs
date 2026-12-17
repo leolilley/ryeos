@@ -3583,6 +3583,7 @@ fn caller_capability_not_covered_error(
 fn admit_ref_binding_capabilities(
     params: &BuildAndLaunchParams<'_>,
     thread_id: &str,
+    principal_capabilities: &[String],
     prepared: &super::launch_preparation::PreparedRuntimeLaunch,
 ) -> Result<(), BuildAndLaunchError> {
     for (name, record) in &prepared.binding_records {
@@ -3603,6 +3604,7 @@ fn admit_ref_binding_capabilities(
             params.handler_context,
             &[thread_id],
             std::slice::from_ref(&required),
+            principal_capabilities,
         )
         .map_err(|refusal| match refusal {
             ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
@@ -5565,7 +5567,9 @@ async fn prepare_managed_launch_authority_in_mode(
     // Every ref binding's execute capability is judged by the one check of
     // the acting key's live grant, on every path that reaches a managed
     // launch, a recovered or continued one included.
-    admit_ref_binding_capabilities(params, thread_id, &prepared_launch)?;
+    let principal_capabilities =
+        super::launch_preparation::principal_scopes(&params.resolved.plan_context.requested_by);
+    admit_ref_binding_capabilities(params, thread_id, &principal_capabilities, &prepared_launch)?;
     // The launch's own sealed external-effect authority (its provider calls)
     // must fit under the ceiling it will run under, judged here, before
     // anything is sealed or spawned.
@@ -5602,6 +5606,7 @@ async fn prepare_managed_launch_authority_in_mode(
             acting_principal: params.acting_principal,
             handler_context: params.handler_context,
             threads: &[thread_id],
+            route_capabilities: &principal_capabilities,
         },
         params.parameters,
         &mut prepared_launch,

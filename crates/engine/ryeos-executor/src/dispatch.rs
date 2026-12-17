@@ -3550,6 +3550,7 @@ fn resolve_method_dispatch_target(
     state: &AppState,
     acting_principal: &str,
     handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
+    caller_scopes: &[String],
 ) -> Result<MethodDispatchTarget, DispatchError> {
     let wrapper_ref = wrapper.canonical_ref.to_string();
 
@@ -3598,6 +3599,7 @@ fn resolve_method_dispatch_target(
         state,
         acting_principal,
         handler_context,
+        caller_scopes,
         &target_ref,
         &[required],
     )?;
@@ -3667,6 +3669,7 @@ async fn dispatch_via_method_executor(
         state,
         request.acting_principal,
         handler_context.as_ref(),
+        &ctx.caller_scopes,
     )?;
 
     // Fresh context carrying the synthesized method call — the single source of
@@ -6710,6 +6713,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                             state,
                                             &ctx.principal_fingerprint,
                                             None,
+                                            &ctx.caller_scopes,
                                         )?;
                                         let inner_params = args.clone();
                                         let inner_ctx = ExecutionContext {
@@ -6806,6 +6810,7 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                     state,
                                     &ctx.principal_fingerprint,
                                     None,
+                                    &ctx.caller_scopes,
                                     &hop_ref.to_string(),
                                     &verified_runtime.yaml.required_caps,
                                 )?;

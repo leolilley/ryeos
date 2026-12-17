@@ -4193,6 +4193,16 @@ fn json_depth(value: &Value) -> usize {
     }
 }
 
+/// The capability list a launch's principal carries: a local principal's
+/// scopes (a route invoker's are the ones its signed route sealed), or a
+/// delegated caller's delegated scopes.
+pub(crate) fn principal_scopes(principal: &EffectivePrincipal) -> Vec<String> {
+    match principal {
+        EffectivePrincipal::Local(principal) => principal.scopes.clone(),
+        EffectivePrincipal::Delegated(principal) => principal.delegated_scopes.clone(),
+    }
+}
+
 fn item_space_wire(space: ItemSpace) -> ItemSpaceWire {
     match space {
         ItemSpace::Bundle => ItemSpaceWire::Bundle,

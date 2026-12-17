@@ -413,6 +413,9 @@ pub(crate) struct LaunchAuthority<'a> {
     pub acting_principal: &'a str,
     pub handler_context: Option<&'a ryeos_app::handler_context::HandlerContext>,
     pub threads: &'a [&'a str],
+    /// The capability list the launch's principal carries, which a route
+    /// invoker's extra capabilities are judged against.
+    pub route_capabilities: &'a [String],
 }
 
 /// Resolve invocation-supplied bundle-event attachments into exact retained
@@ -459,6 +462,7 @@ pub(crate) fn prepare_or_verify_evidence_attachments(
             launch.handler_context,
             launch.threads,
             std::slice::from_ref(&required),
+            launch.route_capabilities,
         )
         .with_context(|| {
                 format!(

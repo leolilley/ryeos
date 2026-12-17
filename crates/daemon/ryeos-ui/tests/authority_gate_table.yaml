@@ -1122,12 +1122,6 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
   function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
-  function: handle
   term: ctx.require_owner(
   calls: 1
   callee: HandlerContext::require_owner

@@ -11,6 +11,8 @@ const SITES: &[&str] = &[
     "bin/daemon/src/uds/server/dedicated_sessions.rs",
     "bin/daemon/src/uds/server/workload_client.rs",
     "daemon/ryeos-app/src/bundle_event_service.rs",
+    // A route invoker's capability list, sealed by its signed route.
+    "daemon/ryeos-app/src/launch_authority.rs",
     "daemon/ryeos-app/src/runtime_item_author_service.rs",
     "daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
     "daemon/ryeos-app/src/runtime_vault_service.rs",
