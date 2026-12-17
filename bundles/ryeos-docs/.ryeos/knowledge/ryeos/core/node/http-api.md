@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T07:50:50Z:0710711c8462ce651020921d3e8181456fa8fc31773983154ca79ca7e3b91048:Lj8QYvO5OFquCruw5VGPEp5UlPv+UGkog3e8E5xKn6s+wDpqCQO14tN+780YbgPCQopzLzhagWRHuxsgAt6PDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:11:11Z:d6349d138025061de2528218059d005db45f39381c0bd6621ab174d4dea9b507:55hDkFNud2wkA4oShL2pLhx/+jSsH/n2hB4iiCuIjiKdzgxwI+yXDtCW2715UxIDJpl7hse6mnMHpWHrc4dvDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -234,19 +234,14 @@ being admitted.
   inconsistent origin site;
   `admission_class_mismatch`, `admission_origin_site_mismatch`,
   `admission_cosignature_missing`, `admission_cosignature_invalid` (403)
-- **Membership:** the token names the membership class of the admitted key.
-  The node signs the token record at mint and checks the signature at claim
-  and on every later request. A person's key (`local_client` or
-  `remote_principal`) is judged against its class on every request: a grant
-  whose retained token record is missing, unsigned, altered, classless or names
-  a class the node's membership policy does not hold is refused
-  `membership_class_unknown` (403), and the key's scopes are cut by the class
-  scope ceiling. A `remote_node` grant (a peer node) is never a member and keeps
-  its explicit scopes; only the local operator may mint one.
-  A browser session minted for a member keeps the scopes it was cut to at
-  mint: a later change to the class or its ceiling reaches that session when
-  it expires, not before. The member's class is judged on signed requests;
-  a session does not carry it yet.
+- **Role:** the token names a role installed on the node, and the grant a
+  claim writes gives that role beside the token's scopes; the role is read
+  live at each request. At mint the role must be installed
+  (`admission_role_unknown`, 400) and the minter must hold every capability
+  of the role, at its scope and with its conditions, with leave to pass it on
+  (`issuer_not_holding`, 403). The node signs the token record at mint and
+  checks the signature at claim. Only the local operator may mint a
+  `remote_node` token (a peer node).
 - **Used by:** `ryeos remote admit`
 
 ## Thread Routes

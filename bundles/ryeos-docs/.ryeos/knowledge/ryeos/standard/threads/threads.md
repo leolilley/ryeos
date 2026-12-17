@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T07:48:25Z:23823ea9c0be941834b3faf5d8d44799e4732a169c6a3f8e5fb618591d796018:gPE9rC4ogL0zdxfwvUveBvESActKxZkhRTqjD5PbXnHTp5EwP4WSCGh0f/qv95iHi1ANAI0dY1uDsXgAuWYaDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:11:11Z:c5475863c4c8ec46cd3cca5b5db2ff0e0be6ac18095a66658a020ef49daeb71f:mvD7Q3pxLPq/VJS8oHHJt5T2NtCJhhubloy2yquShPXiMWdGb4HwER+CGnJmfmWQ1KUeEgIhXbxBG5Ed9llfAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -141,10 +141,9 @@ not split. Continuation lineage is resolved by the same query base as
 thread is not counted twice.
 
 Access: `scope: own` is reachable by any key whose grant holds
-`ryeos.execute.service.threads/usage/window`; an operator can add that
-capability to a membership class's scopes. The shipped profiles grant it to no
-member class (nor do they grant `threads/usage/summary`), and `scope: node`
-stays operator-only.
+`ryeos.execute.service.threads/usage/window`; an operator can give that
+capability in a grant or a role. No shipped role but `full` gives it (nor
+`threads/usage/summary`), and `scope: node` stays operator-only.
 
 | Field | Meaning |
 |---|---|
