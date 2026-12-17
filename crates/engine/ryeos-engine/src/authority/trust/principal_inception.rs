@@ -106,7 +106,7 @@ impl SignedPrincipalInception {
     ) -> Result<Self, PrincipalRecordRefusal> {
         let public = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(root.public_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(root.public_key().raw_bytes())
         );
         let fingerprint = format!(
             "fp:{}",

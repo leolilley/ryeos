@@ -844,7 +844,7 @@ fn live_store(node: &Node) -> TrustStore {
             "signing_key": format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(node.node.public_key().as_bytes())
+                    .encode(node.node.public_key().raw_bytes())
             ),
         })
         .to_string(),

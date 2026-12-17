@@ -986,7 +986,7 @@ pub fn principal_record_vouching_for_tests(
     let public = |key: &Ed25519SigningKey| {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     };
     let mut record =
@@ -1084,7 +1084,7 @@ mod tests {
     fn public(key: &Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     }
 
@@ -1899,7 +1899,7 @@ mod tests {
     }
 
     fn untagged(key: &Ed25519SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     }
 
     #[test]
@@ -1917,7 +1917,7 @@ mod tests {
                 parsed.fingerprint().to_hex(),
                 lillux::signature::compute_fingerprint(&signing.public_key())
             );
-            assert_eq!(parsed.raw_bytes(), signing.public_key().as_bytes());
+            assert_eq!(parsed.raw_bytes(), signing.public_key().raw_bytes());
             let before = PrincipalId::solo(&fp(&signing)).unwrap();
             let after =
                 PrincipalId::solo(&format!("fp:{}", parsed.fingerprint().to_hex())).unwrap();
