@@ -246,6 +246,18 @@ pub struct Target {
 }
 
 impl Target {
+    /// What launching an item acts on: a new thread owned by the caller's own
+    /// identity. A grant that names no identity (or no grant) acts on no
+    /// declared owner, so only a scope-any entry reaches it.
+    pub fn caller_owned(grant: Option<&CallerGrant>) -> Self {
+        Self {
+            owner: grant
+                .and_then(|grant| grant.identity.clone())
+                .map_or(Owner::NoneDeclared, Owner::Known),
+            resource: None,
+        }
+    }
+
     /// A target that names no owner and no resource.
     pub fn undeclared() -> Self {
         Self {

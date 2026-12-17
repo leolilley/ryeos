@@ -443,16 +443,25 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             .as_ref()
             .map(|p| p.scopes.clone())
             .unwrap_or_default();
+        let principal_grant = ctx
+            .principal
+            .as_ref()
+            .and_then(|p| p.handler_context().caller_grant);
         let execution_origin_site_id =
             authenticated_execution_origin(ctx.principal.as_ref(), ctx.state.threads.site_id());
 
         // Policy capability checks precede canonicalization or any other
         // caller-selected project filesystem access.
-        preauthorize_execution_policy(&req.execution_policy, &principal_scopes, &ctx.state)
-            .map_err(|error| {
-                crate::routes::response_modes::execute_mode::operator_vault_route_error(&error)
-                    .unwrap_or_else(|| RouteDispatchError::BadRequest(format!("{error:#}")))
-            })?;
+        preauthorize_execution_policy(
+            &req.execution_policy,
+            &principal_scopes,
+            principal_grant.as_ref(),
+            &ctx.state,
+        )
+        .map_err(|error| {
+            crate::routes::response_modes::execute_mode::operator_vault_route_error(&error)
+                .unwrap_or_else(|| RouteDispatchError::BadRequest(format!("{error:#}")))
+        })?;
 
         let thread_id = ryeos_app::thread_lifecycle::new_thread_id();
         if let Some(timings) = ctx.launch_timings.as_ref() {
@@ -521,6 +530,7 @@ impl CompiledRouteInvocation for CompiledGatewayStreamInvocation {
             None,
             &principal_id,
             &principal_scopes,
+            principal_grant.as_ref(),
             &ctx.state,
         )
         .map_err(|error| {

@@ -4,18 +4,13 @@
 //! scope-any one does, so no route turns away a key the gate would admit.
 
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
-use ryeos_runtime::grant_check::{CallerGrant, Owner, Proof, Refusal, Target};
+use ryeos_runtime::grant_check::{CallerGrant, Proof, Refusal, Target};
 
 /// What launching an item acts on: a new thread owned by the caller's own
 /// identity. A caller whose grant names no identity acts on no declared owner,
 /// so only a scope-any entry reaches it.
 pub(crate) fn launch_target(grant: Option<&CallerGrant>) -> Target {
-    Target {
-        owner: grant
-            .and_then(|grant| grant.identity.clone())
-            .map_or(Owner::NoneDeclared, Owner::Known),
-        resource: None,
-    }
+    Target::caller_owned(grant)
 }
 
 /// Judge the caller for `policy` at `target`. `scopes` is the caller's
