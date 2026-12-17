@@ -120,6 +120,10 @@ covers = ["ryeos-bundle", "ryeos-directive-definition", "ryeos-engine", "ryeos-g
 covers = ["ryeos-bundle", "ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/daemon/ryeos-bundle/src/installed.rs", "crates/engine/ryeos-node-runtime/src/bundle_bootstrap.rs"]
 
+[tests.pending_removal_crash_e2e]
+covers = ["lillux", "ryeos-state"]
+paths = ["crates/kernel/lillux/src/secure_fs.rs", "crates/state/ryeos-state/src/recovery.rs"]
+
 [tests.child_lineage_crash_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-expression", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime", "ryeos-vault"]
 paths = ["crates/daemon/ryeos-app/src/state_store/follow.rs", "crates/daemon/ryeos-app/src/state_store/thread_create.rs"]
@@ -869,6 +873,7 @@ paths = [
     "crates/bin/daemon/tests/graph_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
+    "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/app_state_tasks.rs",
