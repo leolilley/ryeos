@@ -89,6 +89,19 @@ class Classifier(unittest.TestCase):
         root = self.repo({"crates/clients/rune/src/views.rs": "b", "crates/engine/x.rs": "c"})
         self.assertEqual(self.run_classify(root)[0], "full")
 
+    def test_timeline_config_is_never_ui_only(self):
+        root = self.repo({"bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml": "k"})
+        mode, paths, reason, _, _ = classify_mod.classify(root, "origin/next")
+        self.assertEqual(mode, "full")
+        self.assertIn("timeline config", reason)
+
+    def test_timeline_config_selects_the_tests_that_read_it_in_either_mode(self):
+        path = "bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"
+        for mode in ("full", "ui-only"):
+            packages = classify_mod.add_timeline_packages([path], [])
+            self.assertEqual([p["package"] for p in packages], ["ryeos-app", "ryeos-ui"], mode)
+        self.assertEqual(classify_mod.add_timeline_packages(["crates/x.rs"], []), [])
+
     def test_other_bundle_is_full(self):
         root = self.repo({"bundles/other/x.yaml": "k"})
         self.assertEqual(self.run_classify(root), ("full", True))
