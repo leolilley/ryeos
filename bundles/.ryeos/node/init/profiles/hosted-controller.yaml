@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T20:28:56Z:51cc241842aa45d5c16d0ad7169fa85bf7b943e87694ea7fa6722f6cea60ecb9:i95sfDkuwUNP2BZUiVJYhQ8bKFxB64T4YQj2Q2F7uEv603WXZ01bMY+rc8PNGGCJuaBDJT5UgAvQE/6kJThGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T21:15:04Z:b28f5641e960d86a220af902c9a5f9dc78006f16cab0b672177e90349ca2a314:Fyvrqs3yHleDGZ9T8TeH2KDaMHF5GLzeuH4fMyVX+wApA4XYRf50zmHVFBf/waFp/T/viigGUZecjm5uRBOJDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -454,7 +454,7 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
-  # The node's authority log: bodies are kept body_retention_days, envelopes
+  # The node's authority log keeps bodies body_retention_days; envelopes
   # (the chain every identity on the node may read and pin) are kept
   # envelope_retention_days and then dropped behind a signed checkpoint.
   # Past max_bytes the node reports the log; it never drops an entry inside

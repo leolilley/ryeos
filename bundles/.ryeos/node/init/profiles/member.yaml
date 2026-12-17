@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T20:28:56Z:6159c0a2c903cb19d685c254db1ad1679202d56f75896a288e4b9dc5c5518867:sViR6DAQomNfC2dF2Abb+fr86N6VsZ6vFxdd589uL8AGZtEwH/GDhTcprQTnaOXahNWZShsaKC8DzTdN93PTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T21:15:04Z:03fc770207bf23a9a604a2e3210d65fc351b52429eef0d49af6a72008d9bb4c3:BT0IXcXxGp7+X3Rn2ZUj3xVqcKBKnJsdLcz1xw7S7ksHlrKkja0n2uuVS07LcKNR7DK3xcpOVXV6go8Dh7eKBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -439,7 +439,7 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
-  # The node's authority log: bodies are kept body_retention_days, envelopes
+  # The node's authority log keeps bodies body_retention_days; envelopes
   # (the chain every identity on the node may read and pin) are kept
   # envelope_retention_days and then dropped behind a signed checkpoint.
   # Past max_bytes the node reports the log; it never drops an entry inside

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T20:28:56Z:9ac3ebf1f82801993c19a405e7ef2f044d96bb16e94ccf10b6cf448fd9bf1a7b:TZVtNu5s0pmQ/TJuglq1mDT3tYJ9RaoPRAMutz5zX9Hz4YwJe432Vr1UeeIuOHrED2KOXGSVQJR771jOIjUFAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T21:15:04Z:aa6f1db117ef26592ef48a5a2aef29cdfc1cc0bf35ff4223ee73c6c6f44cc770:bOma+M/NlhiUXpm8lUUGha3I7xsL4KNG47pkJ+ZSQW1v4T1ACeovs/EQbU3otPdWXDvJTVPBH5g7ggohscQ2DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -357,7 +357,7 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
-  # The node's authority log: bodies are kept body_retention_days, envelopes
+  # The node's authority log keeps bodies body_retention_days; envelopes
   # (the chain every identity on the node may read and pin) are kept
   # envelope_retention_days and then dropped behind a signed checkpoint.
   # Past max_bytes the node reports the log; it never drops an entry inside
