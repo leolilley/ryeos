@@ -683,6 +683,25 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
     .unwrap();
 }
 
+/// A node-signed grant for the node's own key, which the ordinary root
+/// dispatch below acts as.
+fn install_node_launch_grant(state: &ryeos_app::state::AppState) {
+    ryeos_node_runtime::identity::write_authorized_key_toml(
+        &state.config.authorized_keys_dir,
+        state.identity.fingerprint(),
+        &STANDARD.encode(state.identity.verifying_key().as_bytes()),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "external candidate test node key",
+            &["*".to_owned()],
+        ),
+        "2026-09-22T00:00:00Z",
+        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+    )
+    .unwrap();
+}
+
 fn install_active_test_credential_profile(state: &ryeos_app::state::AppState) {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -4986,6 +5005,9 @@ async fn run_production_tls_candidate(
             project_authority,
         )
         .unwrap();
+        // The ordinary root dispatch acts as the node's own key, and every
+        // launch is judged against the acting key's live grant.
+        install_node_launch_grant(&state);
         let scopes = vec!["*".to_owned()];
         let principal = format!("fp:{}", state.identity.fingerprint());
         let plan_ctx = ryeos_engine::contracts::PlanContext {
