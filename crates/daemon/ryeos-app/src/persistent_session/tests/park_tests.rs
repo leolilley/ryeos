@@ -51,7 +51,7 @@ fn a_turn_in_flight_is_waited_for_and_the_session_is_held_until_the_release() {
         .park_exclusive_sessions(Duration::from_secs(5), 1)
         .unwrap();
     turn.join().unwrap();
-    assert_eq!(parked.session_ids(), [id.clone()]);
+    assert_eq!(parked.session_ids(), std::slice::from_ref(&id));
     assert!(process.leased.load(Ordering::Acquire), "held while parked");
     drop(parked);
     assert!(!process.leased.load(Ordering::Acquire), "released on drop");
