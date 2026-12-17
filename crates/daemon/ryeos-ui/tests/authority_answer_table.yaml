@@ -7578,6 +7578,7 @@ rows:
   differs: true
   why: a holder at scope any reaches every identity's thread at the gate; the handler's own exact-thread check still answers not_found to a holder that is not the thread's owner
   changes_with: AR-19a
+  not_reached: the gate judges the capability and the named thread's owner; the input names an occurrence id the planted thread does not hold, so every caller the gate admits stops at the handler's occurrence lookup (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/comparison
   gap: none

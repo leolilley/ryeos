@@ -108,7 +108,7 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
     let (_tmp, _owner, state) = build_test_state();
     let state = Arc::new(state);
     let anonymous = HandlerContext::new("anonymous:test".to_string(), Vec::new(), false);
-    let error = ryeos_ui::test_support::call_seat_service(
+    let error = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"not": "a valid acknowledge request"}),
         anonymous,
