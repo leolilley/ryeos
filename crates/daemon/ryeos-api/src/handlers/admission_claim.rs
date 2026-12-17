@@ -93,9 +93,8 @@ struct AdmissionTokenFile {
     expires_at_unix: u64,
     /// Class of the grant redeeming this token writes.
     class: AuthorizedKeyPrincipalClass,
-    /// Membership class the redeemed key belongs to. The claimed token file
-    /// keeps it, and request authentication reads it back from there.
-    membership_class: String,
+    /// Role the redeemed grant is issued under.
+    role: String,
     /// Site a `remote_principal` token is bound to.
     #[serde(default)]
     origin_site_id: Option<String>,
@@ -246,11 +245,8 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
 
     consume_token_file(&token_path)?;
 
-    // The admission is recorded durably, apart from the grant: revoking or
-    // losing the grant later never erases that this key was admitted into its
-    // membership class. A failed write gives the token back.
-    // The class is kept with the key's principal, so it outlives the key: a
-    // key that cannot be attributed to a principal is not admitted.
+    // The grant is held by the identity the key acts for: a key that cannot
+    // be attributed to one is not admitted, and the token is given back.
     let holder = match state.engine.trust_store.owner_for(&fingerprint) {
         Ok(owner) => owner.principal,
         Err(error) => {
@@ -261,16 +257,6 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             )));
         }
     };
-    if let Err(error) = ryeos_node_runtime::admission_token::record_admitted_member(
-        &state.config.app_root,
-        &state.identity,
-        &fingerprint,
-        &token.membership_class,
-        &holder.to_string(),
-    ) {
-        restore_token_file(&token_path);
-        return Err(HandlerError::Internal(format!("{error:#}")));
-    }
 
     let created_at = lillux::time::iso8601_now();
     let auth_dir = state.config.authorized_keys_dir.clone();
@@ -292,7 +278,14 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &auth_dir,
         &fingerprint,
         &key_b64,
-        &ryeos_node_runtime::identity::GrantContent::direct_any(holder, label.as_str(), &scopes),
+        &ryeos_node_runtime::identity::GrantContent {
+            roles: vec![token.role.clone()],
+            ..ryeos_node_runtime::identity::GrantContent::direct_any(
+                holder,
+                label.as_str(),
+                &scopes,
+            )
+        },
         &created_at,
         &terms,
         state.identity.signing_key(),
@@ -353,8 +346,8 @@ fn read_token_file(
     if stored.version != ADMISSION_TOKEN_FORMAT_VERSION {
         return Err(invalid_token_refusal());
     }
-    // Only a record the node signed at mint is read: its membership class is
-    // part of what was signed.
+    // Only a record the node signed at mint is read: its role is part of what
+    // was signed.
     let body = ryeos_node_runtime::identity::verify_node_signed_toml(&raw, node_identity)
         .map_err(|_| invalid_token_refusal())?;
     toml::from_str(&body).map_err(|_| invalid_token_refusal())

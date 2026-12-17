@@ -199,11 +199,26 @@ pub fn build_test_state_with_disabled_hosted_admission()
     build_test_state_with_hosted_policy_choices(false, 600)
 }
 
+/// [`build_test_state_with_hosted_policy`] backed by the live workspace
+/// bundles, so the shipped roles read live.
+pub fn build_test_state_with_bundles_and_hosted_policy(
+    token_ttl_secs: u64,
+) -> (tempfile::TempDir, TestStateStore, AppState) {
+    let (tmpdir, store_owner, mut state) = build_test_state_with_bundles();
+    set_hosted_policy(&mut state, true, token_ttl_secs);
+    (tmpdir, store_owner, state)
+}
+
 fn build_test_state_with_hosted_policy_choices(
     admission_enabled: bool,
     token_ttl_secs: u64,
 ) -> (tempfile::TempDir, TestStateStore, AppState) {
     let (tmpdir, store_owner, mut state) = build_test_state();
+    set_hosted_policy(&mut state, admission_enabled, token_ttl_secs);
+    (tmpdir, store_owner, state)
+}
+
+fn set_hosted_policy(state: &mut AppState, admission_enabled: bool, token_ttl_secs: u64) {
     state.node_policy = Arc::new(
         ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![
             ryeos_node_runtime::node_policy::default_launch_trust_record(),
@@ -228,7 +243,6 @@ fn build_test_state_with_hosted_policy_choices(
             empty_membership_record(),
         ]),
     );
-    (tmpdir, store_owner, state)
 }
 
 /// The membership policy every shipped profile carries: no class.

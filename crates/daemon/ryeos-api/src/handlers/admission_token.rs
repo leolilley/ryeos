@@ -15,7 +15,6 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy;
-use ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy;
 
 pub type Request = ryeos_core_tools::actions::authorize::MintAdmissionTokenRequest;
 
@@ -38,34 +37,24 @@ pub async fn handle(
         )));
     }
     let params = request.into_params(state.config.app_root.clone())?;
-    let membership = state
-        .node_policy
-        .require::<MembershipPolicy>()
-        .context("load retained membership policy")?
-        .clone();
-    if !membership.classes.contains_key(&params.membership_class) {
-        return Err(anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
-            "membership_class_unknown",
-            400,
-            format!(
-                "membership class `{}` is not a class of this node's membership policy; {}",
-                params.membership_class,
-                if membership.classes.is_empty() {
-                    "the policy names no class, so no admission token can be minted".to_owned()
-                } else {
-                    format!(
-                        "it names {}",
-                        membership
-                            .classes
-                            .keys()
-                            .map(|id| format!("`{id}`"))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-            ),
-        )));
-    }
+    // The token names a role installed on this node, read live now, and the
+    // grant a claim writes gives that role: the minter must hold every
+    // capability of it, with leave to pass it on.
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let role =
+        ryeos_node_runtime::role::Role::read_live(&state.engine, &params.role, &node_fingerprint)
+            .map_err(|refusal| {
+            anyhow::Error::new(ryeos_app::handler_error::typed_refusal(
+                "admission_role_unknown",
+                400,
+                format!(
+                    "role `{}` is not a role installed on this node: {refusal}",
+                    params.role
+                ),
+            ))
+        })?;
+    super::grant_terms::require_caller_holds_role(&state, &context, &role)
+        .map_err(anyhow::Error::new)?;
     let policy = state
         .node_policy
         .require::<HostedNodePolicy>()
@@ -89,7 +78,6 @@ pub async fn handle(
             &minted_by,
             &policy,
             &policy_source,
-            &membership,
             &identity,
         )?;
         serde_json::to_value(result).map_err(Into::into)
