@@ -36,14 +36,14 @@ fn trusted_enrollment_policy(raw: &str, node: &lillux::crypto::Ed25519SigningKey
         .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
         .context("preboot isolation policy has no signature")?;
     let body = lillux::signature::strip_signature_lines(raw);
-    let fingerprint = lillux::signature::compute_fingerprint(&node.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&node.public_key());
     ensure!(
         lillux::signature::is_valid_signature_for(
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
+            &node.public_key(),
             &fingerprint
         ),
         "preboot isolation policy is not signed by this fixture node"

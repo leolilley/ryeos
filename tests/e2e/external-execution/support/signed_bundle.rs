@@ -28,7 +28,7 @@ pub fn install_signed_test_bundle_with_guest_admission(
     let target = lillux::platform::current_binary_target().unwrap();
     let bin = ai.join("bin").join(target);
     std::fs::create_dir_all(&bin).unwrap();
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let cas = lillux::cas::CasStore::new(ai.join("objects"));
     let mut item_source_hashes = serde_json::Map::new();
     let executables = [
@@ -168,7 +168,7 @@ external_lifecycle_adapters:
     let trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint,
-            verifying_key: key.verifying_key(),
+            verifying_key: key.public_key(),
             label: Some("synthetic-external-test".into()),
         }])
         .with_succession_chain(&[]);

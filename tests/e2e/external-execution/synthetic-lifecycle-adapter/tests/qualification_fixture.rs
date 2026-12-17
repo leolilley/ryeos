@@ -412,11 +412,10 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
                         &lillux::time::iso8601_now(),
                     )?;
                     let signed = prepared.unsigned.clone().with_signature(
-                        &lillux::crypto::Signer::sign(
-                            operator_key.signing_key(),
-                            &prepared.unsigned.signing_bytes()?,
-                        )
-                        .to_bytes(),
+                        operator_key
+                            .signing_key()
+                            .sign(&prepared.unsigned.signing_bytes()?)
+                            .as_bytes(),
                     )?;
                     finish_testimony_export(&state, &public, prepared, &signed)
                 })
@@ -536,7 +535,7 @@ fn run_receiver(
                 &lillux::crypto::fingerprint(&origin.node_key),
                 &base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    origin.node_key.as_bytes(),
+                    origin.node_key.raw_bytes(),
                 ),
                 &ryeos_node_runtime::identity::GrantContent::for_tests(
                     "portable content testimony origin node",

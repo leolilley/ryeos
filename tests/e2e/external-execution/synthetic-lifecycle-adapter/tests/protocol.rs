@@ -3758,7 +3758,7 @@ fn composed_controller_attachment_on(
     let controller = serve_production_controller_tls(listener, state.clone(), 3);
     let supervisor = lillux::crypto::Ed25519SigningKey::from_seed(&[53; 32]);
     let supervisor_public_key =
-        ryeos_state::external_execution::encode_channel_public_key(&supervisor.verifying_key())
+        ryeos_state::external_execution::encode_channel_public_key(&supervisor.public_key())
             .unwrap();
     let (binding, mut channel) =
         ryeos_external_candidate_supervisor::attach_external_execution_channel(
@@ -7641,7 +7641,7 @@ fn exercise_activation_fault(fault: &str) {
         guest_input_identity: guest_inputs.identity_digest().unwrap(),
         guest_inputs: guest_inputs.clone(),
         owner_public_key: ryeos_state::external_execution::encode_channel_public_key(
-            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).verifying_key(),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[51; 32]).public_key(),
         )
         .unwrap(),
         bootstrap_capability: STANDARD.encode([7_u8; 32]),

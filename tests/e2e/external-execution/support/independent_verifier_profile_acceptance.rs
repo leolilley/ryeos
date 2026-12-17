@@ -33,8 +33,8 @@ fn decode_signed(bytes: &[u8], key: &Ed25519SigningKey) -> (Value, String) {
         &header.signature_b64,
         &header.signer_fingerprint,
         &body,
-        &key.verifying_key(),
-        &lillux::signature::compute_fingerprint(&key.verifying_key()),
+        &key.public_key(),
+        &lillux::signature::compute_fingerprint(&key.public_key()),
     ));
     (serde_yaml::from_str(&body).unwrap(), header.content_hash)
 }

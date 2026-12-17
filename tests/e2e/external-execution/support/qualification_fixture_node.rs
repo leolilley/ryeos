@@ -127,7 +127,7 @@ pub fn admit_remote_operator(
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
     let mut signer = ryeos_engine::trust::SignerRecord::new(
-        &remote_operator.verifying_key(),
+        &remote_operator.public_key(),
         "remote-operator-test-signer",
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope {
