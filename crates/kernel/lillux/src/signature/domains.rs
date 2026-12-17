@@ -16,8 +16,11 @@ pub const DAEMON_IDENTITY_PROOF_DOMAIN: &str = "ryeos-daemon-identity-proof-v1";
 pub const SIGNING_DOMAINS: &[&str] = &[
     "ryeos-admission-claim-v3",
     "ryeos-daemon-identity-proof-v1",
+    "ryeos-document-line-v1",
     "ryeos-endorsement-v2",
+    "ryeos-evidence-line-v1",
     "ryeos-forwarded-request-v1",
+    "ryeos-item-line-v1",
     "ryeos-principal-event-v1",
     "ryeos-principal-pin-v1",
     "ryeos-principal-record-inception-v1",

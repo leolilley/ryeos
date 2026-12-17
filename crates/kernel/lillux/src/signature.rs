@@ -28,6 +28,7 @@ pub fn compute_fingerprint(key: &VerifyingKey) -> String {
 }
 
 pub mod domains;
+pub mod envelope;
 
 /// An item whose content is a framed signing-domain message: its first line
 /// is a registered signing domain, so the item's content hash equals the
