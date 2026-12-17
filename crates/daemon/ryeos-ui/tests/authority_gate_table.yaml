@@ -484,24 +484,6 @@ sites:
   calls: 1
   callee: CallbackRuntimeMethodSurface::authorize
   changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_command_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_start_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/bin/daemon/src/uds/server/dedicated_sessions.rs
-  function: require_terminate_authority
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/bin/daemon/src/uds/server/workload_client.rs
   function: require_listed_capability
   term: .authorize(
@@ -747,12 +729,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
-  function: publish
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: publish
@@ -1966,12 +1942,24 @@ sites:
   calls: 2
   callee: CompletedSeatIngressRead::authorize
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 1
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
   function: handle
   term: require_local_configured_operator(
   calls: 2
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
+  function: handle
+  term: require_surface_admitted(
+  calls: 2
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: authorize_launch_project
   term: require_admitted_operator(
@@ -2020,6 +2008,12 @@ sites:
   calls: 2
   callee: CompletedSeatIngressRead::authorize
   changes_with: ''
+- file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
+  function: handle_open_surface
+  term: require_surface_admitted(
+  calls: 1
+  callee: session_surface_policy::require_surface_admitted
+  changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
   function: open_reusable_surface
   term: .authorize(
@@ -2116,21 +2110,3 @@ sites:
   calls: 1
   callee: AuthorizationPolicy::Public
   changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
-  function: handle
-  term: require_surface_admitted(
-  calls: 1
-  callee: session_surface_policy::require_surface_admitted
-  changes_with: AR-19
-- file: crates/daemon/ryeos-ui/src/handlers/ui_launch_mint.rs
-  function: handle
-  term: require_surface_admitted(
-  calls: 2
-  callee: session_surface_policy::require_surface_admitted
-  changes_with: AR-19
-- file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
-  function: handle_open_surface
-  term: require_surface_admitted(
-  calls: 1
-  callee: session_surface_policy::require_surface_admitted
-  changes_with: AR-19
