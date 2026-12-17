@@ -106,7 +106,6 @@ impl NodePolicyTable {
             Box::new(sections::key_custody::KeyCustodyPolicySection),
             Box::new(sections::launch_trust::NodeLaunchTrustPolicySection),
             Box::new(sections::maintenance::NodeMaintenancePolicySection),
-            Box::new(sections::membership::MembershipPolicySection),
             Box::new(sections::native_capacity::NodeNativeCapacityPolicySection),
             Box::new(sections::object_closure::NodeObjectClosurePolicySection),
             Box::new(sections::persistent_sessions::PersistentSessionPolicySection),
@@ -295,6 +294,14 @@ impl NodePolicySnapshot {
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_test_record(mut self, record: Arc<dyn ErasedNodePolicy>) -> Self {
         self.records.insert(record.section_name(), record);
+        self
+    }
+
+    /// This snapshot naming `source` as the file section `T` was compiled
+    /// from, which a compiled generation records for every section.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_test_source<T: TypedNodePolicy>(mut self, source: PathBuf) -> Self {
+        self.source_files.insert(T::SECTION_NAME, source);
         self
     }
 }

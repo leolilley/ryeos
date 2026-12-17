@@ -131,9 +131,10 @@ pub struct Issuance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<String>,
     /// Where the receiving key's private half is held, as stated when the
-    /// grant was issued: by the issuer of a passed-on grant, or at genesis
-    /// for a first holder's key. Stated on no other admission; the node
-    /// cannot check it, and a custody condition judges it as stated.
+    /// grant was issued: by the issuer of a passed-on grant, at genesis for a
+    /// first holder's key, or by the claimant of an admission token. Stated
+    /// on no other admission; the node cannot check it, and a custody
+    /// condition judges it as stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custody: Option<ryeos_engine::trust::KeyCustody>,
 }
@@ -141,6 +142,10 @@ pub struct Issuance {
 /// Evidence text of the grants written when a node is first set up or its
 /// authorization is reset.
 pub const GENESIS_EVIDENCE: &str = "genesis";
+
+/// Evidence prefix of a grant an admission-token claim writes; the token's
+/// hash prefix follows it.
+pub const TOKEN_EVIDENCE_PREFIX: &str = "admission:";
 
 impl Issuance {
     /// Passed on by `issuer` from what it holds, through its key `key` (bare
@@ -155,8 +160,8 @@ impl Issuance {
         }
     }
 
-    /// This passed-on or genesis grant with the receiving key's custody as
-    /// it is stated when the grant is issued.
+    /// This passed-on, genesis or token-admitted grant with the receiving
+    /// key's custody as it is stated when the grant is issued.
     pub fn with_receiver_custody(mut self, custody: ryeos_engine::trust::KeyCustody) -> Self {
         self.custody = Some(custody);
         self
@@ -236,11 +241,15 @@ impl Issuance {
         }
         match (self.kind, self.custody) {
             (IssueKind::Admission, Some(_))
-                if self.evidence.as_deref() != Some(GENESIS_EVIDENCE) =>
+                if self.evidence.as_deref() != Some(GENESIS_EVIDENCE)
+                    && !self
+                        .evidence
+                        .as_deref()
+                        .is_some_and(|evidence| evidence.starts_with(TOKEN_EVIDENCE_PREFIX)) =>
             {
                 return Err(GrantFieldError::new(
                     "issued.custody",
-                    "is stated only on a passed-on or genesis grant",
+                    "is stated only on a passed-on, genesis or token-admitted grant",
                 ));
             }
             (_, Some(ryeos_engine::trust::KeyCustody::Unknown)) => {

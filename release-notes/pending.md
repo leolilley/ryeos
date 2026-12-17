@@ -339,6 +339,42 @@ A grant that never expires is honoured for the configured operator and for a
 first holder the node admitted at genesis (`ryeos init --holder`); any other
 is still refused with `grant_never_expires_not_operator`.
 
+## Membership classes are gone; admission tokens name a role
+
+A node's policy has no `membership` section, and a key admitted by token is
+judged like any other key, by the one check over its live grant. A policy
+generation or profile that still holds a `membership` section is refused
+(`node_policy_section_unknown`); with the daemon stopped, replace the
+generation with `ryeos node reset policy-generation`. `ryeos admission-token`
+takes `--role <name>` in place of `--membership-class`: the role must be
+installed on the node (`admission_role_unknown`) and the minter must hold
+every capability of it with leave to pass it on (`issuer_not_holding`). The
+claimed grant gives that role, read live at each request. Tokens are format
+5; an unclaimed token of an earlier format is refused at claim like an
+unknown token, and is minted again. `identity/grants/list` rows name their
+grant's `roles` in place of `membership_class` and `scope_ceiling`. Only the
+node's operator opens a UI Surface until Surfaces carry their own open
+capability.
+
+Admission claims are protocol 4: the claim signature covers the claimant's
+stated custody (`--custody file|hardware_store|browser_non_extractable` on
+`ryeos admission claim`), which the claim must carry when the token's role has
+an entry that asks where the holder's key is held (`grant_custody_missing`),
+is checked against what the node already knows of the key
+(`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
+is refused. `ryeos policy-apply membership` is refused with
+`node_policy_section_unknown`. A remote node or remote principal claim states
+no custody, so a token for such a key names a role whose entries ask for none.
+
+A grant or role entry can require `fact: host_enforces_tool_limits`: met only
+when the node's running host class enforces what a member's tool needs (an
+enforcing isolation backend, required process scopes, no trusted
+process-group sessions, and the member tool floor required outright). It is
+judged at every launch, attended or not, and an unmet one is refused
+`condition_unmet` saying the fact is absent. A role that gives a member a
+launch capability on a hosted node should carry it on those entries; the
+shipped roles do not.
+
 ## Error text for callers
 
 A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability. The wire answer of a failed run now also carries the failing step as `details.step`.

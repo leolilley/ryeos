@@ -8,8 +8,8 @@
 //! only what its issuers still hold. Conditions are judged against the facts
 //! of the request that reaches the launch; a launch no live request reaches
 //! has only the facts the node establishes itself (where the key is held,
-//! its algorithm), so an entry that needs a fact only a request carries is
-//! unmet there.
+//! its algorithm, whether its host class enforces a member's tool limits),
+//! so an entry that needs a fact only a request carries is unmet there.
 
 use ryeos_engine::trust::{OwnerRefusal, ResolvedOwner};
 use ryeos_node_runtime::condition::{RequestFacts, judge_all, key_custody, names_custody};
@@ -58,7 +58,7 @@ impl LaunchInputs {
         capabilities: &[String],
         threads: &[&str],
     ) -> Self {
-        let mut judged = crate::membership_judgement::delegated_capabilities(capabilities);
+        let mut judged = delegated_capabilities(capabilities);
         if let Some(launched) = launched {
             judged.push(ryeos_runtime::authorizer::canonical_cap(
                 &launched.kind,
@@ -156,18 +156,62 @@ impl LaunchRefusal {
     }
 }
 
+/// The principal forms a route invoker gives a launch it makes as the route
+/// itself, each with its producer. Such a principal names no key and holds no
+/// grant: its authority is the route's own signed `authority.capabilities`,
+/// bounded by its bundle's manifest and judged at the route, so the launch
+/// check has nothing to judge. The list is closed: any other principal that is not a
+/// key's fingerprint is refused, never passed unjudged.
+pub const ROUTE_INVOKER_PRINCIPAL_FORMS: &[(&str, &[&str])] = &[
+    // `auth: none` launch and handler routes (`route:<route id>`) and the
+    // anonymous service route (`route:anonymous`).
+    (
+        "route:",
+        &[
+            "ryeos-api/src/routes/invokers/none_invocation.rs",
+            "ryeos-api/src/routes/invokers/service_invocation.rs",
+        ],
+    ),
+    // `auth: hmac` webhook routes (`webhook:hmac:<route id>`).
+    (
+        "webhook:hmac:",
+        &["ryeos-api/src/routes/invokers/hmac_invocation.rs"],
+    ),
+    // Handler routes, which run their handler as the route's own fixed
+    // principal (`route-handler:<bundle>:<route id>`), built only by
+    // `RouteHandlerPrincipal`.
+    (
+        crate::route_handler_principal::ROUTE_HANDLER_PRINCIPAL_PREFIX,
+        &["ryeos-app/src/route_handler_principal.rs"],
+    ),
+];
+
+/// The delegated part of a launch's capabilities: every capability except the
+/// runtime authority a signed manifest mints, which no caller lends and a
+/// composed item can never declare.
+pub fn delegated_capabilities(capabilities: &[String]) -> Vec<String> {
+    capabilities
+        .iter()
+        .filter(|capability| {
+            ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(
+                std::slice::from_ref(*capability),
+            )
+            .is_ok()
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether `principal` is a route invoker's own principal (one of the closed
 /// forms the route invokers produce, with a non-empty route id). Such a
 /// principal names no key and holds no grant: its authority is the route's
 /// own signed `authority.capabilities`, judged at the route.
 fn is_route_invoker_principal(principal: &str) -> bool {
-    crate::membership_judgement::ROUTE_INVOKER_PRINCIPAL_FORMS
-        .iter()
-        .any(|(prefix, _)| {
-            principal
-                .strip_prefix(prefix)
-                .is_some_and(|id| !id.is_empty())
-        })
+    ROUTE_INVOKER_PRINCIPAL_FORMS.iter().any(|(prefix, _)| {
+        principal
+            .strip_prefix(prefix)
+            .is_some_and(|id| !id.is_empty())
+    })
 }
 
 /// Judge one launch. `Ok(())` admits it.
@@ -182,6 +226,8 @@ pub struct GrantReader<'a> {
     pub node: &'a ryeos_node_runtime::identity::NodeIdentity,
     pub engine: &'a ryeos_engine::engine::Engine,
     pub app_root: &'a std::path::Path,
+    /// The node's running host class enforces what a member's tool needs.
+    pub host_enforces_tool_limits: bool,
 }
 
 impl<'a> GrantReader<'a> {
@@ -191,8 +237,56 @@ impl<'a> GrantReader<'a> {
             node: &state.identity,
             engine: &state.engine,
             app_root: &state.config.app_root,
+            host_enforces_tool_limits: host_enforces_tool_limits(state),
         }
     }
+}
+
+/// Whether `identity` holds every one of `capabilities` through its own
+/// grants: some live grant of a key that acts for `identity`, other than
+/// `except` (a fingerprint), admits each of them through the one check, with
+/// `identity` as the owner of what is acted on and no live request's facts.
+/// A grant that cannot be read or judged holds nothing.
+pub fn identity_holds(
+    state: &AppState,
+    identity: &PrincipalId,
+    capabilities: &[String],
+    except: Option<&str>,
+) -> anyhow::Result<bool> {
+    let reader = GrantReader::from_state(state);
+    let except = except.map(|key| key.strip_prefix("fp:").unwrap_or(key));
+    for inspection in ryeos_node_runtime::identity::inspect_authorized_keys(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )? {
+        let fingerprint = inspection.name.as_str();
+        if Some(fingerprint) == except
+            || !matches!(
+                inspection.state,
+                ryeos_node_runtime::identity::GrantFileState::Current(_)
+            )
+        {
+            continue;
+        }
+        let acts_for = state
+            .engine
+            .trust_store
+            .owner_for(fingerprint)
+            .is_ok_and(|owner| &owner.principal == identity);
+        if !acts_for {
+            continue;
+        }
+        let inputs = LaunchInputs {
+            acting_principal: fingerprint.to_owned(),
+            capabilities: capabilities.to_vec(),
+            owner: Ok(Owner::Known(identity.clone())),
+            request_facts: None,
+        };
+        if judge_launch(&reader, &inputs).is_ok() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// [`admit_launch`] over a [`GrantReader`].
@@ -326,9 +420,20 @@ fn live_caller_grant(
     judge_issuer_chain(reader, grant, caller).map_err(LaunchRefusal::Unavailable)
 }
 
+/// Whether the node's running host class enforces what a member's tool
+/// needs, from the isolation policy it booted under.
+pub fn host_enforces_tool_limits(state: &AppState) -> bool {
+    state
+        .isolation
+        .inspection()
+        .member_tool_enforcement_gap()
+        .is_none()
+}
+
 /// The facts the node establishes itself for a launch no request reaches:
-/// where the key is held and its algorithm. Arrival, origin site,
-/// forwarding and delegation are facts of a request and are absent.
+/// where the key is held, its algorithm, and whether the host enforces a
+/// member's tool limits. Arrival, origin site, forwarding and delegation are
+/// facts of a request and are absent.
 fn node_facts(
     reader: &GrantReader<'_>,
     fingerprint: &str,
@@ -348,6 +453,7 @@ fn node_facts(
             })
             .flatten(),
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        host_enforces_tool_limits: reader.host_enforces_tool_limits,
         ..RequestFacts::default()
     }
 }

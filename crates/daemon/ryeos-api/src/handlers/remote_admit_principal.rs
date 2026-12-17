@@ -106,6 +106,7 @@ fn cosigned_claim_body(
         &scopes,
         claim.signed_at,
         claim.nonce,
+        None,
     );
     let claim_digest = lillux::cas::sha256_hex(claim_text.as_bytes());
     crate::signature_check::verify_ed25519_base64(
@@ -137,7 +138,7 @@ fn cosigned_claim_body(
     );
     let cosignature = state.identity.signing_key().sign(content_hash.as_bytes());
     let mut body = json!({
-        "protocol_version": 3,
+        "protocol_version": 4,
         "token": claim.token,
         "public_key": public_key,
         "principal_class": AuthorizedKeyPrincipalClass::RemotePrincipal.as_str(),
@@ -309,6 +310,7 @@ mod tests {
             scopes,
             signed_at,
             &nonce,
+            None,
         );
         let digest = lillux::cas::sha256_hex(text.as_bytes());
         let signature = key.sign(digest.as_bytes());
@@ -376,6 +378,7 @@ mod tests {
                 &scopes,
                 signed_at,
                 &nonce,
+                None,
             )
             .as_bytes(),
         );
