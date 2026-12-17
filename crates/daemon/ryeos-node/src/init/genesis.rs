@@ -293,12 +293,12 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
     let holder_rule =
         first_holder_custody_rule(&read_installed_role(first.app_root, &roles.first_holder)?)?;
     let node_fp = compute_fingerprint(&first.node_key.public_key());
-    let mut holders = vec![(*first.holder_key, first.holder_custody)];
+    let mut holders = vec![(first.holder_key.clone(), first.holder_custody)];
     holders.extend(
         first
             .extra_holders
             .iter()
-            .map(|holder| (holder.key, holder.custody)),
+            .map(|holder| (holder.key.clone(), holder.custody)),
     );
     let mut seen = vec![node_fp.clone()];
     let mut entries = Vec::with_capacity(holders.len());
@@ -337,7 +337,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
         &genesis,
-        &holders.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
+        &holders.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
         holder_rule.as_ref(),
         first.node_key,
     )
