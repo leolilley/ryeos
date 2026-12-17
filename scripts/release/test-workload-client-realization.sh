@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Focused artifact-contract test. It consumes an already-built exact workload
-# client; it never compiles RyeOS or manufactures a substitute executable.
+# client; it never compiles ryeos or manufactures a substitute executable.
 
 set -euo pipefail
 export LC_ALL=C

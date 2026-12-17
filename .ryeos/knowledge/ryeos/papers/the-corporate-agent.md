@@ -26,7 +26,7 @@ legal personhood or an already implemented universal agent-key hierarchy.
 ## The one claim
 
 Separating an enduring mandate from its executor makes delegation, succession
-and responsibility explicit design questions. RyeOS's execution records and
+and responsibility explicit design questions. Ryeos's execution records and
 authority contracts provide a foundation; they do not automatically settle
 those questions.
 

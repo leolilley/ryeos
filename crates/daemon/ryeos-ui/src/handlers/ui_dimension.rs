@@ -1,9 +1,9 @@
-//! `ui.ryeos.dimension.get` — bounded read-only RyeOS UI Dimension projection.
+//! `ui.ryeos.dimension.get` — bounded read-only ryeos UI Dimension projection.
 //!
 //! Aggregates daemon health, node identity, project context, spaces/bundles,
 //! remotes (configured only, no probes), threads, schedules, GC state, and
 //! service catalog into a single JSON response. Designed to render the
-//! RyeOS UI Home/Workbench without any graph interaction.
+//! Ryeos UI Home/Workbench without any graph interaction.
 //!
 //! Read-only. No remote probes. No pseudo item kinds.
 

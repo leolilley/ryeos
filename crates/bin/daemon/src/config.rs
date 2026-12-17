@@ -154,7 +154,7 @@ pub enum DaemonCommand {
     },
     /// Root-only retirement of native host services. With `--app-root`, the
     /// service of that node, which must be stopped; with `--orphaned`, every
-    /// RyeOS node service whose recorded app root no longer exists.
+    /// Ryeos node service whose recorded app root no longer exists.
     #[command(hide = true)]
     HostRetire {
         #[arg(

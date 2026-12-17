@@ -2805,7 +2805,7 @@ use ryeos_state::sqlite_schema;
 
 /// Monotonic operator-owned runtime store contract. The low 8 bits of the
 /// SQLite application ID carry this epoch; the high 24 bits reserve a
-/// runtime-only family that cannot overlap RyeOS's other `RY..` database IDs.
+/// runtime-only family that cannot overlap ryeos's other `RY..` database IDs.
 /// A future epoch therefore remains identifiable without decoding or rewriting
 /// any predecessor rows.
 const RUNTIME_OPERATOR_APP_ID_PREFIX: u32 = 0x5259_0000;
@@ -2814,7 +2814,7 @@ const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
 // The current operator schema epoch. Any other epoch is refused by ordinary
 // open and reset by the explicit execution-history reset; no stored row of an
 // earlier epoch gains authority through defaults or migration. Epoch 132: every
-// stored digest and canonical text is RyeOS canonical JSON (Lillux encoding);
+// stored digest and canonical text is ryeos canonical JSON (Lillux encoding);
 // rows written by the field-order encoder of epoch 131 do not re-verify.
 // Epoch 133: a content-addressed direct command closure carries its required,
 // nullable `host_origin`; epoch-132 capsules lack it and refuse.

@@ -1,5 +1,5 @@
 //! Node-authenticated terminal delivery for followed executions placed on a
-//! different RyeOS site.
+//! different ryeos site.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock, Weak};

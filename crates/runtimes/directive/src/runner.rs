@@ -344,7 +344,7 @@ fn spill_refusal_reason(refusal: &str) -> &'static str {
     }
 }
 
-/// One model-proposed call paired with its RyeOS logical occurrence.
+/// One model-proposed call paired with its ryeos logical occurrence.
 /// Provider call IDs remain transcript data and may be missing or repeated;
 /// `operation_id` is derived from the emitting thread, turn, and ordered call
 /// index and is the callback reservation key.
@@ -372,7 +372,7 @@ pub(crate) struct ToolOccurrence {
 /// signed policy does not recover it.
 const OUTPUT_LIMIT_ERROR: &str = "provider_output_limit_reached: provider ended the \
      response at its declared/native output limit; this is \
-     distinct from a RyeOS-local output byte limit";
+     distinct from a ryeos-local output byte limit";
 
 /// Code that starts the failure text of a run whose malformed replies the
 /// provider's signed policy could not correct. The text goes on to name the
@@ -730,7 +730,7 @@ fn callback_error_envelope(error: &ryeos_runtime::callback::CallbackError) -> St
     serde_json::to_string(&json!({
         "error": {
             "code": code,
-            "message": "The RyeOS execution boundary refused the action.",
+            "message": "The ryeos execution boundary refused the action.",
             "retryable": retryable,
         }
     }))
@@ -1447,7 +1447,7 @@ enum PricingSource {
     /// Signed provider pricing explicitly declares this route free.
     ExplicitlyFree,
     /// Gateway reported zero while marking the request BYOK; upstream spend is
-    /// outside RyeOS's observed charge and must not be called tracked/free.
+    /// outside ryeos's observed charge and must not be called tracked/free.
     ByokUntracked,
     /// No pricing configured at all, or configured but with no rate for the
     /// model — cost could not be computed and is reported as `$0`.
@@ -5074,7 +5074,7 @@ impl Runner {
                                         limit.live_output_events_emitted,
                                     generation_header_id = ?limit.generation_header_id,
                                     response_id = ?limit.response_id,
-                                    "provider attempt crossed the RyeOS-local output byte limit"
+                                    "provider attempt crossed the ryeos-local output byte limit"
                                 );
                                 let mut detail = format!("local_byte_limit_exceeded: {limit}");
                                 if let Some(usage) = limit.usage.as_ref() {

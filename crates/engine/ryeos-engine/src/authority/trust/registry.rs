@@ -115,7 +115,7 @@ pub enum TrustError {
 
     #[error(
         "trust_record_schema_unsupported: {path} declares schema `{seen}`, this node reads \
-         `{expected}`. Re-pin the signer with `ryeos trust pin` using a current RyeOS build"
+         `{expected}`. Re-pin the signer with `ryeos trust pin` using a current ryeos build"
     )]
     RecordSchemaUnsupported {
         path: PathBuf,

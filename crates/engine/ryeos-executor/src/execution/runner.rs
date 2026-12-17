@@ -7399,9 +7399,10 @@ pub async fn run_and_wait(
             // runs before any workspace cleanup.
             if let Err(error) = wait_settlement.settle_after_reap() {
                 record_anyhow_diagnostics(&state, &running.thread_id, "settle", &error);
-                return Err(anyhow::Error::new(
-                    wait_settlement.into_unsettled_failure(error),
-                ));
+                return Err(
+                    anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
+                        .context(RunStep("settle")),
+                );
             }
             wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
@@ -7413,13 +7414,14 @@ pub async fn run_and_wait(
             if let Err(error) = wait_settlement.settle_after_reap() {
                 return Err(
                     anyhow::Error::new(wait_settlement.into_unsettled_failure(error))
-                        .context(format!("observe waiting execution: {join_err:#}")),
+                        .context(format!("observe waiting execution: {join_err:#}"))
+                        .context(RunStep("observe")),
                 );
             }
             wait_settlement.retire_scope_after_settlement();
             guard.fail_thread("process_observation_failed");
             guard.cleanup();
-            return Err(join_err);
+            return Err(join_err.context(RunStep("observe")));
         }
     };
 
@@ -7611,7 +7613,7 @@ pub async fn run_and_wait(
     // `snapshot_publication` and released it after launch-metadata attachment.
     release_tree_publication(tree_publication, "waited execution completion");
 
-    // A session-bound worker finishing its process is not the terminal RyeOS
+    // A session-bound worker finishing its process is not the terminal ryeos
     // execution boundary. Freeze and durably bind the retained candidate while
     // the ordinary root thread/event chain is still running, then wait for the
     // owner-authorized publish/discard disposition. This keeps validation and
@@ -9645,6 +9647,18 @@ fn integration_view_refusal_within(
 /// record (see [`record_engine_error_diagnostics`]), never here.
 fn engine_error_terminal(step: &str) -> serde_json::Value {
     typed_failure("engine_error", step)
+}
+
+/// The step of a run that failed after its thread existed (`settle`,
+/// `observe`): attached to the error as context, answered as the typed `step`
+/// of `subprocess_run_failed`.
+#[derive(Debug)]
+pub(crate) struct RunStep(pub(crate) &'static str);
+
+impl std::fmt::Display for RunStep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "run step {}", self.0)
+    }
 }
 
 /// The stored error of a failed thread: a code and the step that failed, never

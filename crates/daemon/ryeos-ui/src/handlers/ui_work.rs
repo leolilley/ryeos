@@ -1,4 +1,4 @@
-//! Principal-scoped logical-work projection for RyeOS UI.
+//! Principal-scoped logical-work projection for ryeos UI.
 //!
 //! This is a bounded read adapter over existing thread and chain authority.
 //! It groups continuation placements by `chain_root_id`; it neither stores a

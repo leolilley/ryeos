@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Credential-free vendor launch probe; not RyeOS admission qualification.
+"""Credential-free vendor launch probe; not ryeos admission qualification.
 
 The harness deliberately passes one host descriptor to the pinned real provider
 to observe whether its command transport can execute it. The short-lived shell
 only writes bounded synthetic facts and exits; it is not a production connector.
 No turn/start, credentials, node access, or model request is used.
 The second probe uses the pinned vendor's own exec-server over its command
-transport. It proves protocol interoperability, not the RyeOS connector route.
+transport. It proves protocol interoperability, not the ryeos connector route.
 """
 import argparse
 import hashlib

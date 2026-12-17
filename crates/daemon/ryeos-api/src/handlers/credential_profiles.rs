@@ -1,6 +1,6 @@
 //! Owner-bound generic private credential-profile metadata and artifact homes.
 //!
-//! File names and contents remain opaque to RyeOS. A signed workload profile owns their
+//! File names and contents remain opaque to ryeos. A signed workload profile owns their
 //! meaning and must verify them against its admitted immutable inputs.
 
 use std::sync::Arc;

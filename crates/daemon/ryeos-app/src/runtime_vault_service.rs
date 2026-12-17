@@ -1,4 +1,4 @@
-//! Daemon-enforced runtime callbacks for scoped access to the RyeOS vault.
+//! Daemon-enforced runtime callbacks for scoped access to the ryeos vault.
 
 use std::sync::Arc;
 

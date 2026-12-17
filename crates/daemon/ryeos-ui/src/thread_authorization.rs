@@ -1,4 +1,4 @@
-//! Exact-thread authorization shared by RyeOS UI read services.
+//! Exact-thread authorization shared by ryeos UI read services.
 //!
 //! Seat authentication establishes who is reading. It does not prove that the
 //! reader may observe an arbitrary thread ID. This module reads the signed

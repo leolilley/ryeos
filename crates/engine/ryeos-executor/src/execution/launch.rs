@@ -4775,9 +4775,9 @@ async fn prepare_managed_launch_authority_in_mode(
         )
         .map_err(BuildAndLaunchError::Internal)?;
         ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         })?;
@@ -6635,9 +6635,9 @@ fn seal_rebound_launch_metadata(
         })?;
     ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
         |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         },
@@ -9300,7 +9300,7 @@ async fn run_claimed_thread_row_inner(
             .as_ref()
             .map(|generation| generation.snapshot_hash.as_str());
         // A retained worker-hosted candidate is a pre-terminal disposition
-        // saga. Its worker and managed controller have stopped, but the RyeOS
+        // saga. Its worker and managed controller have stopped, but the ryeos
         // root remains running until its admitted retained-for-review policy
         // or the owner's publish/discard decision settles durably.
         if let Some(candidate_snapshot_hash) = result_project_snapshot_hash
@@ -10714,9 +10714,9 @@ pub async fn prepare_operator_rebind_successor_launch(
 ) -> Result<PreparedOperatorSuccessorLaunch, BuildAndLaunchError> {
     let rebind_refused = |code: &'static str| {
         move |error: anyhow::Error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 code,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         }

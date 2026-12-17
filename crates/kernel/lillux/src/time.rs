@@ -553,7 +553,7 @@ impl OccupancyLimit {
 }
 
 /// Sample the host's durable occupancy clock. OS-specific selection remains
-/// wholly inside Lillux; RyeOS receives only the reviewed semantic contract,
+/// wholly inside Lillux; ryeos receives only the reviewed semantic contract,
 /// an opaque incarnation identity and an integer coordinate.
 pub fn occupancy_now() -> Result<OccupancyCoordinate, String> {
     occupancy_now_platform()

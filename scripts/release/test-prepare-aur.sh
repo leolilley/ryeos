@@ -46,7 +46,7 @@ while IFS= read -r node_init_profile; do
         ryeos_bundle_set_names "$(ryeos_node_init_profile_bundle_set "$node_init_profile")" \
             | sort | sed 's/^/  - /'
         # AUR preparation validates archive structure; the official package
-        # authoring step separately qualifies typed bodies with real RyeOS.
+        # authoring step separately qualifies typed bodies with real ryeos.
         printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1'
     } > "$bundle_root/.ryeos/node/init/profiles/$node_init_profile.yaml"
 done < <(ryeos_node_init_profile_names)
