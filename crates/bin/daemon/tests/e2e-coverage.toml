@@ -166,6 +166,10 @@ paths = ["crates/daemon/ryeos-app/src/bundle_state_home.rs", "crates/daemon/ryeo
 covers = ["ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-node-runtime", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/callback_token.rs", "crates/daemon/ryeos-app/src/command_hub.rs"]
 
+[tests.caller_error_seam_e2e]
+covers = ["ryeos-executor"]
+paths = ["crates/engine/ryeos-executor/src/execution/fault_injection.rs", "crates/engine/ryeos-executor/src/execution/direct_output.rs", "crates/engine/ryeos-executor/src/execution/process_attachment.rs"]
+
 [tests.caller_error_text_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/engine/ryeos-executor/src/execution/runner.rs", "crates/engine/ryeos-executor/src/dispatch/subprocess_execution.rs"]

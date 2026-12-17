@@ -341,7 +341,7 @@ is still refused with `grant_never_expires_not_operator`.
 
 ## Error text for callers
 
-A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
+A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability. The wire answer of a failed run now also carries the failing step as `details.step`.
 
 ## Publication index validity is a policy field
 
