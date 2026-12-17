@@ -126,7 +126,7 @@ fn trust_text(key: &Ed25519SigningKey) -> String {
             "ed25519:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                verifying.to_bytes()
+                verifying.raw_bytes()
             )
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),

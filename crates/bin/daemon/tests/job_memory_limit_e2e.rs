@@ -254,7 +254,10 @@ fn open_daemon_state(state_path: &Path) -> TestStateStore {
     let identity = NodeIdentity::load(&identity_path).expect("load the node identity");
     let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
         .expect("open the stopped node's state")
 }

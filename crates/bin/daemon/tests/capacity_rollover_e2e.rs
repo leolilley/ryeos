@@ -163,8 +163,8 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
 
     let operator = operator_key(&app_root);
     assert_eq!(
-        operator.to_bytes(),
-        fixture.user.to_bytes(),
+        *operator.expose_seed(),
+        *fixture.user.expose_seed(),
         "the fixture operator is the user key"
     );
     let lock = StateLock::acquire(&default_lock_path(&app_root)).expect("stopped node lock");
@@ -239,7 +239,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     let signature = foreign.sign(canonical.as_bytes());
     let foreign_document = serde_json::json!({
         "body": body,
-        "signature": format!("ed25519:{}", base64_standard(&signature.to_bytes())),
+        "signature": format!("ed25519:{}", base64_standard(&signature.as_bytes())),
     });
     std::fs::write(
         &document_path,

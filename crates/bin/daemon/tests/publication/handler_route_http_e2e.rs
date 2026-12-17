@@ -678,7 +678,7 @@ async fn authenticated_caller_authority_is_not_the_handler_authority() {
     let mode = tool_confinement(&h.state_path);
     let user_key = h.user_key.as_ref().expect("fast fixture operator key");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
-    let operator_fp = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+    let operator_fp = lillux::signature::compute_fingerprint(&user_key.public_key());
     // The signature covers the request path and its query parameters in
     // sorted order: `outside` sorts first, and `workspaces_query` already
     // lists its own parameters sorted.

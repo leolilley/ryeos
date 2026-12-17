@@ -104,7 +104,7 @@ fn puller_node_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn site_of(node_key: &Ed25519SigningKey) -> String {
@@ -126,7 +126,10 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
@@ -137,7 +140,7 @@ fn remote_config(
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(node_key.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().as_bytes());
     ryeos_api::remote::config::RemoteConfig {
         name: name.to_owned(),
         url: Some(url),
@@ -181,7 +184,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 fn register_hosted_operator(state_path: &Path, added: &Ed25519SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
-        &added.verifying_key(),
+        &added.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
@@ -202,7 +205,7 @@ fn authorize_remote_node(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -227,8 +230,8 @@ fn authorize_remote_principal(
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().as_bytes());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &authorized_keys_dir(state_path),
@@ -570,7 +573,7 @@ impl HostedClient {
         );
         let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
         let signature = self.operator.sign(content_hash.as_bytes());
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(&self.operator));
         let forwarding_key_id = format!("fp:{}", fingerprint(&self.origin_node));
         let forwarded = format!(
@@ -591,7 +594,7 @@ impl HostedClient {
             .header("x-ryeos-forwarding-site-id", &self.origin_site_id)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(body_bytes)
             .send()
@@ -1446,7 +1449,7 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(node.public_key().as_bytes())
             ),
             fingerprint,
         },
@@ -1545,7 +1548,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
     let origin = start_origin(None).await?;
     let origin_url = format!("http://{}", origin.harness.bind);
     let encode = |key: &Ed25519SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
     };
 
     // 1. Pin ORIGIN from its descriptor, without HOSTED contacting it.

@@ -2738,7 +2738,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -3565,7 +3565,7 @@ mod tests {
         let app = Arc::new(app);
         let node = NodePublicIdentity {
             fingerprint: app.identity.fingerprint().to_owned(),
-            key: *app.identity.verifying_key(),
+            key: app.identity.verifying_key().clone(),
         };
         let (mut barrier, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
         barrier.arm_from_app_generation(&app).unwrap();

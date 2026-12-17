@@ -23,7 +23,7 @@ fn build_signed_headers(
     body: &[u8],
     audience: &str,
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&sk.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&sk.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -43,7 +43,7 @@ fn build_signed_headers(
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
     let sig = sk.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),
@@ -64,7 +64,7 @@ fn build_signed_headers(
 async fn rejects_request_signed_with_caller_audience_when_daemon_identity_differs() {
     // Generate a distinct CLIENT key (not node, not user, not publisher).
     let client_key = Ed25519SigningKey::from_seed(&[99u8; 32]);
-    let client_fp = lillux::signature::compute_fingerprint(&client_key.verifying_key());
+    let client_fp = lillux::signature::compute_fingerprint(&client_key.public_key());
 
     let (harness, fixture) = DaemonHarness::start_fast_with(
         |state_path, _user_space, fixture| {
@@ -83,7 +83,7 @@ async fn rejects_request_signed_with_caller_audience_when_daemon_identity_differ
     // Compute the daemon's principal_id (from node key).
     let daemon_principal_id = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&fixture.node.verifying_key())
+        lillux::signature::compute_fingerprint(&fixture.node.public_key())
     );
 
     // Sanity: client fingerprint != daemon principal_id.
@@ -156,7 +156,7 @@ async fn accepts_request_signed_with_daemon_audience() {
     // Daemon's principal_id (from node key).
     let daemon_principal_id = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&fixture.node.verifying_key())
+        lillux::signature::compute_fingerprint(&fixture.node.public_key())
     );
 
     // Sign with the CORRECT audience: daemon's principal_id.

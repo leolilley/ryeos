@@ -28,7 +28,7 @@ fn second_key() -> Ed25519SigningKey {
 fn typed_fingerprint(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -165,8 +165,8 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             LABEL_SECRET.to_owned(),
         )]),
     )?;
-    let subject = second_key().verifying_key();
-    let node = lillux::signature::compute_fingerprint(&fixture.node.verifying_key());
+    let subject = second_key().public_key();
+    let node = lillux::signature::compute_fingerprint(&fixture.node.public_key());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state_path
             .join(ryeos_engine::AI_DIR)

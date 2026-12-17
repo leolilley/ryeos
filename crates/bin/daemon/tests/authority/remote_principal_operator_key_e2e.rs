@@ -53,7 +53,7 @@ fn retired_operator_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn site_of(node_key: &Ed25519SigningKey) -> String {
@@ -78,7 +78,7 @@ fn authorize_forwarding_node(
     remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -102,8 +102,8 @@ fn authorize_remote_principal(
     remote_principal: &Ed25519SigningKey,
     remote_site_id: &str,
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().as_bytes());
     let identity = NodeIdentity::load(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -155,7 +155,7 @@ fn add_to_controller_record(
 fn register_operator_signer(state_path: &Path, key: &Ed25519SigningKey) -> String {
     common::pin_signer(
         state_path,
-        &key.verifying_key(),
+        &key.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     )
@@ -182,7 +182,7 @@ async fn post_forwarded(
         format!("ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}");
     let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
     let signature = key.sign(content_hash.as_bytes());
-    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
     let key_id = format!("fp:{}", fingerprint(key));
     let forwarding_key_id = format!("fp:{}", fingerprint(origin_node));
     let origin_site_id = site_of(origin_node);
@@ -202,7 +202,7 @@ async fn post_forwarded(
         .header("x-ryeos-forwarding-site-id", &origin_site_id)
         .header(
             "x-ryeos-forwarding-signature",
-            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
         )
         .body(body_bytes)
         .send()

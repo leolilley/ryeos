@@ -58,7 +58,7 @@ fn install_pin_runtime(
     fixture: &common::fast_fixture::FastFixture,
 ) -> anyhow::Result<()> {
     let sk = pin_test_signing_key();
-    let vk = sk.verifying_key();
+    let vk = sk.public_key();
     common::pin_signer(
         state_path,
         &vk,
@@ -207,7 +207,7 @@ async fn post_execute_with_extras(
 
     // Sign with the fast fixture keys if available.
     if let (Some(user_key), Some(node_key)) = (&h.user_key, &h.node_key) {
-        let fp = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fp = lillux::signature::compute_fingerprint(&user_key.public_key());
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -216,7 +216,7 @@ async fn post_execute_with_extras(
         let nonce = format!("{:016x}", rand::random::<u64>());
         let audience = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&node_key.verifying_key())
+            lillux::signature::compute_fingerprint(&node_key.public_key())
         );
         let body_hash = lillux::cas::sha256_hex(&body_bytes);
         let string_to_sign = format!(
@@ -225,7 +225,7 @@ async fn post_execute_with_extras(
         );
         let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
         let sig = user_key.sign(content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
         req = req.header("x-ryeos-key-id", format!("fp:{fp}"));
         req = req.header("x-ryeos-timestamp", &timestamp);
         req = req.header("x-ryeos-nonce", &nonce);

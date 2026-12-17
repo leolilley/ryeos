@@ -50,11 +50,11 @@ fn restricted_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn public_b64(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
 }
 
 fn strings(values: &[&str]) -> Vec<String> {

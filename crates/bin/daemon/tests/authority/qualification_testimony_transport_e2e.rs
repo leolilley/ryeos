@@ -137,7 +137,7 @@ fn rogue_node_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn site_of(node_key: &Ed25519SigningKey) -> String {
@@ -166,7 +166,10 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 
@@ -177,7 +180,7 @@ fn remote_config(
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(node_key.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().as_bytes());
     ryeos_api::remote::config::RemoteConfig {
         name: name.to_owned(),
         url: Some(url),
@@ -221,7 +224,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 fn register_hosted_operator(state_path: &Path, added: &Ed25519SigningKey) -> Result<()> {
     common::pin_signer(
         state_path,
-        &added.verifying_key(),
+        &added.public_key(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     );
@@ -242,7 +245,7 @@ fn authorize_remote_node(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -267,8 +270,8 @@ fn authorize_remote_principal(
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().as_bytes());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &authorized_keys_dir(state_path),
@@ -311,7 +314,7 @@ impl KeySigner {
 
 impl ryeos_state::Signer for KeySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        self.key.sign(data).to_bytes().to_vec()
+        self.key.sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
@@ -319,7 +322,7 @@ impl ryeos_state::Signer for KeySigner {
     }
 
     fn verifying_key(&self) -> lillux::crypto::PublicKey {
-        self.key.verifying_key()
+        self.key.public_key()
     }
 }
 
@@ -943,7 +946,7 @@ impl HostedClient {
         );
         let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
         let signature = self.operator.sign(content_hash.as_bytes());
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(&self.operator));
         let forwarding_key_id = format!("fp:{}", fingerprint(&self.origin_node));
         let forwarded = format!(
@@ -964,7 +967,7 @@ impl HostedClient {
             .header("x-ryeos-forwarding-site-id", &self.origin_site_id)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(body_bytes)
             .send()
@@ -1050,7 +1053,7 @@ impl Origination {
         Ok(Self {
             qualification,
             origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            origin_node_key: *identity.verifying_key(),
+            origin_node_key: identity.verifying_key().clone(),
             operator: KeySigner::new(common::fast_fixture::user_signing_key()),
             expires_at,
         })
@@ -1358,7 +1361,7 @@ impl Origination {
         Ok(Self {
             qualification,
             origin_site_id: site_of(&common::fast_fixture::node_signing_key()),
-            origin_node_key: *identity.verifying_key(),
+            origin_node_key: identity.verifying_key().clone(),
             operator: KeySigner::new(common::fast_fixture::user_signing_key()),
             expires_at,
         })

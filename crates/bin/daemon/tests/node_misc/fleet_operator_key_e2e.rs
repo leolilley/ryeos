@@ -111,7 +111,7 @@ fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
         .lines()
         .filter(|line| !line.starts_with("-----"))
         .collect();
-    let secret = key.to_bytes();
+    let secret = *key.expose_seed();
     vec![
         body.into_bytes(),
         secret.to_vec(),
@@ -161,7 +161,7 @@ fn one_supplied_operator_key_initialises_two_nodes_each_with_its_own_issuance() 
     let held = tempfile::tempdir().expect("the operator's own key directory");
     let key_path = held.path().join("roadmap-operator.pem");
     let key = lillux::crypto::create_signing_key(&key_path).expect("operator key");
-    let operator = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+    let operator = ryeos_engine::trust::compute_fingerprint(&key.public_key());
 
     let mut node_fingerprints = Vec::new();
     let mut roots = Vec::new();

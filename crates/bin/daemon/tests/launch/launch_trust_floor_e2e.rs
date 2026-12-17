@@ -232,7 +232,7 @@ async fn a_direct_tool_signed_by_an_unpinned_key_is_refused_by_default() {
 /// Write `key`'s trust document into the project's own trust directory,
 /// signed by `signer`.
 fn plant_project_pin(project: &Path, key: &Ed25519SigningKey, signer: &Ed25519SigningKey) {
-    let verifying_key = key.verifying_key();
+    let verifying_key = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     let body = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(

@@ -143,7 +143,7 @@ fn build_ryeos_signed_auth_headers(
     body: &[u8],
     audience: &str,
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&sk.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&sk.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -163,7 +163,7 @@ fn build_ryeos_signed_auth_headers(
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
     let sig = sk.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),

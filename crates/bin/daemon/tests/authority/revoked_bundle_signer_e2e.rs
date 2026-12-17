@@ -62,7 +62,7 @@ fn second_publisher() -> Ed25519SigningKey {
 }
 
 fn second_publisher_fingerprint() -> String {
-    lillux::signature::compute_fingerprint(&second_publisher().verifying_key())
+    lillux::signature::compute_fingerprint(&second_publisher().public_key())
 }
 
 /// Pin the second publisher and install a bundle it signed throughout: the
@@ -75,7 +75,7 @@ fn plant_second_publisher_bundle(
     let key = second_publisher();
     common::pin_signer(
         state_path,
-        &key.verifying_key(),
+        &key.public_key(),
         SignerRole::Publisher,
         SignerScope::everywhere(),
     );

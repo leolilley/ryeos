@@ -100,7 +100,7 @@ fn other_principal() -> Ed25519SigningKey {
 fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 

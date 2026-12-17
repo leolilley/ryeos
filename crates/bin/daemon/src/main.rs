@@ -4844,7 +4844,7 @@ async fn run(
             let mut head_trust = ryeos_state::refs::TrustStore::new();
             head_trust.insert(
                 identity.fingerprint().to_string(),
-                *identity.verifying_key(),
+                identity.verifying_key().clone(),
             );
             let head_trust = Arc::new(head_trust);
 
@@ -9436,7 +9436,7 @@ async fn run_service_standalone(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let head_trust = Arc::new(head_trust);

@@ -96,7 +96,10 @@ fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
         .with_context(|| format!("load daemon identity {}", identity_path.display()))?;
     let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
 }
 
@@ -276,7 +279,7 @@ async fn push_head(h: &DaemonHarness, project: &Path) -> Result<String> {
 fn head_key(fixture: &FastFixture) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
         .ownership_of(&lillux::signature::compute_fingerprint(
-            &fixture.user.verifying_key(),
+            &fixture.user.public_key(),
         ))
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
         .principal;

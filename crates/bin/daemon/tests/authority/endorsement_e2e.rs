@@ -32,7 +32,7 @@ const PROJECT_NAME: &str = "endorsed-project";
 /// The identity of the test project as `operator` owns it.
 fn project_identity(operator: &Ed25519SigningKey) -> ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&compute_fingerprint(&operator.verifying_key()))
+        .ownership_of(&compute_fingerprint(&operator.public_key()))
         .expect("the operator key owns a principal")
         .principal;
     ProjectIdentity::new(owner, ProjectName::new(PROJECT_NAME).expect("project name"))
@@ -169,7 +169,7 @@ async fn endorse_items(
     let nonce: [u8; 16] = rand::random();
     let body = EndorsementBody::for_items(
         &project_identity(operator),
-        &format!("fp:{}", compute_fingerprint(&operator.verifying_key())),
+        &format!("fp:{}", compute_fingerprint(&operator.public_key())),
         vec![EndorsedItem {
             item_ref: KNOWLEDGE_REF.to_owned(),
             kind: "knowledge".to_owned(),
@@ -507,7 +507,7 @@ async fn recording_an_endorsement_announces_the_items_it_covers() {
 /// The project `key` owns under `name`, as the node's registry resolves it.
 fn project_named(key: &Ed25519SigningKey, name: &str) -> ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&compute_fingerprint(&key.verifying_key()))
+        .ownership_of(&compute_fingerprint(&key.public_key()))
         .expect("the key owns a principal")
         .principal;
     ProjectIdentity::new(owner, ProjectName::new(name).expect("project name"))
@@ -525,8 +525,8 @@ fn authorize_local_client(
         &state_path
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
-        &compute_fingerprint(&key.verifying_key()),
-        &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        &compute_fingerprint(&key.public_key()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "endorsement-e2e-local",
             &scopes
@@ -584,7 +584,7 @@ fn sign_items(
     SignedEndorsement::sign(
         EndorsementBody::for_items(
             project,
-            &format!("fp:{}", compute_fingerprint(&signer.verifying_key())),
+            &format!("fp:{}", compute_fingerprint(&signer.public_key())),
             vec![EndorsedItem {
                 item_ref: KNOWLEDGE_REF.to_owned(),
                 kind: "knowledge".to_owned(),
@@ -630,7 +630,7 @@ async fn endorsement_list_shows_a_key_the_endorsers_record_adds_only_that_owners
             )?;
             common::pin_signer(
                 state_path,
-                &key_b.verifying_key(),
+                &key_b.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );

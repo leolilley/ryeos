@@ -287,7 +287,7 @@ async fn start_publisher_with_stranger_bundle() -> (DaemonHarness, FastFixture) 
             let stranger = stranger_key();
             common::pin_signer(
                 state_path,
-                &stranger.verifying_key(),
+                &stranger.public_key(),
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
             );
@@ -337,7 +337,7 @@ async fn a_publication_signed_by_a_publisher_the_puller_does_not_trust_is_refuse
         text.contains("publication_publisher_unpinned"),
         "{refused:#}"
     );
-    let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().verifying_key());
+    let stranger_fp = lillux::signature::compute_fingerprint(&stranger_key().public_key());
     assert!(text.contains(&stranger_fp), "{refused:#}");
     assert!(
         text.contains("ryeos trust pin --from <PUBLISHER_TRUST.toml> --role publisher"),

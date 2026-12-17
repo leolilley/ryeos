@@ -1110,7 +1110,7 @@ async fn e2e_directive_operator_follow_up_successor_completes() {
     // Each attestation verifies against the node's pin, the continuation's
     // included: its record carries the launch driver the attestation signs.
     let operator = h.user_key.clone().expect("fast fixture operator key");
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     for thread_id in [&first_id, &successor_id] {
         let (status, served) = attestation_as(&h, &operator, thread_id).await;
         assert_eq!(status, reqwest::StatusCode::OK, "{served:#}");
@@ -1225,7 +1225,7 @@ async fn e2e_a_launched_directive_verifies_its_job_attestation_against_a_pinned_
 
     let node_pin = format!(
         "fp:{}",
-        lillux::crypto::fingerprint(&fixture.node.verifying_key())
+        lillux::crypto::fingerprint(&fixture.node.public_key())
     );
     let (ok, text) = verify_attestation_cli(&h, &thread.thread_id, Some(&node_pin)).await;
     assert!(
@@ -4354,7 +4354,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
 
     // A reads its own thread's attestation and it verifies against the
     // node's pin, as launched by A.
-    let node = fixture.node.verifying_key();
+    let node = fixture.node.public_key();
     let (status, own) = attestation_as(&h, &member_a, &thread_id).await;
     assert_eq!(status, reqwest::StatusCode::OK, "{own:#}");
     let report = verify_served_attestation(&own, &node);
@@ -4364,7 +4364,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
         answer["attestation"]["evidence"]["requested_by"],
         serde_json::json!(format!(
             "fp:{}",
-            lillux::crypto::fingerprint(&member_a.verifying_key())
+            lillux::crypto::fingerprint(&member_a.public_key())
         )),
         "the attestation names A as the launcher: {own:#}"
     );

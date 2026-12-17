@@ -29,7 +29,7 @@ fn project_identity(
 ) -> ryeos_state::project_identity::ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
         .ownership_of(&lillux::signature::compute_fingerprint(
-            &operator.verifying_key(),
+            &operator.public_key(),
         ))
         .expect("the operator key owns a principal")
         .principal;

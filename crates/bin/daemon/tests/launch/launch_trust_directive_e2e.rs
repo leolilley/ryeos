@@ -197,11 +197,11 @@ async fn pin_then_revoke(
     key: &Ed25519SigningKey,
 ) {
     h.kill_daemon().await.expect("stop the daemon");
-    let fingerprint = compute_fingerprint(&key.verifying_key());
+    let fingerprint = compute_fingerprint(&key.public_key());
     let document = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
         ),
         fingerprint: fingerprint.clone(),
         owner: "e2e-signer".to_owned(),

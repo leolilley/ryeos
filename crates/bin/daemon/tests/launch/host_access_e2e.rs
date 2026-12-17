@@ -142,7 +142,7 @@ async fn start_with_grant(
           -> anyhow::Result<()> {
         grant_host_direct_on_the_lane(state_path, &fixture.node);
         if grant {
-            let signer = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+            let signer = lillux::signature::compute_fingerprint(&fixture.user.public_key());
             let hash = match runtime_hash {
                 Some(hash) => hash.to_owned(),
                 None => subprocess_runtime_hash(state_path),
@@ -214,7 +214,7 @@ async fn an_ungranted_host_authority_tool_is_refused_naming_what_to_grant() {
     );
     assert!(
         message.contains(&lillux::signature::compute_fingerprint(
-            &fixture.user.verifying_key()
+            &fixture.user.public_key()
         )),
         "the refusal names the signer to pin: {message}"
     );
@@ -359,7 +359,7 @@ async fn on_an_enforcing_lane_only_granted_host_tools_leave_the_sandbox() {
      -> anyhow::Result<()> {
         common::fast_fixture::register_workflow_bundles(state_path, fixture)?;
         enforce_with_host_direct(state_path, &fixture.node)?;
-        let signer = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+        let signer = lillux::signature::compute_fingerprint(&fixture.user.public_key());
         let grant = serde_json::json!({
             "schema": 1,
             "grants": [{

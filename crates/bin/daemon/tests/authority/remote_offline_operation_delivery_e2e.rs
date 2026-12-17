@@ -50,11 +50,11 @@ fn hosted_operator_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn public_b64(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
 }
 
 fn now() -> u64 {
@@ -139,7 +139,7 @@ async fn start_pair(register_origin_operator: bool) -> Result<Pair> {
             if register_origin_operator {
                 common::pin_signer(
                     state_path,
-                    &u1.verifying_key(),
+                    &u1.public_key(),
                     ryeos_engine::trust::SignerRole::Operator,
                     ryeos_engine::trust::SignerScope::operator_default(),
                 );

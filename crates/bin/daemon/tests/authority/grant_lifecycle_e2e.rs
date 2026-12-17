@@ -22,13 +22,13 @@ const LIST_CAP: &str = "ryeos.execute.service.vault/list";
 const LOCAL_CLIENT_MAX_SECS: u64 = 365 * 24 * 60 * 60;
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
     )
 }
 
@@ -68,7 +68,7 @@ fn signed_post(
         .header("x-ryeos-nonce", nonce)
         .header(
             "x-ryeos-signature",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         )
         .body(body)
 }

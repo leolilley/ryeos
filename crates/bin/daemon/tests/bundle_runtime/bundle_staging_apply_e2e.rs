@@ -956,7 +956,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
     // that names the exact scope), are each refused at delivery: nothing is
     // queued and the stage is untouched.
     for key in [stranger_key(), principal] {
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let delivery = sign_apply(&b, &key, &args).await;
         let (status, reply) = b
             .post_json(
@@ -966,7 +966,7 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
             .await
             .expect("post the request");
         assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{reply}");
-        if signer == lillux::signature::compute_fingerprint(&stranger_key().verifying_key()) {
+        if signer == lillux::signature::compute_fingerprint(&stranger_key().public_key()) {
             assert_eq!(reply["reason"], "unknown_signer", "{reply}");
         }
         let (_, report) = get_signed(&b, "/offline-operations").await;

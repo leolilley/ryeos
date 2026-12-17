@@ -282,7 +282,7 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
     let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
     let node_identity = ryeos_engine::trust::SuccessionGraph::default()
         .ownership_of(&lillux::signature::compute_fingerprint(
-            &node_key.verifying_key(),
+            &node_key.public_key(),
         ))
         .expect("the node key's identity")
         .principal;

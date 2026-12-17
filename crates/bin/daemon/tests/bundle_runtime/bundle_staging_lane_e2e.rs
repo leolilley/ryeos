@@ -796,7 +796,7 @@ async fn a_stage_whose_record_names_another_publication_than_its_evidence_is_ref
     .expect("node identity");
     let area = ryeos_node::bundle_staging::StagingArea::open(app_root(&b)).expect("open the area");
     let verified = area
-        .read(&digest, &node.signing_key().verifying_key())
+        .read(&digest, &node.signing_key().public_key())
         .expect("read the genuine stage");
     let mut record = verified.record.clone();
     record.source.publication_record_hash = Some("0".repeat(64));

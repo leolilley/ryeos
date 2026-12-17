@@ -892,12 +892,12 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     });
     let body_bytes = serde_json::to_vec(&body_obj).expect("serialize body");
 
-    let node_fp = lillux::signature::compute_fingerprint(&fixture.node.verifying_key());
+    let node_fp = lillux::signature::compute_fingerprint(&fixture.node.public_key());
     let audience = format!("fp:{node_fp}");
     let path = "/execute/stream";
 
     // Build ryeos_signed auth headers using the user key.
-    let user_fp = lillux::signature::compute_fingerprint(&fixture.user.verifying_key());
+    let user_fp = lillux::signature::compute_fingerprint(&fixture.user.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -911,7 +911,7 @@ async fn execute_stream_emits_structured_required_secret_missing_stream_error() 
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
     let sig = fixture.user.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     let url = format!("http://{}{}", h.bind, path);
     let client = reqwest::Client::new();

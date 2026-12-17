@@ -153,7 +153,7 @@ fn report(h: &DaemonHarness) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     let (h, fixture) = start().await;
-    let operator_fp = compute_fingerprint(&fixture.user.verifying_key());
+    let operator_fp = compute_fingerprint(&fixture.user.public_key());
 
     // Nothing is published yet, and the report says so.
     let (status, listed) = get_json(&h, "/published").await;
@@ -226,11 +226,11 @@ async fn a_stranger_reads_a_published_bundle_and_only_that_bundle() {
     served.as_object_mut().unwrap().remove("manifest");
     let served: ServedPublication = serde_json::from_value(served).expect("served form");
     served
-        .verify(&fixture.node.verifying_key())
+        .verify(&fixture.node.public_key())
         .expect("the node countersignature verifies under the node key");
     assert_eq!(served.record_hash, record_hash);
     assert!(
-        served.verify(&fixture.user.verifying_key()).is_err(),
+        served.verify(&fixture.user.public_key()).is_err(),
         "only the node key verifies the countersignature"
     );
 
@@ -826,7 +826,7 @@ async fn read_index(h: &DaemonHarness, fixture: &FastFixture) -> ServedIndex {
     assert_eq!(status, 200, "{value:#}");
     let index: ServedIndex = serde_json::from_value(value).expect("the index parses");
     index
-        .verify(&fixture.node.verifying_key(), lillux::time::unix_secs_now())
+        .verify(&fixture.node.public_key(), lillux::time::unix_secs_now())
         .expect("the index verifies against the node key");
     index
 }

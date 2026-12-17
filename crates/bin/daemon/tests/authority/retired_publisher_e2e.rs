@@ -241,13 +241,13 @@ async fn a_node_boots_with_a_retired_publisher_bundle_and_refuses_its_successor(
     // 1. Pin the test publisher as an active publisher and install a bundle
     //    it signed; the node boots and the bundle's item resolves.
     let publisher = publisher_key();
-    let publisher_fp = compute_fingerprint(&publisher.verifying_key());
+    let publisher_fp = compute_fingerprint(&publisher.public_key());
     apply_trust_change(
         &app_root,
         &fixture,
         "retired-publisher-e2e/pin",
         &Change::Pin {
-            key: publisher.verifying_key(),
+            key: publisher.public_key(),
             label: "retiring test publisher".to_owned(),
             role: SignerRole::Publisher,
             scope: SignerScope::publisher_default(),

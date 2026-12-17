@@ -195,7 +195,7 @@ async fn snapshot_create(h: &DaemonHarness, project: &Path, message: &str) -> Re
 fn head_key(fixture: &FastFixture) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
         .ownership_of(&lillux::signature::compute_fingerprint(
-            &fixture.user.verifying_key(),
+            &fixture.user.public_key(),
         ))
         .map_err(|refusal| anyhow::anyhow!("{refusal}"))?
         .principal;
@@ -239,7 +239,10 @@ fn open_stopped_state(state_path: &Path) -> Result<TestStateStore> {
     let identity = NodeIdentity::load(&identity_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     TestStateStore::open(state_path, signer, Arc::new(head_trust))
 }
 

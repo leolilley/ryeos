@@ -374,7 +374,7 @@ async fn serve_publication_with_an_unread_manifest(
     );
     described["record_hash"] = json!(record_hash);
     described["node_signature"] = json!(
-        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(node.sign(text.as_bytes()).as_bytes())
     );
 
     let app = axum::Router::new()

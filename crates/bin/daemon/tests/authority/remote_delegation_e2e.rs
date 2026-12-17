@@ -67,7 +67,7 @@ fn added_key() -> Ed25519SigningKey {
 }
 
 pub(super) fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn now() -> u64 {
@@ -88,7 +88,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 }
 
 fn public_b64(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
 }
 
 /// Grant `key` a `local_client` grant on the daemon at `state_path`.
@@ -300,7 +300,7 @@ pub(super) async fn start_pair_admitting(
     };
     let hosted_node = hosted_node_key();
     let public =
-        base64::engine::general_purpose::STANDARD.encode(hosted_node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().as_bytes());
     ryeos_api::remote::config::write_remote_pin(
         &origin.state_path,
         &origin_fixture.node,
@@ -460,7 +460,7 @@ impl Pair {
             "ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}"
         );
         let signature = primary.sign(lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes());
-        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         let key_id = format!("fp:{}", fingerprint(primary));
         let forwarding_key_id = format!("fp:{}", fingerprint(&origin_node));
         let site = self.origin_fixture.site_id();
@@ -481,7 +481,7 @@ impl Pair {
             .header("x-ryeos-forwarding-site-id", &site)
             .header(
                 "x-ryeos-forwarding-signature",
-                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(forwarding_signature.as_bytes()),
             )
             .body(bytes);
         if let Some(delegation) = delegation {

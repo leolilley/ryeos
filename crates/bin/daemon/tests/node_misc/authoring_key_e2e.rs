@@ -147,7 +147,7 @@ impl StoppedNode {
             signer: fingerprint.to_owned(),
             record_digest: record.content_digest(),
             request_digest: "0".repeat(64),
-            operator: compute_fingerprint(&self.operator.verifying_key()),
+            operator: compute_fingerprint(&self.operator.public_key()),
             predecessor: None,
         };
         std::fs::write(
@@ -176,14 +176,14 @@ impl StoppedNode {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+    compute_fingerprint(&key.public_key())
 }
 
 fn trust_document(key: &Ed25519SigningKey) -> String {
     PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "authoring".to_owned(),

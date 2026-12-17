@@ -52,7 +52,7 @@ async fn signed_delivery(
     assert_eq!(report["signer"]["local_operator"], true, "{report}");
     assert_eq!(
         report["signer"]["fingerprint"],
-        lillux::signature::compute_fingerprint(&key.verifying_key()).as_str(),
+        lillux::signature::compute_fingerprint(&key.public_key()).as_str(),
         "{report}"
     );
     let facts = report["facts"].as_object().expect("facts object");

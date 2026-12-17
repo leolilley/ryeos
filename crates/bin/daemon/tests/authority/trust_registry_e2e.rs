@@ -151,7 +151,7 @@ fn author_key() -> Ed25519SigningKey {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+    compute_fingerprint(&key.public_key())
 }
 
 /// The `PUBLISHER_TRUST.toml` text `ryeos trust pin --from` reads.
@@ -159,7 +159,7 @@ fn trust_document(key: &Ed25519SigningKey) -> String {
     PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "e2e-signer".to_owned(),
@@ -477,7 +477,7 @@ fn succession_moves_role_and_scope_to_the_new_key_and_retires_the_old() {
         .expect("pin the old key");
     let statement = SuccessionStatement::new(
         &fingerprint(&old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(&old)
@@ -516,7 +516,7 @@ fn a_succession_statement_signed_by_another_key_is_refused() {
         .expect("pin the old key");
     let forged = SuccessionStatement::new(
         &fingerprint(&old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(&forger)
@@ -604,7 +604,7 @@ fn register_held_bundle(node: &StoppedNode, name: &str, publisher: &Ed25519Signi
 fn succession(old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> String {
     SuccessionStatement::new(
         &fingerprint(old),
-        &new.verifying_key(),
+        &new.public_key(),
         &lillux::time::iso8601_now(),
     )
     .render_signed(old)

@@ -39,7 +39,7 @@ const ITEM_REF: &str = "directive:test/vault_ceiling";
 fn principal_of(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -299,7 +299,7 @@ async fn a_second_principal_is_bounded_by_the_name_ceilings() {
             )?;
             common::pin_signer(
                 state_path,
-                &c_for_plant.verifying_key(),
+                &c_for_plant.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );

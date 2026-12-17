@@ -45,7 +45,7 @@ const LIST_CAP: &str = "ryeos.execute.service.threads/list";
 const NODE_CEILING_NANOS: i64 = 1_000_000_000;
 
 fn fingerprint_hex(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
         .trim_start_matches("fp:")
         .to_owned()
 }
