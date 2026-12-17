@@ -331,6 +331,13 @@ fn spec_to_request(spec: &PlanSubprocessSpec) -> Result<lillux::SubprocessReques
     })
 }
 
+/// The completion a finished subprocess translates to, for downstream tests
+/// that feed it into the executor's finalize step. Only under `test-support`.
+#[cfg(feature = "test-support")]
+pub fn translate_result_for_tests(result: lillux::SubprocessResult) -> ExecutionCompletion {
+    translate_result(result)
+}
+
 /// Translate a Lillux SubprocessResult into an ExecutionCompletion.
 fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
     // The trusted launcher stated, on its status channel after the receipt,
