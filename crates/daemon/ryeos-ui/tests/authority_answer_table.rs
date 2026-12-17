@@ -15,24 +15,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
 
-use axum::body::Body;
-use axum::extract::State;
-use axum::http::{Method, Request};
-use lillux::crypto::SigningKey;
 use ryeos_api::api_state::ApiState;
-use ryeos_api::routes::dispatcher::route_dispatcher;
-use ryeos_api::routes::response_modes::ResponseModeRegistry;
-use ryeos_api::routes::webhook_dedupe::WebhookDedupeStore;
-use ryeos_app::state::AppState;
-use ryeos_engine::route_raw::RawRouteSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+#[path = "authority_tables/route.rs"]
+mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
+use route::{api_state, call, plant_thread, request_body};
 use shapes::{
     EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
     repo, signers,
@@ -41,8 +33,6 @@ use shapes::{
 const TABLE: &str = "tests/authority_answer_table.yaml";
 const BEGIN: &str = "----- BEGIN authority_answer_table.yaml -----";
 const END: &str = "----- END authority_answer_table.yaml -----";
-/// How long one call may take before it is recorded as `stopped:timeout`.
-const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// Threads of the node's operator that a row's `params` may name; the second
 /// is for the row that cancels a thread.
 const PLANTED_THREADS: [&str; 2] = [
@@ -203,70 +193,8 @@ fn substitute(value: &mut Value, operator: &str) {
     }
 }
 
-/// A directive thread of `owner`, recorded through the state store's test
-/// path (no runtime behind it).
-fn plant_thread(state: &AppState, thread_id: &str, owner: &str) {
-    use ryeos_state::objects::{
-        CapturedItemTrustClass, CapturedNodeHistoryPolicyProvenance, CapturedPolicyProvenance,
-        CapturedThreadHistoryPolicy, EnvironmentAuthority, ExecutionProjectAuthority,
-        PinnedProjectRealization, PinnedTerminalPublication, ThreadHistoryRetention,
-    };
-    let hash = "a".repeat(64);
-    let base = "b".repeat(64);
-    let project_authority = ExecutionProjectAuthority::pinned(
-        "d".repeat(64),
-        None,
-        base.clone(),
-        PinnedProjectRealization::Cow {
-            terminal_publication: PinnedTerminalPublication::RetainResult,
-        },
-        EnvironmentAuthority::None,
-        Vec::new(),
-    )
-    .unwrap();
-    state
-        .state_store
-        .create_thread_for_test(&ryeos_app::state_store::NewThreadRecord {
-            thread_id: thread_id.to_owned(),
-            chain_root_id: thread_id.to_owned(),
-            kind: "directive".to_owned(),
-            item_ref: "directive:answer-table/item".to_owned(),
-            executor_ref: "native:answer-table".to_owned(),
-            backend_kind: None,
-            launch_mode: "wait".to_owned(),
-            current_site_id: "site:answer-table".to_owned(),
-            origin_site_id: "site:answer-table".to_owned(),
-            upstream_thread_id: None,
-            requested_by: Some(owner.to_owned()),
-            project_root: None,
-            project_authority,
-            base_project_snapshot_hash: Some(base),
-            usage_subject: None,
-            usage_subject_asserted_by: None,
-            captured_history_policy: Some(CapturedThreadHistoryPolicy {
-                retention: ThreadHistoryRetention::Durable,
-                canonical_item_ref: "directive:answer-table/item".to_owned(),
-                item_content_hash: hash.clone(),
-                item_signer_fingerprint: Some(hash.clone()),
-                item_trust_class: CapturedItemTrustClass::Trusted,
-                kind_schema_content_hash: hash,
-                resolved_from: CapturedPolicyProvenance::NodeDefault {
-                    node_policy: CapturedNodeHistoryPolicyProvenance::test_policy(),
-                },
-            }),
-            owner: state
-                .engine
-                .trust_store
-                .owner_for(owner)
-                .ok()
-                .map(|owner| owner.principal),
-        })
-        .unwrap();
-}
-
-/// The `/execute` body for `service`. A forwarded request (`origin`) also
-/// carries the origin site it was forwarded from, as a forwarding node signs
-/// it into the request.
+/// The `/execute` body for `service`: the row's `params`, else placeholders
+/// from the item's schema.
 fn execute_body(
     service: &Service,
     params: Option<&Value>,
@@ -281,106 +209,11 @@ fn execute_body(
         }
         None => placeholder_params(&service.schema),
     };
-    let mut body = json!({
-        "item_ref": format!("service:{}", service.id),
-        "ref_bindings": {},
-        "parameters": parameters,
-        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
-            ryeos_app::execution_policy::ExecutionResponse::Wait,
-        ),
-    });
-    if let Some(origin) = origin {
-        body["required_origin_site_id"] = json!(origin);
-    }
-    serde_json::to_vec(&body).unwrap()
-}
-
-/// One call through the real route, as the cell text: `admit` for a 2xx
-/// answer, `refuse:<code>` for a 401 or 403, `stopped:<code>` for any other
-/// answer (past the request's authentication, refused later), and
-/// `stopped:timeout` when no answer came within [`CALL_LIMIT`]. The second
-/// value is the start of the answer's body, for reading a stopped call.
-async fn call(
-    api: &ApiState,
-    signer: Option<&SigningKey>,
-    forwarder: Option<&SigningKey>,
-    body: &[u8],
-) -> (String, String) {
-    let mut builder = Request::builder()
-        .method(Method::POST)
-        .uri("/execute")
-        .header("content-type", "application/json");
-    if let Some(key) = signer {
-        let audience = api.app.identity.principal_id();
-        let mut headers = ryeos_api::test_support::signed_request_headers(
-            key, &audience, "POST", "/execute", body,
-        );
-        if let Some(forwarder) = forwarder {
-            let proof = ryeos_api::test_support::forwarding_proof_headers(
-                &headers,
-                forwarder,
-                ORIGIN_SITE,
-                &audience,
-                "POST",
-                "/execute",
-                body,
-            );
-            headers.extend(proof);
-        }
-        for (name, value) in headers {
-            builder = builder.header(name, value);
-        }
-    }
-    let request = builder.body(Body::from(body.to_vec())).unwrap();
-    let response =
-        match tokio::time::timeout(CALL_LIMIT, route_dispatcher(State(api.clone()), request)).await
-        {
-            Ok(response) => response,
-            Err(_) => return ("stopped:timeout".to_owned(), String::new()),
-        };
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
-        .await
-        .unwrap_or_default();
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    let code = body
-        .get("code")
-        .or_else(|| body.get("error_code"))
-        .or_else(|| body.pointer("/error/code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            body.get("error")
-                .and_then(Value::as_str)
-                .and_then(leading_code)
-        })
-        .unwrap_or_else(|| format!("status_{}", status.as_u16()));
-    // A handler's own refusal carries its rule after `refused: `; the cell
-    // names that rule too (its code, or its words as a slug), so two handler
-    // checks with one code stay apart.
-    let code = match body.to_string().split_once("refused: ") {
-        Some((_, reason)) if code == "service_refused" => {
-            let rule = leading_code(reason).unwrap_or_else(|| slug(reason));
-            format!("{code}/{rule}")
-        }
-        _ => code,
-    };
-    let detail: String = body.to_string().chars().take(DETAIL_CHARS).collect();
-    let cell = if status.is_success() {
-        "admit".to_owned()
-    } else if status.as_u16() == 401 || status.as_u16() == 403 {
-        format!("refuse:{code}")
-    } else {
-        format!("stopped:{code}")
-    };
-    (cell, detail)
+    request_body(&service.id, parameters, origin)
 }
 
 /// How many refusals with no code the run shows the body of.
 const BARE_SHOWN: usize = 12;
-
-/// How much of a stopped answer's body the failure output shows.
-const DETAIL_CHARS: usize = 400;
 
 /// A row is not reached when both the full grant (g01) and the grant holding
 /// exactly the service's capabilities (g02) stop past authentication: no
@@ -393,67 +226,6 @@ fn not_reached(row: &Row) -> bool {
             .get(*shape)
             .is_some_and(|cell| cell.starts_with("stopped:"))
     })
-}
-
-/// A refusal's words as a cell: lowercase letters and digits joined by `_`,
-/// up to the first quote or 60 characters.
-fn slug(reason: &str) -> String {
-    let words: Vec<String> = reason
-        .split('"')
-        .next()
-        .unwrap_or_default()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let mut out = String::new();
-    for word in words {
-        if out.len() + word.len() + 1 > 60 {
-            break;
-        }
-        if !out.is_empty() {
-            out.push('_');
-        }
-        out.push_str(&word);
-    }
-    out
-}
-
-/// The code a refusal's text leads with (`unauthorized: ...` gives
-/// `unauthorized`): a lowercase snake-case word followed at once by `:`.
-/// Prose that does not lead with a code gives none.
-fn leading_code(text: &str) -> Option<String> {
-    let (word, _) = text.split_once(':')?;
-    (!word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
-    .then(|| word.to_owned())
-}
-
-/// The shipped `/execute` route, compiled as the node compiles it.
-fn execute_route(state: &AppState) -> ryeos_api::routes::RouteTable {
-    let path = repo().join("bundles/core/.ryeos/node/routes/execute.yaml");
-    let mut raw: RawRouteSpec = serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap())
-        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-    raw.source_file = path;
-    let modes = ResponseModeRegistry::with_builtins(Arc::new(state.engine.kinds.clone()));
-    ryeos_api::routes::build_route_table(&[raw], &modes)
-        .unwrap_or_else(|errors| panic!("compile the execute route: {errors:?}"))
-}
-
-fn api_state(state: AppState) -> ApiState {
-    let table = execute_route(&state);
-    let (mut composition, _) = ryeos_executor::SelectedInvocationCompositionBarrier::bootstrap();
-    composition.arm_from_app_generation(&state).unwrap();
-    let publication = composition.publication(Arc::new(state)).unwrap();
-    ApiState {
-        app: publication.app().clone(),
-        route_table: Arc::new(table),
-        publication: Some(publication),
-        webhook_dedupe: Arc::new(WebhookDedupeStore::new()),
-        public_routes: Arc::new(ryeos_api::routes::public_limits::PublicRouteLimiter::empty()),
-    }
 }
 
 /// Services one planted node answers before the next family starts on a

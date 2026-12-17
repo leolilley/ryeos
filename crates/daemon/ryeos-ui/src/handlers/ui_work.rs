@@ -83,8 +83,9 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         _ => None,
     };
     let identity = caller.require_identity(&state)?;
+    let list_owner = caller.list_owner(&state)?;
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
-        owner: caller.list_owner(&state)?,
+        owner: list_owner.clone(),
         project_roots: project_root.clone().map(|root| vec![root]),
         // A seat is the UI's own session thread, not work.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
@@ -125,7 +126,21 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         let head = placements
             .last()
             .context("continuation lineage unexpectedly has no head")?;
-        let owner_principal_id = identity.to_string();
+        // A list across every owner names each chain's own owner, read from
+        // its signed subject; a chain owned by no identity is in no list.
+        let owner_principal_id = match &list_owner {
+            Some(owner) => owner.to_string(),
+            None => match state
+                .state_store
+                .authoritative_thread_subjects(&[chain_root_id.as_str()])?
+                .pop()
+                .flatten()
+                .and_then(|subject| subject.owner)
+            {
+                Some(owner) => owner.to_string(),
+                None => continue,
+            },
+        };
         if let Some(project_root) = project_root.as_ref()
             && !placements
                 .iter()

@@ -136,6 +136,39 @@ pub fn operator_grant(state: &AppState, key: &SigningKey) {
     write_local_grant(state, key, &content, GrantExpiry::None);
 }
 
+/// A grant held by the identity `key` acts for, giving each of `caps`
+/// directly at `scope`, so what the gate judges by owner is judged against
+/// that identity.
+pub fn scoped_grant(
+    state: &AppState,
+    key: &SigningKey,
+    caps: &[String],
+    scope: ryeos_node_runtime::identity::GrantScope,
+) {
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the key's identity")
+        .principal;
+    let content = ryeos_node_runtime::identity::GrantContent {
+        identity,
+        label: "family-test".to_owned(),
+        roles: Vec::new(),
+        capabilities: caps
+            .iter()
+            .map(|name| ryeos_node_runtime::identity::GrantCapability {
+                name: name.clone(),
+                scope: scope.clone(),
+                resources: None,
+                pass_on: false,
+            })
+            .collect(),
+        conditions: Vec::new(),
+    };
+    write_local_grant(state, key, &content, GrantExpiry::None);
+}
+
 fn write_local_grant(
     state: &AppState,
     key: &SigningKey,
