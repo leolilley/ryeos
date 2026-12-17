@@ -120,7 +120,7 @@ fn help_with_no_node_selected_leaves_home_empty() {
 const COMMAND_BODY: &str = "tokens:\n- authorize-key\ndescription: Authorize a key for the node\ndispatch:\n  kind: execute_ref\n  execute: service:identity/authorize-key\n";
 
 fn trust_text(key: &Ed25519SigningKey) -> String {
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",

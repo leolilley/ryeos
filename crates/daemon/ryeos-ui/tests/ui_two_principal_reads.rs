@@ -809,10 +809,12 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
     let mut records = records;
     records.push(signer(&root, SignerStatus::Retired));
     records.push(signer(&successor, SignerStatus::Active));
-    Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[succeeded]);
+    Arc::make_mut(&mut state.engine).trust_store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .unwrap()
+    .with_succession_chain(&[succeeded]);
 
     let checkout = tempfile::TempDir::new().unwrap();
     let root_dir = checkout.path().canonicalize().unwrap();

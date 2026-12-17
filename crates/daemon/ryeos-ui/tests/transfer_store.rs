@@ -1523,10 +1523,12 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     );
     record.event = "e".repeat(64);
     records.push(record);
-    Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[]);
+    Arc::make_mut(&mut state.engine).trust_store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .unwrap()
+    .with_succession_chain(&[]);
     let state = Arc::new(state);
     let retired = current(&state, &fixture).await;
     match retired

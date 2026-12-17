@@ -72,7 +72,7 @@ pub fn fingerprint(key: &Ed25519SigningKey) -> String {
 
 pub fn public_b64(key: &Ed25519SigningKey) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 pub fn terms(expires_at: GrantExpiry) -> GrantTerms {

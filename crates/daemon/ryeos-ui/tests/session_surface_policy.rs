@@ -77,7 +77,7 @@ fn a_key_in_no_class_that_is_not_the_operator_opens_nothing() {
         &fp,
         &base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            key.public_key().as_bytes(),
+            key.public_key().raw_bytes(),
         ),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "classless",

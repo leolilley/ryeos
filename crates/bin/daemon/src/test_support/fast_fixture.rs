@@ -403,7 +403,9 @@ pub fn install_signed_bundle_binary(
         Ok(signed_ref) => {
             let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
                 &signed_ref,
-                |candidate| (candidate == signer_fingerprint.as_str()).then_some(signer_key),
+                |candidate| {
+                    (candidate == signer_fingerprint.as_str()).then_some(signer_key.clone())
+                },
                 ryeos_engine::resolution::TrustClass::TrustedBundle,
             )?;
             anyhow::ensure!(
@@ -1112,7 +1114,7 @@ pub fn write_authorized_key_with_capabilities(
         .join("node")
         .join("auth")
         .join("authorized_keys");
-    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+    let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &auth_dir,
         &fp,

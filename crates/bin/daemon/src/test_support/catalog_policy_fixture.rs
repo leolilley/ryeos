@@ -177,7 +177,7 @@ pub fn catalog_policy_entry(authority: &CatalogAuthority<'_>) -> Value {
         "frozen": false,
         "calibration_run_attestation_hash": digest("calibration run"),
         "calibration_execution_environment": calibration_environment(),
-        "qualification_signer_public_key": qualification_signer.as_bytes().to_vec(),
+        "qualification_signer_public_key": qualification_signer.raw_bytes().to_vec(),
         "qualification_signer_fingerprint": lillux::crypto::fingerprint(&qualification_signer),
         "portable_qualification_policy": qualification_source(
             "config:bundle-release/portable-qualification",
@@ -215,7 +215,7 @@ pub fn catalog_policy_entry(authority: &CatalogAuthority<'_>) -> Value {
         "substrate_qualification_verifier_effective_definition_digest": digest("substrate verifier"),
         "substrate_qualification_verifier_artifact_identity": verifier_identity("substrate"),
         "required_substrate_qualification_claims": ["substrate_release_checks_v1"],
-        "substrate_build_signer_public_key": substrate_signer.as_bytes().to_vec(),
+        "substrate_build_signer_public_key": substrate_signer.raw_bytes().to_vec(),
         "substrate_build_signer_fingerprint": lillux::crypto::fingerprint(&substrate_signer),
         "publisher_tool_effective_definition_digest": digest("publisher tool definition"),
         "publisher_tool_artifact_identity_hash": digest("publisher tool artifact"),
