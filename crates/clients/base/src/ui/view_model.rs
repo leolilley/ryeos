@@ -6428,6 +6428,30 @@ mod tests {
         );
     }
 
+    /// The server's late item for a projectless closed thread carries no
+    /// project (a needs-you row, not a running one): both clients draw it under
+    /// "this node", never under the open project.
+    #[test]
+    fn a_late_item_with_no_project_is_drawn_under_this_node_not_the_open_project() {
+        let mut core = core_with_attention();
+        set_surface_project(&mut core, Some("/work/alpha"));
+        let mut late = attention_fixture();
+        late.items = serde_json::from_value(json!([
+            {"id": "candidate:late", "kind": "candidate", "title": "Candidate ready",
+             "tone": "accent", "state": "retained_for_review", "since_ms": 30,
+             "project_root": null,
+             "subject": {"chain_root_id": "c-bare", "thread_id": "t-bare"},
+             "actions": {"open": true, "acknowledge": true}}
+        ]))
+        .unwrap();
+        late.running.items.clear();
+        core.data.attention = Some(late);
+        core.rebuild_overlay_rows();
+        let overlay = overlay_of(&core);
+        assert_eq!(overlay.needs_you.len(), 1);
+        assert_eq!(overlay.needs_you[0].where_, "this node");
+    }
+
     #[test]
     fn the_overlay_selection_stays_valid_when_the_rows_change() {
         let mut core = core_with_attention();
