@@ -92,6 +92,14 @@ pub const PROJECT_APPLY_TEST_CUT_ENV: &str = "RYEOS_PROJECT_APPLY_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const SCHEDULER_RESET_TEST_CUT_ENV: &str = "RYEOS_SCHEDULER_RESET_TEST_CUT";
 
+/// Test-only fault selector for a run that fails after its thread exists. Its
+/// value names the site that fails (`observe`, `settle` or `spawn`); an unset
+/// or unknown value does nothing. Read in-process by the daemon only in a build
+/// with `test-support`, never forwarded into any spawned child environment and
+/// absent from production builds.
+#[cfg(feature = "test-support")]
+pub const CALLER_ERROR_FAULT_TEST_ENV: &str = "RYEOS_CALLER_ERROR_FAULT_TEST";
+
 /// Test-only crash-cut selector for the detached spawn: the boundary after the
 /// reservation is sealed and before the child's birth transaction. Read
 /// in-process by the daemon itself; never forwarded into any spawned child
@@ -681,6 +689,17 @@ mod tests {
             map.get("RYEOS_DIRECTIVE_TEST_BLOCK_AT").map(String::as_str),
             Some("effect_committed")
         );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_caller_error_fault_selector_is_never_forwarded() {
+        let env = EnvContractBuilder::new()
+            .with_base_allowlist(host_env(&[(CALLER_ERROR_FAULT_TEST_ENV, "observe")]))
+            .unwrap()
+            .build();
+        let map: BTreeMap<_, _> = env.into_iter().collect();
+        assert!(!map.contains_key(CALLER_ERROR_FAULT_TEST_ENV));
     }
 
     #[cfg(feature = "crash-qualification-test-support")]

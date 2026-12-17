@@ -1,10 +1,13 @@
 //! A fault seam for end-to-end tests of what a caller is told when a run
 //! fails after its thread exists. It is compiled only under the executor's
-//! `test-support` feature, so no release build contains it, and it is armed
-//! only by a test's own call: nothing in config, environment or a request
-//! selects it.
+//! `test-support` feature, so no release build contains it. The one value it
+//! reads is the daemon's own environment variable
+//! `ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV`, set by a test on the
+//! child daemon it starts; nothing in config or a request selects it. The
+//! value names the site that fails once; an unset or unknown value does
+//! nothing.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The place in a run where an armed fault fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,26 +20,36 @@ pub enum Site {
     Settle,
 }
 
-static ARMED: Mutex<Vec<(Site, String)>> = Mutex::new(Vec::new());
+impl Site {
+    const fn name(self) -> &'static str {
+        match self {
+            Site::Spawn => "spawn",
+            Site::Observe => "observe",
+            Site::Settle => "settle",
+        }
+    }
 
-/// Make the next pass through `site` fail once with `text` as its cause.
-pub fn arm(site: Site, text: &str) {
-    ARMED
-        .lock()
-        .expect("fault seam lock")
-        .push((site, text.to_owned()));
+    const fn fired(self) -> &'static AtomicBool {
+        static SPAWN: AtomicBool = AtomicBool::new(false);
+        static OBSERVE: AtomicBool = AtomicBool::new(false);
+        static SETTLE: AtomicBool = AtomicBool::new(false);
+        match self {
+            Site::Spawn => &SPAWN,
+            Site::Observe => &OBSERVE,
+            Site::Settle => &SETTLE,
+        }
+    }
 }
 
-/// Forget every armed fault.
-pub fn disarm_all() {
-    ARMED.lock().expect("fault seam lock").clear();
-}
+/// The text a fault carries as its cause. A test looks for it to prove the
+/// fault fired and that it did not reach a caller.
+pub const PLANTED_CAUSE: &str = "x98-planted-seam-cause /srv/planted/path";
 
-/// The armed cause for `site`, taken so it fires once.
+/// The planted cause when the selected site is `site`, once.
 pub(crate) fn take(site: Site) -> Option<String> {
-    let mut armed = ARMED.lock().expect("fault seam lock");
-    let at = armed
-        .iter()
-        .position(|(armed_site, _)| *armed_site == site)?;
-    Some(armed.remove(at).1)
+    let selected = std::env::var(ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV).ok()?;
+    if selected != site.name() || site.fired().swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    Some(PLANTED_CAUSE.to_owned())
 }

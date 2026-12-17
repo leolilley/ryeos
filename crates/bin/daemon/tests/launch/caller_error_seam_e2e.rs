@@ -13,11 +13,9 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FAST_FIXTURE_TIME, FastFixture};
-use ryeos_executor::execution::fault_injection::{self, Site};
 use serde_json::{Value, json};
 
 const TOOL: &str = "tool:x98/seam-probe";
-const PLANTED: &str = "x98-planted-seam-cause /srv/planted/path";
 
 fn plant(project: &Path, fixture: &FastFixture) {
     let path = project.join(".ryeos/tools/x98/seam-probe.yaml");
@@ -69,20 +67,6 @@ fn thread_ids(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-async fn run_with_fault(
-    h: &DaemonHarness,
-    project: &Path,
-    site: Site,
-) -> (reqwest::StatusCode, Value) {
-    fault_injection::arm(site, PLANTED);
-    let answer = h
-        .post_execute(TOOL, project.to_str().expect("utf-8 path"), json!({}))
-        .await
-        .expect("post execute");
-    fault_injection::disarm_all();
-    answer
-}
-
 async fn newest_thread_id(h: &DaemonHarness) -> String {
     let (status, listed) = h
         .post_execute(
@@ -115,33 +99,34 @@ async fn diagnostics_reason(h: &DaemonHarness, thread_id: &str) -> Option<String
         .map(str::to_owned)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_fault_after_the_thread_exists_answers_with_its_step_and_no_cause() {
-    let (h, fixture) = DaemonHarness::start_fast()
-        .await
-        .expect("start the fast-fixture daemon");
+async fn start_with_fault(site: &str) -> (DaemonHarness, tempfile::TempDir) {
+    let (h, fixture) = DaemonHarness::start_fast_with(
+        |_state_path, _user_space, _fixture| Ok(()),
+        |command| {
+            command.env(ryeos_app::env_contract::CALLER_ERROR_FAULT_TEST_ENV, site);
+        },
+    )
+    .await
+    .expect("start the fast-fixture daemon");
     let project = tempfile::tempdir().expect("project tempdir");
     plant(project.path(), &fixture);
+    (h, project)
+}
 
-    // The unfaulted run completes, so each failure below is the seam's.
-    let (status, ok) = h
-        .post_execute(
-            TOOL,
-            project.path().to_str().expect("utf-8 path"),
-            json!({}),
-        )
+async fn run(h: &DaemonHarness, project: &Path) -> (reqwest::StatusCode, Value) {
+    h.post_execute(TOOL, project.to_str().expect("utf-8 path"), json!({}))
         .await
-        .expect("post execute");
-    assert!(status.is_success(), "the probe tool runs: {status} {ok}");
+        .expect("post execute")
+}
 
-    for (site, step) in [(Site::Observe, "observe"), (Site::Settle, "settle")] {
-        let (status, answer) = run_with_fault(&h, project.path(), site).await;
-        assert!(!status.is_success(), "{site:?}: {status} {answer}");
-        assert_eq!(
-            answer["code"], "subprocess_run_failed",
-            "{site:?}: {answer}"
-        );
-        assert_eq!(answer["details"]["step"], step, "{site:?}: {answer}");
+#[tokio::test(flavor = "multi_thread")]
+async fn an_observe_or_settle_fault_answers_with_its_step_and_no_cause() {
+    for step in ["observe", "settle"] {
+        let (h, project) = start_with_fault(step).await;
+        let (status, answer) = run(&h, project.path()).await;
+        assert!(!status.is_success(), "{step}: {status} {answer}");
+        assert_eq!(answer["code"], "subprocess_run_failed", "{step}: {answer}");
+        assert_eq!(answer["details"]["step"], step, "{step}: {answer}");
         assert_no_planted_text(&answer);
 
         let thread_id = newest_thread_id(&h).await;
@@ -150,18 +135,21 @@ async fn a_fault_after_the_thread_exists_answers_with_its_step_and_no_cause() {
             .await
             .expect("threads/get");
         assert_no_planted_text(&thread);
+        // The reason is the planted cause: the fault fired.
         let reason = diagnostics_reason(&h, &thread_id)
             .await
-            .unwrap_or_else(|| panic!("{site:?}: no diagnostics reason"));
+            .unwrap_or_else(|| panic!("{step}: no diagnostics reason"));
         assert!(
             reason.contains("x98-planted-seam-cause"),
-            "{site:?}: {reason}"
+            "{step}: {reason}"
         );
     }
+}
 
-    // A panicking spawn task is a join failure: the answer carries no cause
-    // text and the thread is failed.
-    let (status, answer) = run_with_fault(&h, project.path(), Site::Spawn).await;
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spawn_fault_fails_the_thread_and_answers_without_the_cause() {
+    let (h, project) = start_with_fault("spawn").await;
+    let (status, answer) = run(&h, project.path()).await;
     assert!(!status.is_success(), "spawn: {status} {answer}");
     assert_no_planted_text(&answer);
     let thread_id = newest_thread_id(&h).await;
@@ -170,4 +158,7 @@ async fn a_fault_after_the_thread_exists_answers_with_its_step_and_no_cause() {
         .await
         .expect("threads/get");
     assert_no_planted_text(&thread);
+    // The fault fires once, so the first run failing is the fault: the probe
+    // tool itself cannot fail.
+    assert_ne!(thread["thread"]["status"], "completed", "{thread}");
 }
