@@ -39,7 +39,6 @@ fn genesis_states_custody_only_for_a_holder_key() {
 
 #[test]
 fn a_signature_round_trips_through_its_encoding() {
-    use lillux::crypto::Signer as _;
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[4; 32]);
     let signature = key.sign(b"genesis");
     assert_eq!(
