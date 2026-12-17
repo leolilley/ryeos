@@ -40,10 +40,7 @@ fn a_thread_caps_list_is_built_only_at_the_thread_record_sites() {
     let mut found: Vec<String> = Vec::new();
     for path in files {
         let source = std::fs::read_to_string(&path).expect("read source");
-        let body = match source.find("#[cfg(test)]") {
-            Some(at) => &source[..at],
-            None => &source,
-        };
+        let body = &source;
         if body.contains("ThreadCaps::from_minted(") && !body.contains("fn from_minted(") {
             let relative = path
                 .strip_prefix(&crates)
