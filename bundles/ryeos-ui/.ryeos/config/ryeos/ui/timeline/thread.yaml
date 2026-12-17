@@ -31,6 +31,18 @@ lane:
   - {type: activity, state: running, label: Working}
   - {status: running, label: Working}
 
+# The words and tone of each status a thread read returns. A status not listed
+# here is drawn as its raw name, marked unworded.
+statuses:
+  - {status: created, label: Created, tone: neutral}
+  - {status: running, label: Running, tone: accent}
+  - {status: completed, label: Completed, tone: good}
+  - {status: failed, label: Failed, tone: danger}
+  - {status: cancelled, label: Cancelled, tone: warn}
+  - {status: killed, label: Killed, tone: danger}
+  - {status: timed_out, label: Timed out, tone: warn}
+  - {status: continued, label: Continued, tone: neutral}
+
 events:
   # Bookkeeping that contributes no entry, declared deliberately.
   thread_created: [{drop: true}]
