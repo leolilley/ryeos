@@ -360,3 +360,83 @@ fn a_callback_start_is_judged_as_the_jobs_own_key() {
         "launch_grant_missing"
     );
 }
+
+#[test]
+fn every_route_invoker_form_is_still_made_by_its_producer() {
+    // A form whose producer no longer makes it must leave the list, so the
+    // gate never passes a principal nothing produces.
+    let daemon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (prefix, producers) in ROUTE_INVOKER_PRINCIPAL_FORMS {
+        for producer in *producers {
+            let source = std::fs::read_to_string(daemon.join(producer)).unwrap();
+            assert!(
+                source.contains(&format!("\"{prefix}")),
+                "{producer} no longer makes a `{prefix}` principal"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 21, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&holder)
+        .unwrap()
+        .principal;
+    let wanted = [CAPABILITY.to_owned()];
+    assert!(identity_holds(&state, &identity, &wanted, None).unwrap());
+    // Not a capability no grant of the identity holds.
+    let other = ["ryeos.execute.tool.test/other".to_owned()];
+    assert!(!identity_holds(&state, &identity, &other, None).unwrap());
+    // Not through the grant it is told to leave out.
+    assert!(!identity_holds(&state, &identity, &wanted, Some(&holder)).unwrap());
+    // Not another identity's grant.
+    let stranger = lillux::signature::compute_fingerprint(
+        &lillux::crypto::SigningKey::from_bytes(&[22; 32]).verifying_key(),
+    );
+    let stranger = state
+        .engine
+        .trust_store
+        .owner_for(&stranger)
+        .unwrap()
+        .principal;
+    assert!(!identity_holds(&state, &stranger, &wanted, None).unwrap());
+}
+
+#[test]
+fn a_launch_asking_for_a_host_that_enforces_tool_limits_is_refused_where_none_does() {
+    let (_root, _store, state) = state();
+    // The test node runs without an enforcing backend.
+    assert!(!host_enforces_tool_limits(&state));
+    let mut content = direct(&[CAPABILITY]);
+    content.conditions = vec![Condition::HostEnforcesToolLimits {}];
+    let holder = grant(&state, 18, &content, &GrantTerms::for_tests());
+    for facts in [
+        None,
+        Some(RequestFacts {
+            local_socket: true,
+            ..RequestFacts::default()
+        }),
+    ] {
+        match admit_launch(&state, &inputs(&holder, &[CAPABILITY], facts.clone())) {
+            Err(LaunchRefusal::Refused { code, message }) => {
+                assert_eq!(code, "condition_unmet");
+                assert!(
+                    message.contains("host_enforces_tool_limits") && message.contains("absent"),
+                    "{message}"
+                );
+            }
+            other => panic!("{facts:?}: not refused for the absent fact: {other:?}"),
+        }
+    }
+    // The same grant on a host that enforces them.
+    let facts = RequestFacts {
+        host_enforces_tool_limits: true,
+        ..RequestFacts::default()
+    };
+    admit_launch(&state, &inputs(&holder, &[CAPABILITY], Some(facts))).unwrap();
+}

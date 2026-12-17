@@ -1945,12 +1945,13 @@ impl RemoteClient {
             &scopes,
             signed_at,
             &nonce,
+            None,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
         let signature =
             lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
         let mut body = serde_json::json!({
-            "protocol_version": 3,
+            "protocol_version": 4,
             "principal_class": "remote_node",
             "token": token,
             "public_key": public_key,
