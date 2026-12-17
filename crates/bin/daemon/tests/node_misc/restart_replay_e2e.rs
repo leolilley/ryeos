@@ -1,14 +1,18 @@
 //! A signed request captured before a restart is refused after it, and the same
 //! request signed again is accepted. The remembered nonces live in the daemon's
 //! memory, so the refusal is what stands in for them across a restart.
+//!
+//! The wire carries a plain 401 for this refusal, the same as for every other
+//! plain refusal of a signed request, so the test shows the reason by what
+//! differs: the very bytes the node accepted before the restart are refused
+//! after it while still inside the freshness window and with no nonce left to
+//! repeat, and the same request signed again is not.
 
 use std::time::Duration;
 
 use ryeosd::test_support as common;
 
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-
-const PREDATES: &str = "request_predates_node_start";
 
 /// One signed request, held as bytes: what a client on the wire would have
 /// sent, and what anyone who recorded it could send again.
@@ -59,11 +63,8 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
 
     // Before the restart the capture is a fresh request: it passes
     // authentication (whatever the route then does with its body).
-    let (_, before) = send(&h, &captured).await;
-    assert!(
-        !before.contains(PREDATES),
-        "a request signed after the node started is not refused as predating it: {before}"
-    );
+    let (before, body) = send(&h, &captured).await;
+    assert_ne!(before, reqwest::StatusCode::UNAUTHORIZED, "{body}");
 
     // The node starts within the capture's own second when the machine is fast;
     // the freshness rule works in whole seconds, so let the second turn.
@@ -71,19 +72,16 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
     h.restart().await.expect("restart the node");
 
     let (status, replayed) = send(&h, &captured).await;
-    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED, "{replayed}");
-    assert!(
-        replayed.contains(PREDATES),
-        "the replayed capture is refused as predating the start: {replayed}"
+    assert_eq!(
+        status,
+        reqwest::StatusCode::UNAUTHORIZED,
+        "the replayed capture is refused: {replayed}"
     );
 
     // Signed again after the restart, the same request is not refused for that.
     let again = capture(&h, path, body);
-    let (_, fresh) = send(&h, &again).await;
-    assert!(
-        !fresh.contains(PREDATES),
-        "a request signed after the restart is not refused as predating it: {fresh}"
-    );
+    let (fresh, body) = send(&h, &again).await;
+    assert_ne!(fresh, reqwest::StatusCode::UNAUTHORIZED, "{body}");
 
     h.stop_gracefully().await.expect("final stop");
 }
@@ -109,7 +107,7 @@ async fn a_captured_execute_request_is_refused_after_a_restart_and_accepted_sign
 async fn a_captured_offline_operation_submit_is_refused_after_a_restart() {
     // The submit route is authenticated like any other, so a capture of it
     // meets the same refusal before its body is read. The body here is not a
-    // request the node would queue; the proof is that the replay never gets as
-    // far as judging it.
+    // request the node would queue: the proof is that the replay is stopped at
+    // authentication, where the unsent body is never judged.
     replay_across_a_restart("/offline-operations", serde_json::json!({})).await;
 }
