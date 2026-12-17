@@ -201,22 +201,28 @@ pub(crate) fn take_seat_project(
     take_read_project(caller, state, params)
 }
 
-/// The registered checkout `given` names, resolved the way the gate's
-/// `project` resolver resolves it. A path that exposes the node's own app
-/// root is refused whether or not it is registered; one that does not
-/// resolve or that no registration lists is not found.
+/// The registered checkout `given` names, read by the one read the gate's
+/// `project` resolver uses. A path that exposes the node's own app root is
+/// refused whether or not it is registered; a path that is not canonical is
+/// refused typed; one that does not resolve or that no registration lists
+/// is not found.
 fn open_registered(state: &AppState, given: &str) -> Result<ReadProject, HandlerError> {
-    let canonical = std::fs::canonicalize(given).map_err(|_| HandlerError::NotFound)?;
-    ryeos_app::project_root_guard::refuse_node_internal_project_root_for_app(
-        &canonical,
-        &state.config.app_root,
-    )
-    .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))?;
-    let registered = ryeos_app::live_project_path::read_identity_for_checkout(state, &canonical)
-        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
-    if registered.is_none() {
-        return Err(HandlerError::NotFound);
-    }
+    use ryeos_app::live_project_path::{NamedCheckout, read_named_checkout};
+    // A path that exposes the node's own app root is refused as such, before
+    // and whatever the registry says of it.
+    let resolved = std::fs::canonicalize(given).map_err(|_| HandlerError::NotFound)?;
+    refuse_node_root(state, &resolved)?;
+    let canonical = match read_named_checkout(state, Path::new(given))
+        .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
+    {
+        NamedCheckout::Registered { canonical, .. } => canonical,
+        NamedCheckout::NotCanonical => return Err(not_canonical()),
+        NamedCheckout::Unresolved | NamedCheckout::Unregistered => {
+            return Err(HandlerError::NotFound);
+        }
+    };
+    // Opened with no link followed: the directory at the canonical path the
+    // gate judged, or nothing.
     let directory = lillux::PinnedDirectory::open(&canonical)
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
         .ok_or(HandlerError::NotFound)?;
@@ -224,6 +230,25 @@ fn open_registered(state: &AppState, given: &str) -> Result<ReadProject, Handler
         canonical,
         directory,
     })
+}
+
+fn refuse_node_root(state: &AppState, canonical: &Path) -> Result<(), HandlerError> {
+    ryeos_app::project_root_guard::refuse_node_internal_project_root_for_app(
+        canonical,
+        &state.config.app_root,
+    )
+    .map_err(|error| HandlerError::Forbidden(format!("{error:#}")))
+}
+
+fn not_canonical() -> HandlerError {
+    HandlerError::Structured {
+        code: "project_path_not_canonical".to_owned(),
+        status: 400,
+        body: serde_json::json!({
+            "error": "`project_path` must be the checkout's canonical path, with no symbolic link or `.`/`..` step",
+            "error_code": "project_path_not_canonical",
+        }),
+    }
 }
 
 #[cfg(test)]

@@ -44,15 +44,15 @@ fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
 /// way a handler opens it. A path that does not resolve, or that no single
 /// registration lists, is absent; a registry the node cannot read is `Err`.
 fn project(state: &AppState, path: &str) -> Result<RecordOwner, String> {
-    let Ok(canonical) = std::fs::canonicalize(path) else {
-        return Ok(RecordOwner::Absent);
-    };
+    use ryeos_app::live_project_path::{NamedCheckout, read_named_checkout};
     Ok(
-        match ryeos_app::live_project_path::read_identity_for_checkout(state, &canonical)
-            .map_err(internal)?
-        {
-            Some(identity) => RecordOwner::Owned(identity.owner().clone()),
-            None => RecordOwner::Absent,
+        match read_named_checkout(state, std::path::Path::new(path)).map_err(internal)? {
+            NamedCheckout::Registered { identity, .. } => {
+                RecordOwner::Owned(identity.owner().clone())
+            }
+            NamedCheckout::Unresolved
+            | NamedCheckout::NotCanonical
+            | NamedCheckout::Unregistered => RecordOwner::Absent,
         },
     )
 }

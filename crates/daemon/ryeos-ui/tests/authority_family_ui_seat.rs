@@ -40,7 +40,8 @@ const BY_THREAD: [(&str, &str); 3] = [
 const BY_PROJECT: [&str; 2] = ["ui/ryeos-ui/files/list", "ui/ryeos-ui/files/tree"];
 
 /// Services over the caller's own records.
-const OF_CALLER: [&str; 4] = [
+const OF_CALLER: [&str; 5] = [
+    "ui/ryeos-ui/config/get",
     "ui/ryeos-ui/work/list",
     "ui/ryeos-ui/node/activity",
     "ui/ryeos-ui/projects/list",
@@ -374,6 +375,23 @@ async fn check_the_family() {
             cell(&family, &family.any, service, project_params(&unregistered)).await,
             "stopped:not_found",
             "{service}: a folder no registration lists is not found to any scope",
+        );
+        // A link to a registered checkout is not its canonical path: the gate
+        // and the handler judge only the path itself, so no link can point
+        // the handler at a checkout other than the one the gate judged.
+        let links = tempfile::tempdir().expect("a folder");
+        let link = links.path().join("project-a");
+        std::os::unix::fs::symlink(family.project_of_a.path(), &link).unwrap();
+        assert_eq!(
+            cell(
+                &family,
+                &family.any,
+                service,
+                json!({"root": "project", "project_path": link.to_str().unwrap()}),
+            )
+            .await,
+            "stopped:project_path_not_canonical",
+            "{service}: a link to a registered checkout is refused, typed",
         );
     }
 
