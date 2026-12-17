@@ -1275,7 +1275,7 @@ mod tests {
                 s("audience"),
             );
             assert_eq!(hash, s("content_hash"), "{}", s("name"));
-            let sig = lillux::crypto::Signer::sign(&key, hash.as_bytes());
+            let sig = key.sign(hash.as_bytes());
             assert_eq!(
                 base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()),
                 s("signature"),
@@ -1976,7 +1976,7 @@ mod tests {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(client_key, content_hash.as_bytes());
+        let sig = client_key.sign(content_hash.as_bytes());
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
 
         let mut headers = axum::http::HeaderMap::new();
@@ -2157,7 +2157,7 @@ mod tests {
             &forwarding_key_id,
             forwarding_site_id,
         );
-        let signature = lillux::crypto::Signer::sign(forwarding_key, content_hash.as_bytes());
+        let signature = forwarding_key.sign(content_hash.as_bytes());
         headers.insert(
             "x-ryeos-forwarding-key-id",
             forwarding_key_id.parse().unwrap(),

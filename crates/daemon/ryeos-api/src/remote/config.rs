@@ -659,7 +659,7 @@ pub fn write_remote_pin(
         .find(|(existing, _)| *existing == path)
     {
         Some((existing, bytes)) => {
-            let verifying = node_key.verifying_key();
+            let verifying = node_key.public_key();
             parse_remote_pin(&existing, &bytes, &verifying)
                 .map(|record| record.pinned_at)
                 .unwrap_or_else(|_| lillux::time::iso8601_now())
@@ -1010,7 +1010,7 @@ pub fn decode_signing_key(input: &str) -> Result<lillux::crypto::PublicKey> {
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid signing_key: {detail}"),
         },
     )?;
-    key
+    Ok(key)
 }
 
 #[cfg(test)]

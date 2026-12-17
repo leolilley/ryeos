@@ -299,7 +299,7 @@ pub fn write_declaration(
         .with_context(|| format!("open machine declaration directory {}", dir.display()))?;
     let _lock = directory.lock_exclusive()?;
     let path = machine_declaration_path(app_root, &declaration.label);
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let mut declared_at = None;
     for (existing, bytes) in read_record_files(&dir)? {
         let Ok(record) = parse_record(&existing, &bytes, &verifying) else {

@@ -311,9 +311,7 @@ impl KeySigner {
 
 impl ryeos_state::Signer for KeySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        lillux::crypto::Signer::sign(&self.key, data)
-            .to_bytes()
-            .to_vec()
+        self.key.sign(data).to_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
@@ -944,7 +942,7 @@ impl HostedClient {
             self.audience
         );
         let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-        let signature = lillux::crypto::Signer::sign(&self.operator, content_hash.as_bytes());
+        let signature = self.operator.sign(content_hash.as_bytes());
         let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
         let key_id = format!("fp:{}", fingerprint(&self.operator));
         let forwarding_key_id = format!("fp:{}", fingerprint(&self.origin_node));
@@ -953,8 +951,7 @@ impl HostedClient {
             self.audience, self.origin_site_id
         );
         let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-        let forwarding_signature =
-            lillux::crypto::Signer::sign(&self.origin_node, forwarded_hash.as_bytes());
+        let forwarding_signature = self.origin_node.sign(forwarded_hash.as_bytes());
         let response = self
             .http
             .post(format!("{}{path}", self.base))

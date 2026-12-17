@@ -316,7 +316,7 @@ fn decode_node_key(input: &str) -> Result<PublicKey> {
             KeyRefusal::Invalid(detail) => anyhow::anyhow!("invalid ed25519 public key: {detail}"),
         },
     )?;
-    key
+    Ok(key)
 }
 
 /// What the operator asks a descriptor to say.
@@ -422,7 +422,7 @@ pub fn build_signed_descriptor(
             public_key: format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(identity.verifying_key().as_bytes())
+                    .encode(identity.verifying_key().raw_bytes())
             ),
             fingerprint: identity.fingerprint().to_string(),
         },

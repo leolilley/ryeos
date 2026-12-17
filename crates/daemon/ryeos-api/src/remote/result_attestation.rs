@@ -80,7 +80,7 @@ pub fn attest(
     let signer = identity.principal_id();
     let result_digest = result_digest(body)?;
     let hash = statement_hash(&signer, request_digest, item_ref, &result_digest)?;
-    let signature = Signer::sign(identity.signing_key(), hash.as_bytes());
+    let signature = identity.signing_key().sign(hash.as_bytes());
     let attestation = serde_json::json!({
         "schema": ATTESTATION_SCHEMA,
         "signer": signer,

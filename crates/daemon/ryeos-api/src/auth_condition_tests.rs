@@ -68,7 +68,7 @@ fn send(
         nonce,
         &state.identity.principal_id(),
     );
-    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    let signature = key.sign(content_hash.as_bytes());
     let mut headers = axum::http::HeaderMap::new();
     headers.insert("x-ryeos-key-id", format!("fp:{fp}").parse().unwrap());
     headers.insert("x-ryeos-timestamp", timestamp.parse().unwrap());

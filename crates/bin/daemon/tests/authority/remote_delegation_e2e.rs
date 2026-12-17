@@ -459,10 +459,7 @@ impl Pair {
         let to_sign = format!(
             "ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}"
         );
-        let signature = lillux::crypto::Signer::sign(
-            primary,
-            lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes(),
-        );
+        let signature = primary.sign(lillux::cas::sha256_hex(to_sign.as_bytes()).as_bytes());
         let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
         let key_id = format!("fp:{}", fingerprint(primary));
         let forwarding_key_id = format!("fp:{}", fingerprint(&origin_node));
@@ -470,10 +467,8 @@ impl Pair {
         let forwarded = format!(
             "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{site}"
         );
-        let forwarding_signature = lillux::crypto::Signer::sign(
-            &origin_node,
-            lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes(),
-        );
+        let forwarding_signature =
+            origin_node.sign(lillux::cas::sha256_hex(forwarded.as_bytes()).as_bytes());
         let mut request = self
             .http
             .post(format!("http://{}{path}", self.hosted.bind))

@@ -366,7 +366,7 @@ async fn post_forwarded(
     let to_sign =
         format!("ryeos-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}");
     let content_hash = lillux::cas::sha256_hex(to_sign.as_bytes());
-    let signature = lillux::crypto::Signer::sign(operator, content_hash.as_bytes());
+    let signature = operator.sign(content_hash.as_bytes());
     let signature_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
     let key_id = format!("fp:{}", fingerprint(operator));
     let forwarding_key_id = format!("fp:{}", fingerprint(origin_node));
@@ -375,7 +375,7 @@ async fn post_forwarded(
         "ryeos-forwarded-request-v1\nPOST\n{path}\n{body_hash}\n{timestamp}\n{nonce}\n{audience}\n{key_id}\n{signature_b64}\n{forwarding_key_id}\n{origin_site_id}"
     );
     let forwarded_hash = lillux::cas::sha256_hex(forwarded.as_bytes());
-    let forwarding_signature = lillux::crypto::Signer::sign(origin_node, forwarded_hash.as_bytes());
+    let forwarding_signature = origin_node.sign(forwarded_hash.as_bytes());
     let mut request = reqwest::Client::new()
         .post(format!("{base}{path}"))
         .header("content-type", "application/json")

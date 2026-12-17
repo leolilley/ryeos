@@ -236,7 +236,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     let foreign = Ed25519SigningKey::from_seed(&[5; 32]);
     let body = serde_json::from_slice::<serde_json::Value>(&document).unwrap()["body"].clone();
     let canonical = lillux::canonical_json(&body).unwrap();
-    let signature = lillux::crypto::Signer::sign(&foreign, canonical.as_bytes());
+    let signature = foreign.sign(canonical.as_bytes());
     let foreign_document = serde_json::json!({
         "body": body,
         "signature": format!("ed25519:{}", base64_standard(&signature.to_bytes())),

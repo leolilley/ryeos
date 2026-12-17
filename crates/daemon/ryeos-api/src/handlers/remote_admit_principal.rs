@@ -67,7 +67,7 @@ struct SignedClaim<'a> {
 fn public_key_text(key: &lillux::crypto::PublicKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.raw_bytes())
     )
 }
 
@@ -148,7 +148,7 @@ fn cosigned_claim_body(
         "signature": claim.signature,
         "forwarding_key_id": key_id,
         "forwarding_signature":
-            base64::engine::general_purpose::STANDARD.encode(cosignature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(cosignature.as_bytes()),
     });
     if let Some(label) = label {
         body["label"] = Value::String(label.to_owned());

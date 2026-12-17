@@ -86,7 +86,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     })?;
     if let Some(input) = req.expected_signing_key.as_deref() {
         let asserted_key = decode_expected_signing_key(input)?;
-        if asserted_key.as_bytes() != expected_key.as_bytes() {
+        if asserted_key.raw_bytes() != expected_key.raw_bytes() {
             return Err(refuse(
                 "expected_signing_key_mismatch",
                 409,

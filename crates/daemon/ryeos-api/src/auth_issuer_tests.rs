@@ -159,7 +159,7 @@ fn admit(
         nonce,
         &state.identity.principal_id(),
     );
-    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    let signature = key.sign(content_hash.as_bytes());
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         "x-ryeos-key-id",
@@ -408,7 +408,7 @@ fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_
         "b-unresolved",
         &state.identity.principal_id(),
     );
-    let signature = lillux::crypto::Signer::sign(&b, content_hash.as_bytes());
+    let signature = b.sign(content_hash.as_bytes());
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(
         "x-ryeos-key-id",

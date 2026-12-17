@@ -271,7 +271,7 @@ pub(crate) async fn stage_entries<S: BlobSource>(
     use ryeos_node::bundle_staging as staging;
 
     let node_key = state.identity.signing_key();
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let caps = stage_caps(&state.node_policy)?;
     let requested_by = actor.strip_prefix("fp:").unwrap_or(actor).to_owned();
     let declared_bytes = entries

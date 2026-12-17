@@ -625,7 +625,7 @@ fn authority_measure_handler(
                 "substrate_qualification_verifier_effective_definition_digest": substrate_measured.qualification_verifier_effective_definition_digest,
                 "substrate_qualification_verifier_artifact_identity": substrate_measured.qualification_verifier_artifact_identity,
                 "required_substrate_qualification_claims": substrate_measured.required_qualification_claims,
-                "substrate_build_signer_public_key": substrate_build_signer.verifying_key.to_bytes(),
+                "substrate_build_signer_public_key": substrate_build_signer.verifying_key.raw_bytes(),
                 "substrate_build_signer_fingerprint": request.substrate_build_signer_fingerprint,
                 "publisher_tool_effective_definition_digest": publisher_tool.effective_definition_digest,
                 "publisher_tool_artifact_identity_hash": publisher_tool.artifact_identity_hash,
@@ -1770,7 +1770,7 @@ async fn run_authority_calibration(
         }
         fn sign(&self, data: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as _;
-            self.0.signing_key().sign(data).to_bytes().to_vec()
+            self.0.signing_key().sign(data).as_bytes().to_vec()
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
             self.0.verifying_key().clone()

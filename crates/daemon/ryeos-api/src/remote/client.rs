@@ -1997,8 +1997,7 @@ impl RemoteClient {
             &nonce,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
-        let signature =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
+        let signature = self.identity.signing_key().sign(content_hash.as_bytes());
         let mut body = serde_json::json!({
             "protocol_version": 3,
             "principal_class": "remote_node",
@@ -2310,8 +2309,7 @@ impl RemoteClient {
             &nonce,
             &self.audience,
         );
-        let sig =
-            lillux::crypto::Signer::sign(self.identity.signing_key(), content_hash.as_bytes());
+        let sig = self.identity.signing_key().sign(content_hash.as_bytes());
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
 
         let key_id = self.identity.principal_id();
@@ -2333,10 +2331,9 @@ impl RemoteClient {
                     &forwarding_key_id,
                     forwarding_site_id,
                 );
-                let signature = lillux::crypto::Signer::sign(
-                    forwarding_identity.signing_key(),
-                    forwarding_content_hash.as_bytes(),
-                );
+                let signature = forwarding_identity
+                    .signing_key()
+                    .sign(forwarding_content_hash.as_bytes());
                 Some(ForwardingHeaders {
                     key_id: forwarding_key_id,
                     site_id: forwarding_site_id.to_string(),
