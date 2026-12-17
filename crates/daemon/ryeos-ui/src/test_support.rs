@@ -209,17 +209,21 @@ pub fn register_operator_checkout(
     identity
 }
 
-/// The host folders registered in the private registry of the principal a
-/// [`live_shipped_presentation`] seat names.
-pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
-    let principal = operator_launch_context(state).fingerprint;
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+/// The operator's own store: a seat bound to the operator key reads and
+/// writes the local registry, not a hosted principal's.
+async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPrincipalStore {
+    ryeos_app::principal::PrincipalStore::locked_principal(
         &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+        ryeos_app::principal::LOCAL_PRINCIPAL_ID,
+    )
+    .await
+    .unwrap()
+}
+
+/// The host folders registered in the registry a
+/// [`live_shipped_presentation`] seat reads: the operator's own.
+pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
+    let store = operator_seat_store(state).await;
     let projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     projects
@@ -229,20 +233,11 @@ pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-/// Append `project_root` to the private registry of the principal a
-/// [`live_shipped_presentation`] seat names and return its local id.
-/// Registration through `projects/add` is the operator's own seat's act, so
-/// a hosted-lane seat's registry is seeded here.
+/// Append `project_root` to the registry a [`live_shipped_presentation`]
+/// seat reads, the operator's own, and return its local id.
 pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Path) -> String {
-    let principal = operator_launch_context(state).fingerprint;
     let project_root = project_root.canonicalize().unwrap();
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
-        &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+    let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());

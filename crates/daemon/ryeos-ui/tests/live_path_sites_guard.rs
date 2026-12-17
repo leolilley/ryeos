@@ -38,10 +38,6 @@ const MUST_ADMIT: &[&str] = &[
 /// Files that name a live source without a key-supplied path, with why.
 const NEEDS_NO_ADMISSION: &[(&str, &str)] = &[
     (
-        "crates/daemon/ryeos-ui/src/session_root_policy.rs",
-        "names no project: it resolves the class's bundle Surfaces with no project root",
-    ),
-    (
         "crates/daemon/ryeos-api/src/routes/invokers/dispatch_invocation.rs",
         "route-authored: the project path is in the operator-signed route's own source_config, and only its `${path.*}` captures can vary it; no key names it",
     ),

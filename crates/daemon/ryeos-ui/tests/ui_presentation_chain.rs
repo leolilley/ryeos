@@ -703,9 +703,8 @@ async fn one_session_drives_every_presentation_step_through_the_real_handlers() 
 
     // projects/open: a registered project opens its own Surface in seat A.
     let second_project = tempfile::TempDir::new().expect("second project");
-    // Registering a host folder through `projects/add` is the operator's own
-    // seat's act, so the hosted-lane session principal's registry is seeded
-    // directly.
+    // The seat is the operator's, so it reads the operator's own registry;
+    // the fixture seeds it directly.
     let local_id = test_state::add_fixture_project(&state, second_project.path()).await;
     let project_opened = admit(
         &chain,
