@@ -384,7 +384,9 @@ pub fn admit_key(state: &AppState, key: &lillux::crypto::SigningKey, scopes: &[&
     let vk = key.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
-    ryeos_node_runtime::identity::create_authorized_key_toml(
+    // Written as the fixture of a claimed token, wildcard names included: a
+    // test admits a key holding a family of capabilities by one name.
+    ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
         &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
@@ -404,6 +406,7 @@ pub fn admit_key(state: &AppState, key: &lillux::crypto::SigningKey, scopes: &[&
             ..ryeos_node_runtime::identity::GrantTerms::for_tests()
         },
         state.identity.signing_key(),
+        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )
     .expect("admitted grant");
     if fp.starts_with("fp:") {

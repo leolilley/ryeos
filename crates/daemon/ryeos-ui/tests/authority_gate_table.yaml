@@ -335,6 +335,14 @@ probes:
   differs: false
   why: ''
   changes_with: ''
+- callee: launch_authority::delegated_capabilities
+  probe: none
+  none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate judges the result with the one check of the acting key's live grant
+  today: {}
+  after: {}
+  differs: false
+  why: ''
+  changes_with: ''
 - callee: lifecycle_commands::require_operator_key_for_node_files
   probe: crates/bin/cli/src/client_key/gate_probe_tests.rs
   setup: 'cases: the key RYEOS_CLIENT_KEY selects; the check is client_key::require_operator_key, run for a command that acts on the node''s files'
@@ -351,14 +359,6 @@ probes:
   differs: true
   why: 'the key kind check is deleted (decision 202): each lifecycle verb becomes a command item judged by the capability its item requires (AR-40c), and the node-files commands by the capability and the on-the-machine condition (AR-13)'
   changes_with: AR-13, AR-40c
-- callee: launch_authority::delegated_capabilities
-  probe: none
-  none: filters a launch's capability list to the part a caller can lend; it reads no caller and no credential, and the launch gate judges the result with the one check of the acting key's live grant
-  today: {}
-  after: {}
-  differs: false
-  why: ''
-  changes_with: ''
 - callee: offline_operation::HandlerContext::operator_authorized
   probe: crates/daemon/ryeos-node/src/offline_operation/apply/tests/gate_probe.rs
   setup: 'cases: the signer of the offline request a handler applies'
@@ -409,7 +409,7 @@ probes:
   changes_with: AR-5
 - callee: service_gate::judge
   probe: none
-  none: 'the service gate judges the caller''s grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator''s stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row''s over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs'
+  none: the service gate judges the caller's grant through Authorizer::check over CallerGrant::at_gate, live and on a stopped node alike (a stopped-node call is judged from the local operator's stored grant); no service declares an owner yet, so its answer per grant shape is the Authorizer::authorize row's over the same handed-on names; its scope, resource and condition cases are in crates/engine/ryeos-executor/src/service_gate_tests.rs and crates/engine/ryeos-runtime/src/grant_check_tests.rs
   today: {}
   after: {}
   differs: false

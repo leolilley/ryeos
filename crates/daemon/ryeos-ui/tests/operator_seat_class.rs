@@ -97,6 +97,14 @@ fn answer_code(answer: &str) -> Option<&str> {
         .and_then(|rest| rest.split(':').next())
 }
 
+/// Whether a seat's answer refuses it for no longer being the operator's:
+/// the service's operator check, or the Surface policy, which opens a
+/// Surface for the node's operator alone, refusing the seat first.
+fn refused_as_not_the_operator(answer: &str) -> bool {
+    answer_code(answer) == Some("service_refused")
+        || answer.contains("surface_not_in_session_policy")
+}
+
 /// The scopes a seat minted through the real launch path holds for these
 /// tests: execution and item reads, and no live-project write.
 fn real_seat_scopes() -> Vec<String> {
@@ -224,15 +232,13 @@ async fn an_operator_seat_stops_holding_once_the_operator_is_reconfigured() {
         &lillux::crypto::SigningKey::from_bytes(&[0x77; 32]),
     );
     let after = approvals(&state, &own).await;
-    assert_eq!(
-        answer_code(&after),
-        Some("service_refused"),
+    assert!(
+        refused_as_not_the_operator(&after),
         "the open seat is refused by the operator check at its next read: {after}"
     );
     let decline_after = decline(&state, &own).await;
-    assert_eq!(
-        answer_code(&decline_after),
-        Some("service_refused"),
+    assert!(
+        refused_as_not_the_operator(&decline_after),
         "the same seat's Decline is refused by the operator check: {decline_after}"
     );
 }
