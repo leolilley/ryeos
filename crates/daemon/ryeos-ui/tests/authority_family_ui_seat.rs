@@ -94,7 +94,7 @@ fn ui_services() -> Vec<(String, Value)> {
             (id, body.get("schema").cloned().unwrap_or(Value::Null))
         })
         .collect();
-    services.sort();
+    services.sort_by(|left, right| left.0.cmp(&right.0));
     services
 }
 
