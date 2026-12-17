@@ -84,7 +84,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     };
     let identity = caller.require_identity(&state)?;
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
-        owner: Some(identity.clone()),
+        owner: caller.list_owner(&state)?,
         project_roots: project_root.clone().map(|root| vec![root]),
         // A seat is the UI's own session thread, not work.
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
@@ -278,7 +278,8 @@ pub async fn handle_approval_history(
         Some("current") => caller.project_query_identity()?,
         _ => None,
     };
-    let identity = caller.require_identity(&state)?;
+    // A key that acts for no identity is refused by cause before any read.
+    caller.require_identity(&state)?;
     let cursor = match params.get("cursor") {
         None | Some(Value::Null) => ryeos_app::state_store::ApprovalHistoryCursor::default(),
         Some(Value::String(text)) => serde_json::from_str(text).map_err(|_| {
@@ -295,7 +296,7 @@ pub async fn handle_approval_history(
     };
     // The caller's own threads, newest first; a page of them is read per call.
     let scope = ryeos_app::thread_lifecycle::ThreadListFilter {
-        owner: Some(identity),
+        owner: caller.list_owner(&state)?,
         project_roots: project_root.map(|root| vec![root]),
         exclude_kinds: vec![crate::handlers::ui_seat::seat_kind(&state)?],
         ..Default::default()

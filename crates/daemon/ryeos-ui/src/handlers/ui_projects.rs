@@ -2820,6 +2820,7 @@ mod tests {
             .unwrap();
         let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
             principal_id: key.to_owned(),
+            every_owner: false,
         };
         let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
             .expect("the owning identity resolves its work");
@@ -2854,6 +2855,7 @@ mod tests {
             .unwrap();
         let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
             principal_id: key.to_owned(),
+            every_owner: false,
         };
         std::sync::Arc::make_mut(&mut state.engine).trust_store = trust;
         let by_c = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")

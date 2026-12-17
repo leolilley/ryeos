@@ -157,6 +157,7 @@ impl CompiledRouteInvocation for CompiledBrowserChainTailInvocation {
         // and an unauthorized chain are the same answer.
         let caller = SeatCaller::Direct {
             principal_id: session.principal_id.clone(),
+            every_owner: false,
         };
         let subjects = crate::thread_authorization::authorize_exact_thread_subjects_for(
             &ctx.state,

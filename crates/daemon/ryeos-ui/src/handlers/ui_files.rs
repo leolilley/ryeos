@@ -580,6 +580,7 @@ mod tests {
 
         let other = crate::seat_auth::SeatCaller::Direct {
             principal_id: "fp:not-the-operator".to_owned(),
+            every_owner: false,
         };
         for root in ["project", "project_ai"] {
             let refused = resolve_allowed_root(root, &other, Some(named), &app_root)
@@ -592,6 +593,7 @@ mod tests {
 
         let operator_seat = crate::seat_auth::SeatCaller::Direct {
             principal_id: operator.principal_id(),
+            every_owner: false,
         };
         resolve_allowed_root("project", &operator_seat, Some(named), &app_root)
             .expect("the operator's seat may name a project");

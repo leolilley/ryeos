@@ -107,6 +107,7 @@ pub fn per_shape(
     );
     let seat = ryeos_ui::seat_auth::SeatCaller::Direct {
         principal_id: context.fingerprint.clone(),
+        every_owner: false,
     };
     let seat_cell = match ryeos_ui::seat_auth::require_local_operator_seat(&seat, context, state) {
         Ok(()) => "admit".to_owned(),

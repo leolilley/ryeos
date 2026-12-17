@@ -423,6 +423,9 @@ pub enum SeatCaller {
     /// and the owner of what it names before the handler runs.
     Direct {
         principal_id: String,
+        /// The gate admitted the call at scope any: its reads reach every
+        /// owner's records, not only the caller identity's.
+        every_owner: bool,
     },
 }
 
@@ -433,7 +436,7 @@ impl SeatCaller {
     pub fn principal_id(&self) -> &str {
         match self {
             Self::Attachment(attachment) => &attachment.compiled_binding.binding.principal_id,
-            Self::Direct { principal_id } => principal_id,
+            Self::Direct { principal_id, .. } => principal_id,
         }
     }
 
@@ -448,6 +451,22 @@ impl SeatCaller {
             &state.engine.trust_store,
             self.principal_id(),
         )
+    }
+
+    /// The owner a list of the caller's records is filtered to: `None` when
+    /// the gate admitted the call at scope any (every owner's records),
+    /// else the caller's own identity. The one list filter of the seat
+    /// services; no handler filters by owner any other way.
+    pub fn list_owner(
+        &self,
+        state: &AppState,
+    ) -> Result<Option<ryeos_state::principal_id::PrincipalId>, HandlerError> {
+        match self {
+            Self::Direct {
+                every_owner: true, ..
+            } => Ok(None),
+            _ => self.require_identity(state).map(Some),
+        }
     }
 
     /// Exact descriptor-rooted project access with its owner retained.  This
@@ -506,6 +525,7 @@ pub fn require_seat_caller(
     ctx.require_verified()?;
     Ok(SeatCaller::Direct {
         principal_id: ctx.fingerprint.clone(),
+        every_owner: ctx.gate_reaches_every_owner(),
     })
 }
 
@@ -689,10 +709,12 @@ mod tests {
             HandlerContext::new("fp:".to_string() + &"ab".repeat(32), vec!["*".into()], true);
         let signed = SeatCaller::Direct {
             principal_id: stranger.fingerprint.clone(),
+            every_owner: false,
         };
         assert!(require_local_operator_seat(&signed, &stranger, &state).is_err());
         let signed_operator = SeatCaller::Direct {
             principal_id: operator_principal,
+            every_owner: false,
         };
         require_local_operator_seat(&signed_operator, &operator_ctx, &state)
             .expect("the configured operator passes as a signed caller");
