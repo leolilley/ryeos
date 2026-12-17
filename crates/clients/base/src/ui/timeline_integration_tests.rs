@@ -52,12 +52,17 @@ fn the_web_layout_draws_the_integrated_candidate_as_one_row() {
     let layout = timeline_layout(&items(), "T-1", Vec::new());
     assert_eq!(layout.entries.len(), 1, "{:?}", layout.entries);
     match &layout.entries[0] {
-        RyeosTimelineEntryVm::Line { primary, meta, .. } => {
-            assert!(primary.starts_with("candidate "), "{primary}");
-            let drawn = format!("{primary} {}", meta.as_deref().unwrap_or(""));
-            assert!(drawn.contains("integrated"), "{drawn}");
+        RyeosTimelineEntryVm::Pair {
+            summary,
+            meta,
+            state,
+            ..
+        } => {
+            assert_eq!(summary, "candidate 00000000");
+            assert_eq!(meta.as_deref(), Some("integrated_clean"));
+            assert_eq!(state.as_deref(), Some("integrated"));
         }
-        other => panic!("expected a line, got {other:?}"),
+        other => panic!("expected a pair row, got {other:?}"),
     }
 }
 
