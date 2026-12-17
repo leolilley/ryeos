@@ -20,7 +20,7 @@ fn signed(body: &str) -> (String, lillux::signature::SignatureHeader) {
     assert!(lillux::signature::verify_signature(
         &header.content_hash,
         &header.signature_b64,
-        &key.verifying_key()
+        &key.public_key()
     ));
     (document, header)
 }

@@ -517,7 +517,7 @@ fn signed_reissuance(body: &ReissuanceBody, key: &Ed25519SigningKey) -> Vec<u8> 
         request: None,
         signature: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ),
     })
     .unwrap()
@@ -530,7 +530,7 @@ fn operator_reissue_anchor_opens_only_with_its_present_verified_document() {
     // tampered bytes before any account read or repair.
     let operator = Ed25519SigningKey::from_seed(&[5; 32]);
     let foreign_operator = Ed25519SigningKey::from_seed(&[6; 32]);
-    let operator_fingerprint = ryeos_engine::trust::compute_fingerprint(&operator.verifying_key());
+    let operator_fingerprint = ryeos_engine::trust::compute_fingerprint(&operator.public_key());
     let node_fingerprint = "e".repeat(64);
     let mut f = Fixture::new();
     f.publish(f.debit).unwrap();
@@ -582,7 +582,7 @@ fn operator_reissue_anchor_opens_only_with_its_present_verified_document() {
     let verify = |current: &AccountRedo, key: &Ed25519SigningKey, fingerprint: &str| {
         verify_reissue_anchor_document(
             onboarding(),
-            &OperatorLineage::single(fingerprint, &key.verifying_key()),
+            &OperatorLineage::single(fingerprint, &key.public_key()),
             &node_fingerprint,
             &f.issuance(),
             current,

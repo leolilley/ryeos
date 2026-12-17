@@ -320,7 +320,7 @@ pub fn record_not_reapplied(
     if entries.is_empty() {
         return Ok(());
     }
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let mut by_section: BTreeMap<String, NotReappliedSection> =
         read_not_reapplied_at(&not_reapplied_path(app_root), &verifying)?
             .into_iter()
@@ -397,7 +397,7 @@ pub fn write_acceptances(
     accepted: &[AcceptedSection],
     request_digest: &str,
 ) -> Result<Vec<ShippedAcceptance>> {
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let recorded: BTreeSet<String> =
         read_not_reapplied_at(&not_reapplied_path(app_root), &verifying)?
             .into_iter()
@@ -563,7 +563,7 @@ mod tests {
         sections: &[&str],
         shipped: &BTreeMap<String, Value>,
     ) -> Result<Vec<ShippedAcceptance>> {
-        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.verifying_key())?;
+        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.public_key())?;
         let names: Vec<String> = sections.iter().map(|name| (*name).to_owned()).collect();
         let plan = plan_acceptances(record.as_ref(), &names, shipped)?;
         write_acceptances(root, node, &plan, &format!("sha256:{}", "7".repeat(64)))
@@ -576,11 +576,10 @@ mod tests {
         operator: &BTreeSet<String>,
         shipped: &BTreeMap<String, Value>,
     ) -> Vec<String> {
-        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.verifying_key())
+        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.public_key())
             .unwrap()
             .unwrap();
-        let acceptances =
-            read_acceptances_at(&acceptances_path(root), &node.verifying_key()).unwrap();
+        let acceptances = read_acceptances_at(&acceptances_path(root), &node.public_key()).unwrap();
         pending_sections(
             &record,
             acceptances.as_ref(),
@@ -689,7 +688,7 @@ mod tests {
             pending_now(root.path(), &node, &shipped_now, &none, &shipped_now),
             ["isolation"]
         );
-        let record = read_not_reapplied_at(&not_reapplied_path(root.path()), &node.verifying_key())
+        let record = read_not_reapplied_at(&not_reapplied_path(root.path()), &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(record.sections.len(), 2);
@@ -726,7 +725,7 @@ mod tests {
         let (root, node) = node_with_record(&shipped);
         let shipped_now = values(&[("isolation", shipped)]);
         accept(root.path(), &node, &["isolation"], &shipped_now).unwrap();
-        let record = read_acceptances_at(&acceptances_path(root.path()), &node.verifying_key())
+        let record = read_acceptances_at(&acceptances_path(root.path()), &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -775,9 +774,9 @@ mod tests {
         let shipped = json!({ "lane": "enforced" });
         let (root, node) = node_with_record(&shipped);
         let path = not_reapplied_path(root.path());
-        assert!(read_not_reapplied_at(&path, &key(2).verifying_key()).is_err());
+        assert!(read_not_reapplied_at(&path, &key(2).public_key()).is_err());
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("isolation", "isolatioN")).unwrap();
-        assert!(read_not_reapplied_at(&path, &node.verifying_key()).is_err());
+        assert!(read_not_reapplied_at(&path, &node.public_key()).is_err());
     }
 }

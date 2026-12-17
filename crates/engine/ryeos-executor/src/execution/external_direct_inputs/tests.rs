@@ -21,7 +21,7 @@ fn signed_protocol() -> (VerifiedProtocol, String) {
     assert!(lillux::signature::verify_signature(
         &header.content_hash,
         &header.signature_b64,
-        &key.verifying_key(),
+        &key.public_key(),
     ));
     let protocol = VerifiedProtocol {
         canonical_ref: "protocol:test/direct".into(),

@@ -52,7 +52,7 @@ fn outcome(fx: &Fixture) -> String {
 
 fn local_client_grant(fx: &Fixture, key: &Ed25519SigningKey) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
     let directory = authorized_keys_dir(fx.path());
     reconcile_authorized_key_toml_scopes(
         &directory,
@@ -76,7 +76,7 @@ fn local_client_grant(fx: &Fixture, key: &Ed25519SigningKey) -> String {
 
 fn remote_node_grant(fx: &Fixture, key: &Ed25519SigningKey) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,

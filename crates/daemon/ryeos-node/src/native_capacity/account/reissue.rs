@@ -1015,11 +1015,11 @@ mod controls {
             ReissueIdentity {
                 signer: DocumentSigner::Operator(&self.operator),
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &self.operator.verifying_key(),
+                    &self.operator.public_key(),
                 ),
                 lineage: OperatorLineage::single(
-                    &ryeos_engine::trust::compute_fingerprint(&self.operator.verifying_key()),
-                    &self.operator.verifying_key(),
+                    &ryeos_engine::trust::compute_fingerprint(&self.operator.public_key()),
+                    &self.operator.public_key(),
                 ),
                 node_fingerprint: "c".repeat(64),
                 policy: self.policy.clone(),
@@ -1350,7 +1350,7 @@ mod controls {
             request: None,
             signature: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
             ),
         })
         .unwrap();
@@ -1447,13 +1447,13 @@ mod controls {
         let signature =
             crate::offline_operation::contract::decode_signature(&document.signature).unwrap();
         assert!(
-            node.verifying_key()
+            node.public_key()
                 .verify(canonical.as_bytes(), &signature)
                 .is_ok()
         );
         assert!(
             f.operator
-                .verifying_key()
+                .public_key()
                 .verify(canonical.as_bytes(), &signature)
                 .is_err()
         );

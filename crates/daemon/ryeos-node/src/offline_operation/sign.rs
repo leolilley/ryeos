@@ -128,7 +128,7 @@ pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) ->
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
-        signer_fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+        signer_fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
         signer_grant_digest,
         signer_origin_site_id,
         operation: draft.operation,
@@ -188,7 +188,7 @@ mod tests {
         );
         delivery
             .request
-            .verify_signature(&key.verifying_key())
+            .verify_signature(&key.public_key())
             .unwrap();
     }
 

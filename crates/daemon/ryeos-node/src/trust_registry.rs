@@ -655,7 +655,7 @@ pub fn record_init_signers(
         let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key);
         let steps = plan(
             &Change::Pin {
-                key: *key,
+                key: key.clone(),
                 label: label.clone(),
                 role: *role,
                 scope: scope.clone(),
@@ -895,7 +895,7 @@ mod tests {
         let dir = root.path().join(".ryeos/node/identity");
         std::fs::create_dir_all(&dir).unwrap();
         let node = lillux::crypto::create_signing_key(&dir.join("private_key.pem")).unwrap();
-        let node_vk = node.verifying_key();
+        let node_vk = node.public_key();
         let doc = serde_json::json!({
             "kind": "identity/v1",
             "principal_id": format!("fp:{}", ryeos_engine::trust::compute_fingerprint(&node_vk)),
@@ -956,7 +956,7 @@ mod tests {
                 record,
             }
         };
-        let change = pin(vk.verifying_key(), project_scope("own:p"));
+        let change = pin(vk.public_key(), project_scope("own:p"));
         let Err(refused) = plan(
             &change,
             &[],
@@ -1028,10 +1028,10 @@ mod tests {
         let l = lock(root.path());
         let official = Ed25519SigningKey::from_seed(&[11u8; 32]);
         let _official = ryeos_engine::trust::treat_as_official(
-            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+            &ryeos_engine::trust::compute_fingerprint(&official.public_key()),
         );
         install_bundle_signed_by(root.path(), &node, "core", &official);
-        let change = pin_publisher(development_key().verifying_key());
+        let change = pin_publisher(development_key().public_key());
 
         let error = apply_change(root.path(), &l, &actor(&node, "r1"), &change).unwrap_err();
         assert!(
@@ -1051,7 +1051,7 @@ mod tests {
         assert!(!ran, "a refused pin runs nothing before the write");
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
-            &development_key().verifying_key()
+            &development_key().public_key()
         )));
     }
 
@@ -1061,7 +1061,7 @@ mod tests {
         let l = lock(root.path());
         let official = Ed25519SigningKey::from_seed(&[13u8; 32]);
         let _official = ryeos_engine::trust::treat_as_official(
-            &ryeos_engine::trust::compute_fingerprint(&official.verifying_key()),
+            &ryeos_engine::trust::compute_fingerprint(&official.public_key()),
         );
         install_bundle_signed_by(root.path(), &node, "core", &official);
         std::fs::write(
@@ -1073,7 +1073,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin_publisher(development_key().verifying_key()),
+            &pin_publisher(development_key().public_key()),
         )
         .unwrap_err();
         assert!(
@@ -1082,7 +1082,7 @@ mod tests {
         );
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert!(!store.is_trusted(&ryeos_engine::trust::compute_fingerprint(
-            &development_key().verifying_key()
+            &development_key().public_key()
         )));
     }
 
@@ -1100,7 +1100,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin_publisher(development_key().verifying_key()),
+            &pin_publisher(development_key().public_key()),
         )
         .unwrap();
         assert_eq!(out.events_written, 1);
@@ -1115,7 +1115,7 @@ mod tests {
             root.path(),
             &l,
             &actor(&node, "r1"),
-            &pin_publisher(development_key().verifying_key()),
+            &pin_publisher(development_key().public_key()),
         )
         .unwrap();
         assert_eq!(out.events_written, 1);
@@ -1125,7 +1125,7 @@ mod tests {
     fn trust_pin_writes_signed_record_and_event() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let out = apply_change(
             root.path(),
             &l,
@@ -1142,7 +1142,7 @@ mod tests {
     fn an_authoring_key_holds_only_the_authoring_scope() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let fp = ryeos_engine::trust::compute_fingerprint(&vk);
         let pin_authoring = |scope: SignerScope| Change::Pin {
             key: vk,
@@ -1207,7 +1207,7 @@ mod tests {
     fn trust_pin_is_idempotent_for_same_key_role_scope() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         apply_change(
             root.path(),
             &l,
@@ -1229,7 +1229,7 @@ mod tests {
     fn trust_pin_refuses_existing_different_scope() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         apply_change(
             root.path(),
             &l,
@@ -1255,7 +1255,7 @@ mod tests {
     fn trust_revoke_is_terminal_and_retire_then_pin_is_refused() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let fp = ryeos_engine::trust::compute_fingerprint(&vk);
         apply_change(
             root.path(),
@@ -1304,7 +1304,7 @@ mod tests {
     fn rerun_after_event_before_record_completes_the_record() {
         let (root, node) = node_setup();
         let l = lock(root.path());
-        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).verifying_key();
+        let vk = Ed25519SigningKey::from_seed(&[9u8; 32]).public_key();
         let fp = ryeos_engine::trust::compute_fingerprint(&vk);
         apply_change(
             root.path(),
@@ -1510,7 +1510,7 @@ composed_value_contract:
             l,
             &actor(node, "pin-publisher"),
             &Change::Pin {
-                key: publisher.verifying_key(),
+                key: publisher.public_key(),
                 label: "publisher".into(),
                 role: SignerRole::Publisher,
                 scope: SignerScope::publisher_default(),
@@ -1534,7 +1534,7 @@ composed_value_contract:
         let (root, node) = node_setup();
         let l = lock(root.path());
         let publisher = Ed25519SigningKey::from_seed(&[31; 32]);
-        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.public_key());
         pin_publisher_key(root.path(), &l, &node, &publisher);
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
@@ -1583,7 +1583,7 @@ composed_value_contract:
         let (root, node) = node_setup();
         let l = lock(root.path());
         let publisher = Ed25519SigningKey::from_seed(&[32; 32]);
-        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.public_key());
         pin_publisher_key(root.path(), &l, &node, &publisher);
         let registered = bundle_tree(root.path(), "registered", &publisher);
         register(root.path(), &node, "registered", &registered);
@@ -1627,12 +1627,12 @@ composed_value_contract:
         let l = lock(root.path());
         let old = Ed25519SigningKey::from_seed(&[33; 32]);
         let new = Ed25519SigningKey::from_seed(&[34; 32]);
-        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.public_key());
         pin_publisher_key(root.path(), &l, &node, &old);
         let bundle = bundle_tree(root.path(), "held", &old);
         register(root.path(), &node, "held", &bundle);
         let statement =
-            SuccessionStatement::new(&old_fp, &new.verifying_key(), "2026-12-01T00:00:00Z")
+            SuccessionStatement::new(&old_fp, &new.public_key(), "2026-12-01T00:00:00Z")
                 .render_signed(&old)
                 .unwrap();
 
@@ -1652,7 +1652,7 @@ composed_value_contract:
         let item = bundle.join(".ryeos/items/one.yaml");
         assert!(digests_of(&item).is_subset(&holdings_of(root.path(), &old_fp)));
         assert!(store.retired_holds(&old_fp, &whole_digest(&item)));
-        let new_fp = ryeos_engine::trust::compute_fingerprint(&new.verifying_key());
+        let new_fp = ryeos_engine::trust::compute_fingerprint(&new.public_key());
         assert!(
             !ryeos_engine::trust::holdings_dir(root.path())
                 .join(format!("{new_fp}.yaml"))
@@ -1666,15 +1666,15 @@ composed_value_contract:
     }
 
     fn signed_succession(old: &Ed25519SigningKey, new: &Ed25519SigningKey) -> String {
-        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
-        SuccessionStatement::new(&old_fp, &new.verifying_key(), "2026-12-01T00:00:00Z")
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.public_key());
+        SuccessionStatement::new(&old_fp, &new.public_key(), "2026-12-01T00:00:00Z")
             .render_signed(old)
             .unwrap()
     }
 
     fn succeed(old: &Ed25519SigningKey, statement: String) -> Change {
         Change::Succeed {
-            old_fingerprint: ryeos_engine::trust::compute_fingerprint(&old.verifying_key()),
+            old_fingerprint: ryeos_engine::trust::compute_fingerprint(&old.public_key()),
             statement,
         }
     }
@@ -1713,7 +1713,7 @@ composed_value_contract:
         let to_c = signed_succession(&a, &c);
         apply_change(root.path(), &l, &actor(&node, "a-to-b"), &succeed(&a, to_b)).unwrap();
 
-        let c_fp = ryeos_engine::trust::compute_fingerprint(&c.verifying_key());
+        let c_fp = ryeos_engine::trust::compute_fingerprint(&c.public_key());
         assert_refused_writing_nothing(
             root.path(),
             &l,
@@ -1773,7 +1773,7 @@ composed_value_contract:
             &l,
             &actor(&node, "retire-b"),
             &Change::Retire {
-                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.verifying_key()),
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.public_key()),
             },
         )
         .unwrap();
@@ -1799,7 +1799,7 @@ composed_value_contract:
             &l,
             &actor(&node, "retire"),
             &Change::Retire {
-                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.verifying_key()),
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.public_key()),
             },
         )
         .unwrap();
@@ -1830,7 +1830,7 @@ composed_value_contract:
             &l,
             &actor(&node, "pin"),
             &Change::Pin {
-                key: a.verifying_key(),
+                key: a.public_key(),
                 label: "acme".into(),
                 role: SignerRole::Publisher,
                 scope: scope.clone(),
@@ -1845,8 +1845,8 @@ composed_value_contract:
         )
         .unwrap();
         let store = TrustStore::load_node_registry(root.path()).unwrap();
-        let b_fp = ryeos_engine::trust::compute_fingerprint(&b.verifying_key());
-        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.verifying_key());
+        let b_fp = ryeos_engine::trust::compute_fingerprint(&b.public_key());
+        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.public_key());
         let new = store.signer(&b_fp).unwrap();
         assert_eq!(new.role, SignerRole::Publisher);
         assert_eq!(new.scope, scope);
@@ -1863,8 +1863,8 @@ composed_value_contract:
         let b = Ed25519SigningKey::from_seed(&[49; 32]);
         let forger = Ed25519SigningKey::from_seed(&[50; 32]);
         pin_publisher_key(root.path(), &l, &node, &a);
-        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.verifying_key());
-        let statement = SuccessionStatement::new(&a_fp, &b.verifying_key(), "2026-12-01T00:00:00Z");
+        let a_fp = ryeos_engine::trust::compute_fingerprint(&a.public_key());
+        let statement = SuccessionStatement::new(&a_fp, &b.public_key(), "2026-12-01T00:00:00Z");
 
         let unsigned = serde_yaml::to_string(&statement).unwrap();
         let forged = statement.render_signed(&forger).unwrap();
@@ -1888,9 +1888,7 @@ composed_value_contract:
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert!(
             store
-                .signer(&ryeos_engine::trust::compute_fingerprint(
-                    &b.verifying_key()
-                ))
+                .signer(&ryeos_engine::trust::compute_fingerprint(&b.public_key()))
                 .is_none()
         );
         assert_eq!(store.signer(&a_fp).unwrap().status, SignerStatus::Active);
@@ -1909,7 +1907,7 @@ composed_value_contract:
             &l,
             &actor(&node, "revoke"),
             &Change::Revoke {
-                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.verifying_key()),
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&a.public_key()),
             },
         )
         .unwrap();
@@ -1935,7 +1933,7 @@ composed_value_contract:
             &l,
             &actor(&node, "revoke-b"),
             &Change::Revoke {
-                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.verifying_key()),
+                fingerprint: ryeos_engine::trust::compute_fingerprint(&b.public_key()),
             },
         )
         .unwrap();
@@ -1949,9 +1947,7 @@ composed_value_contract:
         let store = TrustStore::load_node_registry(root.path()).unwrap();
         assert_eq!(
             store
-                .signer(&ryeos_engine::trust::compute_fingerprint(
-                    &a.verifying_key()
-                ))
+                .signer(&ryeos_engine::trust::compute_fingerprint(&a.public_key()))
                 .unwrap()
                 .status,
             SignerStatus::Active
@@ -1994,7 +1990,7 @@ composed_value_contract:
         let (root, node) = node_setup();
         let l = lock(root.path());
         let publisher = Ed25519SigningKey::from_seed(&[35; 32]);
-        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&publisher.public_key());
         pin_publisher_key(root.path(), &l, &node, &publisher);
         let bundle = bundle_tree(root.path(), "held", &publisher);
         register(root.path(), &node, "held", &bundle);
@@ -2042,7 +2038,7 @@ composed_value_contract:
         let (root, node) = node_setup();
         let l = lock(root.path());
         for i in 0..3u8 {
-            let vk = Ed25519SigningKey::from_seed(&[20 + i; 32]).verifying_key();
+            let vk = Ed25519SigningKey::from_seed(&[20 + i; 32]).public_key();
             apply_change(
                 root.path(),
                 &l,
@@ -2056,7 +2052,7 @@ composed_value_contract:
         assert_eq!(view.signed_at.len(), 3);
         assert!(view.signed_at.iter().all(|at| !at.is_empty()));
         let first = ryeos_engine::trust::compute_fingerprint(
-            &Ed25519SigningKey::from_seed(&[20u8; 32]).verifying_key(),
+            &Ed25519SigningKey::from_seed(&[20u8; 32]).public_key(),
         );
         assert_eq!(view.pinned_at(&first), Some(view.signed_at[0].clone()));
     }

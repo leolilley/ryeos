@@ -769,7 +769,7 @@ impl StagingArea {
             ));
         }
         record.validate()?;
-        let verifying = node_key.verifying_key();
+        let verifying = node_key.public_key();
 
         let _lock = self
             .directory
@@ -999,12 +999,12 @@ mod tests {
         .unwrap();
         assert!(!committed.already_staged);
         let read = area
-            .read(&committed.bundle.record.tree_digest, &node.verifying_key())
+            .read(&committed.bundle.record.tree_digest, &node.public_key())
             .unwrap();
         assert_eq!(read.record, committed.bundle.record);
         assert!(read.tree().join("f.txt").is_file());
         assert_eq!(read.record.evidence.len(), 1);
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
     }
 
     #[test]
@@ -1027,7 +1027,7 @@ mod tests {
         )
         .unwrap();
         assert!(again.already_staged);
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
         assert_eq!(
             entries(&area).len(),
             1,
@@ -1050,15 +1050,15 @@ mod tests {
         let digest = committed.bundle.record.tree_digest.clone();
 
         // Another node's key does not verify it.
-        assert!(area.read(&digest, &key(2).verifying_key()).is_err());
-        assert!(area.list(&key(2).verifying_key()).unwrap().is_empty());
+        assert!(area.read(&digest, &key(2).public_key()).is_err());
+        assert!(area.list(&key(2).public_key()).unwrap().is_empty());
 
         // An edit to the body breaks the signed content hash.
         let path = committed.bundle.dir.join(RECORD_FILE);
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("\"demo\"", "\"other\"")).unwrap();
-        assert!(area.read(&digest, &node.verifying_key()).is_err());
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
+        assert!(area.read(&digest, &node.public_key()).is_err());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
     }
 
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
         .unwrap();
         std::fs::write(committed.bundle.dir.join("note.json"), b"{\"x\":1}").unwrap();
         assert!(
-            area.read(&committed.bundle.record.tree_digest, &node.verifying_key())
+            area.read(&committed.bundle.record.tree_digest, &node.public_key())
                 .is_err()
         );
     }
@@ -1089,8 +1089,8 @@ mod tests {
         let orphan = area.root().join("c".repeat(64));
         std::fs::create_dir_all(orphan.join(TREE_DIR)).unwrap();
         std::fs::write(orphan.join(TREE_DIR).join("f.txt"), b"x").unwrap();
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
-        assert!(area.read(&"c".repeat(64), &node.verifying_key()).is_err());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
+        assert!(area.read(&"c".repeat(64), &node.public_key()).is_err());
 
         stage(
             &area,
@@ -1100,7 +1100,7 @@ mod tests {
         )
         .unwrap();
         assert!(!orphan.exists(), "the orphan tree was not cleaned");
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 1);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 1);
     }
 
     #[test]
@@ -1135,10 +1135,10 @@ mod tests {
         assert_eq!(refused.code(), "bundle_stage_node_count_cap");
 
         // Nothing was cut: every earlier stage still verifies whole.
-        let held = area.list(&node.verifying_key()).unwrap();
+        let held = area.list(&node.public_key()).unwrap();
         assert_eq!(held.len(), 3);
         for stage in held {
-            area.read(&stage.record.tree_digest, &node.verifying_key())
+            area.read(&stage.record.tree_digest, &node.public_key())
                 .unwrap();
             assert!(stage.tree().join("f.txt").is_file());
         }
@@ -1165,7 +1165,7 @@ mod tests {
         assert_eq!(refused.code(), "bundle_stage_key_count_cap");
         assert_eq!(refused.status(), 429);
         stage(&area, &node, &caps, record("three", "bb", 3)).unwrap();
-        assert_eq!(area.list(&node.verifying_key()).unwrap().len(), 3);
+        assert_eq!(area.list(&node.public_key()).unwrap().len(), 3);
     }
 
     #[test]
@@ -1178,10 +1178,10 @@ mod tests {
             ..StagingCaps::TEST_GENEROUS
         };
         let refused = area
-            .check_admission(&caps, "aa", 11, &node.verifying_key())
+            .check_admission(&caps, "aa", 11, &node.public_key())
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_node_bytes_cap");
-        area.check_admission(&caps, "aa", 10, &node.verifying_key())
+        area.check_admission(&caps, "aa", 10, &node.public_key())
             .unwrap();
     }
 
@@ -1365,7 +1365,7 @@ mod tests {
         // by them. A fresh node simply has none.
         let dir = tempfile::tempdir().unwrap();
         let area = StagingArea::open(dir.path()).unwrap();
-        assert!(area.list(&key(1).verifying_key()).unwrap().is_empty());
+        assert!(area.list(&key(1).public_key()).unwrap().is_empty());
     }
 
     const UMASK_CHILD: &str = "RYEOS_STAGING_UMASK_CHILD";

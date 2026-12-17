@@ -13351,7 +13351,7 @@ recording_depth: {depth}\n"
         };
         let body = depth_body(required);
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         ryeos_state::objects::AdmittedLaunchCapsule {
             schema: ryeos_state::objects::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION,
             kind: "admitted_launch_capsule".to_owned(),
@@ -13415,8 +13415,8 @@ recording_depth: {depth}\n"
     ) -> ryeos_engine::engine::Engine {
         let signers = key
             .map(|key| ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             })
             .into_iter()

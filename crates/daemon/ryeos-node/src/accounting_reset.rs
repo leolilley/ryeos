@@ -714,7 +714,7 @@ mod tests {
     }
 
     fn fp(key: &Ed25519SigningKey) -> String {
-        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+        ryeos_engine::trust::compute_fingerprint(&key.public_key())
     }
 
     fn header(version: i32, application_id: i32) -> Vec<u8> {
@@ -972,8 +972,8 @@ mod tests {
         assert_eq!(record.body.old_schema, 7);
         let canonical =
             lillux::canonical_json(&serde_json::to_value(&record.body).unwrap()).unwrap();
-        let node_key = fixture.node.verifying_key();
-        let operator_key = fixture.operator.verifying_key();
+        let node_key = fixture.node.public_key();
+        let operator_key = fixture.operator.public_key();
         let operator_fp = fp(&fixture.operator);
         let lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
             ensure!(fingerprint == operator_fp, "not this node's operator");

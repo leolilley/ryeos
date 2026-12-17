@@ -6285,7 +6285,7 @@ channel: inherited_unix_socket\n  channel_env: RYEOS_SESSION_FD\n  framing: u32_
 wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
         );
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let mut capsule = capsule_fixture(&retained_program_fixture("/fixture/worker.yaml", 'a'));
         let ryeos_state::objects::AdmittedLaunchArtifactIdentity::DirectItemExecutor {
             protocol_ref,
@@ -6348,8 +6348,8 @@ wire_protocol: fixture.session\n  wire_version: 1\n  max_frame_bytes: 4096\n"
         state.engine = Arc::new((*state.engine).clone().with_node_trust_store(
             ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
-                    fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                    verifying_key: key.public_key(),
                     label: None,
                 },
             ]),

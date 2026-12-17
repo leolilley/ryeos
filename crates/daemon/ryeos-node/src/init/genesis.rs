@@ -39,7 +39,7 @@ pub fn write_node_genesis(
     genesis: &NodeGenesis,
 ) -> Result<()> {
     genesis.validate()?;
-    if let Some(recorded) = read_node_genesis(app_root, &node_key.verifying_key())? {
+    if let Some(recorded) = read_node_genesis(app_root, &node_key.public_key())? {
         if &recorded == genesis {
             return Ok(());
         }
@@ -123,7 +123,7 @@ fn write_genesis_grant(
 ) -> Result<()> {
     let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
     let key_b64 =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes());
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes());
     ryeos_node_runtime::identity::write_authorized_key_toml(
         authorized_keys_dir,
         &fingerprint,
@@ -198,7 +198,7 @@ pub fn write_genesis_grants(
     }
     write_genesis_grant(
         authorized_keys_dir,
-        &node_key.verifying_key(),
+        &node_key.public_key(),
         &genesis.node.identity,
         &genesis.node.role,
         Vec::new(),
@@ -251,7 +251,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
     }
     let holder_rule =
         first_holder_custody_rule(&read_installed_role(first.app_root, &roles.first_holder)?)?;
-    let node_fp = compute_fingerprint(&first.node_key.verifying_key());
+    let node_fp = compute_fingerprint(&first.node_key.public_key());
     let mut holders = vec![(*first.holder_key, first.holder_custody)];
     holders.extend(
         first
@@ -379,9 +379,6 @@ fn parse_holder_public_key(bytes: &[u8]) -> Result<PublicKey> {
     let key = PublicKey::from_public_key_pem(pem).map_err(|error| {
         anyhow::anyhow!("genesis_holder_key_invalid: not an Ed25519 SPKI public key PEM: {error}")
     })?;
-    if key.is_weak() {
-        bail!("genesis_holder_key_invalid: the key is a small-order Ed25519 point");
-    }
     Ok(key)
 }
 

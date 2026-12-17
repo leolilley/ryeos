@@ -372,7 +372,7 @@ pub fn refresh_publications(
     };
     let publications = PublicationsReport::observe(
         app_root,
-        &signing_key.verifying_key(),
+        &signing_key.public_key(),
         daily_byte_cap,
         lillux::time::unix_secs_now(),
     );
@@ -597,7 +597,7 @@ impl NodeCapabilityReport {
             signer: format!("fp:{}", self.node_fingerprint),
             report: self,
             digest,
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 
@@ -1406,7 +1406,7 @@ mod tests {
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed = PublicationsReport::observe(
             directory.path(),
-            &key.verifying_key(),
+            &key.public_key(),
             1 << 20,
             1_800_000_000,
         );
@@ -1495,7 +1495,7 @@ mod tests {
         std::fs::write(store.join(format!("{}.json", "1".repeat(32))), "unsigned").unwrap();
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[5; 32]);
         let observed =
-            PublicationsReport::observe(directory.path(), &key.verifying_key(), 1, 1_800_000_000);
+            PublicationsReport::observe(directory.path(), &key.public_key(), 1, 1_800_000_000);
         assert!(observed.store_error.is_some());
         assert!(observed.live.is_empty());
     }

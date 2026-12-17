@@ -50,7 +50,7 @@ pub fn local_operator(app_root: &Path) -> anyhow::Result<Option<(String, PublicK
     let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?;
     Ok(Some((
         operator.fingerprint().to_owned(),
-        *operator.verifying_key(),
+        operator.verifying_key().clone(),
     )))
 }
 

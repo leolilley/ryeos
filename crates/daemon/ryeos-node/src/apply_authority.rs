@@ -83,9 +83,9 @@ impl DocumentSigner<'_> {
     /// signature records none.
     pub fn operator_fingerprint(&self) -> Option<String> {
         match self {
-            Self::Operator(key) => Some(ryeos_engine::trust::compute_fingerprint(
-                &key.verifying_key(),
-            )),
+            Self::Operator(key) => {
+                Some(ryeos_engine::trust::compute_fingerprint(&key.public_key()))
+            }
             Self::Request { request, .. } => Some(request.body.signer_fingerprint.clone()),
             Self::Node(_) => None,
         }
@@ -220,8 +220,8 @@ pub(crate) fn test_request(
     SignedRequest::sign(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
-            node_fingerprint: ryeos_engine::trust::compute_fingerprint(&node.verifying_key()),
-            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&signer.verifying_key()),
+            node_fingerprint: ryeos_engine::trust::compute_fingerprint(&node.public_key()),
+            signer_fingerprint: ryeos_engine::trust::compute_fingerprint(&signer.public_key()),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: operation.to_owned(),
@@ -245,7 +245,7 @@ mod tests {
     }
 
     fn fp(key: &Ed25519SigningKey) -> String {
-        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+        ryeos_engine::trust::compute_fingerprint(&key.public_key())
     }
 
     fn request(
@@ -290,7 +290,7 @@ mod tests {
         let (node, operator) = (key(1), key(2));
         let lookup = |f: &str| -> Result<PublicKey> {
             if f == fp(&operator) {
-                Ok(operator.verifying_key())
+                Ok(operator.public_key())
             } else {
                 bail!("unknown operator")
             }
@@ -303,7 +303,7 @@ mod tests {
                 request_digest: request.digest().unwrap()
             }
         );
-        let node_public = node.verifying_key();
+        let node_public = node.public_key();
         let claimed = fp(&operator);
         let established = verify(
             &canonical,
@@ -321,12 +321,12 @@ mod tests {
         let (node, operator, stranger) = (key(1), key(2), key(3));
         let lookup = |f: &str| -> Result<PublicKey> {
             if f == fp(&operator) {
-                Ok(operator.verifying_key())
+                Ok(operator.public_key())
             } else {
                 bail!("unknown operator")
             }
         };
-        let node_public = node.verifying_key();
+        let node_public = node.public_key();
         let claimed = fp(&operator);
         // Signed by a key the node does not know as its operator.
         let by_stranger = request(&node, &stranger, "node.capacity.reissue");
@@ -360,9 +360,9 @@ mod tests {
         let (node, operator, other_node) = (key(1), key(2), key(4));
         let lookup = |f: &str| -> Result<PublicKey> {
             assert_eq!(f, fp(&operator));
-            Ok(operator.verifying_key())
+            Ok(operator.public_key())
         };
-        let node_public = node.verifying_key();
+        let node_public = node.public_key();
         let claimed = fp(&operator);
         let good = request(&node, &operator, "node.capacity.reissue");
         let (canonical, signature, authority, _) = sign_under(&node, &good);
@@ -417,7 +417,7 @@ mod tests {
     fn the_node_alone_form_is_refused_unless_the_document_accepts_it() {
         let node = key(1);
         let lookup = |_: &str| -> Result<PublicKey> { bail!("no operators") };
-        let node_public = node.verifying_key();
+        let node_public = node.public_key();
         let signer = DocumentSigner::Node(&node);
         let signature = signer.sign(b"body");
         let authority = signer.authority().unwrap();

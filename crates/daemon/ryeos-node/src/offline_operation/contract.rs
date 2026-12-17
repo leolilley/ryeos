@@ -62,21 +62,22 @@ pub fn digest_of<T: Serialize>(value: &T) -> Result<String> {
     Ok(lillux::sha256_hex(&canonical_bytes(value)?))
 }
 
-pub fn encode_signature(signature: &Signature) -> String {
+pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
-pub fn decode_signature(encoded: &str) -> Result<Signature> {
+pub fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
     let encoded = encoded
         .strip_prefix("ed25519:")
         .context("signature is not `ed25519:<base64>`")?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .context("signature is not base64")?;
-    Signature::from_slice(&bytes).context("signature is not an Ed25519 signature")
+    lillux::crypto::KeySignature::from_bytes(&bytes)
+        .context("signature is not an Ed25519 signature")
 }
 
 /// An instant in the one encoding Lillux emits, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -580,7 +581,7 @@ mod tests {
         let pretty = serde_json::to_vec_pretty(&request).unwrap();
         let reparsed = SignedRequest::parse(&pretty).unwrap();
         assert_eq!(request.digest().unwrap(), reparsed.digest().unwrap());
-        reparsed.verify_signature(&key.verifying_key()).unwrap();
+        reparsed.verify_signature(&key.public_key()).unwrap();
     }
 
     #[test]
@@ -588,7 +589,7 @@ mod tests {
         let key = lillux::crypto::generate_signing_key();
         let mut request = SignedRequest::sign(body(), &key).unwrap();
         request.body.operation = "node.reset.authorization".to_owned();
-        assert!(request.verify_signature(&key.verifying_key()).is_err());
+        assert!(request.verify_signature(&key.public_key()).is_err());
     }
 
     #[test]

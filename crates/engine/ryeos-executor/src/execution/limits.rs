@@ -989,7 +989,7 @@ mod tests {
         key: &lillux::crypto::Ed25519SigningKey,
     ) -> Vec<ryeos_engine::trust::TrustedSignerEntry> {
         use base64::Engine as _;
-        let verifying_key = key.verifying_key();
+        let verifying_key = key.public_key();
         vec![ryeos_engine::trust::TrustedSignerEntry {
             fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
             public_key: format!(
@@ -1044,17 +1044,17 @@ mod tests {
         let operator = Ed25519SigningKey::from_seed(&[2u8; 32]);
         let authoring = Ed25519SigningKey::from_seed(&[3u8; 32]);
         let trust = TrustStore::from_registry(
-            node.verifying_key(),
+            node.public_key(),
             vec![
                 SignerRecord::new(
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                     "operator",
                     SignerRole::Operator,
                     SignerScope::operator_default(),
                     SignerStatus::Active,
                 ),
                 SignerRecord::new(
-                    &authoring.verifying_key(),
+                    &authoring.public_key(),
                     "authoring",
                     SignerRole::Authoring,
                     SignerScope::authoring_default(),
@@ -1082,8 +1082,7 @@ mod tests {
         .content_hash;
 
         // The operator's project: an endorser endorses only projects it owns.
-        let operator_fingerprint =
-            lillux::signature::compute_fingerprint(&operator.verifying_key());
+        let operator_fingerprint = lillux::signature::compute_fingerprint(&operator.public_key());
         let operator_owner = ryeos_engine::trust::SuccessionGraph::default()
             .ownership_of(&operator_fingerprint)
             .unwrap()
@@ -1094,7 +1093,7 @@ mod tests {
 
         // The signer list a launch of this project carries right now.
         let launch_entries = || {
-            let ledger = EndorsementLedger::load(&app_root, &node.verifying_key()).unwrap();
+            let ledger = EndorsementLedger::load(&app_root, &node.public_key()).unwrap();
             let frozen = trust
                 .clone()
                 .with_endorsement_index(EndorsementIndex::build(&ledger, &trust).unwrap());
@@ -1117,12 +1116,12 @@ mod tests {
             "unendorsed: a machine draft sets no limits"
         );
 
-        let ledger = EndorsementLedger::load(&app_root, &node.verifying_key()).unwrap();
+        let ledger = EndorsementLedger::load(&app_root, &node.public_key()).unwrap();
         let body = EndorsementBody::for_items(
             &identity,
             &format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&operator.verifying_key())
+                lillux::signature::compute_fingerprint(&operator.public_key())
             ),
             vec![EndorsedItem {
                 item_ref: "config:example-runtime/limits".to_string(),
@@ -1131,7 +1130,7 @@ mod tests {
             }],
             &lillux::time::iso8601_now(),
             &"a".repeat(32),
-            &ledger.head(&node.verifying_key()),
+            &ledger.head(&node.public_key()),
         );
         let recorded = record_endorsement(
             &app_root,
@@ -1155,7 +1154,7 @@ mod tests {
             &node,
             &trust,
             &recorded.digest,
-            &lillux::signature::compute_fingerprint(&operator.verifying_key()),
+            &lillux::signature::compute_fingerprint(&operator.public_key()),
             "withdrawn",
             lillux::time::unix_secs_now(),
         )

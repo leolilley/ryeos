@@ -7,7 +7,7 @@ fn key(seed: u8) -> Ed25519SigningKey {
 fn fp(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+        ryeos_engine::trust::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -60,12 +60,12 @@ fn the_record_round_trips_under_the_node_key_and_names_two_holders() {
         ],
     );
     write_node_genesis(root.path(), &node, &written).unwrap();
-    let read = read_node_genesis(root.path(), &node.verifying_key())
+    let read = read_node_genesis(root.path(), &node.public_key())
         .unwrap()
         .unwrap();
     assert_eq!(read, written);
     assert!(
-        read_node_genesis(root.path(), &key(9).verifying_key()).is_err(),
+        read_node_genesis(root.path(), &key(9).public_key()).is_err(),
         "a genesis is read only under the node key that signed it"
     );
 }
@@ -107,7 +107,7 @@ fn the_same_genesis_again_is_kept_and_a_different_one_is_refused() {
     .unwrap_err();
     assert_eq!(code(&error), "genesis_mismatch");
     assert_eq!(
-        read_node_genesis(root.path(), &node.verifying_key())
+        read_node_genesis(root.path(), &node.public_key())
             .unwrap()
             .unwrap(),
         first
@@ -133,7 +133,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
     write_genesis_grants(
         &dir,
         &written,
-        &[a.verifying_key(), b.verifying_key()],
+        &[a.public_key(), b.public_key()],
         Some(&rule),
         &node,
     )
@@ -144,7 +144,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         (&a, KeyCustody::NodeVolumeFile),
         (&b, KeyCustody::HardwareStore),
     ] {
-        let hex = ryeos_engine::trust::compute_fingerprint(&holder.verifying_key());
+        let hex = ryeos_engine::trust::compute_fingerprint(&holder.public_key());
         let grant = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &hex,
             &dir,
@@ -161,7 +161,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         );
         assert_eq!(grant.expires_at, GrantExpiry::None);
     }
-    let node_hex = ryeos_engine::trust::compute_fingerprint(&node.verifying_key());
+    let node_hex = ryeos_engine::trust::compute_fingerprint(&node.public_key());
     let own = ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
         &node_hex,
         &dir,
@@ -181,7 +181,7 @@ fn a_public_key_that_is_not_the_holders_is_refused() {
     let error = write_genesis_grants(
         &root.path().join("authorized_keys"),
         &genesis(&node, &[(&a, 'a', KeyCustody::NodeVolumeFile)]),
-        &[b.verifying_key()],
+        &[b.public_key()],
         None,
         &node,
     )

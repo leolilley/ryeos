@@ -281,7 +281,7 @@ impl StagingArea {
         self.directory
             .ensure_path_binding()
             .map_err(StagingRefusal::store)?;
-        let stage = self.read_record(tree_digest, &node_key.verifying_key())?;
+        let stage = self.read_record(tree_digest, &node_key.public_key())?;
         if !lillux::valid_hash(request_digest) {
             return Err(StagingRefusal::Invalid(
                 "a request is named by a SHA-256 digest".into(),
@@ -514,7 +514,7 @@ mod tests {
             &node,
         );
         assert!(matches!(refused, Err(StagingRefusal::Invalid(_))));
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
     }
 
     #[test]
@@ -534,11 +534,11 @@ mod tests {
             )
             .unwrap();
         assert_eq!(marker.code, ApplyRefusalCode::TreeDigestMismatch);
-        let listed = area.list(&node.verifying_key()).unwrap();
+        let listed = area.list(&node.public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].refusal.as_ref(), Some(&marker));
         // The marker is not evidence and does not disturb reading the stage.
-        let read = area.read(&digest, &node.verifying_key()).unwrap();
+        let read = area.read(&digest, &node.public_key()).unwrap();
         assert_eq!(read.refusal.as_ref(), Some(&marker));
         assert_eq!(read.evidence.len(), 1);
     }
@@ -614,10 +614,7 @@ mod tests {
         .unwrap();
         let forged = lillux::signature::sign_content(&body, &key(2), "#", None);
         std::fs::write(&path, forged).unwrap();
-        assert!(
-            area.refusal_marker(&digest, &node.verifying_key())
-                .is_none()
-        );
+        assert!(area.refusal_marker(&digest, &node.public_key()).is_none());
         // Signed by the node but naming another stage.
         let other = serde_json::to_string(&ApplyRefusalMarker {
             schema: REFUSAL_SCHEMA.to_owned(),
@@ -629,15 +626,8 @@ mod tests {
         .unwrap();
         let misplaced = lillux::signature::sign_content(&other, &node, "#", None);
         std::fs::write(&path, misplaced).unwrap();
-        assert!(
-            area.refusal_marker(&digest, &node.verifying_key())
-                .is_none()
-        );
-        assert!(
-            area.list(&node.verifying_key()).unwrap()[0]
-                .refusal
-                .is_none()
-        );
+        assert!(area.refusal_marker(&digest, &node.public_key()).is_none());
+        assert!(area.list(&node.public_key()).unwrap()[0].refusal.is_none());
     }
 
     #[test]
@@ -646,7 +636,7 @@ mod tests {
         let area = StagingArea::open(dir.path()).unwrap();
         let node = key(1);
         let digest = committed(&area, &node, "demo");
-        let read = area.read_for_apply(&digest, &node.verifying_key()).unwrap();
+        let read = area.read_for_apply(&digest, &node.public_key()).unwrap();
         assert_eq!(
             read.evidence.get("note.json").map(Vec::as_slice),
             Some(&b"{}"[..])
@@ -660,7 +650,7 @@ mod tests {
         let area = StagingArea::open(dir.path()).unwrap();
         let node = key(1);
         let code = |digest: &str, key: &Ed25519SigningKey| {
-            area.read_for_apply(digest, &key.verifying_key())
+            area.read_for_apply(digest, &key.public_key())
                 .unwrap_err()
                 .code()
         };
@@ -703,7 +693,7 @@ mod tests {
         let node = key(1);
         let digest = committed(&area, &node, "demo");
         area.remove(&digest).unwrap();
-        assert!(area.list(&node.verifying_key()).unwrap().is_empty());
+        assert!(area.list(&node.public_key()).unwrap().is_empty());
         area.remove(&digest).unwrap();
         assert!(area.remove("not-a-digest").is_err());
     }

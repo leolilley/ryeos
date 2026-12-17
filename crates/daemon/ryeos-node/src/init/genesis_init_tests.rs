@@ -77,7 +77,7 @@ fn a_first_init_writes_its_genesis_and_grants_naming_only_roles() {
     let state = tmp.path().join("state");
     let report = run_init(&make_opts(&state)).expect("init");
     let node = node_key(&state);
-    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
         .expect("a first init writes a genesis");
     assert_eq!(genesis.node.role, "node-own");
@@ -185,7 +185,7 @@ fn a_supplied_key_with_its_custody_stated_holds_the_full_role_stated_at_genesis(
     let report =
         run_init_with_operator_ceremony(&make_opts(&state), ceremony(supplied), |_| Ok(()))
             .expect("init with a supplied key");
-    let genesis = genesis::read_node_genesis(&state, &node_key(&state).verifying_key())
+    let genesis = genesis::read_node_genesis(&state, &node_key(&state).public_key())
         .unwrap()
         .unwrap();
     assert_eq!(genesis.holders[0].custody, KeyCustody::File);
@@ -274,7 +274,7 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
             roles,
             trust: &trust,
             node_key: &node,
-            holder_key: &operator.verifying_key(),
+            holder_key: &operator.public_key(),
             holder_custody: KeyCustody::NodeVolumeFile,
             extra_holders: &[],
         })
@@ -384,7 +384,7 @@ fn public_key_file(dir: &Path, name: &str, seed: u8) -> (PathBuf, Ed25519Signing
     let path = dir.join(name);
     fs::write(
         &path,
-        key.verifying_key()
+        key.public_key()
             .to_public_key_pem(Default::default())
             .unwrap(),
     )
@@ -416,11 +416,11 @@ fn a_first_init_naming_a_second_holder_writes_a_full_grant_for_each_identity() {
         })
         .expect("init with a second holder");
     let node = node_key(&state);
-    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
         .unwrap();
     assert_eq!(genesis.holders.len(), 2);
-    let second_fp = compute_fingerprint(&second.verifying_key());
+    let second_fp = compute_fingerprint(&second.public_key());
     let entry = &genesis.holders[1];
     assert_eq!(entry.key, format!("fp:{second_fp}"));
     assert_eq!(entry.role, "full");
@@ -511,7 +511,7 @@ fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
         fs::write(
             &path,
             operator
-                .verifying_key()
+                .public_key()
                 .to_public_key_pem(Default::default())
                 .unwrap(),
         )

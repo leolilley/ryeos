@@ -262,7 +262,7 @@ mod tests {
         let cleared = area
             .remove_matching(
                 &ClearSelector::Digests(vec![one.clone()]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap();
         assert_eq!(cleared.removed.len(), 1);
@@ -282,7 +282,7 @@ mod tests {
         let refused = area
             .remove_matching(
                 &ClearSelector::Digests(vec![one.clone(), unknown]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_not_found");
@@ -292,19 +292,19 @@ mod tests {
         let malformed = area
             .remove_matching(
                 &ClearSelector::Digests(vec!["not-a-digest".into()]),
-                &node.verifying_key(),
+                &node.public_key(),
             )
             .unwrap_err();
         assert_eq!(malformed.code(), "bundle_stage_invalid");
         let empty = area
-            .remove_matching(&ClearSelector::Digests(vec![]), &node.verifying_key())
+            .remove_matching(&ClearSelector::Digests(vec![]), &node.public_key())
             .unwrap_err();
         assert_eq!(empty.code(), "bundle_stage_invalid");
         let too_many: Vec<String> = (0..=MAX_CLEAR_DIGESTS)
             .map(|n| format!("{n:064x}"))
             .collect();
         assert!(
-            area.remove_matching(&ClearSelector::Digests(too_many), &node.verifying_key())
+            area.remove_matching(&ClearSelector::Digests(too_many), &node.public_key())
                 .is_err()
         );
     }
@@ -323,7 +323,7 @@ mod tests {
         )
         .unwrap();
         let cleared = area
-            .remove_matching(&ClearSelector::ApplyRefused, &node.verifying_key())
+            .remove_matching(&ClearSelector::ApplyRefused, &node.public_key())
             .unwrap();
         assert_eq!(cleared.removed.len(), 1);
         assert_eq!(cleared.removed[0].tree_digest, refused);
@@ -351,7 +351,7 @@ mod tests {
         let live = area.begin().unwrap();
 
         let cleared = area
-            .remove_matching(&ClearSelector::All, &node.verifying_key())
+            .remove_matching(&ClearSelector::All, &node.public_key())
             .unwrap();
         assert_eq!(cleared.removed.len(), 2);
         assert!(cleared.kept.is_empty());
@@ -372,12 +372,12 @@ mod tests {
         };
         let first = commit(&area, &node, "one", "aa");
         assert!(
-            area.check_admission(&caps, "aa", 1, &node.verifying_key())
+            area.check_admission(&caps, "aa", 1, &node.public_key())
                 .is_err()
         );
-        area.remove_matching(&ClearSelector::Digests(vec![first]), &node.verifying_key())
+        area.remove_matching(&ClearSelector::Digests(vec![first]), &node.public_key())
             .unwrap();
-        area.check_admission(&caps, "aa", 1, &node.verifying_key())
+        area.check_admission(&caps, "aa", 1, &node.public_key())
             .unwrap();
     }
 
@@ -395,13 +395,13 @@ mod tests {
             })
         };
         for _ in 0..6 {
-            area.remove_matching(&ClearSelector::All, &node.verifying_key())
+            area.remove_matching(&ClearSelector::All, &node.public_key())
                 .unwrap();
         }
         committer.join().unwrap();
-        let held = area.list(&node.verifying_key()).unwrap();
+        let held = area.list(&node.public_key()).unwrap();
         for stage in held {
-            area.read(&stage.record.tree_digest, &node.verifying_key())
+            area.read(&stage.record.tree_digest, &node.public_key())
                 .unwrap();
         }
     }

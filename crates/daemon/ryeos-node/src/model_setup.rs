@@ -48,7 +48,7 @@ pub fn persist_default_model_route(
     // The operator key this process acts with: the selected key (an active
     // operator signer), otherwise the key on the node's volume.
     let signing_key = ryeos_engine::trust::load_acting_operator_key(&options.app_root)?;
-    let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
     let parent_path = path.parent().expect("model route has a parent");
     let parent = lillux::PinnedDirectory::open_or_create(parent_path)
         .with_context(|| format!("open model routing directory {}", parent_path.display()))?;
@@ -69,7 +69,7 @@ pub fn persist_default_model_route(
                 bail!("model routing exceeds {MAX_MODEL_ROUTE_BYTES} bytes");
             }
             let source = String::from_utf8(bytes)?;
-            verify_managed_route(&source, &signing_key.verifying_key(), &signer_fingerprint)
+            verify_managed_route(&source, &signing_key.public_key(), &signer_fingerprint)
                 .with_context(|| {
                     format!(
                         "refusing to replace unverified or operator-authored model routing at {}",
@@ -262,8 +262,8 @@ mod tests {
         }
         verify_managed_route(
             &source,
-            &signing_key(&report.path).verifying_key(),
-            &lillux::crypto::fingerprint(&signing_key(&report.path).verifying_key()),
+            &signing_key(&report.path).public_key(),
+            &lillux::crypto::fingerprint(&signing_key(&report.path).public_key()),
         )
         .expect("signed managed route");
     }

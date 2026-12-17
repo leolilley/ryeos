@@ -181,7 +181,7 @@ mod tests {
         let node = key(1);
         let root = app_root_with_record(&node);
         let path = policy_profile_identity_path(root.path());
-        let read = read_policy_profile_identity(&path, &node.verifying_key())
+        let read = read_policy_profile_identity(&path, &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(read.node_profile, "standard");
@@ -198,13 +198,13 @@ mod tests {
         let forged = tempfile::tempdir().unwrap();
         write_policy_profile_identity(forged.path(), &key(2), "standard", &digest()).unwrap();
         std::fs::copy(policy_profile_identity_path(forged.path()), &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
 
         write_policy_profile_identity(root.path(), &node, "standard", &digest()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let other = profile_file_digest(b"another profile");
         std::fs::write(&path, text.replace(&digest(), &other)).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
         let root = app_root_with_record(&node);
         let path = policy_profile_identity_path(root.path());
         std::fs::write(&path, b"not json").unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
     }
 
     #[test]
@@ -223,7 +223,7 @@ mod tests {
         let path = policy_profile_identity_path(root.path());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
-            read_policy_profile_identity(&path, &node.verifying_key()).unwrap(),
+            read_policy_profile_identity(&path, &node.public_key()).unwrap(),
             None
         );
         assert_eq!(load_policy_profile_identity(root.path()).unwrap(), None);
@@ -239,14 +239,14 @@ mod tests {
 
         // A link to a real record is not followed.
         lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
         assert!(load_policy_profile_identity(root.path()).is_err());
 
         // A dangling link is present, not absent.
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_file(&real).unwrap();
         lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
         assert!(load_policy_profile_identity(root.path()).is_err());
     }
 }

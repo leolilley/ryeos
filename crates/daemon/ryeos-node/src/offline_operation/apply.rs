@@ -1543,7 +1543,7 @@ pub fn apply_local_with_options(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.verifying_key()),
+            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.public_key()),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: draft.operation,

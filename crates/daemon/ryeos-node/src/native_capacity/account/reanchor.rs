@@ -1400,7 +1400,7 @@ mod controls {
                 _temporary: temporary,
                 onboarding,
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 operator,
                 original: original(),
@@ -1446,7 +1446,7 @@ mod controls {
                 request: None,
                 signature: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
             })
             .unwrap()
@@ -1475,10 +1475,7 @@ mod controls {
                 &self.onboarding,
                 &self.original,
                 tip,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
         }
 
@@ -1486,10 +1483,7 @@ mod controls {
             best_chain(
                 &self.onboarding,
                 &self.original,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
             .unwrap()
         }
@@ -1669,7 +1663,7 @@ mod controls {
         tampered["body"]["sequence"] = 99.into();
         let error = verify_document(
             &serde_json::to_vec(&tampered).unwrap(),
-            &OperatorLineage::single(&f.operator_fingerprint, &f.operator.verifying_key()),
+            &OperatorLineage::single(&f.operator_fingerprint, &f.operator.public_key()),
             &f.original.node_fingerprint,
         )
         .expect_err("tampered field");
@@ -1872,7 +1866,7 @@ mod controls {
                 onboarding,
                 state,
                 operator_fingerprint: ryeos_engine::trust::compute_fingerprint(
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 binding,
                 operator,
@@ -1898,7 +1892,7 @@ mod controls {
                     operator_fingerprint: self.operator_fingerprint.clone(),
                     lineage: OperatorLineage::single(
                         &self.operator_fingerprint,
-                        &self.operator.verifying_key(),
+                        &self.operator.public_key(),
                     ),
                     node_fingerprint: self.binding.node_fingerprint.clone(),
                 },
@@ -1937,10 +1931,7 @@ mod controls {
             best_chain(
                 &self.onboarding,
                 &self.binding,
-                &OperatorLineage::single(
-                    &self.operator_fingerprint,
-                    &self.operator.verifying_key(),
-                ),
+                &OperatorLineage::single(&self.operator_fingerprint, &self.operator.public_key()),
             )
             .unwrap()
             .map(|(_, chain)| chain.effective)

@@ -502,7 +502,7 @@ mod tests {
     }
 
     fn fingerprint(key: &Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn stamp(offset_secs: i64) -> String {
@@ -564,7 +564,7 @@ mod tests {
         ) -> String {
             let fp = fingerprint(key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(self.path());
             reconcile_authorized_key_toml_scopes(
@@ -720,7 +720,7 @@ mod tests {
             let key = lillux::crypto::generate_signing_key();
             let fp = fingerprint(&key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(fx.path());
             let error = reconcile_authorized_key_toml_scopes(

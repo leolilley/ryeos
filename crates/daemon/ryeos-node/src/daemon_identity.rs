@@ -157,7 +157,7 @@ pub fn answer_identity_proof(
     let signature = signer.signing_key().sign(text.as_bytes());
     Ok(IdentityProofResponse::Proven {
         proof,
-        signature: base64_encode(&signature.to_bytes()),
+        signature: base64_encode(&signature.as_bytes()),
     })
 }
 
@@ -473,7 +473,7 @@ mod tests {
     fn public_of(node: &NodeIdentity) -> NodePublicIdentity {
         NodePublicIdentity {
             fingerprint: node.fingerprint().to_owned(),
-            key: *node.verifying_key(),
+            key: node.verifying_key().clone(),
         }
     }
 

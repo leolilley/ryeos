@@ -2684,7 +2684,7 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
         .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let operator_key = base64::Engine::encode(
         &base64::engine::general_purpose::STANDARD,
-        operator.verifying_key().as_bytes(),
+        operator.verifying_key().raw_bytes(),
     );
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &staging,

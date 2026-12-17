@@ -7517,7 +7517,7 @@ mod tests {
     }
 
     fn trust_store_for_key(sk: &Ed25519SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,

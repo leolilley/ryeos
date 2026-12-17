@@ -1307,7 +1307,7 @@ fn verify_native_executor_chain(
                 |fingerprint| {
                     trust_store
                         .get(fingerprint)
-                        .map(|signer| signer.verifying_key)
+                        .map(|signer| signer.verifying_key.clone())
                 },
                 probe.root_trust_class,
             ) {
@@ -15100,7 +15100,7 @@ mod tests {
         );
         std::fs::write(ref_path, signed_ref).unwrap();
 
-        lillux::signature::compute_fingerprint(&signing_key.verifying_key())
+        lillux::signature::compute_fingerprint(&signing_key.public_key())
     }
 
     struct ExecutableMaterializerFixture {
@@ -15160,7 +15160,7 @@ mod tests {
         );
         std::fs::write(ref_path, signed_ref).unwrap();
         ExecutableMaterializerFixture {
-            fingerprint: lillux::signature::compute_fingerprint(&signing_key.verifying_key()),
+            fingerprint: lillux::signature::compute_fingerprint(&signing_key.public_key()),
             blob_path: lillux::cas::shard_path(&objects_root, "blobs", &blob_hash, ""),
             blob_hash,
             bytes,
@@ -15173,7 +15173,7 @@ mod tests {
     ) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: fixture.fingerprint.clone(),
-            verifying_key: signing_key.verifying_key(),
+            verifying_key: signing_key.public_key(),
             label: None,
         }])
     }
@@ -15645,7 +15645,7 @@ mod tests {
     #[test]
     fn managed_recovery_requires_admitted_executor_signer_to_remain_trusted() {
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[76u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let empty = ryeos_engine::trust::TrustStore::from_signers(Vec::new());
         let error = ensure_admitted_executor_signer_trusted(
             &empty,
@@ -15661,7 +15661,7 @@ mod tests {
         let trusted = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -15672,11 +15672,11 @@ mod tests {
     #[test]
     fn managed_recovery_verifies_the_exact_signed_descriptor_document() {
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[77u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fingerprint.clone(),
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);
@@ -15762,7 +15762,7 @@ mod tests {
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: None,
             },
         ]);

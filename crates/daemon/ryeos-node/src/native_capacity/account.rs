@@ -490,8 +490,7 @@ pub(crate) fn prepare_initial_capacity_binding(
     let operator_key = operator_key.context(
         "a new capacity issuance is signed by the operator key, in the operator's process",
     )?;
-    let operator_fingerprint =
-        ryeos_engine::trust::compute_fingerprint(&operator_key.verifying_key());
+    let operator_fingerprint = ryeos_engine::trust::compute_fingerprint(&operator_key.public_key());
     // Reserve both fixed records and the bounded signed issuance document,
     // in addition to the first native incarnation's storage envelope. Unused
     // document space is not refunded or turned into native allocation credit.
@@ -621,7 +620,7 @@ pub(crate) fn prepare_initial_capacity_binding(
             body,
             signature: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
             ),
         };
         let document_bytes = serde_json::to_vec(&document)?;
@@ -703,7 +702,7 @@ impl OperatorLineage {
     #[cfg(test)]
     pub(crate) fn single(fingerprint: &str, key: &PublicKey) -> Self {
         Self {
-            node_key: Self::test_node_key().verifying_key(),
+            node_key: Self::test_node_key().public_key(),
             members: vec![(fingerprint.to_owned(), *key)],
             broken: Vec::new(),
         }
@@ -2768,12 +2767,12 @@ mod issuance_digest_tests {
         }
 
         fn fp(key: &Ed25519SigningKey) -> String {
-            ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+            ryeos_engine::trust::compute_fingerprint(&key.public_key())
         }
 
         fn record(key: &Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
             SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 "operator",
                 SignerRole::Operator,
                 SignerScope::operator_default(),
@@ -2817,7 +2816,7 @@ mod issuance_digest_tests {
                 request: None,
                 signature: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
             })
             .unwrap()
@@ -2838,7 +2837,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &[succession(1, &a, &b)],
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             assert_eq!(lineage.issuing().0, fp(&a));
@@ -2864,7 +2863,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &events,
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             for member in [&a, &b, &c] {
@@ -2884,7 +2883,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &[succession(1, &a, &b)],
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             let error = verify(&lineage, &sign_reissue(&stranger, &fp(&stranger))).unwrap_err();
@@ -2896,7 +2895,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &[],
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             assert!(unlinked.require_member(&fp(&b)).is_err());
@@ -2915,7 +2914,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &events,
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap();
             // Before the revoked link still verifies.
@@ -2940,7 +2939,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &records,
                 &[],
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap_err();
             assert!(format!("{error:#}").contains("capacity_operator_chain_broken"));
@@ -2950,7 +2949,7 @@ mod issuance_digest_tests {
         fn an_issuer_that_is_not_a_registry_operator_breaks_the_chain() {
             let a = key(1);
             let publisher = SignerRecord::new(
-                &a.verifying_key(),
+                &a.public_key(),
                 "publisher",
                 SignerRole::Publisher,
                 SignerScope::publisher_default(),
@@ -2960,7 +2959,7 @@ mod issuance_digest_tests {
                 &fp(&a),
                 &[publisher],
                 &[],
-                OperatorLineage::test_node_key().verifying_key(),
+                OperatorLineage::test_node_key().public_key(),
             )
             .unwrap_err();
             assert!(format!("{error:#}").contains("capacity_operator_chain_broken"));
@@ -2970,7 +2969,7 @@ mod issuance_digest_tests {
     #[test]
     fn reissuance_document_refuses_tampered_foreign_and_unsigned_bodies() {
         let operator = Ed25519SigningKey::from_seed(&[5; 32]);
-        let fingerprint = ryeos_engine::trust::compute_fingerprint(&operator.verifying_key());
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&operator.public_key());
         let issuance = [0x31; 32];
         let body = ReissuanceBody {
             schema: REISSUANCE_SCHEMA.to_owned(),
@@ -2993,7 +2992,7 @@ mod issuance_digest_tests {
                 request: None,
                 signature: format!(
                     "ed25519:{}",
-                    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+                    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
                 ),
             })
             .unwrap()
@@ -3001,7 +3000,7 @@ mod issuance_digest_tests {
         let verify = |bytes: &[u8]| {
             verify_reissuance_document(
                 bytes,
-                &OperatorLineage::single(&fingerprint, &operator.verifying_key()),
+                &OperatorLineage::single(&fingerprint, &operator.public_key()),
                 &"e".repeat(64),
                 &issuance,
             )

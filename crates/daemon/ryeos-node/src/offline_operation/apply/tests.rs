@@ -51,7 +51,7 @@ fn fixture() -> Fixture {
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn stamp(offset_secs: i64) -> String {
@@ -186,8 +186,7 @@ impl Fixture {
     }
 
     fn local_wildcard_grant_for(&self, key: &Ed25519SigningKey) {
-        let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+        let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
         reconcile_authorized_key_toml_scopes(
             &authorized_keys_dir(self.path()),
             &fingerprint(key),
@@ -215,8 +214,7 @@ impl Fixture {
         wildcard: WildcardPolicy,
     ) -> anyhow::Result<String> {
         let fp = fingerprint(key);
-        let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+        let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
         let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
         let directory = authorized_keys_dir(self.path());
         reconcile_authorized_key_toml_scopes(
@@ -565,7 +563,7 @@ fn a_remote_node_grant_may_not_sign() {
     let fx = fixture();
     let key = lillux::crypto::generate_signing_key();
     let fp = fingerprint(&key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,
@@ -842,7 +840,7 @@ fn trust_pin_body(fx: &Fixture, key: &Ed25519SigningKey) -> (RequestBody, Vec<u8
     let document = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
@@ -959,7 +957,7 @@ fn pin_signer(fx: &Fixture, key: &Ed25519SigningKey) {
 /// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
 fn write_grant_granted_by(fx: &Fixture, key: &Ed25519SigningKey, granter: &str) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
     let directory = authorized_keys_dir(fx.path());
     reconcile_authorized_key_toml_scopes(
         &directory,
@@ -2032,7 +2030,7 @@ fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
 
 fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
     json!({
-        "public_key": base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
         "scopes": scopes,
         "label": "origin node",
         "class": class,
@@ -3019,7 +3017,7 @@ mod apply_staged {
         // The stage is gone and the registration set changed.
         assert!(
             area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
+                .list(&fx.node.signing_key().public_key())
                 .unwrap()
                 .is_empty()
         );
@@ -3052,9 +3050,7 @@ mod apply_staged {
         assert!(fx.inbox_names().is_empty());
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         // The stage stays, and now shows its refusal to an operator.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].refusal.as_ref().map(|marker| marker.code),
@@ -3179,9 +3175,7 @@ mod apply_staged {
         assert_eq!(result["code"], "admission_refused");
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         assert_eq!(
-            area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
-                .unwrap()[0]
+            area(&fx).list(&fx.node.signing_key().public_key()).unwrap()[0]
                 .refusal
                 .as_ref()
                 .map(|marker| marker.code),
@@ -3432,7 +3426,7 @@ mod apply_staged {
 
     fn stages_left(fx: &Fixture) -> usize {
         area(fx)
-            .list(&fx.node.signing_key().verifying_key())
+            .list(&fx.node.signing_key().public_key())
             .unwrap()
             .len()
     }
@@ -3653,9 +3647,7 @@ mod apply_staged {
         assert_eq!(result["code"], "bundle_set_mismatch");
         assert_eq!(result["marker_written"], false);
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|stage| stage.refusal.is_none()));
     }
@@ -3716,9 +3708,7 @@ mod apply_staged {
             ["base".to_owned()]
         );
         // The applied stage is gone and the refused one stays.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].record.bundle_name, "site");
     }
