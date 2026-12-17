@@ -326,7 +326,7 @@ async fn open_reusable_surface(
     let _transition = ui
         .lock_seat_transition()
         .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-    let checked = ingress.admit_ingress(&state, session, producer)?;
+    let checked = ingress.admit_ingress(state, session, producer)?;
     ui.browser_sessions
         .require_presentation_attachment(
             &session.session_id,
