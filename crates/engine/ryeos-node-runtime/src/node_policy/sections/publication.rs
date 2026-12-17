@@ -93,7 +93,7 @@ pub struct PublicationPolicySection;
 
 impl NodePolicySection for PublicationPolicySection {
     fn accepted_schemas(&self) -> &'static [u32] {
-        &[1]
+        &[2]
     }
 
     fn name(&self) -> &'static str {
