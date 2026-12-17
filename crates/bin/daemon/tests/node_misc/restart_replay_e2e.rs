@@ -3,10 +3,10 @@
 //! memory, so the refusal is what stands in for them across a restart.
 //!
 //! The wire carries a plain 401 for this refusal, the same as for every other
-//! plain refusal of a signed request, so the test shows the reason by what
-//! differs: the very bytes the node accepted before the restart are refused
-//! after it while still inside the freshness window and with no nonce left to
-//! repeat, and the same request signed again is not.
+//! plain refusal of a signed request; the node names the reason in its own log
+//! line, which the test reads. The very bytes the node accepted before the
+//! restart are refused after it, with the reason in the log, while the same
+//! request signed again is not, and adds no such line.
 
 use std::time::Duration;
 
@@ -38,6 +38,13 @@ fn capture(h: &DaemonHarness, path: &'static str, body: serde_json::Value) -> Ca
     }
 }
 
+const PREDATES: &str = "request_predates_node_start";
+
+/// How many times the node's log names the refusal so far.
+fn predates_lines(h: &DaemonHarness) -> usize {
+    h.stderr_so_far().matches(PREDATES).count()
+}
+
 /// Send the captured bytes as they are, to the node's current address.
 async fn send(h: &DaemonHarness, captured: &Captured) -> (reqwest::StatusCode, String) {
     let mut request = ryeos_http_egress::client_builder()
@@ -65,6 +72,7 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
     // authentication (whatever the route then does with its body).
     let (before, before_body) = send(&h, &captured).await;
     assert_ne!(before, reqwest::StatusCode::UNAUTHORIZED, "{before_body}");
+    assert_eq!(predates_lines(&h), 0, "nothing is refused as predating yet");
 
     // The node starts within the capture's own second when the machine is fast;
     // the freshness rule works in whole seconds, so let the second turn.
@@ -77,11 +85,23 @@ async fn replay_across_a_restart(path: &'static str, body: serde_json::Value) {
         reqwest::StatusCode::UNAUTHORIZED,
         "the replayed capture is refused: {replayed}"
     );
+    // The answer is the plain 401; the node's log says why.
+    let refused = predates_lines(&h);
+    assert!(
+        refused >= 1,
+        "the node's log names {PREDATES} for the replayed capture:\n{}",
+        h.stderr_tail(40)
+    );
 
     // Signed again after the restart, the same request is not refused for that.
     let again = capture(&h, path, body);
     let (fresh, fresh_body) = send(&h, &again).await;
     assert_ne!(fresh, reqwest::StatusCode::UNAUTHORIZED, "{fresh_body}");
+    assert_eq!(
+        predates_lines(&h),
+        refused,
+        "the re-signed request adds no {PREDATES} line"
+    );
 
     h.stop_gracefully().await.expect("final stop");
 }
