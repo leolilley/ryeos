@@ -21,31 +21,7 @@ const HASH_REQUEST_BODY_BUDGET_BYTES: usize = 900 * 1024;
 const HASH_REQUEST_MAX_ENTRIES: usize = 1024;
 pub const DISTRIBUTED_SUBSTRATE_PROTOCOL_VERSION: u64 = 2;
 
-/// HTTP error from a remote-node call, carrying the status code and the **full
-/// request URL** so callers can react to a specific failure — and so an operator
-/// can see *which host* answered. A bare path hides the most common cause of a
-/// confusing 404: the remote URL in config points at the wrong node, so the
-/// route truly isn't there at that URL even though it exists on the real node.
-#[derive(Debug)]
-pub struct RemoteHttpError {
-    pub method: &'static str,
-    /// Full URL hit (base_url + path), e.g. `https://node.example.com/project/apply-snapshot`.
-    pub url: String,
-    pub status: reqwest::StatusCode,
-    pub body: String,
-}
-
-impl std::fmt::Display for RemoteHttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} {} returned {}: {}",
-            self.method, self.url, self.status, self.body
-        )
-    }
-}
-
-impl std::error::Error for RemoteHttpError {}
+pub use ryeos_app::remote_http_error::RemoteHttpError;
 
 /// Preserve an authenticated remote node's bounded HTTP failure at the local
 /// service boundary. A remote 4xx is not a local 500, and callers need the
@@ -57,35 +33,9 @@ pub fn map_remote_call_error(
     context: impl Into<String>,
 ) -> crate::handler_error::HandlerError {
     let context = context.into();
-    let Some(http) = error.downcast_ref::<RemoteHttpError>() else {
-        return crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}"));
-    };
-    let status = http.status.as_u16();
-    let remote_body = serde_json::from_str::<Value>(&http.body)
-        .unwrap_or_else(|_| Value::String(http.body.clone()));
-    // The remote's own typed refusal says whether reissuing can succeed; the
-    // wrapper follows it. Only a body that does not say falls back to the
-    // status class.
-    let retryable = remote_body
-        .get("retryable")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| {
-            http.status.is_server_error() || http.status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        });
-    crate::handler_error::HandlerError::Structured {
-        code: "remote_http_error".to_owned(),
-        status,
-        body: serde_json::json!({
-            "code":"remote_http_error",
-            "error":format!("{context}: remote node returned HTTP {status}"),
-            "remote":{
-                "method":http.method,
-                "url":http.url,
-                "status":status,
-                "body":remote_body,
-            },
-            "retryable":retryable,
-        }),
+    match error.downcast_ref::<RemoteHttpError>() {
+        Some(http) => ryeos_app::remote_http_error::remote_http_handler_error(http, &context),
+        None => crate::handler_error::HandlerError::Internal(format!("{context}: {error:#}")),
     }
 }
 
