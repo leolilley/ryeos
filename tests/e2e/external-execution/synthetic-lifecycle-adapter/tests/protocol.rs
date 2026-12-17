@@ -689,7 +689,7 @@ fn install_node_launch_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         state.identity.fingerprint(),
-        &STANDARD.encode(state.identity.verifying_key().as_bytes()),
+        &STANDARD.encode(state.identity.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "external candidate test node key",
             &["*".to_owned()],

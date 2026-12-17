@@ -270,7 +270,11 @@ async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_other
 }
 
 /// `service:threads/cancel` through `/execute` as `key`.
-async fn execute_cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
+async fn execute_cancel(
+    w: &World,
+    key: &Ed25519SigningKey,
+    thread_id: &str,
+) -> (StatusCode, Value) {
     send(
         w,
         key,

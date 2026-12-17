@@ -62,11 +62,11 @@ fn rig() -> Rig {
         std::fs::create_dir_all(&directory).expect("authorized keys directory");
         ryeos_node::init::genesis::write_genesis_grant(
             &directory,
-            &operator.verifying_key(),
+            &operator.public_key(),
             &ryeos_node::init::genesis::first_holder_content(
                 &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                     &state.config.app_root,
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 "full",
                 None,
