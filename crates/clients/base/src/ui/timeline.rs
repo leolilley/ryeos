@@ -2941,6 +2941,25 @@ mod tests {
         );
     }
 
+    /// A late frame is keyed by its thread: the refetch it asks for names the
+    /// thread's chain, never a project.
+    #[test]
+    fn a_late_tail_frame_refetches_the_thread_chain_it_came_from() {
+        let mut core = timeline_core();
+        let effects = core.dispatch(RyeosEvent::ThreadTail {
+            thread_id: "T-1".to_string(),
+            event_type: "hosted_candidate.published".to_string(),
+            payload: json!({"payload": {"candidate_snapshot_hash": "h"}}),
+        });
+        let fetch = effects
+            .iter()
+            .find(|effect| matches!(effect.kind, RyeosEffectKind::FetchSource { .. }))
+            .expect("a durable tail frame refetches the timeline");
+        let named = format!("{fetch:?}");
+        assert!(named.contains("C-1"), "{named}");
+        assert!(!named.contains("project"), "{named}");
+    }
+
     #[test]
     fn every_entry_kind_has_a_non_empty_label_and_a_role() {
         // Even with no slots at all, an entry is named by its shape, and its

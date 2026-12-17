@@ -6375,6 +6375,59 @@ mod tests {
         assert_eq!(overlay_of(&core).needs_you[0].where_, "Alpha");
     }
 
+    /// A fact that arrives after a run closed is drawn by the run's own
+    /// project, whichever project the open surface is on; a run with no
+    /// project reads "this node" in the running list. The terminal draws the
+    /// same overlay rows as the web client.
+    #[test]
+    fn a_late_fact_is_drawn_under_its_own_project_not_the_open_one() {
+        let mut core = core_with_attention();
+        set_surface_project(&mut core, Some("/work/beta"));
+        core.data.projects = Some(
+            serde_json::from_value(json!({
+                "version": 1,
+                "projects": [
+                    {"local_id": "p1", "name": "Alpha", "root": "/work/alpha"},
+                    {"local_id": "p2", "name": "Beta", "root": "/work/beta"}
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut late = attention_fixture();
+        late.items.truncate(0);
+        late.items.extend(
+            serde_json::from_value::<Vec<crate::ui::dto::RyeosAttentionItemDto>>(json!([
+                {"id": "failed_run:late", "kind": "failed_run", "title": "Run failed",
+                 "tone": "danger", "state": "failed", "since_ms": 30,
+                 "project_root": "/work/alpha",
+                 "subject": {"chain_root_id": "c-late", "thread_id": "t-late"},
+                 "actions": {"open": true, "acknowledge": true}}
+            ]))
+            .unwrap(),
+        );
+        late.running.items = serde_json::from_value(json!([
+            {"id": "running:t-none", "title": "directive:y", "tone": "accent",
+             "state": "running", "since_ms": 6, "project_root": null,
+             "subject": {"chain_root_id": "c-none", "thread_id": "t-none"}}
+        ]))
+        .unwrap();
+        core.data.attention = Some(late);
+        core.rebuild_overlay_rows();
+        let overlay = overlay_of(&core);
+        assert_eq!(overlay.needs_you.len(), 1);
+        assert_eq!(overlay.needs_you[0].where_, "Alpha");
+        assert_eq!(overlay.running.len(), 1);
+        assert_eq!(overlay.running[0].where_, "this node");
+        assert!(
+            overlay
+                .needs_you
+                .iter()
+                .chain(overlay.running.iter())
+                .all(|row| row.where_ != "Beta"),
+            "nothing is drawn under the open project"
+        );
+    }
+
     #[test]
     fn the_overlay_selection_stays_valid_when_the_rows_change() {
         let mut core = core_with_attention();
