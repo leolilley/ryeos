@@ -22,7 +22,7 @@ fn fingerprint(key: &Ed25519SigningKey) -> String {
 fn public_key_text(key: &Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     )
 }
 

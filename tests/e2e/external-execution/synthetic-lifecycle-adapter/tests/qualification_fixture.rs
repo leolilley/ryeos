@@ -455,7 +455,7 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
                 operator_principal: operator.principal_id(),
                 operator_key: base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    operator.verifying_key().as_bytes(),
+                    operator.verifying_key().raw_bytes(),
                 ),
                 operator_signing_key: operator.signing_key().clone(),
                 site_id: state.threads.site_id().to_owned(),
@@ -708,7 +708,7 @@ fn a_content_testimony_is_usable_exactly_where_the_same_release_is_activated() {
     .unwrap();
     let signer = ryeos_engine::trust::TrustedSigner {
         fingerprint: publisher.fingerprint().to_owned(),
-        verifying_key: *publisher.verifying_key(),
+        verifying_key: publisher.verifying_key().clone(),
         label: Some("portable content testimony release publisher".into()),
     };
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"))

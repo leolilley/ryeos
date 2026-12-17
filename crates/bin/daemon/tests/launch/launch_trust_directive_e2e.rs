@@ -201,7 +201,7 @@ async fn pin_then_revoke(
     let document = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint.clone(),
         owner: "e2e-signer".to_owned(),

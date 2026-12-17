@@ -54,7 +54,7 @@ fn fingerprint(key: &Ed25519SigningKey) -> String {
 }
 
 fn public_b64(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn now() -> u64 {

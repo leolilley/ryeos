@@ -88,7 +88,7 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
 }
 
 fn public_b64(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 /// Grant `key` a `local_client` grant on the daemon at `state_path`.
@@ -300,7 +300,7 @@ pub(super) async fn start_pair_admitting(
     };
     let hosted_node = hosted_node_key();
     let public =
-        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(hosted_node.public_key().raw_bytes());
     ryeos_api::remote::config::write_remote_pin(
         &origin.state_path,
         &origin_fixture.node,

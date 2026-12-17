@@ -239,7 +239,7 @@ fn plant_project_pin(project: &Path, key: &Ed25519SigningKey, signer: &Ed25519Si
             "ed25519:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                verifying_key.as_bytes()
+                verifying_key.raw_bytes()
             )
         ),
         fingerprint: fingerprint.clone(),

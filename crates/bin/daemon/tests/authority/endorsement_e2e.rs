@@ -526,7 +526,7 @@ fn authorize_local_client(
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
         &compute_fingerprint(&key.public_key()),
-        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "endorsement-e2e-local",
             &scopes

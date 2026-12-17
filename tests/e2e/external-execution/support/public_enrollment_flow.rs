@@ -484,8 +484,8 @@ mod tests {
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
-            &lillux::signature::compute_fingerprint(&node.verifying_key())
+            &node.public_key(),
+            &lillux::signature::compute_fingerprint(&node.public_key())
         ));
         assert!(trusted_enrollment_policy(&raw, &fast_fixture::publisher_signing_key()).is_err());
         assert!(trusted_enrollment_policy(&body, &node).is_err());

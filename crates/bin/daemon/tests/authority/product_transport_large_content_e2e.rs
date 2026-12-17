@@ -140,7 +140,7 @@ fn remote_config(
     site_id: &str,
 ) -> ryeos_api::remote::config::RemoteConfig {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().raw_bytes());
     ryeos_api::remote::config::RemoteConfig {
         name: name.to_owned(),
         url: Some(url),
@@ -205,7 +205,7 @@ fn authorize_remote_node(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -231,7 +231,7 @@ fn authorize_remote_principal(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &authorized_keys_dir(state_path),
@@ -1449,7 +1449,7 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(node.public_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(node.public_key().raw_bytes())
             ),
             fingerprint,
         },
@@ -1548,7 +1548,7 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
     let origin = start_origin(None).await?;
     let origin_url = format!("http://{}", origin.harness.bind);
     let encode = |key: &Ed25519SigningKey| {
-        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
     };
 
     // 1. Pin ORIGIN from its descriptor, without HOSTED contacting it.

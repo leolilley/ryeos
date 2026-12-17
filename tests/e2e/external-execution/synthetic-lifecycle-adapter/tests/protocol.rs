@@ -265,7 +265,7 @@ fn live_bundle_engine(
         },
         ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("external candidate E2E authoring bundle".into()),
         },
     ])
@@ -663,7 +663,7 @@ fn install_test_operator_grant(state: &ryeos_app::state::AppState) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &STANDARD.encode(operator.verifying_key().as_bytes()),
+        &STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "joined external candidate test operator",
             &scopes,

@@ -174,7 +174,7 @@ fn plant_secret_label(state_path: &Path, _user: &Path, fixture: &FastFixture) ->
             .join("auth")
             .join("authorized_keys"),
         &lillux::signature::compute_fingerprint(&subject),
-        &base64::engine::general_purpose::STANDARD.encode(subject.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(subject.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             LABEL_SECRET,
             &[LIST_CAP.to_owned()],

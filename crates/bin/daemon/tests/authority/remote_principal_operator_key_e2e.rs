@@ -78,7 +78,7 @@ fn authorize_forwarding_node(
     remote_node: &Ed25519SigningKey,
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
@@ -103,7 +103,7 @@ fn authorize_remote_principal(
     remote_site_id: &str,
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
     let identity = NodeIdentity::load(
         &state_path
             .join(ryeos_engine::AI_DIR)

@@ -249,7 +249,7 @@ fn the_node_key_and_the_authoring_key_own_no_project() {
     let trust = PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(authoring.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(authoring.public_key().raw_bytes())
         ),
         fingerprint: compute_fingerprint(&authoring.public_key()),
         owner: "e2e-authoring".to_owned(),
