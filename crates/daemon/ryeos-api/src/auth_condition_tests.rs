@@ -114,6 +114,8 @@ fn a_request_carries_its_verified_facts_and_no_others() {
     assert_eq!(facts.origin_site, None);
     assert_eq!(facts.forwarded_by, None);
     assert_eq!(facts.algorithm.as_deref(), Some("ed25519"));
+    // The node's own fact: the test node runs without an enforcing backend.
+    assert!(!facts.host_enforces_tool_limits);
     // No pinned record states this key's custody, and it is not a key file
     // the node's config names.
     assert_eq!(facts.custody, None);
