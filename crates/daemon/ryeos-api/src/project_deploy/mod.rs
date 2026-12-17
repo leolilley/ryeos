@@ -139,12 +139,16 @@ fn require_scope(caller: &HandlerContext, capability: &str) -> Result<()> {
     if caller.scopes.is_empty() {
         anyhow::bail!("verified scheduler caller has no capabilities");
     }
-    ryeos_runtime::authorizer::Authorizer::new()
-        .authorize(
-            &caller.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
-        )
-        .map_err(|_| anyhow::anyhow!("scheduler capability {capability:?} is not granted"))
+    // The act names no project owner here, so only a scope-any entry reaches it.
+    crate::routes::caller_check::check_caller(
+        &ryeos_runtime::authorizer::Authorizer::new(),
+        caller.caller_grant.as_ref(),
+        &caller.scopes,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+        &ryeos_runtime::grant_check::Target::undeclared(),
+    )
+    .map(|_| ())
+    .map_err(|_| anyhow::anyhow!("scheduler capability {capability:?} is not granted"))
 }
 
 pub async fn acquire_session(state: &AppState) -> Result<Box<dyn ProjectScheduleSession>> {

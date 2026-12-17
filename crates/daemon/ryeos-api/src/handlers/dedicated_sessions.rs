@@ -7767,17 +7767,18 @@ fn authorize_candidate_operation_refs(
             &canonical.bare_id,
             "execute",
         );
-        state
-            .authorizer
-            .authorize(
-                &ctx.scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
-            )
-            .map_err(|_| {
-                HandlerError::Forbidden(format!(
-                    "candidate operation requires capability `{capability}`"
-                ))
-            })?;
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.scopes,
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
+            &crate::routes::caller_check::launch_target(ctx.caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            HandlerError::Forbidden(format!(
+                "candidate operation requires capability `{capability}`"
+            ))
+        })?;
     }
     Ok(())
 }
