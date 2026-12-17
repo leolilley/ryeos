@@ -97,7 +97,7 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "assistant-observe",
         "sources",
         "ui/ryeos-ui/config/get",
-        "none",
+        "collection:config",
     ),
     (
         "assistant-observe",
@@ -235,7 +235,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "threads/tree",
         "collection:thread",
     ),
-    ("base-observe", "sources", "ui/ryeos-ui/config/get", "none"),
+    (
+        "base-observe",
+        "sources",
+        "ui/ryeos-ui/config/get",
+        "collection:config",
+    ),
     (
         "base-observe",
         "sources",
@@ -344,7 +349,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
     ("lens", "affordances", "projects/add", "none"),
     ("lens", "affordances", "projects/open", "none"),
     ("lens", "affordances", "threads/input", "record:thread"),
-    ("lens", "affordances", "ui/ryeos-ui/config/update", "none"),
+    (
+        "lens",
+        "affordances",
+        "ui/ryeos-ui/config/update",
+        "collection:config",
+    ),
     (
         "lens",
         "affordances",
@@ -379,7 +389,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
     ("lens", "sources", "scheduler/list", "collection:schedule"),
     ("lens", "sources", "threads/list", "collection:thread"),
     ("lens", "sources", "threads/tree", "collection:thread"),
-    ("lens", "sources", "ui/ryeos-ui/config/get", "none"),
+    (
+        "lens",
+        "sources",
+        "ui/ryeos-ui/config/get",
+        "collection:config",
+    ),
     ("lens", "sources", "ui/ryeos-ui/coverage/wording", "none"),
     (
         "lens",
@@ -502,7 +517,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "threads/tree",
         "collection:thread",
     ),
-    ("lens-observe", "sources", "ui/ryeos-ui/config/get", "none"),
+    (
+        "lens-observe",
+        "sources",
+        "ui/ryeos-ui/config/get",
+        "collection:config",
+    ),
     (
         "lens-observe",
         "sources",
@@ -584,7 +604,12 @@ const PINNED: &[(&str, &str, &str, &str)] = &[
         "scheduler/list",
         "collection:schedule",
     ),
-    ("member-home", "sources", "ui/ryeos-ui/config/get", "none"),
+    (
+        "member-home",
+        "sources",
+        "ui/ryeos-ui/config/get",
+        "collection:config",
+    ),
     (
         "member-home",
         "sources",
