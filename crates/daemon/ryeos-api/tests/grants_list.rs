@@ -25,16 +25,16 @@ fn key(seed: u8) -> Ed25519SigningKey {
 fn typed(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
 fn bare(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn encoded(key: &Ed25519SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
 }
 
 fn site() -> String {

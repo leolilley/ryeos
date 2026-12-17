@@ -18,7 +18,7 @@ use ryeos_engine::trust::{
 fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -32,7 +32,7 @@ fn operator_signing_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
 fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<PrincipalPinEntry>) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
-    let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
+    let store = TrustStore::from_registry(state.identity.verifying_key().clone(), records)
         .unwrap()
         .with_succession_chain(&[])
         .with_principal_records(pins);
@@ -45,7 +45,7 @@ fn signer_record(
     status: SignerStatus,
 ) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "node-secret-test-key",
         role,
         SignerScope {

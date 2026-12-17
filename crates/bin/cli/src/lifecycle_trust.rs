@@ -206,7 +206,7 @@ fn render_succession_statement(
     new_key: &lillux::crypto::PublicKey,
     issued_at: &str,
 ) -> Result<String> {
-    let actual = ryeos_engine::trust::compute_fingerprint(&old_key.verifying_key());
+    let actual = ryeos_engine::trust::compute_fingerprint(&old_key.public_key());
     if actual != old_fingerprint {
         bail!(
             "the old key file has fingerprint {actual}, not the named {old_fingerprint};              nothing was signed"
@@ -724,39 +724,27 @@ mod tests {
     #[test]
     fn succession_statement_refuses_a_key_with_another_fingerprint() {
         let (old, other, new) = (throwaway(61), throwaway(62), throwaway(63));
-        let other_fp = ryeos_engine::trust::compute_fingerprint(&other.verifying_key());
-        let error = render_succession_statement(
-            &old,
-            &other_fp,
-            &new.verifying_key(),
-            "2026-12-01T00:00:00Z",
-        )
-        .unwrap_err();
+        let other_fp = ryeos_engine::trust::compute_fingerprint(&other.public_key());
+        let error =
+            render_succession_statement(&old, &other_fp, &new.public_key(), "2026-12-01T00:00:00Z")
+                .unwrap_err();
         assert!(error.to_string().contains("not the named"), "{error}");
-        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
-        let error = render_succession_statement(
-            &old,
-            &old_fp,
-            &old.verifying_key(),
-            "2026-12-01T00:00:00Z",
-        )
-        .unwrap_err();
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.public_key());
+        let error =
+            render_succession_statement(&old, &old_fp, &old.public_key(), "2026-12-01T00:00:00Z")
+                .unwrap_err();
         assert!(error.to_string().contains("is the old key"), "{error}");
     }
 
     #[test]
     fn succession_statement_output_is_what_succeed_verifies() {
         let (old, new) = (throwaway(64), throwaway(65));
-        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.verifying_key());
-        let text = render_succession_statement(
-            &old,
-            &old_fp,
-            &new.verifying_key(),
-            "2026-12-01T00:00:00Z",
-        )
-        .unwrap();
+        let old_fp = ryeos_engine::trust::compute_fingerprint(&old.public_key());
+        let text =
+            render_succession_statement(&old, &old_fp, &new.public_key(), "2026-12-01T00:00:00Z")
+                .unwrap();
         let record = ryeos_engine::trust::SignerRecord::new(
-            &old.verifying_key(),
+            &old.public_key(),
             "old",
             ryeos_engine::trust::SignerRole::Publisher,
             ryeos_engine::trust::SignerScope::publisher_default(),
@@ -767,7 +755,7 @@ mod tests {
         assert_eq!(parsed.old_fingerprint, old_fp);
         assert_eq!(
             parsed.new_fingerprint,
-            ryeos_engine::trust::compute_fingerprint(&new.verifying_key())
+            ryeos_engine::trust::compute_fingerprint(&new.public_key())
         );
     }
 
@@ -777,20 +765,20 @@ mod tests {
         let new = throwaway(66);
         let encoded = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(new.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(new.public_key().as_bytes())
         );
-        assert_eq!(read_new_key(&encoded).unwrap(), new.verifying_key());
+        assert_eq!(read_new_key(&encoded).unwrap(), new.public_key());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("PUBLISHER_TRUST.toml");
         let doc = ryeos_engine::trust::PublisherTrustDoc {
             public_key: encoded,
-            fingerprint: ryeos_engine::trust::compute_fingerprint(&new.verifying_key()),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&new.public_key()),
             owner: "t".to_owned(),
         };
         std::fs::write(&path, doc.to_toml()).unwrap();
         assert_eq!(
             read_new_key(path.to_str().unwrap()).unwrap(),
-            new.verifying_key()
+            new.public_key()
         );
         assert!(read_new_key("ed25519:AAAA").is_err());
     }
@@ -836,7 +824,7 @@ mod tests {
         assert!(text.contains(&format!("principal {}", record.principal)));
         let k2_fp = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&k2.verifying_key())
+            lillux::signature::compute_fingerprint(&k2.public_key())
         );
         assert!(text.contains(&format!("  {k2_fp} revoked\n")), "{text}");
         let revoke = text.find("3 revoke_key").expect("the revoke is listed");

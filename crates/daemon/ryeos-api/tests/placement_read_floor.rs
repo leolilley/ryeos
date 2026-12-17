@@ -18,7 +18,7 @@ fn node_key(seed: u8) -> lillux::crypto::Ed25519SigningKey {
 fn principal_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -50,7 +50,7 @@ fn a_third_node_is_refused_a_placement_root_it_is_not_named_on() {
             principal_id: principal_of(&peer_b),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(peer_b.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(peer_b.public_key().as_bytes())
             ),
             site_id: "site:node-b".to_owned(),
             vault_fingerprint: "sha256:vault".to_owned(),

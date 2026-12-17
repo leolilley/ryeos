@@ -151,7 +151,7 @@ pub(crate) fn seal_with_key(
     )?;
     refuse_node_state_source(source)?;
     let base_trust = registry_trust(&bound)?;
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
 
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(

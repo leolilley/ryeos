@@ -1937,7 +1937,7 @@ mod tests {
             lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
         ryeos_engine::test_support::pin_signer(
             root.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1978,7 +1978,7 @@ mod tests {
             lillux::crypto::create_signing_key(&root.path().join("publisher.pem")).unwrap();
         ryeos_engine::test_support::pin_signer(
             root.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -2930,7 +2930,7 @@ mod tests {
         .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
+            verifying_key: identity.signing_key().public_key(),
             label: None,
         }]);
         fs::create_dir_all(target).unwrap();
@@ -3056,7 +3056,7 @@ mod tests {
         .unwrap();
         let trust = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_owned(),
-            verifying_key: identity.signing_key().verifying_key(),
+            verifying_key: identity.signing_key().public_key(),
             label: None,
         }]);
         for (name, laned, requires) in registered {

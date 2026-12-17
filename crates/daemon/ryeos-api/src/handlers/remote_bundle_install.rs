@@ -1136,12 +1136,12 @@ mod tests {
         // The one stage the policy allows is held: the next is refused with
         // the typed node count code, before any transfer.
         let refused = area
-            .check_admission(&caps, "bb", 1, &node.verifying_key())
+            .check_admission(&caps, "bb", 1, &node.public_key())
             .unwrap_err();
         assert_eq!(refused.code(), "bundle_stage_node_count_cap");
         // A policy that allows two admits it.
         let wider = stage_caps(&snapshot(2)).unwrap();
-        area.check_admission(&wider, "bb", 1, &node.verifying_key())
+        area.check_admission(&wider, "bb", 1, &node.public_key())
             .unwrap();
         // A snapshot with no section is an error, not a default.
         let empty = ryeos_node_runtime::node_policy::NodePolicySnapshot::from_test_records(vec![]);

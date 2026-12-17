@@ -606,12 +606,12 @@ fn write_local_client_token_file(state: &ryeos_app::state::AppState, token: &str
 fn public_key_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
     )
 }
 
 fn sign_with(key: &lillux::crypto::Ed25519SigningKey) -> impl FnOnce(&[u8]) -> String + '_ {
-    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).to_bytes())
+    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).as_bytes())
 }
 
 fn minted(token: &str, class: AuthorizedKeyPrincipalClass) -> admission_claim::MintedToken {
@@ -743,7 +743,7 @@ fn signed_claim_request(
 ) -> admission_claim::Request {
     let public_key = format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(claimant.verifying_key().as_bytes())
+        base64::engine::general_purpose::STANDARD.encode(claimant.public_key().as_bytes())
     );
     let mut scopes = scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     scopes.sort();
@@ -807,7 +807,7 @@ fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::Ed25519SigningK
     );
     let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = claimant.sign(content_hash.as_bytes());
-    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
 }
 
 fn admission_token_path(app_root: &Path, token_hash: &str) -> std::path::PathBuf {
@@ -977,7 +977,7 @@ fn admit_forwarding_node(
     site: &str,
     scopes: &[String],
 ) -> String {
-    let vk = forwarder.verifying_key();
+    let vk = forwarder.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state.config.authorized_keys_dir,
@@ -1018,14 +1018,14 @@ fn cosign(
         req.signed_at,
         &req.nonce,
     );
-    let forwarder_fp = lillux::signature::compute_fingerprint(&forwarder.verifying_key());
+    let forwarder_fp = lillux::signature::compute_fingerprint(&forwarder.public_key());
     let key_id = format!("fp:{forwarder_fp}");
     let hash = admission_claim::cosignature_content_hash(
         &audience,
         &lillux::cas::sha256_hex(claim.as_bytes()),
         req.signed_at,
         &req.nonce,
-        &lillux::signature::compute_fingerprint(&claimant.verifying_key()),
+        &lillux::signature::compute_fingerprint(&claimant.public_key()),
         &req.signature,
         &key_id,
         site,
@@ -1033,7 +1033,7 @@ fn cosign(
     let signature = forwarder.sign(hash.as_bytes());
     req.forwarding_key_id = Some(key_id);
     req.forwarding_signature =
-        Some(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()));
+        Some(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()));
 }
 
 fn refusal_code(result: &Result<serde_json::Value, HandlerError>) -> String {

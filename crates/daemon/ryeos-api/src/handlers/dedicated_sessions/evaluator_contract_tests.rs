@@ -150,7 +150,7 @@ config:
                 ryeos_engine::test_support::dev_publisher_verifying_key(),
                 "dev publisher",
             ),
-            trusted_signer(key.verifying_key(), "evaluator fixture"),
+            trusted_signer(key.public_key(), "evaluator fixture"),
         ])
         .with_succession_chain(&[]);
         let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];

@@ -918,7 +918,7 @@ mod tests {
     use base64::Engine as _;
 
     fn intent() -> PullIntent {
-        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17_u8; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[17_u8; 32]).public_key();
         let fingerprint = lillux::crypto::fingerprint(&key);
         PullIntent {
             schema: INTENT_SCHEMA.to_owned(),

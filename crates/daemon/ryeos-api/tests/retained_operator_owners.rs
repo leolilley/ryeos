@@ -23,7 +23,7 @@ use serde_json::json;
 /// A node-signed local-client grant for `key`, so only the operator judgement
 /// can refuse its retained items. Returns the key's `fp:` principal.
 fn grant_for(state: &AppState, key: &lillux::crypto::Ed25519SigningKey) -> String {
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,

@@ -69,8 +69,8 @@ fn the_bundle_registration_body_is_pinned() {
     lillux::atomic_write_private(&key_path, pem.as_bytes()).expect("write key");
     let trust =
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
-            fingerprint: ryeos_engine::trust::compute_fingerprint(&key.verifying_key()),
-            verifying_key: key.verifying_key(),
+            fingerprint: ryeos_engine::trust::compute_fingerprint(&key.public_key()),
+            verifying_key: key.public_key(),
             label: None,
         }]);
 

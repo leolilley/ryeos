@@ -606,13 +606,13 @@ mod tests {
     }
 
     fn fingerprint(key: &lillux::crypto::Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
         )
     }
 
@@ -643,7 +643,7 @@ mod tests {
         )
         .unwrap();
         let operator_b64 =
-            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             operator.fingerprint(),
@@ -942,14 +942,14 @@ mod tests {
             let engine = Arc::make_mut(&mut state.engine);
             let records = vec![
                 ryeos_engine::trust::SignerRecord::new(
-                    &authoring.verifying_key(),
+                    &authoring.public_key(),
                     "authoring",
                     ryeos_engine::trust::SignerRole::Authoring,
                     ryeos_engine::trust::SignerScope::authoring_default(),
                     ryeos_engine::trust::SignerStatus::Active,
                 ),
                 ryeos_engine::trust::SignerRecord::new(
-                    &retired.verifying_key(),
+                    &retired.public_key(),
                     "retired",
                     ryeos_engine::trust::SignerRole::Operator,
                     ryeos_engine::trust::SignerScope::operator_default(),

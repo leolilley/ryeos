@@ -253,7 +253,7 @@ mod tests {
     use lillux::crypto::Ed25519SigningKey;
 
     fn principal(state: &AppState, key: &Ed25519SigningKey) -> String {
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&vk);
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
@@ -279,7 +279,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &state.config.authorized_keys_dir,
             &lillux::signature::compute_fingerprint(vk),
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "origin-node",
                 &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
@@ -298,7 +298,7 @@ mod tests {
         audience: &str,
         scopes: &[String],
     ) -> (String, u64, String) {
-        let public_key = public_key_text(&key.verifying_key());
+        let public_key = public_key_text(&key.public_key());
         let (signed_at, nonce) = (lillux::time::unix_secs_now(), "claim-nonce".to_string());
         let text = claim_string(
             audience,
@@ -313,7 +313,7 @@ mod tests {
         let digest = lillux::cas::sha256_hex(text.as_bytes());
         let signature = key.sign(digest.as_bytes());
         (
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
             signed_at,
             nonce,
         )

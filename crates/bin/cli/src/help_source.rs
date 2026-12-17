@@ -341,7 +341,7 @@ mod tests {
     }
 
     fn trust_text(key: &Ed25519SigningKey) -> String {
-        let verifying = key.verifying_key();
+        let verifying = key.public_key();
         let doc = ryeos_engine::trust::PublisherTrustDoc {
             public_key: format!(
                 "ed25519:{}",

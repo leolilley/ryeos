@@ -5917,7 +5917,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     fn trust_of(key: &lillux::crypto::Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
             verifying_key: vk,
@@ -6093,7 +6093,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             // Pinning creates the node key and its public identity.
             ryeos_engine::test_support::pin_signer(
                 &app,
-                &key.verifying_key(),
+                &key.public_key(),
                 "publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),

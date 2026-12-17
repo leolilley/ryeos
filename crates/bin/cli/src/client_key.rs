@@ -62,7 +62,7 @@ pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
             ),
         )
     })?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(
             format!(
@@ -80,7 +80,7 @@ fn require_active_operator(
     key: &lillux::crypto::Ed25519SigningKey,
     trust: &TrustStore,
 ) -> Result<(), CliError> {
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     operator_key_required(&fingerprint, trust)
 }
 
@@ -134,14 +134,14 @@ mod tests {
         node: &lillux::crypto::Ed25519SigningKey,
     ) -> TrustStore {
         let mut record = SignerRecord::new(
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             SignerRole::Operator,
             SignerScope::operator_default(),
             SignerStatus::Active,
         );
         record.event = "e".repeat(64);
-        TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap()
+        TrustStore::from_registry(node.public_key(), vec![record]).unwrap()
     }
 
     #[test]
@@ -151,7 +151,7 @@ mod tests {
         let other = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
         let trust = store(&operator, &node);
         let fp = |key: &lillux::crypto::Ed25519SigningKey| {
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         };
         operator_key_required(&fp(&operator), &trust).unwrap();
         let refused = operator_key_required(&fp(&other), &trust)

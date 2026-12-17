@@ -30,7 +30,7 @@ fn node(
         .cloned()
         .chain(keys.iter().map(|key| {
             let mut record = ryeos_engine::trust::SignerRecord::new(
-                &key.verifying_key(),
+                &key.public_key(),
                 "issuer-test-signer",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope {
@@ -52,7 +52,7 @@ fn node(
 }
 
 fn fingerprint(key: &Ed25519SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn identity(state: &AppState, key: &Ed25519SigningKey) -> PrincipalId {
@@ -86,7 +86,7 @@ fn grant_requiring(
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
-        &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
         &GrantContent {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),
@@ -170,7 +170,7 @@ fn admit(
     headers.insert(
         "x-ryeos-signature",
         base64::engine::general_purpose::STANDARD
-            .encode(signature.to_bytes())
+            .encode(signature.as_bytes())
             .parse()
             .unwrap(),
     );
@@ -419,7 +419,7 @@ fn a_node_that_cannot_resolve_the_issuers_key_answers_unavailable_not_a_refusal_
     headers.insert(
         "x-ryeos-signature",
         base64::engine::general_purpose::STANDARD
-            .encode(signature.to_bytes())
+            .encode(signature.as_bytes())
             .parse()
             .unwrap(),
     );
@@ -457,7 +457,7 @@ fn pass_read_on(
     let request = crate::handlers::authorize_key::Request {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(receiver.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(receiver.public_key().as_bytes())
         ),
         label: "receiver".to_owned(),
         scopes: vec![READ.to_owned()],
@@ -603,7 +603,7 @@ fn never_expiring(state: &AppState, key: &Ed25519SigningKey, issued: Issuance) {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint(key),
-        &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes()),
         &GrantContent {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),

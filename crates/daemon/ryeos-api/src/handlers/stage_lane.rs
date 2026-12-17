@@ -370,11 +370,11 @@ mod tests {
     use ryeos_node_runtime::node_policy::NodePolicySnapshot;
 
     fn node_verifying_key() -> lillux::crypto::PublicKey {
-        Ed25519SigningKey::from_seed(&[7; 32]).verifying_key()
+        Ed25519SigningKey::from_seed(&[7; 32]).public_key()
     }
 
     fn publisher_key() -> lillux::crypto::PublicKey {
-        Ed25519SigningKey::from_seed(&[11; 32]).verifying_key()
+        Ed25519SigningKey::from_seed(&[11; 32]).public_key()
     }
 
     fn publisher_manifest() -> PublicationManifest {

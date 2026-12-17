@@ -257,7 +257,7 @@ mod tests {
         };
         let root = lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]);
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[2u8; 32]);
-        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let fingerprint = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let v = view();
         let graph_with = |later: &[PrincipalEventKind]| {
             let mut events = vec![(PrincipalEventKind::AddKey, &root, &key)];

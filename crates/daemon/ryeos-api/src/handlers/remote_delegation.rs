@@ -360,11 +360,11 @@ mod tests {
             },
             principal_id: format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
+                lillux::signature::compute_fingerprint(&key.public_key())
             ),
             signing_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes())
             ),
             site_id: "site:nat".to_owned(),
             vault_fingerprint: "sha256:vault".to_owned(),

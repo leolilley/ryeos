@@ -140,9 +140,9 @@ mod tests {
     #[test]
     fn request_signatures_verify_and_refusals_keep_their_site_texts() {
         let signing = lillux::crypto::signing_key_from_seed(&[4u8; 32]);
-        let verifying = signing.verifying_key();
+        let verifying = signing.public_key();
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(signing.sign(b"request").to_bytes());
+            base64::engine::general_purpose::STANDARD.encode(signing.sign(b"request").as_bytes());
         assert_eq!(verify_base64(&verifying, b"request", &encoded), Ok(()));
         let wrong = verify_base64(&verifying, b"other", &encoded).unwrap_err();
         assert_eq!(

@@ -291,7 +291,7 @@ fn load_named_key(
             path: path.clone(),
             detail: format!("{error:#}"),
         })?;
-    let actual = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let actual = lillux::signature::compute_fingerprint(&key.public_key());
     if actual != named {
         return Err(ResignError::FingerprintMismatch {
             path,
@@ -383,7 +383,7 @@ pub(crate) fn resign(
     refuse_node_state_source(source)?;
     let key = load_named_key(key_path, named)?;
     let base_trust = registry_trust(&bound)?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     // With registry roots named the signer never looks at an app root, so the
     // source stands in for it.
     let report = ryeos_core_tools::actions::sign_bundle::run_bundle_sign_with_trust(
@@ -428,7 +428,7 @@ pub(crate) fn verify_manifest_signer(
             return Err(error).with_context(|| format!("read {}", manifest_ref.display()));
         }
     };
-    let verifying = key.verifying_key();
+    let verifying = key.public_key();
     let verified = ryeos_engine::executor_resolution::verify_signed_executor_manifest_ref(
         &text,
         |candidate| (candidate == fingerprint).then_some(verifying),
@@ -489,7 +489,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn fingerprint_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     /// A registry root that holds only the `PUBLISHER_TRUST.toml` of `key`,
@@ -807,7 +807,7 @@ printf '%s\n' "$response"
                 "ed25519:{}",
                 base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    key.verifying_key().as_bytes()
+                    key.public_key().as_bytes()
                 )
             ),
             label: label.to_owned(),

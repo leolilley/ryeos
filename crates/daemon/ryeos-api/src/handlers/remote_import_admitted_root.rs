@@ -189,10 +189,9 @@ mod tests {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[9_u8; 32]);
         let encoded = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD
-                .encode(signing_key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing_key.public_key().as_bytes())
         );
         let decoded = decode_expected_signing_key(&encoded).unwrap();
-        assert_eq!(decoded.as_bytes(), signing_key.verifying_key().as_bytes());
+        assert_eq!(decoded.raw_bytes(), signing_key.public_key().as_bytes());
     }
 }

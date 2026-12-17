@@ -550,7 +550,7 @@ mod tests {
     impl TestSigner {
         fn new(seed: u8) -> Self {
             let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&signing_key.verifying_key());
+            let fingerprint = lillux::crypto::fingerprint(&signing_key.public_key());
             Self {
                 signing_key,
                 fingerprint,
@@ -558,14 +558,14 @@ mod tests {
         }
 
         fn key(&self) -> lillux::crypto::PublicKey {
-            self.signing_key.verifying_key()
+            self.signing_key.public_key()
         }
     }
 
     impl Signer for TestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
             use lillux::crypto::Signer as Ed25519Signer;
-            self.signing_key.sign(data).to_bytes().to_vec()
+            self.signing_key.sign(data).as_bytes().to_vec()
         }
 
         fn fingerprint(&self) -> &str {
@@ -573,7 +573,7 @@ mod tests {
         }
 
         fn verifying_key(&self) -> lillux::crypto::PublicKey {
-            self.signing_key.verifying_key()
+            self.signing_key.public_key()
         }
     }
 
@@ -586,7 +586,7 @@ mod tests {
             principal_id: format!("fp:{}", lillux::crypto::fingerprint(&key)),
             signing_key: format!(
                 "ed25519:{}",
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes())
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes())
             ),
             site_id: site_id.to_owned(),
             vault_fingerprint: "sha256:test".to_owned(),
@@ -739,7 +739,7 @@ mod tests {
         );
         remotes.insert("other".to_owned(), remote("other", "site:other", &other));
         let (key, issuer) = resolve_push_origin(&remotes, "site:origin").unwrap();
-        assert_eq!(key.as_bytes(), origin.key().as_bytes());
+        assert_eq!(key.raw_bytes(), origin.key().raw_bytes());
         assert_eq!(issuer, format!("fp:{}", origin.fingerprint()));
         let error = refusal_text(&resolve_push_origin(&remotes, "site:unknown").unwrap_err());
         assert!(

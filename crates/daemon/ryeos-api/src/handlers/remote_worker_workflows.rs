@@ -3220,7 +3220,10 @@ mod tests {
             &identity,
         ));
         let mut trust = ryeos_state::refs::TrustStore::new();
-        trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+        trust.insert(
+            identity.fingerprint().to_owned(),
+            identity.verifying_key().clone(),
+        );
         ryeos_app::test_support::TestStateStore::open(root, signer, Arc::new(trust)).unwrap()
     }
 
@@ -4360,7 +4363,7 @@ mod tests {
     }
 
     fn operation_fixture() -> Operation {
-        let target_key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]).verifying_key();
+        let target_key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]).public_key();
         let request = serde_json::json!({
             "workflow_ref": "config:development/remote-worker",
             "credential_profile_id": "personal",
@@ -4459,18 +4462,18 @@ mod tests {
         impl Signer for TestSigner {
             fn sign(&self, data: &[u8]) -> Vec<u8> {
                 use lillux::crypto::Signer as _;
-                self.key.sign(data).to_bytes().to_vec()
+                self.key.sign(data).as_bytes().to_vec()
             }
             fn fingerprint(&self) -> &str {
                 &self.fingerprint
             }
             fn verifying_key(&self) -> lillux::crypto::PublicKey {
-                self.key.verifying_key()
+                self.key.public_key()
             }
         }
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[29_u8; 32]);
         let signer = TestSigner {
-            fingerprint: lillux::crypto::fingerprint(&key.verifying_key()),
+            fingerprint: lillux::crypto::fingerprint(&key.public_key()),
             key,
         };
         let candidate = "6".repeat(64);

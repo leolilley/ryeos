@@ -28,7 +28,7 @@ fn recorded() -> BTreeMap<String, String> {
 
 fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "operator",
         SignerRole::Operator,
         SignerScope::operator_default(),
@@ -59,12 +59,12 @@ fn the_operator_key_check_answers_as_the_gate_table_records() {
     let operator = lillux::crypto::Ed25519SigningKey::from_seed(&[2; 32]);
     let other = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
     let trust = TrustStore::from_registry(
-        node.verifying_key(),
+        node.public_key(),
         vec![record(&operator, SignerStatus::Active)],
     )
     .unwrap();
     let fp = |key: &lillux::crypto::Ed25519SigningKey| {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     };
     let mut live = BTreeMap::from([
         (

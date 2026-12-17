@@ -22,7 +22,7 @@ fn node_key() -> Ed25519SigningKey {
 }
 
 fn node_fp() -> String {
-    compute_fingerprint(&node_key().verifying_key())
+    compute_fingerprint(&node_key().public_key())
 }
 
 fn manifest_for(bundle: &str, body: &[u8]) -> PublicationManifest {
@@ -65,7 +65,7 @@ fn countersign(
         record.body_hash().unwrap(),
         operator_signature_digest(operator_signature)
     );
-    base64::engine::general_purpose::STANDARD.encode(key.sign(text.as_bytes()).to_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.sign(text.as_bytes()).as_bytes())
 }
 
 fn published_with(
@@ -126,7 +126,7 @@ fn published() -> Published {
 fn verify(published: &Published, now: u64) -> Result<VerifiedPublication, PullRefusal> {
     verify_publication(
         &published.body,
-        &node_key().verifying_key(),
+        &node_key().public_key(),
         &published.pins,
         now,
     )
@@ -229,7 +229,7 @@ fn key_doc(fingerprint: &str) -> PublicKeyDoc {
         fingerprint: fingerprint.to_owned(),
         signing_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(node_key().verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(node_key().public_key().as_bytes())
         ),
     }
 }
@@ -396,7 +396,7 @@ fn pins_are_checked_for_shape() {
 
 #[test]
 fn an_untrusted_publisher_is_refused_with_the_pin_command() {
-    let trust = TrustStore::from_registry(node_key().verifying_key(), vec![]).unwrap();
+    let trust = TrustStore::from_registry(node_key().public_key(), vec![]).unwrap();
     let mut manifest = manifest_for("demo", BODY);
     let refusal = check_publisher_pinned(&trust, &manifest).unwrap_err();
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
@@ -410,7 +410,7 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
     // A signer trusted for bundles is.
     let publisher = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
         fingerprint: "c".repeat(64),
-        verifying_key: node_key().verifying_key(),
+        verifying_key: node_key().public_key(),
         label: None,
     }]);
     manifest.publisher_fingerprint = "c".repeat(64);
@@ -419,7 +419,7 @@ fn an_untrusted_publisher_is_refused_with_the_pin_command() {
 
 #[test]
 fn a_retired_publisher_is_refused_before_any_blob_moves() {
-    let publisher = Ed25519SigningKey::from_seed(&[11; 32]).verifying_key();
+    let publisher = Ed25519SigningKey::from_seed(&[11; 32]).public_key();
     let mut record = ryeos_engine::trust::SignerRecord::new(
         &publisher,
         "retired-publisher",
@@ -428,7 +428,7 @@ fn a_retired_publisher_is_refused_before_any_blob_moves() {
         ryeos_engine::trust::SignerStatus::Retired,
     );
     record.event = "e".repeat(64);
-    let trust = TrustStore::from_registry(node_key().verifying_key(), vec![record]).unwrap();
+    let trust = TrustStore::from_registry(node_key().public_key(), vec![record]).unwrap();
     let mut manifest = manifest_for("demo", BODY);
     let publisher_fp = compute_fingerprint(&publisher);
     manifest.publisher_fingerprint = format!("fp:{publisher_fp}");
@@ -448,14 +448,14 @@ fn publisher_key() -> Ed25519SigningKey {
 }
 
 fn publisher_fp() -> String {
-    compute_fingerprint(&publisher_key().verifying_key())
+    compute_fingerprint(&publisher_key().public_key())
 }
 
 fn publisher_record(
     status: ryeos_engine::trust::SignerStatus,
 ) -> ryeos_engine::trust::SignerRecord {
     ryeos_engine::trust::SignerRecord::new(
-        &publisher_key().verifying_key(),
+        &publisher_key().public_key(),
         "demo-publisher",
         ryeos_engine::trust::SignerRole::Publisher,
         ryeos_engine::trust::SignerScope::publisher_default(),
@@ -489,7 +489,7 @@ fn record_revoked_store(
         pin_id: "pin".into(),
         record,
     };
-    TrustStore::from_registry(node_key().verifying_key(), vec![publisher_record(status)])
+    TrustStore::from_registry(node_key().public_key(), vec![publisher_record(status)])
         .unwrap()
         .with_succession_chain(&[])
         .with_principal_records(vec![pin])
@@ -524,7 +524,7 @@ fn signed_tree(files: &[(&str, &str)]) -> tempfile::TempDir {
 #[test]
 fn a_registry_revoked_publisher_is_refused_as_revoked_and_no_pin_command_is_named() {
     let trust = TrustStore::from_registry(
-        node_key().verifying_key(),
+        node_key().public_key(),
         vec![publisher_record(ryeos_engine::trust::SignerStatus::Revoked)],
     )
     .unwrap();
@@ -590,8 +590,7 @@ fn a_publisher_revoked_after_the_stage_is_refused_at_apply() {
     let manifest = publisher_manifest(&digest);
     let tree = signed_tree(&[(".ryeos/manifest.yaml", &digest)]);
     let pinned = |status| {
-        TrustStore::from_registry(node_key().verifying_key(), vec![publisher_record(status)])
-            .unwrap()
+        TrustStore::from_registry(node_key().public_key(), vec![publisher_record(status)]).unwrap()
     };
 
     // At stage the publisher stands.
@@ -1642,7 +1641,7 @@ fn an_update_requires_the_manifests_own_signer_to_be_admitted() {
     assert_eq!(refusal.code(), "publication_publisher_unpinned");
     let trusted = TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
         fingerprint,
-        verifying_key: node_key().verifying_key(),
+        verifying_key: node_key().public_key(),
         label: None,
     }]);
     refuse_unadmitted_manifest_signer(&text, &trusted).unwrap();

@@ -51,9 +51,8 @@ impl Fixture {
             supervisor_runtime_hash: "e".repeat(64),
             candidate_program_digest: "0".repeat(64),
             channel_nonce: "f".repeat(64),
-            owner_public_key: encode_channel_public_key(&owner_key.verifying_key()).unwrap(),
-            supervisor_public_key: encode_channel_public_key(&supervisor_key.verifying_key())
-                .unwrap(),
+            owner_public_key: encode_channel_public_key(&owner_key.public_key()).unwrap(),
+            supervisor_public_key: encode_channel_public_key(&supervisor_key.public_key()).unwrap(),
             issued_at_ms,
             execution_deadline_ms: issued_at_ms + 600_000,
             expires_at_ms: issued_at_ms + 1_200_000,
@@ -100,7 +99,7 @@ impl Fixture {
     fn ready_for_another_binding(&self) -> Vec<u8> {
         let stranger = lillux::crypto::generate_signing_key();
         let mut other = self.binding.clone();
-        other.supervisor_public_key = encode_channel_public_key(&stranger.verifying_key()).unwrap();
+        other.supervisor_public_key = encode_channel_public_key(&stranger.public_key()).unwrap();
         let signed =
             SignedExecutionFrame::sign(Self::ready_frame(&other), &other, &stranger).unwrap();
         lillux::canonical_json(&serde_json::to_value(&signed).unwrap())

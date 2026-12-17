@@ -342,7 +342,7 @@ mod tests {
         let state = Arc::new(state);
 
         let grantee = lillux::crypto::Ed25519SigningKey::generate();
-        let public = grantee.verifying_key();
+        let public = grantee.public_key();
         let scope = "ryeos.execute.service.vault/list".to_string();
         let response = handle(
             Request {
@@ -377,7 +377,7 @@ mod tests {
     fn grant_request(scope: &str, lifetime_secs: Option<u64>) -> (Request, String) {
         use base64::Engine as _;
         let grantee = lillux::crypto::Ed25519SigningKey::generate();
-        let public = grantee.verifying_key();
+        let public = grantee.public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&public);
         (
             Request {
@@ -482,7 +482,7 @@ mod tests {
             public_key: format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(operator.verifying_key().as_bytes())
+                    .encode(operator.verifying_key().raw_bytes())
             ),
             label: "operator".to_string(),
             scopes: vec![scope.to_string()],

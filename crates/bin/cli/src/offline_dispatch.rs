@@ -1436,7 +1436,7 @@ mod tests {
             std::fs::write(node_identity_dir.join("private_key.pem"), pem.as_bytes()).unwrap();
             ryeos_engine::test_support::pin_signer(
                 &system,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -1462,7 +1462,7 @@ mod tests {
             .unwrap();
             let core_key = Ed25519SigningKey::from_pkcs8_pem(&core_key_pem).unwrap();
             assert_eq!(
-                core_key.verifying_key(),
+                core_key.public_key(),
                 dev_key,
                 "fixture core signer must match the copied bundle's pinned publisher"
             );
@@ -1712,7 +1712,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     verified_ref.signer_fingerprint,
-                    lillux::signature::compute_fingerprint(&signer.verifying_key()),
+                    lillux::signature::compute_fingerprint(&signer.public_key()),
                     "fixture must not extend an executor manifest owned by another signer"
                 );
                 let manifest = cas
@@ -2523,9 +2523,9 @@ config:
         let fixture = Fixture::new();
         let item = write_signable_project_tool(&fixture);
         let selected_fingerprint =
-            lillux::signature::compute_fingerprint(&fixture.key.verifying_key());
+            lillux::signature::compute_fingerprint(&fixture.key.public_key());
         let node_fingerprint =
-            lillux::signature::compute_fingerprint(&fixture.node_key.verifying_key());
+            lillux::signature::compute_fingerprint(&fixture.node_key.public_key());
         assert_ne!(selected_fingerprint, node_fingerprint);
         assert!(
             fixture

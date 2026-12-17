@@ -15,7 +15,7 @@ use ryeos_node_runtime::identity::{
 fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -118,7 +118,7 @@ fn the_added_keys_own_grant_expiry_ends_what_it_may_do_while_the_record_names_it
     let (_tmp, _owner, mut state) = test_state::build_test_state();
     let added = lillux::crypto::Ed25519SigningKey::from_seed(&[74u8; 32]);
     let added_key = test_state::add_key_to_operator_record(&mut state, &added);
-    let verifying = added.verifying_key();
+    let verifying = added.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying);
     use base64::Engine as _;
     ryeos_node_runtime::identity::write_authorized_key_toml(

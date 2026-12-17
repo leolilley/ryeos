@@ -29,7 +29,7 @@ fn only_the_operator_key_and_an_active_operator_signer_mint() {
     let added = lillux::crypto::Ed25519SigningKey::from_seed(&[31u8; 32]);
     let added_key = test_state::add_key_to_operator_record(&mut state, &added);
     let key_of = |key: &lillux::crypto::Ed25519SigningKey| {
-        format!("fp:{}", lillux::sha256_hex(key.verifying_key().as_bytes()))
+        format!("fp:{}", lillux::sha256_hex(key.public_key().as_bytes()))
     };
     let app_root = state.config.app_root.clone();
     let trust_store = &state.engine.trust_store;

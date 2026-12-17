@@ -5170,7 +5170,7 @@ mod tests {
 
     fn public_key_response(seed: u8) -> PublicKeyResponse {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let verifying_key = signing_key.public_key();
         let fingerprint = lillux::crypto::fingerprint(&verifying_key);
         PublicKeyResponse {
             principal_id: format!("fp:{fingerprint}"),
@@ -6280,7 +6280,7 @@ mod tests {
     ) {
         let (tmp, store_owner, state) = crate::test_support::build_test_state();
         let user_key = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let remote = super::super::config::RemoteConfig {
             name: "hosted".into(),
             url: Some("https://hosted.invalid".into()),
@@ -6307,7 +6307,7 @@ mod tests {
         not_after: u64,
     ) -> ryeos_node_runtime::remote_delegation::SignedDelegation {
         use ryeos_node_runtime::remote_delegation::{DelegationBody, DelegationParties};
-        let fingerprint = lillux::signature::compute_fingerprint(&user_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&user_key.public_key());
         let body = DelegationBody::new(
             &format!("fp:{fingerprint}"),
             DelegationParties {
