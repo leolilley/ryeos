@@ -1,6 +1,6 @@
 //! Node-owned subprocess isolation policy and its immutable runtime form.
 //!
-//! Production composition receives the already compiled policy from RyeOS's
+//! Production composition receives the already compiled policy from ryeos's
 //! atomic node-policy snapshot. Launch paths share the resolved runtime and
 //! never reopen a raw policy pathname at the process boundary.
 
@@ -14527,7 +14527,7 @@ mod tests {
         });
         assert!(
             serde_json::from_value::<IsolationPolicy>(value.clone()).is_err(),
-            "native Lillux configuration must not be accepted in signed RyeOS policy"
+            "native Lillux configuration must not be accepted in signed ryeos policy"
         );
         value["process_scopes"]
             .as_object_mut()

@@ -41,7 +41,7 @@ fn read_signed_manifest_hash(path: &Path) -> String {
         .split_once('\n')
         .expect("manifest ref must contain signature header and hash body");
     lillux::signature::parse_signature_line(signature_line, "#", None)
-        .expect("manifest ref must have a RyeOS signature header");
+        .expect("manifest ref must have a ryeos signature header");
     let hash_body = body
         .strip_prefix(&format!(
             "{}\n",

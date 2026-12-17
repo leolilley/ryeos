@@ -1,4 +1,4 @@
-//! Seat-auth gate coverage for the RyeOS UI project registry handlers.
+//! Seat-auth gate coverage for the ryeos UI project registry handlers.
 //!
 //! The project registry is node-global and its gates accept both browser
 //! sessions and verified operators through `seat_auth::require_seat_caller`.

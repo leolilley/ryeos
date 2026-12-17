@@ -136,7 +136,7 @@ fn v1_hook_dispatch_epoch_refuses_live_open_and_is_reset_eligible() {
 #[test]
 fn other_ryeos_database_ids_are_outside_the_runtime_operator_family() {
     let dir = tempfile::tempdir().unwrap();
-    // An unclaimed database, then each other RyeOS store family.
+    // An unclaimed database, then each other ryeos store family.
     let stores = [
         ("foreign.sqlite3", 0),
         ("scheduler.sqlite3", 0x5259_5343),
@@ -173,7 +173,7 @@ fn other_ryeos_database_ids_are_outside_the_runtime_operator_family() {
             });
         assert_eq!(
             retained, 1,
-            "another RyeOS database stays unowned and intact: {name}"
+            "another ryeos database stays unowned and intact: {name}"
         );
     }
 }

@@ -379,6 +379,11 @@ shipped roles do not.
 
 A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
 
+## Publication index validity is a policy field
+
+How long a published index stays valid is now `index_validity_secs` in the node's signed `publication` policy (schema 2, required; the shipped profiles set 259200, three days). The node refuses a policy that lacks the field or sets it outside its bounds. A node whose signed policy is still schema 1 does not load: re-run init, or add the field and re-sign the policy.
+
+
 ## Cuts
 
 ### clean-cut
@@ -399,6 +404,16 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### runtime-epoch fragment history-to-158
+Detector: none: the runtime epoch's value does not move; it is now derived from the fragments and freeze markers under `crates/daemon/ryeos-app/runtime-epoch/`, and this fragment holds the per-epoch history that sat above the old constant
+Operator steps:
+- None: the derived epoch is 158, the value the constant held
+
+### runtime-epoch freeze 158
+Detector: none: the first freeze marker releases epoch 158, the value the constant held
+Operator steps:
+- None: no stored epoch moves
+
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
 The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.

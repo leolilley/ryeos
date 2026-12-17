@@ -3302,6 +3302,16 @@ fn plan_lines(plan: &Plan, digest: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if plan.is_empty() {
         lines.push("nothing to upgrade".to_owned());
+        lines.push(
+            "  the new binaries run on this node in place: its runtime epoch and installed bundles match this build, so no reset and no reinstall is planned"
+                .to_owned(),
+        );
+        lines.extend(
+            plan.findings
+                .iter()
+                .filter(|finding| finding.starts_with("runtime epoch:"))
+                .map(|finding| format!("  {finding}")),
+        );
         return lines;
     }
     lines.push(format!("upgrade plan for {}", plan.app_root.display()));
@@ -3960,10 +3970,37 @@ mod tests {
     fn a_settled_node_has_an_empty_plan() {
         let plan = build_plan(&settled());
         assert!(plan.is_empty());
-        assert_eq!(plan_lines(&plan, None), vec!["nothing to upgrade"]);
+        let lines = plan_lines(&plan, None);
+        assert_eq!(lines[0], "nothing to upgrade");
+        assert!(
+            lines[1].contains("in place") && lines[1].contains("no reset and no reinstall"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[2], "  runtime epoch: 7 (current)");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         let mut running = settled();
         running.running = true;
         assert!(build_plan(&running).is_empty());
+    }
+
+    #[test]
+    fn a_moved_epoch_alone_resets_the_store_and_a_moved_bundle_alone_reinstalls() {
+        // The epoch moved, nothing installed did: the reset runs, no init.
+        let mut epoch_moved = settled();
+        epoch_moved.stored_epoch = Ok(Some(6));
+        let plan = build_plan(&epoch_moved);
+        assert!(!plan.is_empty());
+        assert!(plan.steps.iter().any(|step| step.kind == "epoch_reset"));
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(plan_lines(&plan, None)[0].starts_with("upgrade plan"));
+
+        // An installed bundle moved, the epoch did not: the init runs, no reset.
+        let plan = build_plan(&drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.steps.iter().any(|step| step.kind == "init"));
+        assert!(plan.steps.iter().all(|step| step.kind != "epoch_reset"));
     }
 
     #[test]

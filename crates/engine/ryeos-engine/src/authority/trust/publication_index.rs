@@ -31,9 +31,6 @@ const INDEX_DOMAIN: &str = "ryeos-publication-index-v1";
 pub const MAX_INDEX_ENTRIES: usize = 256;
 /// Largest index a puller reads, in bytes.
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
-/// How long an index stays valid after it is generated. A replayed older index
-/// is refused once this has passed.
-pub const INDEX_VALIDITY_SECS: u64 = 3 * 24 * 60 * 60;
 /// How far an index's own times may differ from the puller's clock.
 pub const INDEX_CLOCK_SKEW_SECS: u64 = 600;
 
@@ -311,6 +308,9 @@ impl ResolveRefusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A validity like the one the shipped node policy states.
+    const INDEX_VALIDITY_SECS: u64 = 3 * 24 * 60 * 60;
 
     const NOW: u64 = 1_800_000_000;
 

@@ -2177,7 +2177,7 @@ async fn absent_delivery_after_an_acknowledged_expiry_settles_as_expired() {
 
     // The owner reserves while the approval is still pending.
     let approval = reserve_approval(&state, root, &pending, "approval-one");
-    // The worker then expires it and RyeOS records and acknowledges that
+    // The worker then expires it and ryeos records and acknowledges that
     // expiry before the reserved decision reaches the worker.
     let batch_digest = ingest_approval_expiry(
         &state,

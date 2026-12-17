@@ -140,28 +140,29 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let resume_state: Option<resume::ResumeState> =
-        match resume::decide_resume_source(resume_requested, local_checkpoint.is_some()) {
-            resume::ResumeSource::ColdStart => None,
-            resume::ResumeSource::LocalCheckpoint => {
-                tracing::info!("resuming from local checkpoint");
-                Some(resume::from_checkpoint_value(
-                    local_checkpoint
-                        .as_ref()
-                        .expect("LocalCheckpoint variant requires payload"),
-                    &graph,
-                )?)
-            }
-            resume::ResumeSource::NoSourceAvailable => {
-                anyhow::bail!(
-                    "{}: RYEOS_RESUME=1 but thread '{}' has no identity-bearing local \
-                 checkpoint; event replay cannot reconstruct rye-expr/1 state or \
-                 verify its signed definition; start a new graph run",
-                    resume::RESTART_REQUIRED,
-                    resolved.thread_id
-                );
-            }
-        };
+    let resume_state = match resume::resume_for_launch(
+        resume_requested,
+        local_checkpoint.as_ref(),
+        &graph,
+        &resolved.thread_id,
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            // A checkpoint of another era is settled typed, before any walker
+            // exists; every other refusal stays the process error it was.
+            return match rt.block_on(resume::settle_other_era_refusal(
+                &callback,
+                &resolved.thread_id,
+                &error,
+            ))? {
+                Some(runtime_result) => {
+                    println!("{}", serde_json::to_string(&runtime_result)?);
+                    Ok(())
+                }
+                None => Err(error),
+            };
+        }
+    };
 
     // If we got a resume state, inject it so the walker picks up where it left off.
     if let Some(ref rs) = resume_state {

@@ -7093,7 +7093,7 @@ pub fn approval_decision_control(
 }
 
 /// The `hosted_approval.decision_reserved` payload for a retained decision
-/// object: RyeOS's own decision, and beside it the option set, the chosen
+/// object: ryeos's own decision, and beside it the option set, the chosen
 /// reply's digest, the worker's label for that option and its scope.
 pub fn decision_reserved_fact_payload(
     chain_root_id: &str,
@@ -7390,7 +7390,7 @@ async fn resolve_approval(
     let exact_expiry = unresolved_testimony("expired");
     let exact_absent = unresolved_testimony("absent");
     if exact_absent {
-        // The worker forgets an expired approval once RyeOS acknowledges its
+        // The worker forgets an expired approval once ryeos acknowledges its
         // expiry, so a decision reserved before that expiry was projected can
         // arrive after it. Only this worker's own acknowledged expiry of this
         // exact request explains the absence; it settles like a typed expiry.
@@ -7767,17 +7767,18 @@ fn authorize_candidate_operation_refs(
             &canonical.bare_id,
             "execute",
         );
-        state
-            .authorizer
-            .authorize(
-                &ctx.scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
-            )
-            .map_err(|_| {
-                HandlerError::Forbidden(format!(
-                    "candidate operation requires capability `{capability}`"
-                ))
-            })?;
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.scopes,
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
+            &crate::routes::caller_check::launch_target(ctx.caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            HandlerError::Forbidden(format!(
+                "candidate operation requires capability `{capability}`"
+            ))
+        })?;
     }
     Ok(())
 }
@@ -12491,6 +12492,9 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     },
 };
 
+#[cfg(test)]
+#[path = "dedicated_sessions/candidate_ref_check_tests.rs"]
+mod candidate_ref_check_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
 mod ceiling_preflight_tests;
