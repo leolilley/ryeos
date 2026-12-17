@@ -186,6 +186,7 @@ pub async fn handle_item_inspect(
     let signer_project = super::signed_item_topology::seat_live_project(
         &state,
         caller.principal_id(),
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
         project_path.as_deref(),
     );

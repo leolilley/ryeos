@@ -404,6 +404,7 @@ impl SchedulerContext for AppSchedulerContext {
                         Some(&canonical),
                         None,
                         spec.execution.principal_id(),
+                        handler_context.caller_grant.as_ref(),
                         &handler_context.scopes,
                     )?,
                 )?;
@@ -492,6 +493,7 @@ impl SchedulerContext for AppSchedulerContext {
                                 Some(&context.original_path),
                                 context.current_head_destination.as_ref(),
                                 execution.principal_id(),
+                                handler_context.caller_grant.as_ref(),
                                 &handler_context.scopes,
                             )?
                         }
