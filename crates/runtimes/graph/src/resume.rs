@@ -56,7 +56,10 @@ pub struct ResumeState {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CheckpointPayload {
-    schema_version: u32,
+    /// Read from the raw document before this type is parsed; kept so the
+    /// closed payload still names the field.
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
     definition_ref: String,
     effective_definition_digest: String,
     expression_language: String,
@@ -73,6 +76,47 @@ struct CheckpointPayload {
     retry_attempt: u32,
     written_at: String,
 }
+
+/// A checkpoint written under another schema era than this runtime reads.
+/// It is refused whole: never converted and never resumed best-effort. The
+/// fields, not the text, are what a caller reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OtherEraRefusal {
+    pub found: u32,
+    pub required: u32,
+}
+
+impl OtherEraRefusal {
+    pub const CODE: &'static str = "resume_snapshot_other_era";
+    /// The step a launch refused here stops at.
+    pub const STEP: &'static str = "resume";
+
+    /// The stored and wire shape: a code and a step, plus the two eras as
+    /// their own fields. Nothing downstream reads the prose.
+    pub fn typed_failure(&self) -> Value {
+        serde_json::json!({
+            "code": Self::CODE,
+            "step": Self::STEP,
+            "found": self.found,
+            "required": self.required,
+        })
+    }
+}
+
+impl std::fmt::Display for OtherEraRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{RESTART_REQUIRED}: {}: checkpoint written under era {} but this runtime reads era {}; \
+             start a new graph run",
+            Self::CODE,
+            self.found,
+            self.required
+        )
+    }
+}
+
+impl std::error::Error for OtherEraRefusal {}
 
 fn restart_required(detail: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{RESTART_REQUIRED}: {detail}; start a new graph run")
@@ -314,13 +358,6 @@ pub(crate) fn from_injected_value(
 }
 
 fn checkpoint_to_resume(payload: CheckpointPayload) -> Result<ResumeState> {
-    if payload.schema_version != crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION {
-        return Err(restart_required(format!(
-            "checkpoint schema {} does not match required schema {}",
-            payload.schema_version,
-            crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION
-        )));
-    }
     require_non_empty(&payload.written_at, "written_at")?;
     Ok(ResumeState {
         definition_ref: payload.definition_ref,
@@ -362,12 +399,93 @@ fn reject_checkpoint_nulls(value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// The one place a launch turns a resume request into a resume state. A
+/// refusal returns here, before a walker (and so any dispatch) exists.
+pub(crate) fn resume_for_launch(
+    resume_requested: bool,
+    local_checkpoint: Option<&Value>,
+    definition: &GraphDefinition,
+    thread_id: &str,
+) -> Result<Option<ResumeState>> {
+    match decide_resume_source(resume_requested, local_checkpoint.is_some()) {
+        ResumeSource::ColdStart => Ok(None),
+        ResumeSource::LocalCheckpoint => {
+            tracing::info!("resuming from local checkpoint");
+            from_checkpoint_value(
+                local_checkpoint.expect("LocalCheckpoint variant requires payload"),
+                definition,
+            )
+            .map(Some)
+        }
+        ResumeSource::NoSourceAvailable => {
+            anyhow::bail!(
+                "{RESTART_REQUIRED}: RYEOS_RESUME=1 but thread '{thread_id}' has no \
+                 identity-bearing local checkpoint; event replay cannot reconstruct \
+                 rye-expr/1 state or verify its signed definition; start a new graph run"
+            );
+        }
+    }
+}
+
+/// Settle a launch refused for its checkpoint's era: the thread's terminal
+/// error and the runtime's answer carry the typed failure. Any other launch
+/// error is left to the caller.
+pub(crate) async fn settle_other_era_refusal(
+    callback: &ryeos_runtime::callback_client::CallbackClient,
+    thread_id: &str,
+    error: &anyhow::Error,
+) -> Result<Option<ryeos_runtime::envelope::RuntimeResult>> {
+    let Some(refusal) = error.downcast_ref::<OtherEraRefusal>() else {
+        return Ok(None);
+    };
+    let typed = refusal.typed_failure();
+    callback
+        .finalize_thread(ryeos_runtime::TerminalCompletion {
+            status: ryeos_runtime::ThreadTerminalStatus::Failed,
+            outcome_code: Some(
+                ryeos_runtime::ThreadTerminalStatus::Failed
+                    .as_str()
+                    .to_string(),
+            ),
+            result: None,
+            error: Some(typed.clone()),
+            cost: None,
+            outputs: Value::Null,
+            warnings: Vec::new(),
+        })
+        .await?;
+    Ok(Some(ryeos_runtime::envelope::RuntimeResult {
+        success: false,
+        status: ryeos_runtime::envelope::RuntimeResultStatus::Failed,
+        thread_id: thread_id.to_string(),
+        result: Some(typed),
+        outputs: Value::Null,
+        cost: None,
+        warnings: Vec::new(),
+    }))
+}
+
 /// Parse and verify the current checkpoint schema against the exact graph
 /// definition resolved for this launch. No alternate shape or expression
 /// marker is accepted.
 pub fn from_checkpoint_value(value: &Value, definition: &GraphDefinition) -> Result<ResumeState> {
     crate::evaluation::validate_runtime_shape(value, "graph checkpoint")
         .map_err(restart_required)?;
+    // The era is read from the raw document before any other field: a payload
+    // of another era may carry fields this one does not know, and must still
+    // be refused as another era, not as a malformed one.
+    if let Some(found) = value
+        .get("schema_version")
+        .and_then(Value::as_u64)
+        .and_then(|found| u32::try_from(found).ok())
+        && found != crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION
+    {
+        return Err(OtherEraRefusal {
+            found,
+            required: crate::walker::GRAPH_CHECKPOINT_SCHEMA_VERSION,
+        }
+        .into());
+    }
     reject_checkpoint_nulls(value)?;
     let payload: CheckpointPayload = serde_json::from_value(value.clone())
         .map_err(|error| restart_required(format!("invalid checkpoint payload: {error}")))?;
