@@ -1953,7 +1953,7 @@ mod tests {
     use super::*;
     use base64::Engine as _;
     use lillux::crypto::Ed25519SigningKey;
-    use rand::rngs::OsRng;
+
     use std::os::unix::fs::PermissionsExt;
 
     #[test]

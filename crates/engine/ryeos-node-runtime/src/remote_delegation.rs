@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{NodeIdentity, validate_canonical_site_id};

@@ -20,7 +20,7 @@
 //!   documents that say so accept it.
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{SignedRequest, decode_signature, encode_signature};

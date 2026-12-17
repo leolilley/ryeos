@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use lillux::PeerCredentials;
 use lillux::PeerPinMechanism;
-use lillux::crypto::{KeySignature, PublicKey, Signer};
+use lillux::crypto::{KeySignature, PublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

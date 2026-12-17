@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{PublicKey, Signature, Signer as _};
+use lillux::crypto::PublicKey;
 use ryeos_bundle::runtime_authority::{
     StateHomeRefusal, bundle_state_use_cap, validate_state_home_segment,
 };

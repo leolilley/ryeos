@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use lillux::crypto::{DecodePrivateKey, Ed25519SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{TrustStore, TrustedSigner, compute_fingerprint};
 
 fn host_triple() -> String {

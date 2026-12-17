@@ -25,7 +25,6 @@ use std::path::Path;
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::register_workflow_bundles;
-use lillux::crypto::Signer as _;
 
 // ── Helpers ────────────────────────────────────────────────────────────
 

@@ -4590,7 +4590,6 @@ mod tests {
 
     impl Signer for PreflightTestSigner {
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
             self.signing_key.sign(data).as_bytes().to_vec()
         }
 

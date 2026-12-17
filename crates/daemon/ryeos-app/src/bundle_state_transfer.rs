@@ -16,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{PublicKey, Signature, Signer as _};
+use lillux::crypto::PublicKey;
 use ryeos_bundle::runtime_authority::validate_state_home_segment;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};

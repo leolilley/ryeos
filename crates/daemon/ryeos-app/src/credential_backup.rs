@@ -35,7 +35,7 @@ use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{DecodePrivateKey as _, PublicKey, Signature, Signer as _};
+use lillux::crypto::PublicKey;
 use lillux::vault::{SealedEnvelope, VaultPublicKey, VaultSecretKey};
 use ryeos_node_runtime::identity::{NodeIdentity, PublicIdentityDoc};
 use serde::{Deserialize, Serialize};

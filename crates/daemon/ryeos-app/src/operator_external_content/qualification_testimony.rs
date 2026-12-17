@@ -1650,7 +1650,6 @@ mod tests {
 
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
             self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {

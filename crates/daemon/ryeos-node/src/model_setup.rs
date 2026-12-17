@@ -197,8 +197,7 @@ fn yaml_scalar(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::DecodePrivateKey;
-    use lillux::crypto::EncodePrivateKey;
+
     use std::fs;
 
     fn app_root() -> (tempfile::TempDir, PathBuf) {

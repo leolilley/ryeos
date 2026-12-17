@@ -477,7 +477,6 @@ fn is_loopback_http_url(url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
 
     fn identity() -> (tempfile::TempDir, NodeIdentity) {
         let dir = tempfile::tempdir().unwrap();

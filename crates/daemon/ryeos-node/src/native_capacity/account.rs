@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signature, Signer};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use lillux::{
     PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFile, PinnedRegularFileIdentity,
 };

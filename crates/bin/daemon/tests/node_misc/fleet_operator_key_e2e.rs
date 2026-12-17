@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use base64::Engine as _;
-use lillux::crypto::EncodePrivateKey as _;
+
 use serde_json::Value;
 
 fn ryeos(app_root: &Path, home: &Path, args: &[&str]) -> Output {

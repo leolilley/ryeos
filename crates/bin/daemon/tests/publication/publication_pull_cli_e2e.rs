@@ -340,7 +340,7 @@ async fn serve_publication_with_an_unread_manifest(
     id: &str,
 ) -> (std::net::SocketAddr, String) {
     use base64::Engine as _;
-    use lillux::crypto::Signer as _;
+
     use ryeos_engine::trust::{NODE_DOMAIN, PublicationRecord};
 
     let key_doc: Value = reqwest::get(format!("http://{}/public-key", a.bind))

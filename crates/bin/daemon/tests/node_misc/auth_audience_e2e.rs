@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{register_workflow_bundles, write_authorized_key_signed_by};
-use lillux::crypto::{Ed25519SigningKey, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 
 /// Build ryeos-signed auth headers with a specific audience.
 fn build_signed_headers(

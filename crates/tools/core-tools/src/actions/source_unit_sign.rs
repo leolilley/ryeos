@@ -441,7 +441,7 @@ fn require_expected_root_digest(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
+
     use ryeos_engine::contracts::{SignatureEnvelope, ValueShape};
     use ryeos_engine::kind_registry::{ExecutionSchema, ExtensionSpec};
     use ryeos_engine::source_closure::{ExecutorSourceLocation, SourceMaterialization};

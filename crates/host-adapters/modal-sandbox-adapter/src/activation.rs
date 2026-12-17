@@ -593,7 +593,7 @@ fn verify_signed_assignment_handoff(
     bytes: &[u8],
     import: &SignedGuestImportAuthorization,
 ) -> Result<()> {
-    use lillux::crypto::{PublicKey, Signature};
+    use lillux::crypto::PublicKey;
     let signed: SignedGuestOccurrenceAssignment =
         from_json_slice_strict(bytes, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES)?;
     signed.validate_shape()?;

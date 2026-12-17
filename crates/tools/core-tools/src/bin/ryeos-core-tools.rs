@@ -1588,7 +1588,6 @@ fn read_stdin_json() -> anyhow::Result<serde_json::Value> {
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
-    use rand::rngs::OsRng;
 
     /// An initialised node's app root (a node key and its signer registry)
     /// and a bundle source with no registry roots named.

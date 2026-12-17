@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
-use lillux::crypto::{Ed25519SigningKey, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::trust::{
     ManifestEntry, PUBLICATION_MANIFEST_KIND, PUBLICATION_MANIFEST_SCHEMA, PublicationManifest,
     PublicationRecord, ServedPublication, operator_signature_digest,

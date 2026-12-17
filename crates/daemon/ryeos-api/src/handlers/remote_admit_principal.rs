@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use base64::Engine as _;
-use lillux::crypto::Signer as _;
+
 use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;

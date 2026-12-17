@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde_json::{Value, json};
 
 use super::*;

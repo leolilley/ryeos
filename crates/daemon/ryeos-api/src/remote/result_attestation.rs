@@ -17,7 +17,7 @@
 //! without an attestation, or with one that does not verify, is refused.
 
 use base64::Engine;
-use lillux::crypto::{PublicKey, Signer};
+use lillux::crypto::PublicKey;
 use serde_json::Value;
 
 use ryeos_node_runtime::identity::NodeIdentity;
@@ -165,7 +165,7 @@ pub fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{Ed25519SigningKey, EncodePrivateKey};
+    use lillux::crypto::Ed25519SigningKey;
 
     fn identity(seed: u8, dir: &std::path::Path) -> NodeIdentity {
         let key = Ed25519SigningKey::from_seed(&[seed; 32]);

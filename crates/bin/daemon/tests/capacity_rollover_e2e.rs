@@ -58,7 +58,7 @@ fn operator_key(app_root: &Path) -> Ed25519SigningKey {
         .expect("read operator key"),
     )
     .expect("operator key is utf-8");
-    use lillux::crypto::DecodePrivateKey as _;
+
     lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&pem).expect("decode operator key")
 }
 

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use lillux::crypto::Ed25519SigningKey;
-use rand::rngs::OsRng;
+
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_engine::trust::{PublisherTrustDoc, compute_fingerprint};
 use ryeos_node::offline_operation::BareHost;

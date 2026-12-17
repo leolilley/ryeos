@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::condition::{Condition, CustodyProof, KeyCustody};
 use ryeos_node_runtime::identity::{
@@ -376,7 +376,6 @@ impl GenesisHolderKey {
 /// An Ed25519 public key in SPKI PEM, refused unless it decodes exactly and
 /// is not a weak (small-order) key.
 fn parse_holder_public_key(bytes: &[u8]) -> Result<PublicKey> {
-    use lillux::crypto::DecodePublicKey as _;
     let pem = std::str::from_utf8(bytes)
         .map_err(|_| anyhow::anyhow!("genesis_holder_key_invalid: the key file is not text"))?;
     let key = PublicKey::from_public_key_pem(pem).map_err(|error| {

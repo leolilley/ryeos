@@ -30,7 +30,7 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Ed25519SigningKey, Signer};
+use lillux::crypto::Ed25519SigningKey;
 use tokio::time::Instant;
 
 fn live_wait_policy() -> ryeos_app::execution_policy::ExecutionPolicy {

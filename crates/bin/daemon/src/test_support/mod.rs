@@ -68,7 +68,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use base64::Engine;
-use lillux::crypto::{Ed25519SigningKey, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
@@ -653,7 +653,6 @@ pub fn pin_signer(
 /// into the app root's signer registry so the core bundle's items verify
 /// under the daemon's trust store.
 pub fn populate_trusted_keys(app_root: &Path) {
-    use lillux::crypto::DecodePublicKey as _;
     for entry in
         std::fs::read_dir(fixture_trusted_signer_dir()).expect("read fixture trusted_signers")
     {

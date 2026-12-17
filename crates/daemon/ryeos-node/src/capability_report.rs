@@ -590,7 +590,6 @@ impl NodeCapabilityReport {
         self,
         signing_key: &lillux::crypto::Ed25519SigningKey,
     ) -> Result<SignedNodeCapabilityReport> {
-        use lillux::crypto::Signer as _;
         let digest = self.digest()?;
         let signature = signing_key.sign(signed_message(&digest).as_bytes());
         Ok(SignedNodeCapabilityReport {

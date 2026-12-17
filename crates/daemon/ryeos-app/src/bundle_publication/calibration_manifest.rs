@@ -340,7 +340,6 @@ impl Signer for NodeSigner<'_> {
     }
 
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as _;
         self.0.signing_key().sign(data).as_bytes().to_vec()
     }
 

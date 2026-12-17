@@ -48,7 +48,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine as _;
-use lillux::crypto::Signature;
+
 use lillux::{PinnedDirectory, PinnedDirectoryIdentity, PinnedRegularFileIdentity};
 use ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy;
 use ryeos_node_runtime::state_lock::StateLock;
@@ -1319,7 +1319,7 @@ mod controls {
     //! admission.
 
     use super::*;
-    use lillux::crypto::{Ed25519SigningKey, Signer as _};
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_node_runtime::node_policy::sections::native_capacity::{
         NativeCapacityUnits, NativeIncarnationEnvelope, NativeRecoveryEnvelope,
         NativeRenewalEnvelope, NodeNativeCapacityPolicy,

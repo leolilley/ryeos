@@ -948,7 +948,7 @@ fn verify_signed_assignment_handoff(
             && assignment.attachment_deadline_ms == authorization.attachment_deadline_ms,
         "signed guest assignment changed the exact import coordinates"
     );
-    use lillux::crypto::{PublicKey, Signature};
+    use lillux::crypto::PublicKey;
     let owner_bytes: [u8; 32] = hex::decode(&assignment.owner_public_key_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("signed guest assignment owner key changed length"))?;
@@ -2013,7 +2013,7 @@ mod offline_fixture_tests {
 
     #[test]
     fn signed_import_descriptor_is_correlated_but_not_guest_trust() {
-        use lillux::crypto::{Ed25519SigningKey, Signer as _};
+        use lillux::crypto::Ed25519SigningKey;
         use ryeos_external_execution_contract::guest_import_authorization::{
             GUEST_IMPORT_AUTHORIZATION_SCHEMA, GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA,
             GuestImportAuthorization, GuestOccurrenceAssignmentDocument,

@@ -42,7 +42,6 @@ fn receiver_local_qualification_retains_and_authenticates_origin_receipt_chain()
     struct OriginSigner(lillux::crypto::Ed25519SigningKey, String);
     impl Signer for OriginSigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
             self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {

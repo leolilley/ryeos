@@ -7,7 +7,7 @@
 //! manifest identity, not a trust root.
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::{Ed25519SigningKey, PublicKey, Signature, Signer as _};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_external_execution_contract::guest_import_authorization::{
     GuestImportAuthorization, GuestOccurrenceAssignment, GuestOccurrenceAssignmentDocument,
     MAX_GUEST_IMPORT_AUTHORIZATION_BYTES, MAX_SIGNED_GUEST_OCCURRENCE_ASSIGNMENT_BYTES,

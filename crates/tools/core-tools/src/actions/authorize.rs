@@ -726,8 +726,7 @@ pub fn mint_admission_token_with_policy(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
+
     struct HostedPolicyFixture {
         key: lillux::crypto::Ed25519SigningKey,
     }

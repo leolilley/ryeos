@@ -59,7 +59,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
-use lillux::crypto::{Ed25519SigningKey, EncodePrivateKey};
+use lillux::crypto::Ed25519SigningKey;
 
 use ryeos_engine::AI_DIR;
 

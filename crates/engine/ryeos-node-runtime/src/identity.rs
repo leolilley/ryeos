@@ -2166,7 +2166,6 @@ mod tests {
         assert!(document.verified_fingerprint().is_err());
     }
     use lillux::crypto::Ed25519SigningKey;
-    use rand::rngs::OsRng;
 
     #[test]
     fn cloned_identity_retains_same_secret_allocation_and_redacted_debug() {

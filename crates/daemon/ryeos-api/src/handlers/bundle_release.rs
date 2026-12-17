@@ -1769,7 +1769,6 @@ async fn run_authority_calibration(
             self.0.fingerprint()
         }
         fn sign(&self, data: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
             self.0.signing_key().sign(data).as_bytes().to_vec()
         }
         fn verifying_key(&self) -> lillux::crypto::PublicKey {

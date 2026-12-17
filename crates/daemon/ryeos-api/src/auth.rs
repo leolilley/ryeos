@@ -1286,11 +1286,11 @@ mod tests {
     }
 
     use base64::Engine;
-    use lillux::crypto::{Ed25519SigningKey, EncodePrivateKey};
+    use lillux::crypto::Ed25519SigningKey;
     use tempfile::TempDir;
 
     use super::*;
-    use lillux::crypto::Signature;
+
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &Ed25519SigningKey, dir: &std::path::Path) -> NodeIdentity {

@@ -22,7 +22,7 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Ed25519SigningKey, Signer};
+use lillux::crypto::Ed25519SigningKey;
 
 fn plant_mock_provider(
     user_space: &Path,

@@ -141,8 +141,6 @@ pub fn write_signed_item(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
 
     fn identity() -> NodeIdentity {
         let tmp = tempfile::tempdir().unwrap();

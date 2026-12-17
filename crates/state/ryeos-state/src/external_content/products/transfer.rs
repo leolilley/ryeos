@@ -359,7 +359,6 @@ mod tests {
 
     impl Signer for ReceiverSigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
             self.0.sign(bytes).as_bytes().to_vec()
         }
 
@@ -376,7 +375,11 @@ mod tests {
         ReceivedProductEvidence {
             schema: RECEIVED_PRODUCT_SCHEMA.into(),
             owner_principal: format!("fp:{}", "a".repeat(64)),
-            origin_verifying_key: TestSigner::new().verifying_key().raw_bytes().try_into().unwrap(),
+            origin_verifying_key: TestSigner::new()
+                .verifying_key()
+                .raw_bytes()
+                .try_into()
+                .unwrap(),
         }
     }
 

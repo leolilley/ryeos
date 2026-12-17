@@ -1286,8 +1286,7 @@ fn resolve_offline_cwd(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::{DecodePrivateKey, Ed25519SigningKey, EncodePrivateKey};
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
 
     #[test]
     fn inherited_exec_rejects_invalid_limits_before_spawn() {

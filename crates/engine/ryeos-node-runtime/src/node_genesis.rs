@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use lillux::crypto::{PublicKey, Signature};
+use lillux::crypto::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::condition::KeyCustody;

@@ -53,9 +53,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{
-    DecodePrivateKey, Ed25519SigningKey, EncodePrivateKey, PublicKey, Signature, Signer,
-};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};

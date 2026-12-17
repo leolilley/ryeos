@@ -13,7 +13,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::staging_package::{GuestImportContext, GuestImportTicket};
 use crate::{ExternalGuestInputProjection, canonical_json};
-use lillux::crypto::{PublicKey, Signature};
+use lillux::crypto::PublicKey;
 
 pub const GUEST_IMPORT_AUTHORIZATION_SCHEMA: u32 = 1;
 pub const GUEST_OCCURRENCE_ASSIGNMENT_SCHEMA: u32 = 2;
@@ -262,7 +262,7 @@ mod assignment_tests {
 
     #[test]
     fn assignment_signature_verifies_only_under_the_named_controller() {
-        use lillux::crypto::{Ed25519SigningKey, Signer as _};
+        use lillux::crypto::Ed25519SigningKey;
         let controller = Ed25519SigningKey::from_seed(&[43; 32]);
         let source = document();
         let signed = SignedGuestOccurrenceAssignment {

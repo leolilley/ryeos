@@ -476,7 +476,6 @@ mod tests {
                 &self.fingerprint
             }
             fn sign(&self, data: &[u8]) -> Vec<u8> {
-                use lillux::crypto::Signer as _;
                 self.key.sign(data).as_bytes().to_vec()
             }
             fn verifying_key(&self) -> lillux::crypto::PublicKey {

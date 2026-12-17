@@ -112,8 +112,7 @@ pub(crate) fn write_required_non_hosted_test_policies(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
+
     const POLICY: &str = r#"
 schema: 1
 admission_enabled: true

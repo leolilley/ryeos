@@ -848,7 +848,7 @@ async fn generic_tool_resume_does_not_require_provider_secret() {
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_stream_emits_structured_required_secret_missing_stream_error() {
     use base64::Engine;
-    use lillux::crypto::Signer;
+
     use std::time::{SystemTime, UNIX_EPOCH};
 
     // Set up a mock provider (won't be called — launch preparation blocks).

@@ -918,7 +918,7 @@ mod controls {
     use super::*;
     use crate::apply_authority::Authority;
     use base64::Engine as _;
-    use lillux::crypto::{Ed25519SigningKey, Signer as _};
+    use lillux::crypto::Ed25519SigningKey;
 
     struct Fixture {
         _temporary: tempfile::TempDir,

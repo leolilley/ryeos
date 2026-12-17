@@ -96,7 +96,7 @@ fn verify_installed_manifest(
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
-    use rand::rngs::OsRng;
+
     use std::fs;
 
     struct Layout {

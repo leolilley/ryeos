@@ -34,7 +34,7 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Ed25519SigningKey, Signer};
+use lillux::crypto::Ed25519SigningKey;
 
 fn live_execution_policy(
     response: ryeos_app::execution_policy::ExecutionResponse,

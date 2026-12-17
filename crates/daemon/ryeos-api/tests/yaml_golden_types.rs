@@ -58,7 +58,6 @@ fn report(mismatches: Vec<String>) {
 /// The registration `bundle install` writes, from the production builder.
 #[test]
 fn the_bundle_registration_body_is_pinned() {
-    use lillux::crypto::EncodePrivateKey as _;
     let dir = tempfile::tempdir().expect("tempdir");
     let app_root = dir.path().join("node");
     let identity_dir = app_root.join(".ryeos/node/identity");

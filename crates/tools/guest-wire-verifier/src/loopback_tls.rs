@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use lillux::crypto::{Ed25519SigningKey, Signer, generate_random_bytes, generate_signing_key};
+use lillux::crypto::{Ed25519SigningKey, generate_random_bytes, generate_signing_key};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 const HEAD_LIMIT: usize = 16 * 1024;

@@ -57,7 +57,7 @@ pub fn prepare_signed_bundle_registration(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         anyhow::bail!("node registration key must be a regular non-symlink file");
     }
-    use lillux::crypto::DecodePrivateKey as _;
+
     let pem = lillux::read_regular_file_bounded_no_follow(node_signing_key, 64 * 1024)?;
     let pem = std::str::from_utf8(&pem).context("node registration key is not UTF-8 PEM")?;
     let key =
@@ -663,7 +663,7 @@ fn valid_bundle_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::OsRng;
+
     use ryeos_node_runtime::registry::BundleRegistryReadLock;
 
     #[test]

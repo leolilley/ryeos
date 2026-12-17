@@ -59,7 +59,6 @@ impl NodeIdentitySigner {
 
 impl Signer for NodeIdentitySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as Ed25519Signer;
         self.identity.signing_key().sign(data).as_bytes().to_vec()
     }
 

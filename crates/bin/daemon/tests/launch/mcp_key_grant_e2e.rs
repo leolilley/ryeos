@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::{Ed25519SigningKey, Signer as _};
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{AuthorizedBy, GrantExpiry, GrantTerms};
 
 const READ_CAP: &str = "ryeos.execute.service.threads/list";

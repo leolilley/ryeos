@@ -179,7 +179,6 @@ pub mod test_support {
         fingerprint: &str,
         signer: &lillux::crypto::Ed25519SigningKey,
     ) {
-        use lillux::crypto::Signer as _;
         let runtime = RuntimeRoot::new(app_root.to_path_buf());
         let mut genesis = serde_json::json!({
             "schema": GENESIS_SCHEMA,

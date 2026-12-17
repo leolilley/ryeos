@@ -728,8 +728,6 @@ pub fn write_test_fixture_successor(
     node_key: &lillux::crypto::Ed25519SigningKey,
     request: &SignedRequest,
 ) -> Result<()> {
-    use lillux::crypto::Signer as _;
-
     let head_path = super::init_completion_path(app_root);
     let onboarding = head_path
         .parent()

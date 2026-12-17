@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use lillux::crypto::{DecodePrivateKey, Ed25519SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 
 static HANDLER_BINS_BUILD: OnceLock<()> = OnceLock::new();
 

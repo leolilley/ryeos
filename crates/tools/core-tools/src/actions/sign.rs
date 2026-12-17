@@ -1508,7 +1508,6 @@ fn extract_signature_line(content: &str, prefix: &str) -> Option<String> {
 mod tests {
     use super::*;
     use lillux::crypto::Ed25519SigningKey;
-    use rand::rngs::OsRng;
 
     fn live_bundle_engine(operator: &Ed25519SigningKey) -> ryeos_engine::engine::Engine {
         let operator_vk = operator.public_key();

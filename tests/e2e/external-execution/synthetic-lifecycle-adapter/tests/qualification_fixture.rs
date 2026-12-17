@@ -450,7 +450,7 @@ fn run_origin(release: Arc<Release>, session_tree: PathBuf) -> Origin {
             .unwrap();
             *out.lock().unwrap() = Some(Origin {
                 testimony: export.testimony,
-                node_key: *state.identity.verifying_key(),
+                node_key: state.identity.verifying_key().clone(),
                 operator_principal: operator.principal_id(),
                 operator_key: base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
