@@ -516,6 +516,7 @@ pub(crate) async fn execute_pinned_graph(
         None,
         &context.fingerprint,
         &context.scopes,
+        context.caller_grant.as_ref(),
         &state,
     )?;
     let effective_path = project_ctx.effective_path.clone();
