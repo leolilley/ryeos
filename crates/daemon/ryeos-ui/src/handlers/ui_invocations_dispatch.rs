@@ -3440,6 +3440,70 @@ mod tests {
         assert_eq!(refusal_code(&error).as_deref(), Some("unregistered"));
     }
 
+    /// The live-project owner read and the live write judgement over it: the
+    /// registered checkout names its owner, a scope-own grant holds live write
+    /// there only for that owner's identity, scope any holds it everywhere
+    /// (an unregistered path names no owner), and a grant without the
+    /// capability holds it nowhere.
+    #[test]
+    fn live_write_is_judged_at_the_registered_checkouts_owner() {
+        use ryeos_runtime::grant_check::{
+            CallerGrant, EntrySource, GrantEntry, Judged, Owner, Scope, Target,
+        };
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        let checkout = tempfile::TempDir::new().expect("checkout");
+        let canonical = checkout.path().canonicalize().expect("canonical checkout");
+        let identity = crate::test_support::register_operator_checkout(&state, &canonical, "demo");
+        let unregistered = tempfile::TempDir::new().expect("other checkout");
+        let elsewhere = unregistered.path().canonicalize().expect("canonical");
+
+        let capability = ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY;
+        let own_of = |who: &ryeos_state::principal_id::PrincipalId| CallerGrant {
+            identity: Some(who.clone()),
+            entries: vec![GrantEntry {
+                capability: capability.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        };
+        let stranger: ryeos_state::principal_id::PrincipalId =
+            format!("pid:v1:{}", "9".repeat(64)).parse().unwrap();
+        assert_ne!(identity.owner(), &stranger);
+
+        // The owner read names the registration's owner, and no owner for a
+        // path nothing registers.
+        let target = ryeos_app::project_registry::live_project_target(&state, &canonical)
+            .expect("a registered checkout names its owner");
+        assert_eq!(target.owner, Owner::Known(identity.owner().clone()));
+        assert_eq!(
+            ryeos_app::project_registry::live_project_target(&state, &elsewhere),
+            None::<Target>
+        );
+
+        let holds = |grant: &CallerGrant, scopes: &[String], path: &std::path::Path| {
+            ryeos_app::project_registry::holds_live_project_write(&state, Some(grant), scopes, path)
+        };
+        let owner_own = own_of(identity.owner());
+        let stranger_own = own_of(&stranger);
+        let any = vec![capability.to_owned()];
+        // Scope own: the owner's identity holds it at its project, another
+        // identity does not, and an unregistered path is out of reach.
+        assert!(holds(&owner_own, &[], &canonical));
+        assert!(!holds(&stranger_own, &[], &canonical));
+        assert!(!holds(&owner_own, &[], &elsewhere));
+        // Scope any: every project, registered or not.
+        assert!(holds(&stranger_own, &any, &canonical));
+        assert!(holds(&stranger_own, &any, &elsewhere));
+        // No capability: nowhere.
+        let empty = CallerGrant {
+            identity: Some(identity.owner().clone()),
+            entries: Vec::new(),
+        };
+        assert!(!holds(&empty, &[], &canonical));
+    }
+
     /// A seat whose session does not hold live project write still states the
     /// project its key registered: the seat's judgement reads the
     /// registration alone. The sealed judgement every act is admitted by is
