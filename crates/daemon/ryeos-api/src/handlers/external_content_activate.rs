@@ -1328,7 +1328,7 @@ fn obtain_archive(
             .get(current_url.clone())
             .header(
                 reqwest::header::USER_AGENT,
-                "RyeOS-managed-external-content/1",
+                "Ryeos-managed-external-content/1",
             )
             .send()
             .map_err(reqwest::Error::without_url)

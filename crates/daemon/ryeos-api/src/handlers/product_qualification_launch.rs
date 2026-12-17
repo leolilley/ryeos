@@ -371,6 +371,7 @@ async fn handle_source(
                 None,
                 &ctx.fingerprint,
                 &ctx.scopes,
+                ctx.caller_grant.as_ref(),
                 &state,
             )
             .map_err(|error| {

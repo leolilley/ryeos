@@ -4,18 +4,20 @@
 //! the node's own identity and key with the role its key holds, and each
 //! identity that ran first run with its key, the role it holds and the
 //! custody it stated for that key. Init then writes one grant per entry,
-//! naming the role and nothing else. Genesis is the only place a first
+//! naming the role. A holder's grant also names each offline operation as a
+//! direct capability: offline operations are judged before the node's
+//! bundles are read, so a role cannot give them. Genesis is the only place a first
 //! grant comes from; every later grant is issued by an act. The record never
 //! changes: an initialization that would write a different one is refused.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Ed25519SigningKey, PublicKey};
+use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::condition::{Condition, CustodyProof, KeyCustody};
 use ryeos_node_runtime::identity::{
-    AuthorizedBy, GrantContent, GrantExpiry, GrantTerms, Issuance, WildcardPolicy,
+    AuthorizedBy, GrantCapability, GrantContent, GrantExpiry, GrantTerms, Issuance, WildcardPolicy,
 };
 pub use ryeos_node_runtime::node_genesis::{
     GenesisHolder, GenesisNode, NODE_GENESIS_SCHEMA, NodeGenesis, read_node_genesis,
@@ -35,11 +37,11 @@ const GENESIS_GRANT_LABEL: &str = "genesis";
 /// written.
 pub fn write_node_genesis(
     app_root: &Path,
-    node_key: &Ed25519SigningKey,
+    node_key: &SigningKey,
     genesis: &NodeGenesis,
 ) -> Result<()> {
     genesis.validate()?;
-    if let Some(recorded) = read_node_genesis(app_root, &node_key.public_key())? {
+    if let Some(recorded) = read_node_genesis(app_root, &node_key.verifying_key())? {
         if &recorded == genesis {
             return Ok(());
         }
@@ -105,53 +107,88 @@ pub fn read_installed_role(app_root: &Path, name: &str) -> Result<Role> {
 
 const ROLE_ITEM_MAX_BYTES: u64 = 1024 * 1024;
 
-/// The grant genesis writes for `identity`'s `key`: the role and nothing
-/// else, with `conditions`, issued at genesis by the node and never lapsing.
-/// A holder's grant states the holder's `custody` on its issuance; the
-/// node's own grant states none.
-#[allow(clippy::too_many_arguments)]
-fn write_genesis_grant(
-    authorized_keys_dir: &Path,
-    key: &PublicKey,
+/// The offline operations as direct capabilities of a first holder's grant,
+/// from the operation table: each exact scope at scope any. Each entry states
+/// whether it may be passed on: one only the local signer may ask for is
+/// kept, every other may be.
+pub fn first_holder_offline_capabilities() -> Vec<GrantCapability> {
+    crate::offline_operation::table::operations()
+        .iter()
+        .map(|spec| {
+            let capability = GrantCapability::any(spec.scope());
+            if spec.local_signer_only {
+                capability.kept()
+            } else {
+                capability
+            }
+        })
+        .collect()
+}
+
+/// A first holder's grant content: `role`, the offline operations, and
+/// `rule`, the role's custody rule. The holder's own custody is stated on the
+/// grant's issuance, not here.
+pub fn first_holder_content(
     identity: &PrincipalId,
     role: &str,
-    conditions: Vec<Condition>,
+    rule: Option<&Condition>,
+) -> GrantContent {
+    GrantContent {
+        identity: identity.clone(),
+        label: GENESIS_GRANT_LABEL.to_owned(),
+        roles: vec![role.to_owned()],
+        capabilities: first_holder_offline_capabilities(),
+        conditions: rule.into_iter().cloned().collect(),
+    }
+}
+
+/// Write one genesis grant for `key`, giving `content`, issued by the node
+/// and never lapsing. A first holder's grant states the holder's `custody`
+/// on its issuance; the node's own grant states none. `request` names the
+/// signer's key and the digest of the signed request that asked for it,
+/// when one did; otherwise the key's own holder asked by running first run.
+#[allow(clippy::too_many_arguments)]
+pub fn write_genesis_grant(
+    authorized_keys_dir: &Path,
+    key: &VerifyingKey,
+    content: &GrantContent,
     custody: Option<KeyCustody>,
     node_identity: &PrincipalId,
-    node_key: &Ed25519SigningKey,
+    node_key: &SigningKey,
     now: &str,
+    request: Option<(&str, &str)>,
 ) -> Result<()> {
     let fingerprint = ryeos_engine::trust::compute_fingerprint(key);
     let key_b64 =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.raw_bytes());
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.as_bytes());
+    let issued = match custody {
+        Some(custody) => Issuance::genesis(node_identity.clone()).with_receiver_custody(custody),
+        None => Issuance::genesis(node_identity.clone()),
+    };
     ryeos_node_runtime::identity::write_authorized_key_toml(
         authorized_keys_dir,
         &fingerprint,
         &key_b64,
-        &GrantContent {
-            identity: identity.clone(),
-            label: GENESIS_GRANT_LABEL.to_owned(),
-            roles: vec![role.to_owned()],
-            capabilities: Vec::new(),
-            conditions,
-        },
+        content,
         now,
-        // Genesis has no signed request: the holder of the first grant asks
-        // for it by running first run, and the node admits it.
+        // At first run there is no signed request: the holder of the first
+        // grant asks for it by running first run, and the node admits it. A
+        // reset of the node's authorization names the request that asked.
         &GrantTerms {
             expires_at: GrantExpiry::None,
-            authorized_by: AuthorizedBy::principal_request(&fingerprint, None),
-            issued: match custody {
-                Some(custody) => {
-                    Issuance::genesis(node_identity.clone()).with_receiver_custody(custody)
+            authorized_by: match request {
+                Some((signer, digest)) => {
+                    AuthorizedBy::principal_request(signer, Some(digest.to_owned()))
                 }
-                None => Issuance::genesis(node_identity.clone()),
+                None => AuthorizedBy::principal_request(&fingerprint, None),
             },
+            issued,
         },
         node_key,
         // Genesis grants are the node's first grants and never lapse; the
-        // writer admits no expiry only under this policy. They name no
-        // direct capability, so no wildcard is written through it.
+        // writer admits no expiry only under this policy. Their direct
+        // capabilities are exact offline scopes, so no wildcard is written
+        // through it.
         WildcardPolicy::AllowBootstrap,
     )
     .with_context(|| format!("write the genesis grant for key {fingerprint}"))?;
@@ -165,9 +202,9 @@ fn write_genesis_grant(
 pub fn write_genesis_grants(
     authorized_keys_dir: &Path,
     genesis: &NodeGenesis,
-    holder_keys: &[PublicKey],
+    holder_keys: &[VerifyingKey],
     holder_rule: Option<&Condition>,
-    node_key: &Ed25519SigningKey,
+    node_key: &SigningKey,
 ) -> Result<()> {
     genesis.validate()?;
     if holder_keys.len() != genesis.holders.len() {
@@ -187,25 +224,29 @@ pub fn write_genesis_grants(
         write_genesis_grant(
             authorized_keys_dir,
             key,
-            &holder.identity,
-            &holder.role,
-            holder_rule.into_iter().cloned().collect(),
+            &first_holder_content(&holder.identity, &holder.role, holder_rule),
             Some(holder.custody),
             &genesis.node.identity,
             node_key,
             &now,
+            None,
         )?;
     }
     write_genesis_grant(
         authorized_keys_dir,
-        &node_key.public_key(),
-        &genesis.node.identity,
-        &genesis.node.role,
-        Vec::new(),
+        &node_key.verifying_key(),
+        &GrantContent {
+            identity: genesis.node.identity.clone(),
+            label: GENESIS_GRANT_LABEL.to_owned(),
+            roles: vec![genesis.node.role.clone()],
+            capabilities: Vec::new(),
+            conditions: Vec::new(),
+        },
         None,
         &genesis.node.identity,
         node_key,
         &now,
+        None,
     )
 }
 
@@ -218,9 +259,9 @@ pub(super) struct FirstGenesis<'a> {
     /// The node's trust as initialization leaves it, which names both keys'
     /// identities.
     pub trust: &'a TrustStore,
-    pub node_key: &'a Ed25519SigningKey,
+    pub node_key: &'a SigningKey,
     /// The key of the identity that ran first run.
-    pub holder_key: &'a PublicKey,
+    pub holder_key: &'a VerifyingKey,
     /// Where that identity said its key is held.
     pub holder_custody: KeyCustody,
     /// More identities to name as holders (`ryeos init --holder`).
@@ -251,13 +292,13 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
     }
     let holder_rule =
         first_holder_custody_rule(&read_installed_role(first.app_root, &roles.first_holder)?)?;
-    let node_fp = compute_fingerprint(&first.node_key.public_key());
-    let mut holders = vec![(first.holder_key.clone(), first.holder_custody)];
+    let node_fp = compute_fingerprint(&first.node_key.verifying_key());
+    let mut holders = vec![(*first.holder_key, first.holder_custody)];
     holders.extend(
         first
             .extra_holders
             .iter()
-            .map(|holder| (holder.key.clone(), holder.custody)),
+            .map(|holder| (holder.key, holder.custody)),
     );
     let mut seen = vec![node_fp.clone()];
     let mut entries = Vec::with_capacity(holders.len());
@@ -296,10 +337,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
         &genesis,
-        &holders
-            .iter()
-            .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>(),
+        &holders.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         holder_rule.as_ref(),
         first.node_key,
     )
@@ -308,7 +346,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
 /// One more holder named at first init: a public key read from a file
 /// outside the app root, and the custody stated for it.
 pub struct GenesisHolderKey {
-    pub key: PublicKey,
+    pub key: VerifyingKey,
     pub custody: KeyCustody,
 }
 
@@ -375,12 +413,16 @@ impl GenesisHolderKey {
 
 /// An Ed25519 public key in SPKI PEM, refused unless it decodes exactly and
 /// is not a weak (small-order) key.
-fn parse_holder_public_key(bytes: &[u8]) -> Result<PublicKey> {
+fn parse_holder_public_key(bytes: &[u8]) -> Result<VerifyingKey> {
+    use lillux::crypto::DecodePublicKey as _;
     let pem = std::str::from_utf8(bytes)
         .map_err(|_| anyhow::anyhow!("genesis_holder_key_invalid: the key file is not text"))?;
-    let key = PublicKey::from_public_key_pem(pem).map_err(|error| {
+    let key = VerifyingKey::from_public_key_pem(pem).map_err(|error| {
         anyhow::anyhow!("genesis_holder_key_invalid: not an Ed25519 SPKI public key PEM: {error}")
     })?;
+    if key.is_weak() {
+        bail!("genesis_holder_key_invalid: the key is a small-order Ed25519 point");
+    }
     Ok(key)
 }
 

@@ -101,6 +101,7 @@ pub async fn handle(
         logical_project: ryeos_app::project_registry::live_logical_project(
             &state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             &project_path,
         ),

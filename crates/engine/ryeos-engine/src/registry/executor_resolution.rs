@@ -149,7 +149,7 @@ impl std::error::Error for ExecutorResolutionError {}
 /// The file must contain exactly one `# ryeos:signed:...` header followed by
 /// the executor-manifest domain separator, one lowercase SHA-256 manifest hash, and a trailing
 /// newline. The domain-separated body prevents a signature made for another
-/// RyeOS artifact from being replayed as an executor-manifest authorization.
+/// Ryeos artifact from being replayed as an executor-manifest authorization.
 /// Plain hash refs are intentionally rejected.
 pub fn verify_signed_executor_manifest_ref(
     signed_ref: &str,

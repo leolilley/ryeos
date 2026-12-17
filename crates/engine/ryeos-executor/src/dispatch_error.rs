@@ -205,7 +205,13 @@ pub enum DispatchError {
     /// Subprocess run failed — the waited or detached run encountered
     /// an error after resolution succeeded.
     #[error("subprocess run failed for '{item_ref}': {detail}")]
-    SubprocessRunFailed { item_ref: String, detail: String },
+    SubprocessRunFailed {
+        item_ref: String,
+        /// The step that failed (`run`, `settle`, `observe`, `join`, ...),
+        /// answered as a typed field.
+        step: String,
+        detail: String,
+    },
     /// A daemon-owned restartable launch resolved only mutable node-policy
     /// executable authority. Refuse before thread birth rather than silently
     /// weakening its lifecycle contract.
@@ -524,7 +530,10 @@ impl DispatchError {
             error @ ryeos_engine::error::EngineError::ConfigRootAmbiguous { .. } => {
                 Self::LaunchPreparationFailed {
                     code: "config_root_ambiguous".to_owned(),
-                    message: error.to_string(),
+                    message: {
+                        tracing::warn!(error = %error, "node config root is ambiguous");
+                        "the node-config directory is ambiguous".to_owned()
+                    },
                     classification: "configuration".to_owned(),
                     binding: None,
                     details: Box::new(BTreeMap::new()),
@@ -946,6 +955,29 @@ pub(crate) fn native_headroom_refusal(
     }
 }
 
+/// A schema or resolution failure answered to the caller as the kind and the
+/// step that failed. The cause (paths, engine text) goes to the node log only.
+pub(crate) fn schema_misconfigured(
+    kind: &str,
+    step: &str,
+    cause: &dyn std::fmt::Display,
+) -> DispatchError {
+    tracing::warn!(kind, step, error = %cause, "schema misconfigured");
+    DispatchError::SchemaMisconfigured {
+        kind: kind.to_owned(),
+        detail: format!("{step} failed"),
+    }
+}
+
+/// A capability admission failure answered with the step; the cause goes to
+/// the node log only.
+pub(crate) fn capability_rejected(step: &str, cause: &dyn std::fmt::Display) -> DispatchError {
+    tracing::warn!(step, error = %cause, "capability rejected");
+    DispatchError::CapabilityRejected {
+        reason: format!("{step} failed"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -961,7 +993,8 @@ mod tests {
         assert_eq!(refused.code(), "config_root_ambiguous");
         assert_eq!(refused.http_status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!refused.retryable());
-        assert!(refused.to_string().contains("/node/.ryeos"), "{refused}");
+        // The path stays in the node log; the refusal names the cause only.
+        assert!(!refused.to_string().contains("/node/.ryeos"), "{refused}");
 
         let other = DispatchError::from_config_roots(EngineError::Internal("x".to_owned()));
         assert!(matches!(other, DispatchError::Internal(_)), "{other}");

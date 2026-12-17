@@ -47,7 +47,7 @@ def require_hash(label: str, value) -> str:
 
 
 def fixture_canonical_digest(value) -> str:
-    # Fixture command results use only RyeOS canonical JSON's ASCII scalar
+    # Fixture command results use only ryeos canonical JSON's ASCII scalar
     # subset, so this encoding is byte-identical to the retained digest owner.
     encoded = json.dumps(
         value, ensure_ascii=True, sort_keys=True, separators=(",", ":")

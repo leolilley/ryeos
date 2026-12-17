@@ -839,11 +839,27 @@ async fn e2e_rotated_native_resume_reconstruction_failure_retains_launch_failure
         structured => structured.clone(),
     };
     assert_eq!(error["code"].as_str(), Some("launch_failure"));
+    // The stored error names a code and a step, never the cause chain; the
+    // reconstruction failure itself is the thread's diagnostics reason.
+    assert_eq!(error["step"].as_str(), Some("resume"), "{error:#}");
+    assert!(error.get("message").is_none(), "{error:#}");
+    let (diagnostics_status, diagnostics) = h
+        .post_execute(
+            "service:threads/diagnostics",
+            ".",
+            serde_json::json!({ "thread_id": thread_id }),
+        )
+        .await
+        .expect("threads/diagnostics");
     assert!(
-        error["message"]
+        diagnostics_status.is_success(),
+        "threads/diagnostics: {diagnostics_status} {diagnostics}"
+    );
+    assert!(
+        diagnostics["result"]["diagnostics"]["reason"]
             .as_str()
-            .is_some_and(|message| message.contains("materialization has conflicting content")),
-        "wrong reconstruction failure: {error:#}; response={status} {body:#}"
+            .is_some_and(|reason| reason.contains("materialization has conflicting content")),
+        "wrong reconstruction failure: {diagnostics:#}; response={status} {body:#}"
     );
 
     // This fixture deliberately uses the projectless lane: it proves the real

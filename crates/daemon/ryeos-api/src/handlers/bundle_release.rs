@@ -2638,6 +2638,7 @@ async fn run_release_graph(
             logical_project: ryeos_app::project_registry::live_logical_project(
                 &state,
                 &context.fingerprint,
+                context.caller_grant.as_ref(),
                 &context.scopes,
                 &project_path,
             ),

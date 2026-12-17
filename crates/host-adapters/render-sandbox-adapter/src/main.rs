@@ -1,6 +1,6 @@
 //! Fail-closed controller-side adapter for the pinned early-access Render CLI
 //! Sandbox schema. The Sandbox proxy is deliberately not invoked: its URL
-//! validation contract and RyeOS bootstrap mapping are not established.
+//! validation contract and ryeos bootstrap mapping are not established.
 
 mod activation_contact;
 mod contact_failure;

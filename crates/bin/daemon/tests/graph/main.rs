@@ -12,6 +12,7 @@ mod graph_action_completes_with_permitted_cap_e2e;
 mod graph_fail_node_e2e;
 mod graph_follow_e2e;
 mod graph_native_resume_after_restart_e2e;
+mod graph_replay_report_e2e;
 mod graph_segment_continuation_e2e;
 mod graph_spawn_smoke;
 mod staged_cache_prefix_e2e;

@@ -115,9 +115,8 @@ pub struct RequestBody {
     pub node_fingerprint: String,
     pub signer_fingerprint: String,
     /// Digest of the signer's grant file as it stood at signing time. Present
-    /// for a remote operator, whose authority is that grant; absent for the
-    /// node's local operator, whose authority is the key on the node's volume
-    /// and who must be able to act when every grant is broken.
+    /// for a remote operator, who signs under that grant; absent for a signer
+    /// on the node's own machine, whose grant is judged as it stands.
     pub signer_grant_digest: Option<String>,
     /// The origin site the signer's grant is bound to. Present exactly when
     /// the grant digest is.
@@ -379,7 +378,7 @@ pub enum RefusalReason {
     Malformed,
     /// Written for another node.
     WrongNode,
-    /// The signer is neither the local operator nor a granted key.
+    /// The signer holds no grant on the node.
     UnknownSigner,
     /// The grant of a signer whose class may not sign offline operations.
     SignerClassNotPermitted,
@@ -391,6 +390,8 @@ pub enum RefusalReason {
     UnknownOperation,
     /// The grant lacks the operation's exact scope.
     ScopeNotGranted,
+    /// A condition of the signer's grant is not met.
+    ConditionUnmet,
     /// Only the local operator may sign this operation.
     LocalSignerOnly,
     /// Authority-bearing, and the node's signed profile does not delegate it.
@@ -428,6 +429,7 @@ impl RefusalReason {
             Self::OriginMismatch => "origin_mismatch",
             Self::UnknownOperation => "unknown_operation",
             Self::ScopeNotGranted => "scope_not_granted",
+            Self::ConditionUnmet => "condition_unmet",
             Self::LocalSignerOnly => "local_signer_only",
             Self::NotDelegable => "not_delegable",
             Self::Expired => "expired",

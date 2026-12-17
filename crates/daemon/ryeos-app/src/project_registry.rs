@@ -409,15 +409,41 @@ pub fn registered_project_outcome(
     Ok(LiveSignerOutcome::NotRegistered)
 }
 
-/// Whether `scopes` authorize `ryeos.write.project.live` on this node.
-pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String]) -> bool {
+/// What a live checkout's project acts on: the owner of the one registration
+/// that lists it. `None` when the checkout cannot be inspected or no single
+/// registration lists it.
+pub fn live_project_target(
+    state: &crate::state::AppState,
+    checkout: &Path,
+) -> Option<ryeos_runtime::grant_check::Target> {
+    let (canonical, _) = inspect_checkout(&state.config.app_root, checkout).ok()?;
+    let identity = crate::live_project_path::registered_identity_for_checkout(state, &canonical)?;
+    Some(ryeos_runtime::grant_check::Target {
+        owner: ryeos_runtime::grant_check::Owner::Known(identity.owner().clone()),
+        resource: None,
+    })
+}
+
+/// Whether the caller's grant authorizes `ryeos.write.project.live` at the
+/// owner of `checkout`'s registration. A checkout no single registration lists
+/// names no owner, so only a scope-any entry reaches it (and the registration
+/// lookup that follows then answers not registered, as it always did).
+pub fn holds_live_project_write(
+    state: &crate::state::AppState,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    checkout: &Path,
+) -> bool {
+    let target = live_project_target(state, checkout)
+        .unwrap_or_else(ryeos_runtime::grant_check::Target::undeclared);
     state
         .authorizer
-        .authorize(
-            scopes,
+        .check(
+            &ryeos_runtime::grant_check::CallerGrant::at_gate(grant, scopes),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(
                 ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
             ),
+            &target,
         )
         .is_ok()
 }
@@ -429,10 +455,11 @@ pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String
 pub fn live_logical_project(
     state: &crate::state::AppState,
     principal: &str,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
     scopes: &[String],
     checkout: &Path,
 ) -> ryeos_state::project_identity::LogicalProject {
-    let holds_live_write = holds_live_project_write(state, scopes);
+    let holds_live_write = holds_live_project_write(state, grant, scopes, checkout);
     match live_signer_project(
         &state.config.app_root,
         state.identity.verifying_key(),

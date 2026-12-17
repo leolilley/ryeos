@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T00:11:54Z:6d0d5350c652851a3e10d8bf0440f4462ae4dedf024b9c1ad865f624eff90202:mAXIwEwGpCK9aEDlgRL/ZI/LKpRKi89Rv/sYBi839nt4dF4FxNjiLeHNK4Veifrg0CQY54fHjGxL4w9ebi23Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T04:36:39Z:c946a3573131cfc475137b0179ddeeacac601d3dfc1d45801b2595a18597f13c:2nC9wHg6G7ObgcFPFproh3n2UO16giKtwOxFNByuwgL2ByS1MdxsTrbvuRPr/Ezp2fkMSF/69T+lBZSwXW5cBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -190,7 +190,7 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 1
+    schema: 2
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
@@ -201,6 +201,10 @@ policies:
     # Most /published requests worked at once, node-wide; one past it is
     # answered publication_busy before any read.
     max_in_flight: 16
+    # How long the signed index this node serves stays valid after it is
+    # generated, in seconds. Code holds the bounds, at least one hour and at
+    # most max_lifetime_days.
+    index_validity_secs: 259200
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations

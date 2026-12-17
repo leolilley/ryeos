@@ -100,6 +100,7 @@ fn grant_requiring(
                     name: (*name).to_owned(),
                     scope: scope.clone(),
                     resources: None,
+                    pass_on: true,
                 })
                 .collect(),
             conditions,
@@ -614,11 +615,7 @@ fn never_expiring(state: &AppState, key: &Ed25519SigningKey, issued: Issuance) {
             identity: identity(state, key),
             label: "issuer-test".to_owned(),
             roles: Vec::new(),
-            capabilities: vec![GrantCapability {
-                name: OTHER.to_owned(),
-                scope: GrantScope::Any,
-                resources: None,
-            }],
+            capabilities: vec![GrantCapability::any(OTHER)],
             conditions: Vec::new(),
         },
         "2026-01-01T00:00:00Z",

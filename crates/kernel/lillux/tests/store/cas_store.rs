@@ -372,7 +372,7 @@ fn canonical_json_reader_rejects_hash_valid_noncanonical_json() {
         .expect_err("hash-valid noncanonical bytes must fail closed");
     let message = format!("{error:#}");
     assert!(
-        message.contains("violate the RyeOS canonical JSON contract"),
+        message.contains("violate the ryeos canonical JSON contract"),
         "{message}"
     );
     assert!(

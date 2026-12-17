@@ -1,4 +1,4 @@
-//! Closed wire contract for a restricted workload-local RyeOS client.
+//! Closed wire contract for a restricted workload-local ryeos client.
 //!
 //! The local endpoint is transport only. It carries no daemon address,
 //! signing key, callback bearer, thread-auth bearer, project path, placement,

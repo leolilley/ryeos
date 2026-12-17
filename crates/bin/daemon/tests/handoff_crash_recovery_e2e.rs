@@ -94,6 +94,9 @@ const PORTABLE_SOURCE_REMOTE: &str = "handoff-source";
 // scope.
 const PORTABLE_OPERATOR_HANDOFF_SCOPES: &[&str] = &[
     "ryeos.use.vault.operator",
+    // Every launch is judged by the one check on the acting key's grant, so
+    // the target grant holds the launched worker execution itself.
+    "ryeos.execute.worker_execution.handoff-fixture/session",
     "ryeos.runtime.dedicated_session.start",
     "ryeos.runtime.dedicated_session.command",
     "ryeos.runtime.dedicated_session.terminate",

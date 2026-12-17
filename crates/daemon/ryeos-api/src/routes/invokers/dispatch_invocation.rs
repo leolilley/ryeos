@@ -16,6 +16,7 @@
 use serde::Deserialize;
 
 use crate::route_error::RouteDispatchError;
+use crate::routes::caller_check::{check_caller, launch_target};
 use crate::routes::invocation::{
     CompiledRouteInvocation, PrincipalPolicy, RouteInvocationContext, RouteInvocationContract,
     RouteInvocationOutput, RouteInvocationResult,
@@ -326,14 +327,27 @@ impl CompiledDispatchInvoker {
                 "execute",
             );
             let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-            ctx.state
-                .authorizer
-                .authorize(&principal_scopes, &policy)
-                .map_err(|_| {
-                    RouteDispatchError::Forbidden(format!(
-                        "missing required capability for ref binding '{name}': {required}"
-                    ))
-                })?;
+            // A fixed route principal holds no grant of its own beyond its
+            // scopes; a caller principal brings the grant its request was
+            // admitted with.
+            let grant = match (&self.authority, ctx.principal.as_ref()) {
+                (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                    principal.handler_context().caller_grant
+                }
+                _ => None,
+            };
+            check_caller(
+                &ctx.state.authorizer,
+                grant.as_ref(),
+                &principal_scopes,
+                &policy,
+                &launch_target(grant.as_ref()),
+            )
+            .map_err(|_| {
+                RouteDispatchError::Forbidden(format!(
+                    "missing required capability for ref binding '{name}': {required}"
+                ))
+            })?;
         }
 
         // A caller principal runs the standard profile, operator vault
@@ -350,6 +364,14 @@ impl CompiledDispatchInvoker {
             })?;
         let site_id = ctx.state.threads.site_id().to_string();
         let origin_site_id = authenticated_origin_site_id.unwrap_or_else(|| site_id.clone());
+        // A caller principal brings the grant its request was admitted with; a
+        // fixed route principal holds none beyond its scopes.
+        let live_grant = match (&self.authority, ctx.principal.as_ref()) {
+            (DispatchAuthority::CallerPrincipal, Some(principal)) => {
+                principal.handler_context().caller_grant
+            }
+            _ => None,
+        };
         let project_ctx = ryeos_executor::execution::project_source::resolve_project_context(
             &ctx.state,
             &ryeos_executor::execution::project_source::ProjectSource::LiveFs,
@@ -366,6 +388,7 @@ impl CompiledDispatchInvoker {
             logical_project: ryeos_app::project_registry::live_logical_project(
                 &ctx.state,
                 &principal_id,
+                live_grant.as_ref(),
                 &principal_scopes,
                 &project_path,
             ),

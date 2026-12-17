@@ -437,7 +437,7 @@ pub fn verify_remote_attestation_record(
     Ok(attestation)
 }
 
-/// Convert one already shape-validated remote closure response into RyeOS's
+/// Convert one already shape-validated remote closure response into ryeos's
 /// ordinary sync payload while retaining the caller's exact chain coordinate.
 ///
 /// This helper is deliberately authority-neutral: it verifies every encoded

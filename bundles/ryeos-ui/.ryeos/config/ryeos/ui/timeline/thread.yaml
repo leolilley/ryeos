@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-10T08:53:34Z:b25a9e8e6831adb5b973ffa963a8d791146148bb4407a4ebaf826e09c3a76563:9BbiIhk5YXkynaqKX39rGm280I8B90C3RvjxmymdUx4X0F7HYwJX2JAXFPnTr+Us041yqh6wRA9eaIaQgNSrAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T07:45:53Z:59fcd4db210db720b7a886cdef6a6d8d0dda2e3213d5ca23fc401a0ce7561157:Tq0Y0QrC1AySjbJeQrkrvNcOHOsXt5qFhdmbnA/2UN0j9HYIHK1c4GPLkHPN2iSPvq/R1so6i75ftsRbK8x/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -30,6 +30,18 @@ lane:
   - {type: activity, state: retrying, label: Retrying}
   - {type: activity, state: running, label: Working}
   - {status: running, label: Working}
+
+# The words and tone of each status a thread read returns. A status not listed
+# here is drawn as its raw name, marked unworded.
+statuses:
+  - {status: created, label: Created, tone: neutral}
+  - {status: running, label: Running, tone: accent}
+  - {status: completed, label: Completed, tone: good}
+  - {status: failed, label: Failed, tone: danger}
+  - {status: cancelled, label: Cancelled, tone: warn}
+  - {status: killed, label: Killed, tone: danger}
+  - {status: timed_out, label: Timed out, tone: warn}
+  - {status: continued, label: Continued, tone: neutral}
 
 events:
   # Bookkeeping that contributes no entry, declared deliberately.
@@ -591,6 +603,15 @@ events:
   hosted_candidate.qualified:
     - emit:
         - {type: activity, key: [payload.candidate_evaluation.candidate_snapshot_hash], state: qualified, tone: [{default: good}]}
+  # The one sealed integration process exited successfully; the candidate it
+  # integrated is the entry's key, and the outcome code rides beside it.
+  hosted_candidate.integration_process_completed:
+    - emit:
+        - type: activity
+          key: [payload.source_candidate_snapshot_hash]
+          state: integrated
+          tone: [{default: good}]
+          project: {detail: payload.terminal_outcome_code}
   hosted_candidate.publication_reserved:
     - emit:
         - {type: activity, key: [payload.candidate_snapshot_hash], state: publishing}

@@ -26,7 +26,7 @@ fn public_key_text(key: &Ed25519SigningKey) -> String {
     )
 }
 
-/// One request signed the way every RyeOS client signs it.
+/// One request signed the way every ryeos client signs it.
 fn signed_post(
     harness: &DaemonHarness,
     audience_key: &Ed25519SigningKey,

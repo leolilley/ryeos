@@ -3587,10 +3587,11 @@ fn caller_capability_not_covered_error(
 pub(crate) fn admit_member_launch_gate(
     state: &AppState,
     inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
+    launch: &ryeos_app::launch_authority::LaunchInputs,
     item_ref: &str,
 ) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
-        match error {
+    let member = ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs)
+        .map_err(|error| match error {
             ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
                 BuildAndLaunchError::LaunchPreparation(Box::new(
                     DispatchError::LaunchPolicyForbidden {
@@ -3605,8 +3606,21 @@ pub(crate) fn admit_member_launch_gate(
                     "membership launch judgement unavailable: {reason}"
                 ))
             }
+        })?;
+    // Then the one check of the acting key's live grant, for every key.
+    ryeos_app::launch_authority::admit_launch(state, launch).map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message: format!("launch of `{item_ref}` refused: {message}"),
+                binding: None,
+            }))
         }
-    })
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            BuildAndLaunchError::Internal(anyhow::anyhow!("launch authority unavailable: {reason}"))
+        }
+    })?;
+    Ok(member)
 }
 
 fn caller_capability_not_covered(
@@ -4684,6 +4698,14 @@ async fn prepare_managed_launch_authority_in_mode(
             Some(&params.resolved.resolved_item.canonical_ref),
             &[],
         ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &[],
+            &[thread_id],
+        ),
         &params.resolved.item_ref,
     )?;
     // Allocated before any reader of the state root, and only for a launch
@@ -4775,9 +4797,9 @@ async fn prepare_managed_launch_authority_in_mode(
         )
         .map_err(BuildAndLaunchError::Internal)?;
         ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         })?;
@@ -5726,6 +5748,14 @@ async fn prepare_managed_launch_authority_in_mode(
             Some(&params.resolved.resolved_item.canonical_ref),
             &effective_caps,
         ),
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            Some(&params.resolved.resolved_item.canonical_ref),
+            &effective_caps,
+            &[thread_id],
+        ),
         &params.resolved.item_ref,
     )?;
 
@@ -6635,9 +6665,9 @@ fn seal_rebound_launch_metadata(
         })?;
     ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
         |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         },
@@ -8931,22 +8961,20 @@ async fn run_claimed_thread_row_inner(
                 .downcast_ref::<DispatchError>()
                 .map(DispatchError::code)
                 .unwrap_or("pre_runtime_failure");
-            // Pre-runtime failure (launch preparation, secret resolution, materialization,
-            // builder): record the real cause into `error` — the ONLY field the
-            // terminal `thread_failed` braid event persists — not `result`,
-            // which is dropped. Without this the operator only ever sees a bare
-            // "failed" and is locked out of why the thread died. `{err:#}` keeps
-            // the full cause chain (e.g. "missing required secret …").
+            // Pre-runtime failure (launch preparation, secret resolution,
+            // materialization, builder): the stored error names a code and a
+            // step only. The redacted cause chain goes to the thread's
+            // diagnostics record, which a caller holding the diagnostics
+            // capability reads.
+            let cause: &(dyn std::error::Error + 'static) = err.as_ref();
+            super::runner::record_engine_error_diagnostics(state, &thread_id, "pre_runtime", cause);
             let _ = state.threads.finalize_thread_owned(
                 &ThreadFinalizeParams {
                     thread_id: thread_id.clone(),
                     status: "failed".to_string(),
                     outcome_code: Some(terminal_code.to_string()),
                     result: None,
-                    error: Some(json!({
-                        "code": terminal_code,
-                        "message": format!("{err:#}"),
-                    })),
+                    error: Some(super::runner::typed_failure(terminal_code, "pre_runtime")),
                     metadata: None,
                     artifacts: Vec::new(),
                     final_cost: None,
@@ -9109,10 +9137,14 @@ async fn run_claimed_thread_row_inner(
                     }
                     .await;
                     if let Err(error) = &resumed {
-                        next_failure.error = Some(json!({
-                            "code": "launch_failure",
-                            "message": format!("{error:#}"),
-                        }));
+                        super::runner::record_reason_text(
+                            state,
+                            &thread_id,
+                            "resume",
+                            &format!("{error:#}"),
+                        );
+                        next_failure.error =
+                            Some(super::runner::typed_failure("launch_failure", "resume"));
                     }
                     if resumed.is_ok() {
                         next_lifecycle.disarm();
@@ -9298,7 +9330,7 @@ async fn run_claimed_thread_row_inner(
             .as_ref()
             .map(|generation| generation.snapshot_hash.as_str());
         // A retained worker-hosted candidate is a pre-terminal disposition
-        // saga. Its worker and managed controller have stopped, but the RyeOS
+        // saga. Its worker and managed controller have stopped, but the ryeos
         // root remains running until its admitted retained-for-review policy
         // or the owner's publish/discard decision settles durably.
         if let Some(candidate_snapshot_hash) = result_project_snapshot_hash
@@ -10712,9 +10744,9 @@ pub async fn prepare_operator_rebind_successor_launch(
 ) -> Result<PreparedOperatorSuccessorLaunch, BuildAndLaunchError> {
     let rebind_refused = |code: &'static str| {
         move |error: anyhow::Error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 code,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         }
@@ -16792,6 +16824,14 @@ mod member_gate_tests {
                 &member,
                 None,
                 Some(&launched),
+                &[],
+            ),
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                &member,
+                None,
+                Some(&launched),
+                &[],
                 &[],
             ),
             "tool:test/job",

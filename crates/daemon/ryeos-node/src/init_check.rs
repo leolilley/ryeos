@@ -112,7 +112,7 @@ pub fn require_initialized(app_root: &Path) -> Result<()> {
     match init_state(app_root)? {
         InitState::Initialized => Ok(()),
         InitState::NotInitialized { diagnostics } => bail!(
-            "RyeOS is not initialized ({}): {}\nRun: ryeos init",
+            "Ryeos is not initialized ({}): {}\nRun: ryeos init",
             diagnostics.code.as_str(),
             diagnostics.message
         ),

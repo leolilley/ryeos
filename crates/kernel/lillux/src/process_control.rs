@@ -1155,7 +1155,7 @@ impl ExactProcessIdentity {
                 Ok(())
             }
         }
-        // RyeOS canonical strings escape non-ASCII as lowercase UTF-16
+        // Ryeos canonical strings escape non-ASCII as lowercase UTF-16
         // units. Compact serde already handles ASCII control/quote escapes.
         struct CanonicalStrings;
         impl serde_json::ser::Formatter for CanonicalStrings {

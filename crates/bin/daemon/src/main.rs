@@ -6663,7 +6663,7 @@ fn prepare_follow_recovery_actions(
 /// Verify the pre-Ready recovery ownership boundary for the complete initial
 /// `created|running` set. The startup execution gate keeps every detached
 /// recovery task inert here, so each row must be terminal, attached to a
-/// verified RyeOS process, protected by a launch claim, or owned by a durable
+/// verified ryeos process, protected by a launch claim, or owned by a durable
 /// follow/launch-window/remote-adoption state machine. The same check runs in
 /// live reconciliation: the existing daemon-handler registry is also an exact
 /// live owner there, never a substitute for durable recovery after restart.

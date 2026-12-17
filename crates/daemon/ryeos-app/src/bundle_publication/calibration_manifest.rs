@@ -1,7 +1,7 @@
 //! Node-scoped bundle-manifest signing for authority calibration.
 //!
 //! Portable/native lanes validate the candidate against the current typed
-//! manifest materialized from the exact verified RyeOS ProjectSnapshot. The
+//! manifest materialized from the exact verified ryeos ProjectSnapshot. The
 //! Core seed lane additionally preserves the exact checked generated manifest
 //! body. This exists only to measure producers before a publication catalog
 //! exists; it emits domain-separated calibration evidence signed by the node

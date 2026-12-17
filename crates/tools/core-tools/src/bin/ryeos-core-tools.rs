@@ -2,7 +2,7 @@
 //!
 //! Subcommands: fetch, verify, snapshot, identity, authorize-client.
 //!
-//! Multi-tool binary for inspecting RyeOS items and building bundles. Signing
+//! Multi-tool binary for inspecting ryeos items and building bundles. Signing
 //! items or a bundle with the operator key is not a subcommand here; it runs
 //! only in the operator's own CLI process.
 //! Invoked by tool YAMLs via `bin:ryeos-core-tools <subcommand>`.
@@ -246,12 +246,12 @@ enum Cmd {
         #[arg(long)]
         merge_scopes: bool,
 
-        /// Bind this operator key to an authenticated forwarding RyeOS site.
+        /// Bind this operator key to an authenticated forwarding ryeos site.
         /// Emits a remote_principal grant and rejects wildcard scopes.
         #[arg(long)]
         origin_site_id: Option<String>,
 
-        /// Bind this key as the authenticated identity of a remote RyeOS
+        /// Bind this key as the authenticated identity of a remote ryeos
         /// node at this site. Mutually exclusive with --origin-site-id.
         #[arg(long, conflicts_with = "origin_site_id")]
         remote_node_origin_site_id: Option<String>,

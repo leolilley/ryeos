@@ -70,6 +70,7 @@ pub mod federation_heads_list;
 pub(crate) mod grant_schedules;
 pub(crate) mod grant_terms;
 pub mod grants_list;
+pub mod graph_replay_report;
 pub mod health_status;
 pub mod identity_public_key;
 pub mod ingest_ignore;
@@ -385,6 +386,7 @@ pub const ALL: &[ServiceDescriptor] = &[
     external_execution_provider_inventory::DESCRIPTOR,
     external_execution_settle_unknown_allocation::DESCRIPTOR,
     external_execution_status::DESCRIPTOR,
+    graph_replay_report::DESCRIPTOR,
     maintenance_gc::DESCRIPTOR,
     rebuild::VERIFY_DESCRIPTOR,
     rebuild::REBUILD_DESCRIPTOR,

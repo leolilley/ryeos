@@ -109,6 +109,7 @@ fn content_with(scope: GrantScope, resources: Option<Vec<String>>) -> GrantConte
             name: "ryeos.execute.service.projects/get".to_owned(),
             scope,
             resources,
+            pass_on: true,
         }],
         conditions: Vec::new(),
     }
@@ -359,16 +360,19 @@ fn only_direct_capabilities_at_scope_any_with_no_narrowing_reach_the_gate() {
                 name: "ryeos.execute.service.threads/get".to_owned(),
                 scope: GrantScope::Own,
                 resources: None,
+                pass_on: true,
             },
             GrantCapability {
                 name: "ryeos.execute.service.projects/get".to_owned(),
                 scope: GrantScope::Any,
                 resources: Some(vec!["project-one".to_owned()]),
+                pass_on: true,
             },
             GrantCapability {
                 name: "ryeos.execute.service.vault/list".to_owned(),
                 scope: GrantScope::NamedOwners(vec![pid('3')]),
                 resources: None,
+                pass_on: true,
             },
         ],
         conditions: Vec::new(),

@@ -222,7 +222,9 @@ async fn run_goal_with(
         .expect("parent thread id")
         .to_string();
 
-    let deadline = Instant::now() + Duration::from_secs(150);
+    // The graph runs several mock-provider rounds through a real daemon; on a
+    // loaded shared runner that takes about twice its unloaded time.
+    let deadline = Instant::now() + Duration::from_secs(300);
     let events = loop {
         let events = h.principal_events().await;
         let completed = graph_completed(&events, &parent);

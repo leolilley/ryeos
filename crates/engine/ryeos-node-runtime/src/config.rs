@@ -225,7 +225,7 @@ impl Config {
         // Endpoint defaults are deliberately independent of app-root
         // topology. An app root identifies an independently authoritative
         // node; it does not imply a different network namespace or authorize
-        // RyeOS to select an unrequested endpoint. Concurrent local nodes
+        // Ryeos to select an unrequested endpoint. Concurrent local nodes
         // must be configured with distinct explicit endpoints by their
         // operator, exactly as nodes on separate hosts are.
         let compiled_default: SocketAddr = "127.0.0.1:7400".parse().unwrap();

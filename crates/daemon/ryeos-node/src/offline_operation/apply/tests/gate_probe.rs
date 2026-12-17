@@ -177,7 +177,18 @@ fn operator_case(fx: &Fixture, signer: &Ed25519SigningKey, grant_digest: Option<
     };
     match context.operator_authorized() {
         Ok(_) => "admit".to_owned(),
-        Err(_) => "refuse:untyped".to_owned(),
+        Err(error) => {
+            let text = error.to_string();
+            match text.split_once(':') {
+                Some((code, _))
+                    if !code.is_empty()
+                        && code.chars().all(|c| c.is_ascii_lowercase() || c == '_') =>
+                {
+                    format!("refuse:{code}")
+                }
+                _ => "refuse:untyped".to_owned(),
+            }
+        }
     }
 }
 
