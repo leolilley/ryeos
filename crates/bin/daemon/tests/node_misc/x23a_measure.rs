@@ -429,7 +429,7 @@ async fn measure_free_space() -> Result<()> {
     let limits = profile_limits("core")?;
     let volume = Path::new("/tmp/x23a-small-volume");
     std::fs::create_dir_all(volume)?;
-    let size = limits.minimum_free_bytes + 320 * MIB;
+    let size = limits.minimum_free_bytes + 3072 * MIB;
     let status = Command::new("sudo")
         .args([
             "mount",
@@ -456,7 +456,26 @@ async fn measure_free_space() -> Result<()> {
         |_| {},
     )
     .await?;
-    println!("X23A free after_start_free_bytes={}", free_bytes(volume));
+    let started_free = free_bytes(volume);
+    println!("X23A free after_start_free_bytes={started_free}");
+    // A ballast file leaves the volume 320 MiB above the profile's floor.
+    let target = limits.minimum_free_bytes + 320 * MIB;
+    ensure!(
+        started_free > target,
+        "volume too small to leave the target free"
+    );
+    let ballast = volume.join("ballast.bin");
+    let status = Command::new("fallocate")
+        .arg("-l")
+        .arg((started_free - target).to_string())
+        .arg(&ballast)
+        .status()?;
+    ensure!(status.success(), "fallocate the ballast");
+    println!(
+        "X23A free ballast_set free_bytes={} floor={}",
+        free_bytes(volume),
+        limits.minimum_free_bytes
+    );
     for round in 0..8u64 {
         let name = format!("free-{round}.bin");
         write_file(&inputs.path().join(&name), 64 * MIB)?;
@@ -479,6 +498,7 @@ async fn measure_free_space() -> Result<()> {
         }
     }
     drop(h);
+    let _ = std::fs::remove_file(&ballast);
     let _ = Command::new("sudo").arg("umount").arg(volume).status();
     Ok(())
 }
