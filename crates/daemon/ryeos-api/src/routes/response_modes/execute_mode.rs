@@ -1212,25 +1212,39 @@ pub fn authorize_terminal_publication(
             current_head
         );
     }
-    // The advance writes the destination head's project: judged at that
-    // head's owner, so a scope-own key advances only a head its owner holds.
-    check_caller(
+    check_head_write(
         state.authorizer.as_ref(),
         caller_grant,
         caller_scopes,
-        &AuthorizationPolicy::require(ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY),
-        &Target {
-            owner: Owner::Known(destination.head.owner().clone()),
-            resource: None,
-        },
+        destination.head.owner(),
     )
-    .map(|_| ())
     .map_err(|_| {
         anyhow::anyhow!(
             "advance-head publication requires fixed capability `{}`",
             ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
         )
     })
+}
+
+/// The advance writes the destination head's project: the caller's whole
+/// grant judged at that head's owner, so a scope-own key advances only a head
+/// its own identity owns.
+fn check_head_write(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    caller_grant: Option<&CallerGrant>,
+    caller_scopes: &[String],
+    head_owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<ryeos_runtime::grant_check::Proof, ryeos_runtime::grant_check::Refusal> {
+    check_caller(
+        authorizer,
+        caller_grant,
+        caller_scopes,
+        &AuthorizationPolicy::require(ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY),
+        &Target {
+            owner: Owner::Known(head_owner.clone()),
+            resource: None,
+        },
+    )
 }
 
 pub fn preauthorize_execution_policy(
@@ -3183,6 +3197,57 @@ fn map_forward_error_to_dispatch(
                 ),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod head_write_tests {
+    use super::*;
+    use ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY;
+    use ryeos_runtime::grant_check::{EntrySource, GrantEntry, Judged, Scope};
+    use ryeos_state::principal_id::PrincipalId;
+
+    fn pid(digit: char) -> PrincipalId {
+        format!("pid:v1:{}", digit.to_string().repeat(64))
+            .parse()
+            .unwrap()
+    }
+
+    fn own_grant(identity: &PrincipalId) -> CallerGrant {
+        CallerGrant {
+            identity: Some(identity.clone()),
+            entries: vec![GrantEntry {
+                capability: LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                scope: Scope::Own,
+                resources: None,
+                conditions: Judged::Met,
+                source: EntrySource::Direct,
+            }],
+        }
+    }
+
+    #[test]
+    fn an_advance_is_judged_at_the_head_owner_for_every_grant_shape() {
+        let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+        let (mine, theirs) = (pid('a'), pid('b'));
+        let own = own_grant(&mine);
+
+        // Scope own: its own head only.
+        assert!(check_head_write(&authorizer, Some(&own), &[], &mine).is_ok());
+        assert!(check_head_write(&authorizer, Some(&own), &[], &theirs).is_err());
+
+        // Scope any (the capability among the caller's scope names): both.
+        let any = [LIVE_PROJECT_WRITE_CAPABILITY.to_owned()];
+        assert!(check_head_write(&authorizer, Some(&own), &any, &mine).is_ok());
+        assert!(check_head_write(&authorizer, Some(&own), &any, &theirs).is_ok());
+
+        // Without the capability: neither.
+        let none = CallerGrant {
+            identity: Some(mine.clone()),
+            entries: Vec::new(),
+        };
+        assert!(check_head_write(&authorizer, Some(&none), &[], &mine).is_err());
+        assert!(check_head_write(&authorizer, None, &[], &mine).is_err());
     }
 }
 
