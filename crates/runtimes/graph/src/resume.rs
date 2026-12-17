@@ -101,12 +101,6 @@ impl OtherEraRefusal {
             "required": self.required,
         })
     }
-
-    /// The era the checkpoint was written under when it is the predecessor of
-    /// the one this runtime reads.
-    pub fn predecessor_era(&self) -> Option<u32> {
-        (self.found < self.required).then_some(self.found)
-    }
 }
 
 impl std::fmt::Display for OtherEraRefusal {
