@@ -312,6 +312,27 @@ async fn evidence(daemon: &DaemonHarness, chain_root_id: &str) -> String {
     {
         text.push_str(&format!("status: {status}\n"));
     }
+    // The worker's stderr tail reaches the thread's result only once the
+    // thread settles, so cancel the session and read what it ended with.
+    if daemon
+        .post_execute(
+            "service:worker-executions/terminate",
+            ".",
+            json!({"chain_root_id": chain_root_id, "reason": "cancelled"}),
+        )
+        .await
+        .is_ok()
+    {
+        for _ in 0..80 {
+            match daemon.get_thread(chain_root_id).await {
+                Ok(Some(thread)) if thread.pointer("/thread/status") != Some(&json!("running")) => {
+                    text.push_str(&format!("settled thread: {thread}\n"));
+                    break;
+                }
+                _ => tokio::time::sleep(Duration::from_millis(250)).await,
+            }
+        }
+    }
     if let Ok(Some(events)) = daemon.chain_events(chain_root_id).await {
         text.push_str("chain events:\n");
         for (_, kind, payload) in events {
