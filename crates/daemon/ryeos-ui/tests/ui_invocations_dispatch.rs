@@ -354,6 +354,7 @@ async fn session_local_invocation_publishes_to_session_bus() {
 
     // Registering a host folder is the node operator's act: a seat minted for
     // another principal dispatches the same affordance and is refused.
+    let registered_before = test_state::seat_registered_roots(&state).await;
     let (_other_session, other_ctx, other_producer, other_coordinate) =
         test_state::live_shipped_presentation(&state).await;
     let refused = ryeos_app::state::test_support::call_service(
@@ -388,12 +389,11 @@ async fn session_local_invocation_publishes_to_session_bus() {
         ),
         "expected the operator-only refusal, got: {refused:#}"
     );
-    // The refusal comes before any effect: nothing was registered.
+    // The refusal comes before any effect: the registry the seats read is
+    // unchanged.
     let registered = test_state::seat_registered_roots(&state).await;
-    assert!(
-        !registered
-            .iter()
-            .any(|root| std::path::Path::new(root) == folder.path()),
+    assert_eq!(
+        registered, registered_before,
         "the refused seat registered {registered:?}"
     );
 }
