@@ -5243,7 +5243,7 @@ mod tests {
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(&proof.signature)
             .unwrap();
-        let signature = lillux::crypto::Signature::from_slice(&signature_bytes).unwrap();
+        let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes).unwrap();
         forwarding
             .verifying_key()
             .verify(content_hash.as_bytes(), &signature)

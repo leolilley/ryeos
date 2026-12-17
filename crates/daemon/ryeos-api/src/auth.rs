@@ -2109,7 +2109,7 @@ mod tests {
             .verifying_key()
             .verify(
                 digest.as_bytes(),
-                &Signature::from_slice(&signature).unwrap(),
+                &lillux::crypto::KeySignature::from_bytes(&signature).unwrap(),
             )
             .expect("the request digest is exactly what the caller signed");
         assert_ne!(

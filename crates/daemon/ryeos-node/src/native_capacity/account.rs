@@ -900,8 +900,9 @@ pub(crate) fn load_existing_capacity_binding(
         .signature
         .strip_prefix("ed25519:")
         .context("capacity signature encoding invalid")?;
-    let signature =
-        Signature::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded)?)?;
+    let signature = lillux::crypto::KeySignature::from_bytes(
+        &base64::engine::general_purpose::STANDARD.decode(encoded)?,
+    )?;
     operator.verify(
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
