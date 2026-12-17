@@ -778,7 +778,6 @@ pub fn set_seat_reads(state: &mut AppState, body: &serde_json::Value) {
         )
         .expect("test read_disclosure policy parses");
     state.node_policy = test_node_policy(None, record);
-    with_test_seat_class(state);
 }
 
 /// The default test state with the browser-session policy's public origin set.
@@ -788,7 +787,6 @@ pub fn build_test_state_with_public_origin(
     let (tmp, store, mut state) = build_test_state();
     state.node_policy =
         test_node_policy(Some(public_origin.to_owned()), shipped_seat_reads_record());
-    with_test_seat_class(&mut state);
     (tmp, store, state)
 }
 

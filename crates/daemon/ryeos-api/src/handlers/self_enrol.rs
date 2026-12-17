@@ -656,12 +656,6 @@ mod tests {
         pin_record(node);
     }
 
-    /// Retire `retired` in the operator's record and pin it again.
-    fn retire_in_record(node: &mut Node, retired: &lillux::crypto::SigningKey) {
-        node.retired.push(retired.clone());
-        pin_record(node);
-    }
-
     /// Pin the operator's record holding every added key.
     fn pin_record(node: &mut Node) {
         use ryeos_engine::trust::PrincipalEventKind;
