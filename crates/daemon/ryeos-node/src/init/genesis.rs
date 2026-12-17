@@ -13,7 +13,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Ed25519Ed25519SigningKey, PublicKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 use ryeos_node_runtime::condition::{Condition, CustodyProof, KeyCustody};
 use ryeos_node_runtime::identity::{

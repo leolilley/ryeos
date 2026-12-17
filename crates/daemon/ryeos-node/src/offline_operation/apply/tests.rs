@@ -640,7 +640,7 @@ fn a_remote_node_grant_may_not_sign() {
     let fx = fixture();
     let key = lillux::crypto::generate_signing_key();
     let fp = fingerprint(&key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,

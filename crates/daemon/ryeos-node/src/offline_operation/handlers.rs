@@ -417,7 +417,7 @@ impl AuthorizeClientArguments {
         Ok(())
     }
 
-    fn verifying_key(&self) -> Result<lillux::crypto::VerifyingKey> {
+    fn verifying_key(&self) -> Result<lillux::crypto::PublicKey> {
         use base64::Engine as _;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
@@ -426,7 +426,8 @@ impl AuthorizeClientArguments {
             .as_slice()
             .try_into()
             .context("the public key is not 32 bytes (Ed25519)")?;
-        lillux::crypto::VerifyingKey::from_bytes(&bytes).context("the public key is not Ed25519")
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("the public key is not Ed25519")
     }
 }
 

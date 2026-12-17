@@ -13246,13 +13246,13 @@ mod member_recovery_tests {
                 "T-unstamped",
             );
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.item_ref).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "recovering key",
                 &[ryeos_runtime::authorizer::canonical_cap(
