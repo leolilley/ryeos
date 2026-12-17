@@ -2310,6 +2310,12 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
+- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
+  function: prepare_or_verify_evidence_attachments
+  term: .authorize(
+  calls: 1
+  callee: Authorizer::authorize
+  changes_with: AR-4c
 - file: crates/engine/ryeos-executor/src/execution/project_source.rs
   function: prepare_external_product_consumer
   term: require_admitted_operator(
@@ -2328,12 +2334,6 @@ sites:
   calls: 1
   callee: CallbackRuntimeMethodSurface::authorize
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
-  function: prepare_or_verify_evidence_attachments
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: AR-4c
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified
   term: service_gate::judge(
