@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:28:55Z:2e56ffc0992a21e2c1d74a416b5957625d3a17f24a0be479cd6de2a9ed2b6f80:KYI+y9bLDLutm+6n53NTf/Rz/coOQZ7w58HkE4bcNa/TUGF6iw5DA3UPH0naHFQ7Jw4zgVyE026j9dDCIJT5AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T07:45:53Z:59fcd4db210db720b7a886cdef6a6d8d0dda2e3213d5ca23fc401a0ce7561157:Tq0Y0QrC1AySjbJeQrkrvNcOHOsXt5qFhdmbnA/2UN0j9HYIHK1c4GPLkHPN2iSPvq/R1so6i75ftsRbK8x/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline

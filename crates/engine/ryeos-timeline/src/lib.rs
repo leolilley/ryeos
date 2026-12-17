@@ -114,8 +114,8 @@ pub struct StatusRow {
 
 impl Definition {
     pub fn from_yaml(text: &str) -> Result<Self, String> {
-        let definition: Self = serde_yaml::from_str(text)
-            .map_err(|error| format!("invalid definition: {error}"))?;
+        let definition: Self =
+            serde_yaml::from_str(text).map_err(|error| format!("invalid definition: {error}"))?;
         definition.checked()
     }
 

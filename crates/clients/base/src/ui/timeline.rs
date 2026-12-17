@@ -1043,6 +1043,7 @@ pub(crate) fn timeline_layout_for(
 ) -> TimelineLayout {
     let older = response.get("older").and_then(Value::as_u64).unwrap_or(0);
     let mut lead = Vec::new();
+    lead.extend(super::status_words::status_entry(response));
     if older > 0 {
         lead.push(older_entry(
             older,
@@ -1756,6 +1757,9 @@ pub fn timeline_text(response: &Value) -> TimelineText {
         };
         lead.push(line("summary", &entry, 0, "summary".to_string(), false));
     }
+    if let Some(status) = super::status_words::status_entry(response) {
+        lead.push(line("status", &status, 0, "status".to_string(), false));
+    }
     let older = response.get("older").and_then(Value::as_u64).unwrap_or(0);
     if older > 0 {
         lead.push(line(
@@ -2377,6 +2381,42 @@ mod tests {
             &built.entries[0],
             RyeosTimelineEntryVm::Line { intent: None, .. }
         ));
+    }
+
+    #[test]
+    fn the_web_layout_leads_with_the_status_the_definition_worded() {
+        let with_summary = |summary: Value| {
+            let response = json!({
+                "older": 0, "summary": summary,
+                "items": [entry("p", "prose", json!({"body": "x"}))]
+            });
+            timeline_layout_for(&window_binding(None), &response, &instance(), "view:t")
+        };
+        let done = with_summary(json!({
+            "status": "completed", "status_label": "Completed", "status_tone": "good",
+            "unworded": false, "item_ref": "directive:ops/scan"
+        }));
+        assert_eq!(done.entries.len(), 2);
+        assert!(matches!(
+            &done.entries[0],
+            RyeosTimelineEntryVm::Line { primary, tone: RyeosTone::Good, .. }
+                if primary == "Completed: directive:ops/scan"
+        ));
+        let odd = with_summary(json!({
+            "status": "exploded", "status_label": "exploded", "status_tone": null,
+            "unworded": true, "item_ref": "directive:ops/scan"
+        }));
+        assert!(matches!(
+            &odd.entries[0],
+            RyeosTimelineEntryVm::Line { primary, meta: Some(meta), tone: RyeosTone::Neutral, .. }
+                if primary == "exploded" && meta == "unworded"
+        ));
+        let unworded_by_service = with_summary(json!({"status": "running"}));
+        assert_eq!(
+            unworded_by_service.entries.len(),
+            1,
+            "no words, no status line"
+        );
     }
 
     #[test]
