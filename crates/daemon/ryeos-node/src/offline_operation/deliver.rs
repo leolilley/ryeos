@@ -499,11 +499,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         crate::init::genesis::write_genesis_grant(
             &directory,
-            &operator.verifying_key(),
+            &operator.public_key(),
             &crate::init::genesis::first_holder_content(
                 &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                     root.path(),
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 "full",
                 None,
