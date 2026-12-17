@@ -1516,7 +1516,7 @@ pub(super) async fn start(
         &profile.home_id,
     )?;
     // The pinned upstream currently owns authentication, refresh, rollout and
-    // thread state beneath one workload home. RyeOS therefore admits the exact
+    // thread state beneath one workload home. Ryeos therefore admits the exact
     // profile-generation home as the worker state root and serializes it with
     // the profile lock. We do not invent a second per-session home that the
     // upstream process would never use.

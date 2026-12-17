@@ -39,7 +39,7 @@ pub struct Request {
     /// Exact principal HEAD observed when the server minted `staging_id`.
     /// The field is mandatory and nullable for a first publication.
     pub expected_previous_hash: ExplicitExpectedHash,
-    /// Signed assertion made by a forwarding RyeOS node. It cannot create an
+    /// Signed assertion made by a forwarding ryeos node. It cannot create an
     /// origin: the target requires an exact match with its verified
     /// source-node co-signature and target-signed grant constraints.
     #[serde(default)]

@@ -481,7 +481,7 @@ fn validate_application_controlled_name(binding: &EnvBinding) -> Result<(), EnvC
     })?;
 
     if binding.key.starts_with("RYEOS_") || binding.key.starts_with("RYEOSD_") {
-        return invalid(&binding.key, &binding.source, "reserved RyeOS env prefix");
+        return invalid(&binding.key, &binding.source, "reserved ryeos env prefix");
     }
     if BASE_ALLOWLIST_NAMES.contains(&binding.key.as_str())
         || DAEMON_ROOT_NAMES.contains(&binding.key.as_str())

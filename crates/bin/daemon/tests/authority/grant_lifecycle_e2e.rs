@@ -32,7 +32,7 @@ fn public_key_text(key: &SigningKey) -> String {
     )
 }
 
-/// Sign one request the way every RyeOS client does, naming `key_id`'s
+/// Sign one request the way every ryeos client does, naming `key_id`'s
 /// fingerprint and signing with `signer`.
 fn signed_post(
     harness: &DaemonHarness,

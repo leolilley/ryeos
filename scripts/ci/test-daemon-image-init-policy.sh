@@ -91,7 +91,7 @@ dockerfile_stage_instructions() {
 expected="$(printf '%s\n' "${daemon_images[@]}" | sort)"
 discovered="$(printf '%s\n' "${discovered_images[@]}" | sort)"
 if [[ "$discovered" != "$expected" ]]; then
-    echo "daemon Dockerfile inventory does not match discovered RyeOS images" >&2
+    echo "daemon Dockerfile inventory does not match discovered ryeos images" >&2
     echo "expected:" >&2
     printf '%s\n' "$expected" >&2
     echo "discovered:" >&2
@@ -449,7 +449,7 @@ fi
     [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args --node-profile hosted-workflow --host-class hosted" ]]
 
     # A present generation is preserved. Even a malformed occupant takes this
-    # path so real RyeOS rejects it instead of silently falling back to seed.
+    # path so real ryeos rejects it instead of silently falling back to seed.
     mkdir -p "$policy_test_root/.ryeos/node/policies"
     build_ryeos_init_args /opt/ryeos "$policy_test_root" '[::]:18081' >/dev/null
     [[ "${INIT_ARGS[*]}" == "init --non-interactive --app-root $policy_test_root --source /opt/ryeos --bind [::]:18081 $substrate_args" ]]

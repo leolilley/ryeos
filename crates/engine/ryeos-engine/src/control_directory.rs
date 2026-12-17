@@ -1,4 +1,4 @@
-//! The superseded name of the RyeOS control directory.
+//! The superseded name of the ryeos control directory.
 //!
 //! The control directory of every space (a node's app root, a project, a
 //! bundle) is [`crate::AI_DIR`]. Its earlier name is kept here, and only here,
@@ -25,7 +25,7 @@ impl std::fmt::Display for ControlDirectorySuperseded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; RyeOS reads only {}/ and never renames it. \
+            "{}: {} has {SUPERSEDED_CONTROL_DIR}/ but no {}/; ryeos reads only {}/ and never renames it. \
              Re-initialise a node; rename a project's {SUPERSEDED_CONTROL_DIR}/ to {}/ yourself",
             Self::CODE,
             self.root.display(),

@@ -1,7 +1,7 @@
 # Execution comparison acceptance
 
 This directory is a project fixture for the generic execution-comparison and
-authored-measurement acceptance. It is not RyeOS development content and must
+authored-measurement acceptance. It is not ryeos development content and must
 not be resolved from the repository's top-level project space.
 
 The checked-in items are deliberately unsigned. An acceptance run copies this

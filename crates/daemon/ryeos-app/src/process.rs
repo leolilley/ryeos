@@ -210,7 +210,7 @@ pub fn resource_service_window_exhausted(
     )
 }
 
-/// Convert the kernel-neutral exact coordinate issued by Lillux into RyeOS's
+/// Convert the kernel-neutral exact coordinate issued by Lillux into ryeos's
 /// durable execution record. Kernel capture belongs in Lillux; this module
 /// owns only its application schema and optional admitted scope recovery.
 pub fn execution_process_identity_from_lillux(
@@ -228,10 +228,10 @@ pub fn execution_process_identity_from_lillux(
         boot_id: identity.boot_id,
         target_pid: i64::from(identity.target_pid),
         target_start_time_ticks: i64::try_from(identity.target_start_time_ticks)
-            .context("Lillux target birth is outside RyeOS durable range")?,
+            .context("Lillux target birth is outside ryeos durable range")?,
         group_leader_pid: i64::from(identity.group_leader_pid),
         group_leader_start_time_ticks: i64::try_from(identity.group_leader_start_time_ticks)
-            .context("Lillux group birth is outside RyeOS durable range")?,
+            .context("Lillux group birth is outside ryeos durable range")?,
         pid_namespace: identity.pid_namespace,
         process_scope,
         resource_selections: Vec::new(),
@@ -552,11 +552,11 @@ pub fn process_group_presence(pgid: i64) -> IdentityLiveness {
     }
 }
 
-/// Prove that a persisted PID/PGID still identifies the RyeOS runtime for the
+/// Prove that a persisted PID/PGID still identifies the ryeos runtime for the
 /// expected thread before restart recovery sends any signal to it.
 ///
 /// A bare numeric PID or process-group ID is not an identity: Linux may reuse
-/// it after the recorded process exits. Every RyeOS runtime is launched with a
+/// it after the recorded process exits. Every ryeos runtime is launched with a
 /// thread-id protocol binding, so recovery verifies that binding in the
 /// process's original environment and also verifies the process still belongs
 /// to the recorded group. An unreadable or mismatched identity fails closed;
@@ -615,7 +615,7 @@ pub fn verify_thread_process_identity(pid: i64, pgid: i64, thread_id: &str) -> R
         return Ok(());
     }
     anyhow::bail!(
-        "persisted runtime pid {pid}/pgid {pgid} does not carry the expected RyeOS thread identity"
+        "persisted runtime pid {pid}/pgid {pgid} does not carry the expected ryeos thread identity"
     )
 }
 

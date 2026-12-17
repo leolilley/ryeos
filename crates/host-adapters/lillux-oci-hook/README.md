@@ -77,9 +77,9 @@ loopback endpoint and waits up to 60 seconds for daemon admission readiness.
 Initialization and daemon configuration use the same stored `[::]:8000` bind.
 The project directory is mounted at `/projects` for normal remote project binding.
 
-Nested RyeOS sandboxing requires the outer Docker seccomp/AppArmor filters to
+Nested ryeos sandboxing requires the outer Docker seccomp/AppArmor filters to
 allow namespace setup. This dedicated deployment sets those filters unconfined;
-it does not select privileged mode or host PID/mount namespaces. The signed RyeOS
+it does not select privileged mode or host PID/mount namespaces. The signed ryeos
 isolation policy and installed process-control probes remain mandatory. A host
 that forbids the required namespaces refuses during initialization/readiness.
 

@@ -2,7 +2,7 @@
 # Finite offline qualification fixture, NOT a worker command wrapper. Run only
 # in a disposable publisher with the verified artifact mounted read-only at
 # its declared path and this fixture mounted at /fixture. This demonstrates
-# toolchain behavior; only admitted RyeOS Tools can prove Lillux confinement.
+# toolchain behavior; only admitted ryeos Tools can prove Lillux confinement.
 set -euo pipefail
 platform=/ryeos/realizations/platform
 [[ -f "$platform/RYEOS-ELF-TRANSFORMS" && -f /fixture/Cargo.toml ]]

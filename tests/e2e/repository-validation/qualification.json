@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "date": "2026-09-07",
-  "driver": "disposable target-local operator through installed RyeOS CLI",
+  "driver": "disposable target-local operator through installed ryeos CLI",
   "purpose": "Observed execution evidence index; not admission or publication authority",
   "node_fingerprint": "0db14ae10fa3e060d175a9ebdd975f4041b0a3a271c99078436a4a4b0e533f60",
   "source_revision": "53a1776ad",

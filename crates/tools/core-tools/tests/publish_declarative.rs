@@ -188,7 +188,7 @@ fn declarative_publish_rebuilds_an_empty_closed_manifest_and_signs_manifest() {
     let first_line = manifest_content.lines().next().unwrap_or_default();
     assert!(
         lillux::signature::parse_signature_line(first_line, "#", None).is_some(),
-        "manifest.yaml should have a valid RyeOS signature header"
+        "manifest.yaml should have a valid ryeos signature header"
     );
 
     assert!(

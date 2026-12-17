@@ -19,7 +19,7 @@ directory contained an uploaded owner-owned `0600` file. That guest was also
 terminated. These observations establish only feasibility of those specific
 Render behaviors. They do not qualify an owner executable, signed runtime
 product, authenticated supervisor `Ready`, whole-guest writer exclusion, or
-RyeOS recovery. No model or Kaggle contact occurred. Exact charges were not
+Ryeos recovery. No model or Kaggle contact occurred. Exact charges were not
 observed.
 
 On 2026-09-28, a further approved `starter`, `deny-all` Sandbox
@@ -59,7 +59,7 @@ verifier yet measures the exact restored owner tree. The adapter constructs the
 readiness GET route solely from the signed snapshot profile and retained
 locator, and checks availability against the retained creation projection.
 The adapter now has a separate sealed `observe-snapshot-readiness` entry that
-can make this one bounded read-only GET. RyeOS has a typed observation, an
+can make this one bounded read-only GET. Ryeos has a typed observation, an
 operator-owned service and a durable one-time readiness record. This only
 establishes the provider's `available` report; the restored tree still lacks
 independent measurement and activation remains closed. The source-local
@@ -84,7 +84,7 @@ Therefore the Render activation gate remains closed.
   input is read; it never falls back to `deny-all` or `allow-all`.
   `snapshotId`
   selects a reusable Render runtime image, while the reservation's distinct
-  RyeOS base snapshot B is transferred and verified during guest activation.
+  Ryeos base snapshot B is transferred and verified during guest activation.
   Both identities are included separately in the allocation observation
   digest. Render's create response does not echo a snapshot ID or content
   digest: this records only the configured runtime image selection, not an
@@ -136,7 +136,7 @@ Therefore the Render activation gate remains closed.
   Even a successful proxy run is not authenticated supervisor `Ready`. The
   signed provider spec yields `supervisor_activation` only when one-shot
   activation and the journal-claimed file relay are both selected; that admits
-  startup and attests no `Ready`. RyeOS requires that capability
+  startup and attests no `Ready`. Ryeos requires that capability
   at offline placement admission, before Sandbox allocation or other provider
   contact; this incomplete adapter cannot strand a paid occurrence merely to
   discover that startup is unavailable. The capability must be derived from
@@ -152,10 +152,10 @@ Therefore the Render activation gate remains closed.
   and list operations; execution records contain command metadata,
   operation/type, token-mint `startedAt`, optional `stoppedAt`, and optional
   client-reported `exitCode`, but no supervisor readiness proof. The CLI's SSE
-  reader has no event-size ceiling; RyeOS bounds the response before reading
+  reader has no event-size ceiling; ryeos bounds the response before reading
   it. If token minting's response is lost, the adapter lacks the returned
   execution ID needed for exact GET. A list result cannot safely bind that
-  uncertain activation to this RyeOS operation. The adapter's narrow proxy
+  uncertain activation to this ryeos operation. The adapter's narrow proxy
   origin/path and transport checks do not turn a run response into `Ready`.
   The currently signed profile still prevents token mint and proxy contact.
   These behaviors are visible in the pinned CLI's `pkg/sandbox/repo.go`,
@@ -260,7 +260,7 @@ verify the uploaded inode (or first seal it if the provider can still write
 it), stage and recheck the contents, install the fixed descriptor map, launch
 the exact packaged supervisor, retain the staged generation for its whole
 lifetime, and discard it only after scope and writer settlement. This owner
-belongs in RyeOS guest execution, not in the Render API adapter or Farm.
+belongs in ryeos guest execution, not in the Render API adapter or Farm.
 The first activation carries the retained import ticket and exact package;
 reconciliation carries neither a fresh ticket nor another package. The guest
 owner must durably bind that ticket, the stage inode, installed
@@ -353,12 +353,12 @@ is negative architecture evidence, not installed Render qualification.
 | Allocation observation | The original allocation identity remains the coordinate; no Sandbox ID is invented. | Allocation reconciliation is unsupported without a retained provider ID. This adapter does not list or guess. | A list miss or `404` is not a negative proof. Unresolved occurrence and spend remain unknown under the original reservation. |
 | Bootstrap and readiness | W2's activation request identity remains authoritative; the current signed profile refuses the one-shot activation branch. | An explicitly signed, qualified-runtime one-shot profile may mint/upload/run once, but still emits only pending; authenticated supervisor `Ready` comes from the existing channel, never the proxy response. Reconciliation never repeats contact. | A lost token-mint or run-stream response leaves the original activation pending. The adapter does not retry, infer success from an execution list, or mint during reconciliation. |
 | Terminate | W2 supplies the retained operation ID, bound occurrence ID, and termination request digest before invocation. | One termination `POST` is followed by a `GET` for that exact ID. Only a matching ID, protected plan/region, the lease's exact network policy echo, `status: terminated`, and a valid `terminatedAt` are terminal observation; allocation lifetime parity is not rechecked. Recovery is GET-only. | A lost POST response is reconciled by exact-ID GET; the POST is not repeated. A timeout, `404`, malformed response, or missing terminal fields remains pending. Until exact terminal observation, remaining capacity/spend is unknown. |
-| Provider Sandbox death and writer exclusion | Bound to the exact Sandbox occurrence, but distinct from the termination request coordinate. | The current adapter does not establish guest descendant settlement, writer exclusion, or a frozen export. | Provider `terminated` status is not installed qualification or proof of RyeOS guest-writer death. No candidate execution or export is enabled by this adapter. |
+| Provider Sandbox death and writer exclusion | Bound to the exact Sandbox occurrence, but distinct from the termination request coordinate. | The current adapter does not establish guest descendant settlement, writer exclusion, or a frozen export. | Provider `terminated` status is not installed qualification or proof of ryeos guest-writer death. No candidate execution or export is enabled by this adapter. |
 
 The dormant proxy URL check still needs a live provider-shape qualification;
-the mapping from RyeOS captured snapshot/input hashes to Render Sandbox
+the mapping from ryeos captured snapshot/input hashes to Render Sandbox
 bootstrap content remains unresolved.
-The adapter therefore cannot start RyeOS's supervisor in a Sandbox and is not
+The adapter therefore cannot start ryeos's supervisor in a Sandbox and is not
 a usable external execution backend yet.
 The configured runtime `snapshotId` is not yet joined to an independently
 qualified, exact importer/build identity. Allocation fixtures do not establish
@@ -370,12 +370,12 @@ the guest import path are qualified.
 The signed placement binding's `guest_runtime_manifest_hash` is an expected
 content identity; Render settings' `snapshot_id` is an opaque provider locator.
 Neither is evidence that the provider restored those bytes. These two
-coordinates must meet in one independently verified qualification before a new Sandbox can be allocated for RyeOS work.
+coordinates must meet in one independently verified qualification before a new Sandbox can be allocated for ryeos work.
 
 The source product should be authored through an ordinary retained-output
 recipe. Its producer needs the exact owner executable as a **data input** and
 a signed owner profile; it takes no parameters and names no controller. It
-writes a fresh credential-free tree; RyeOS captures that tree as a product
+writes a fresh credential-free tree; ryeos captures that tree as a product
 and checks its manifest against the guest's `ObservedGuestRuntime` algorithm.
 The signed Tool now declares `bundle_binary: bin:ryeos-external-guest-occurrence-owner`
 under the narrow `bundle_binary:own` kind grant. Admission captures the
@@ -465,7 +465,7 @@ group and plan, retaining the
 original product witness/root in a locator observation. A separate bounded
 readiness parser accepts only a complete `200` response that reports the same
 filesystem snapshot, source, group, plan and request timing as `available`;
-this remains provider readiness, not a restored-content proof. RyeOS also
+this remains provider readiness, not a restored-content proof. Ryeos also
 retains a provider-neutral snapshot intent and one-attempt journal. The intent
 binds a signed production profile, not the later placement binding whose
 snapshot ID does not exist yet. An exact
@@ -760,7 +760,7 @@ protocol still requires Rust review and a rebuild. It is not the shared
 data-driven interpreter proposed in
 `.ryeos/knowledge/ryeos/future/data-driven-provider-lifecycle.md`.
 The Sandbox proxy stays disabled until its observed URL shape, token handling,
-bounded transfer, and RyeOS bootstrap mapping are qualified.
+bounded transfer, and ryeos bootstrap mapping are qualified.
 
 ## Build and qualification gates
 
@@ -775,7 +775,7 @@ The feature branch's focused offline serial package test passed all 21 tests
 on 2026-09-27. A read-only Render snapshot inventory returned `[]`; no release
 build, signing, provisioning, paid Sandbox contact, or installed qualification
 followed this correction. Before use, the integration must
-establish provider-authoritative lifecycle evidence, proxy validation, RyeOS
+establish provider-authoritative lifecycle evidence, proxy validation, ryeos
 bootstrap and network-route semantics, and joined cancellation behavior. Any
 authenticated Render call requires separate approval.
 

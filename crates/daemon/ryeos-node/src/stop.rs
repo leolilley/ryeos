@@ -119,7 +119,7 @@ pub async fn stop_with_progress(
     };
     match initial {
         LifecycleStatus::NotInitialized { .. } => {
-            bail!("RyeOS is not initialized. Run: ryeos init")
+            bail!("Ryeos is not initialized. Run: ryeos init")
         }
         status @ LifecycleStatus::Stopped { .. } => {
             if let Some(service) = &service {
