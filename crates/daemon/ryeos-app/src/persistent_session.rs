@@ -6799,6 +6799,8 @@ fn spawn_idle_reaper(inner: Weak<PoolInner>) {
 mod tests {
     use super::*;
 
+    mod park_tests;
+
     #[test]
     fn manifest_initial_missing_budget_and_cancel_refuse_with_actual_mutex_held() {
         for cancelled in [false, true] {
