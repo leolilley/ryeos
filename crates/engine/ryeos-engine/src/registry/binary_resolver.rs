@@ -2182,7 +2182,7 @@ mod tests {
         let cas = lillux::cas::CasStore::new(ai.join("objects"));
         let content_blob_hash = cas.store_blob(bin_bytes).unwrap();
         let signing_key = Ed25519SigningKey::from_seed(&[31u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
         let item_ref = format!("bin/{triple}/{bin_name}");
         let item_source = serde_json::json!({
             "kind": "item_source",
@@ -2230,7 +2230,7 @@ mod tests {
         std::fs::create_dir_all(&ai).unwrap();
         let cas = lillux::cas::CasStore::new(ai.join("objects"));
         let signing_key = Ed25519SigningKey::from_seed(&[31u8; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
         let manifest = serde_json::json!({
             "kind": "source_manifest",
             "item_source_hashes": {}
@@ -2261,7 +2261,7 @@ mod tests {
     fn trust_store_for(fp: &str, key: &Ed25519SigningKey) -> TrustStore {
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp.to_string(),
-            verifying_key: key.verifying_key(),
+            verifying_key: key.public_key(),
             label: None,
         }])
     }
@@ -2290,7 +2290,7 @@ mod tests {
             &captured.source_proof,
             &retained_identity,
             0o755,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .unwrap();
 
@@ -2302,7 +2302,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2316,7 +2316,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2345,7 +2345,7 @@ mod tests {
                 &captured.source_proof,
                 &retained_identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2400,7 +2400,7 @@ mod tests {
             &captured.identity.manifest_hash,
             &fingerprint,
             &captured.identity.content_hash,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .expect("retained signatures verify under the current authorized key");
 
@@ -2427,7 +2427,7 @@ mod tests {
                 &captured.identity.manifest_hash,
                 &fingerprint,
                 &captured.identity.content_hash,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );
@@ -2458,7 +2458,7 @@ mod tests {
             &captured.source_proof,
             &identity,
             0o750,
-            &key.verifying_key(),
+            &key.public_key(),
         )
         .unwrap();
         assert!(
@@ -2466,7 +2466,7 @@ mod tests {
                 &captured.source_proof,
                 &identity,
                 0o755,
-                &key.verifying_key(),
+                &key.public_key(),
             )
             .is_err()
         );

@@ -106,11 +106,11 @@ impl SignedPrincipalInception {
     ) -> Result<Self, PrincipalRecordRefusal> {
         let public = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(root.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(root.public_key().to_bytes())
         );
         let fingerprint = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&root.verifying_key())
+            lillux::signature::compute_fingerprint(&root.public_key())
         );
         let principal = PrincipalId::solo(&fingerprint)
             .map_err(|error| {
@@ -138,7 +138,7 @@ impl SignedPrincipalInception {
         let bytes = body.signing_text()?.into_bytes();
         Ok(Self {
             signature: base64::engine::general_purpose::STANDARD
-                .encode(root.sign(&bytes).to_bytes()),
+                .encode(root.sign(&bytes).as_bytes()),
             body,
         })
     }

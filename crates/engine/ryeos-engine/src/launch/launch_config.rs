@@ -1716,7 +1716,7 @@ composer: handler:ryeos/core/identity
         use crate::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
         let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[133u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
-            &config.author.verifying_key(),
+            &config.author.public_key(),
             "project-author",
             SignerRole::ProjectAuthor,
             SignerScope {
@@ -1814,7 +1814,7 @@ composer: handler:ryeos/core/identity
         let bundle = app.path().join(".ryeos/bundles/sample");
         let node_key = lillux::crypto::Ed25519SigningKey::from_bytes(&[134u8; 32]).verifying_key();
         let mut record = SignerRecord::new(
-            &config.author.verifying_key(),
+            &config.author.public_key(),
             "publisher",
             SignerRole::Publisher,
             SignerScope {

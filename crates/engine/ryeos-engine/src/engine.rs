@@ -5007,7 +5007,7 @@ mod tests {
 
     fn test_trust_store() -> TrustStore {
         let sk = test_signing_key();
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,

@@ -85,7 +85,7 @@ fn node() -> Node {
 
 impl Node {
     fn node_fp(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.node_key.verifying_key())
+        lillux::signature::compute_fingerprint(&self.node_key.public_key())
     }
 
     fn read(&self, name: &str) -> Result<RoleSource, RoleSourceRefusal> {

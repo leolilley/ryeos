@@ -800,7 +800,7 @@ mod tests {
     }
 
     fn trust_store(sk: &Ed25519SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: crate::trust::compute_fingerprint(&vk),
             verifying_key: vk,

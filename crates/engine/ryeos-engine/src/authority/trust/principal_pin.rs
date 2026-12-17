@@ -492,7 +492,7 @@ pub fn write_principal_pin(
     record: &PrincipalRecord,
     request_digest: &str,
 ) -> Result<PrincipalPinEntry, PrincipalPinRefusal> {
-    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.verifying_key())
+    let facts = super::PrincipalOwnerFacts::load(app_root, &node_key.public_key())
         .map_err(|error| PrincipalPinRefusal::Store(error.to_string()))?;
     let verified = record
         .verify_owned(&facts)
@@ -507,7 +507,7 @@ pub fn write_principal_pin(
         .ok_or_else(|| PrincipalPinRefusal::Malformed("principal is not a `pid:v1:` id".into()))?
         .to_owned();
 
-    let raw = read_raw(app_root, &node_key.verifying_key())?;
+    let raw = read_raw(app_root, &node_key.public_key())?;
     let existing = assemble(&raw, &facts)?
         .into_iter()
         .find(|entry| entry.principal == *verified.principal());
@@ -596,7 +596,7 @@ pub fn revoke_principal_pin(
             "an unpin reason is at most {MAX_PIN_REVOCATION_REASON_BYTES} bytes"
         )));
     }
-    let entries = load_principal_pins(app_root, &node_key.verifying_key())?;
+    let entries = load_principal_pins(app_root, &node_key.public_key())?;
     let pin_id = entries
         .iter()
         .find(|entry| entry.principal.to_string() == principal)
@@ -726,7 +726,7 @@ mod tests {
     }
 
     fn load(app_root: &Path) -> Result<Vec<PrincipalPinEntry>, PrincipalPinRefusal> {
-        load_principal_pins(app_root, &node().verifying_key())
+        load_principal_pins(app_root, &node().public_key())
     }
 
     fn file(app_root: &Path, name: &str) -> PathBuf {

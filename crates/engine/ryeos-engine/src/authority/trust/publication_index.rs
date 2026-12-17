@@ -224,7 +224,7 @@ impl ServedIndex {
         let body_hash = body.body_hash()?;
         let signature = node_key.sign(body.signing_text(&body_hash).as_bytes());
         Ok(Self {
-            node_signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            node_signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
             body_hash,
             body,
         })
@@ -322,7 +322,7 @@ mod tests {
     }
 
     fn fingerprint(key: &Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn entry(name: &str, version: &str, byte: u8) -> IndexEntry {
@@ -364,10 +364,10 @@ mod tests {
     #[test]
     fn a_signed_index_verifies_under_the_pinned_node_key_and_not_under_another() {
         let index = served();
-        index.verify(&node().verifying_key(), NOW + 10).unwrap();
+        index.verify(&node().public_key(), NOW + 10).unwrap();
         let other = Ed25519SigningKey::from_seed(&[8; 32]);
         assert_eq!(
-            index.verify(&other.verifying_key(), NOW + 10).unwrap_err(),
+            index.verify(&other.public_key(), NOW + 10).unwrap_err(),
             IndexRefusal::BadSignature
         );
     }
@@ -386,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             forged
-                .verify(&node().verifying_key(), NOW + 10)
+                .verify(&node().public_key(), NOW + 10)
                 .unwrap_err()
                 .code(),
             "index_signature_invalid"
@@ -397,13 +397,13 @@ mod tests {
     fn an_edited_index_no_longer_verifies() {
         let mut index = served();
         index.body.entries[0].version = "9.9.9".to_owned();
-        assert!(index.verify(&node().verifying_key(), NOW + 10).is_err());
+        assert!(index.verify(&node().public_key(), NOW + 10).is_err());
     }
 
     #[test]
     fn a_replayed_old_index_is_refused_once_its_validity_has_passed() {
         let index = served();
-        let key = node().verifying_key();
+        let key = node().public_key();
         index.verify(&key, NOW + INDEX_VALIDITY_SECS).unwrap();
         // Past validity plus the stated skew.
         let late = NOW + INDEX_VALIDITY_SECS + INDEX_CLOCK_SKEW_SECS + 1;

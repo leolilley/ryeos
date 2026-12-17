@@ -112,7 +112,7 @@ mod tests {
         let signing = lillux::crypto::signing_key_from_seed(&[5u8; 32]);
         let text = format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signing.public_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signing.public_key().raw_bytes())
         );
         let key = tagged(&text, lillux::crypto::role::PUBLISHER).unwrap();
         let signature = signing.sign(b"message").as_bytes();
@@ -123,6 +123,6 @@ mod tests {
                 .unwrap_err()
                 .starts_with("signature_invalid")
         );
-        assert_eq!(key.raw_bytes(), signing.public_key().as_bytes());
+        assert_eq!(key.raw_bytes(), signing.public_key().raw_bytes());
     }
 }

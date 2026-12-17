@@ -661,7 +661,7 @@ impl SignerRecord {
             fingerprint: super::compute_fingerprint(verifying_key),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes())
             ),
             label: label.to_string(),
             role,
@@ -1339,7 +1339,7 @@ impl SuccessionStatement {
             old_fingerprint: old_fingerprint.to_string(),
             new_public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(new_key.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(new_key.raw_bytes())
             ),
             new_fingerprint: super::compute_fingerprint(new_key),
             issued_at: issued_at.to_string(),

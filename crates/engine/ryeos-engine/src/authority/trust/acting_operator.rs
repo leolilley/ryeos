@@ -131,7 +131,7 @@ pub fn is_active_operator(fingerprint: &str, trust: &TrustStore) -> bool {
 
 /// Refuse unless `key` is an active operator signer in `trust`.
 pub fn require_active_operator(key: &Ed25519SigningKey, trust: &TrustStore) -> Result<()> {
-    let fingerprint = super::compute_fingerprint(&key.verifying_key());
+    let fingerprint = super::compute_fingerprint(&key.public_key());
     ensure!(
         is_active_operator(&fingerprint, trust),
         "operator_key_required: the selected key {fingerprint} is not an active operator \
@@ -219,14 +219,14 @@ mod tests {
         let operator = Ed25519SigningKey::from_seed(&[2; 32]);
         let stranger = Ed25519SigningKey::from_seed(&[3; 32]);
         let mut record = SignerRecord::new(
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             SignerRole::Operator,
             SignerScope::operator_default(),
             SignerStatus::Active,
         );
         record.event = "e".repeat(64);
-        let trust = TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap();
+        let trust = TrustStore::from_registry(node.public_key(), vec![record]).unwrap();
         require_active_operator(&operator, &trust).unwrap();
         let refused = require_active_operator(&stranger, &trust).unwrap_err();
         assert!(

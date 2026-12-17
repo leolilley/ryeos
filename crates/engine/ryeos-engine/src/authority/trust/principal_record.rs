@@ -980,13 +980,13 @@ pub fn principal_record_vouching_for_tests(
     let fingerprint = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         )
     };
     let public = |key: &Ed25519SigningKey| {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
         )
     };
     let mut record =
@@ -1077,14 +1077,14 @@ mod tests {
     fn fp(key: &Ed25519SigningKey) -> String {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         )
     }
 
     fn public(key: &Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
         )
     }
 
@@ -1899,7 +1899,7 @@ mod tests {
     }
 
     fn untagged(key: &Ed25519SigningKey) -> String {
-        base64::engine::general_purpose::STANDARD.encode(key.verifying_key().to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(key.public_key().to_bytes())
     }
 
     #[test]
@@ -1915,9 +1915,9 @@ mod tests {
             .unwrap();
             assert_eq!(
                 parsed.fingerprint().to_hex(),
-                lillux::signature::compute_fingerprint(&signing.verifying_key())
+                lillux::signature::compute_fingerprint(&signing.public_key())
             );
-            assert_eq!(parsed.raw_bytes(), signing.verifying_key().as_bytes());
+            assert_eq!(parsed.raw_bytes(), signing.public_key().as_bytes());
             let before = PrincipalId::solo(&fp(&signing)).unwrap();
             let after =
                 PrincipalId::solo(&format!("fp:{}", parsed.fingerprint().to_hex())).unwrap();
@@ -2242,7 +2242,7 @@ mod tests {
         );
         // A record holding an operator key in any event.
         let holder = PrincipalOwnerFacts::from_operator_fingerprints([
-            lillux::signature::compute_fingerprint(&a.verifying_key()),
+            lillux::signature::compute_fingerprint(&a.public_key()),
         ]);
         assert_eq!(
             member.key_role(Some(&holder)),

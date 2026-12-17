@@ -368,7 +368,7 @@ impl PublicationRecord {
     /// Sign with the operator's own key; the signature is base64.
     pub fn sign_operator(&self, key: &Ed25519SigningKey) -> Result<String, PublicationRefusal> {
         let signature = key.sign(self.operator_signing_text()?.as_bytes());
-        Ok(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()))
+        Ok(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()))
     }
 
     fn verify_operator(&self, signature: &str, key: &PublicKey) -> Result<(), PublicationRefusal> {
@@ -928,7 +928,7 @@ pub fn publish_record(
     now: u64,
 ) -> Result<StoredPublication, PublicationRefusal> {
     record.validate_shape()?;
-    let node_verifying = node_key.verifying_key();
+    let node_verifying = node_key.public_key();
     if record.node_fingerprint != lillux::signature::compute_fingerprint(&node_verifying) {
         return Err(PublicationRefusal::Malformed(
             "the record is for another node".into(),
@@ -984,7 +984,7 @@ pub fn publish_record(
         &operator_signature_digest(&operator_signature),
     );
     let node_signature =
-        base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).to_bytes());
+        base64::engine::general_purpose::STANDARD.encode(node_key.sign(text.as_bytes()).as_bytes());
     let stored = StoredPublication {
         schema_version: STORE_SCHEMA_VERSION,
         operator: operator.to_owned(),
@@ -1019,7 +1019,7 @@ pub fn retire_publication(
             "id is not 32 lowercase hex digits".into(),
         ));
     }
-    let state = load_publication(app_root, &node_key.verifying_key(), id)?;
+    let state = load_publication(app_root, &node_key.public_key(), id)?;
     if let Some(existing) = state.tombstone {
         return Ok((existing, false));
     }

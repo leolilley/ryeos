@@ -419,7 +419,7 @@ pub fn write_node_public_identity(app_root: &std::path::Path, node_vk: &PublicKe
         "principal_id": format!("fp:{}", crate::trust::compute_fingerprint(node_vk)),
         "signing_key": format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(node_vk.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(node_vk.raw_bytes())
         ),
     });
     std::fs::write(&public_path, doc.to_string()).expect("write fixture public identity");
@@ -500,7 +500,7 @@ pub fn pin_signer_chained(
         })
         .collect::<Vec<_>>();
     chain.sort_by_key(|event| event.seq);
-    let node_fingerprint = crate::trust::compute_fingerprint(&node_key.verifying_key());
+    let node_fingerprint = crate::trust::compute_fingerprint(&node_key.public_key());
     let event = crate::trust::TrustEvent {
         schema: crate::trust::TRUST_EVENT_SCHEMA.to_string(),
         seq: chain.len() as u64 + 1,

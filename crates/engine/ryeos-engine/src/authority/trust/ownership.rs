@@ -679,7 +679,7 @@ mod tests {
     }
 
     fn bare(key: &lillux::crypto::Ed25519SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     /// A pinned record rooted at `root` that adds each of `added`, then
@@ -723,7 +723,7 @@ mod tests {
 
     fn reg(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
         SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "k",
             SignerRole::Operator,
             SignerScope::operator_default(),

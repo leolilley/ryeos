@@ -191,7 +191,7 @@ mod tests {
         let parsed = parse_retired_holdings(
             &path,
             signed.as_bytes(),
-            &node.verifying_key(),
+            &node.public_key(),
             &"f".repeat(64),
         )
         .unwrap();
@@ -208,7 +208,7 @@ mod tests {
         let error = parse_retired_holdings(
             &path,
             signed.as_bytes(),
-            &node.verifying_key(),
+            &node.public_key(),
             &"f".repeat(64),
         )
         .unwrap_err();

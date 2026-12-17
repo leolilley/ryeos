@@ -19,7 +19,7 @@ fn key(seed: u8) -> Ed25519SigningKey {
 }
 
 fn fp(key: &Ed25519SigningKey) -> String {
-    compute_fingerprint(&key.verifying_key())
+    compute_fingerprint(&key.public_key())
 }
 
 fn principal(key: &Ed25519SigningKey) -> String {
@@ -51,7 +51,7 @@ fn record(key: &Ed25519SigningKey, role: SignerRole, status: SignerStatus) -> Si
         },
         SignerRole::Publisher => SignerScope::publisher_default(),
     };
-    let mut record = SignerRecord::new(&key.verifying_key(), "test", role, scope, status);
+    let mut record = SignerRecord::new(&key.public_key(), "test", role, scope, status);
     record.event = "e".repeat(64);
     record
 }
@@ -95,18 +95,18 @@ impl Node {
     }
 
     fn trust_with(&self, records: Vec<SignerRecord>) -> TrustStore {
-        TrustStore::from_registry(self.node.verifying_key(), records)
+        TrustStore::from_registry(self.node.public_key(), records)
             .unwrap()
             .with_standing_kinds(["knowledge".to_owned(), "view".to_owned()])
             .with_succession_chain(&[])
     }
 
     fn ledger(&self) -> EndorsementLedger {
-        EndorsementLedger::load(self.path(), &self.node.verifying_key()).unwrap()
+        EndorsementLedger::load(self.path(), &self.node.public_key()).unwrap()
     }
 
     fn head(&self) -> String {
-        self.ledger().head(&self.node.verifying_key())
+        self.ledger().head(&self.node.public_key())
     }
 
     /// The trust store with the index of everything recorded so far.
@@ -844,7 +844,7 @@ fn live_store(node: &Node) -> TrustStore {
             "signing_key": format!(
                 "ed25519:{}",
                 base64::engine::general_purpose::STANDARD
-                    .encode(node.node.verifying_key().as_bytes())
+                    .encode(node.node.public_key().as_bytes())
             ),
         })
         .to_string(),
@@ -981,7 +981,7 @@ fn a_tampered_or_misfiled_document_refuses_the_load() {
         original.replace("view:acme/thing", "view:acme/other"),
     )
     .unwrap();
-    let error = EndorsementLedger::load(node.path(), &node.node.verifying_key()).unwrap_err();
+    let error = EndorsementLedger::load(node.path(), &node.node.public_key()).unwrap_err();
     assert_eq!(error.code(), "trust_record_tampered");
 
     std::fs::write(&path, &original).unwrap();
@@ -989,7 +989,7 @@ fn a_tampered_or_misfiled_document_refuses_the_load() {
         endorsements_dir(node.path()).join(project_directory_name(&node.other_project()));
     std::fs::create_dir_all(&misfiled).unwrap();
     std::fs::rename(&path, misfiled.join(format!("{}.json", recorded.digest))).unwrap();
-    let error = EndorsementLedger::load(node.path(), &node.node.verifying_key()).unwrap_err();
+    let error = EndorsementLedger::load(node.path(), &node.node.public_key()).unwrap_err();
     assert_eq!(error.code(), "endorsement_record_invalid");
 }
 
@@ -1108,7 +1108,7 @@ fn a_standing_endorsement_must_end_within_thirty_days() {
 fn a_node_that_was_never_told_which_kinds_allow_one_refuses_every_standing_endorsement() {
     let node = Node::new();
     let ungated = TrustStore::from_registry(
-        node.node.verifying_key(),
+        node.node.public_key(),
         vec![record(
             &node.operator,
             SignerRole::Operator,
@@ -1255,7 +1255,7 @@ fn a_rotated_operator_endorses_the_root_principals_project_and_the_retired_root_
         predecessor: Some(fp(&node.operator)),
     };
     let after = TrustStore::from_registry(
-        node.node.verifying_key(),
+        node.node.public_key(),
         vec![
             record(&node.operator, SignerRole::Operator, SignerStatus::Retired),
             record(&successor, SignerRole::Operator, SignerStatus::Active),
@@ -1319,7 +1319,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
             .plant_interrupted_conditional_replacement(&name, &bytes, committed)
             .unwrap();
 
-        let recovered = EndorsementLedger::load(node.path(), &node.node.verifying_key());
+        let recovered = EndorsementLedger::load(node.path(), &node.node.public_key());
         assert!(
             recovered.is_ok(),
             "committed {committed}: {:?}",
@@ -1333,7 +1333,7 @@ fn a_replacement_a_crash_interrupted_is_recovered_at_load_and_a_stray_file_is_st
         assert!(left.is_empty(), "committed {committed}: {left:?}");
 
         std::fs::write(dir.join("stray.json"), b"not an endorsement").unwrap();
-        assert!(EndorsementLedger::load(node.path(), &node.node.verifying_key()).is_err());
+        assert!(EndorsementLedger::load(node.path(), &node.node.public_key()).is_err());
     }
 }
 

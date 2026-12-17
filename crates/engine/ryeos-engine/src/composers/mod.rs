@@ -687,7 +687,7 @@ mod tests {
     /// loader path the production engine uses.
     fn signing_key_with_trust() -> (Ed25519SigningKey, TrustStore) {
         let sk = Ed25519SigningKey::from_seed(&[5u8; 32]);
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let ts = TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: compute_fingerprint(&vk),
             verifying_key: vk,

@@ -591,7 +591,7 @@ impl SignedEndorsement {
         let signature = key.sign(&body.signing_bytes()?);
         Ok(Self::with_signature(
             body,
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ))
     }
 
@@ -1257,7 +1257,7 @@ pub fn record_endorsement(
         ));
     }
 
-    let node_verifying = node_key.verifying_key();
+    let node_verifying = node_key.public_key();
     let ledger = EndorsementLedger::load(app_root, &node_verifying)
         .map_err(|error| EndorsementRefusal::Store(error.to_string()))?;
     let digest = signed.digest()?;
@@ -1351,7 +1351,7 @@ pub fn revoke_endorsement(
         .ok_or_else(|| EndorsementRefusal::EndorserNotOperator {
             endorser: format!("fp:{revoked_by}"),
         })?;
-    let node_verifying = node_key.verifying_key();
+    let node_verifying = node_key.public_key();
     let ledger = EndorsementLedger::load(app_root, &node_verifying)
         .map_err(|error| EndorsementRefusal::Store(error.to_string()))?;
     if let Some(existing) = ledger.tombstone(endorsement_digest) {

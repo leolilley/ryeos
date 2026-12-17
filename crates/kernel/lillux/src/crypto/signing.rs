@@ -9,7 +9,8 @@ use std::fmt;
 use super::key::{Fingerprint, KeySignature, PublicKey};
 
 /// An Ed25519 signing key. No node holds a P-256 private key, so there is no
-/// other algorithm here.
+/// other algorithm here. A copy is the same key and is zeroed on drop too.
+#[derive(Clone)]
 pub struct Ed25519SigningKey(ed25519_dalek::SigningKey);
 
 impl Ed25519SigningKey {

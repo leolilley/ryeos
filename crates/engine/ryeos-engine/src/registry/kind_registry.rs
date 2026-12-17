@@ -5255,7 +5255,7 @@ formats:
     }
 
     fn test_trust_store(sk: &Ed25519SigningKey) -> TrustStore {
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,

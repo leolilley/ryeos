@@ -601,8 +601,8 @@ mod strict_project_bundle_tests {
         TrustStore::from_signers(
             keys.iter()
                 .map(|key| TrustedSigner {
-                    fingerprint: compute_fingerprint(&key.verifying_key()),
-                    verifying_key: key.verifying_key(),
+                    fingerprint: compute_fingerprint(&key.public_key()),
+                    verifying_key: key.public_key(),
                     label: None,
                 })
                 .collect(),
@@ -652,7 +652,7 @@ mod strict_project_bundle_tests {
         assert_eq!(loaded.value["purpose"], "exact");
         assert_eq!(
             loaded.signer_fingerprint,
-            compute_fingerprint(&publisher.verifying_key())
+            compute_fingerprint(&publisher.public_key())
         );
 
         // A second node-trusted key may not take over either source item.
