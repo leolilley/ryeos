@@ -339,6 +339,42 @@ A grant that never expires is honoured for the configured operator and for a
 first holder the node admitted at genesis (`ryeos init --holder`); any other
 is still refused with `grant_never_expires_not_operator`.
 
+## Membership classes are gone; admission tokens name a role
+
+A node's policy has no `membership` section, and a key admitted by token is
+judged like any other key, by the one check over its live grant. A policy
+generation or profile that still holds a `membership` section is refused
+(`node_policy_section_unknown`); with the daemon stopped, replace the
+generation with `ryeos node reset policy-generation`. `ryeos admission-token`
+takes `--role <name>` in place of `--membership-class`: the role must be
+installed on the node (`admission_role_unknown`) and the minter must hold
+every capability of it with leave to pass it on (`issuer_not_holding`). The
+claimed grant gives that role, read live at each request. Tokens are format
+5; an unclaimed token of an earlier format is refused at claim like an
+unknown token, and is minted again. `identity/grants/list` rows name their
+grant's `roles` in place of `membership_class` and `scope_ceiling`. Only the
+node's operator opens a UI Surface until Surfaces carry their own open
+capability.
+
+Admission claims are protocol 4: the claim signature covers the claimant's
+stated custody (`--custody file|hardware_store|browser_non_extractable` on
+`ryeos admission claim`), which the claim must carry when the token's role has
+an entry that asks where the holder's key is held (`grant_custody_missing`),
+is checked against what the node already knows of the key
+(`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
+is refused. `ryeos policy-apply membership` is refused with
+`node_policy_section_unknown`. A remote node or remote principal claim states
+no custody, so a token for such a key names a role whose entries ask for none.
+
+A grant or role entry can require `fact: host_enforces_tool_limits`: met only
+when the node's running host class enforces what a member's tool needs (an
+enforcing isolation backend, required process scopes, no trusted
+process-group sessions, and the member tool floor required outright). It is
+judged at every launch, attended or not, and an unmet one is refused
+`condition_unmet` saying the fact is absent. A role that gives a member a
+launch capability on a hosted node should carry it on those entries; the
+shipped roles do not.
+
 ## Error text for callers
 
 A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
@@ -347,6 +383,10 @@ A caller without the diagnostics capability no longer receives node text in an e
 
 How long a published index stays valid is now `index_validity_secs` in the node's signed `publication` policy (schema 2, required; the shipped profiles set 259200, three days). The node refuses a policy that lacks the field or sets it outside its bounds. A node whose signed policy is still schema 1 does not load: re-run init, or add the field and re-sign the policy.
 
+
+## Seat services refuse a project path that is not canonical
+
+A signed direct call to a UI seat service that names a project by path (such as `ui/ryeos-ui/files/list` and `ui/ryeos-ui/files/tree`) must name the checkout's canonical path. A path that resolves elsewhere, such as one through a symlink, is now refused with code `project_path_not_canonical` (400) instead of being followed. Callers that pass the path `ryeos` registered, or the path `realpath` prints, are unaffected.
 
 ## Cuts
 
@@ -368,6 +408,16 @@ Operator steps:
 7. Run `ryeos`. The first run checks what the machine can enforce, creates your new node and key, sets up the host service and opens the workbench (`ryeos tui` for the terminal).
 8. Re-create on the 0.6.0 node: secrets with `ryeos vault set`; remotes with `ryeos remote pin <name> --descriptor <file>` from each operator's new signed descriptor; your own bundles again with `ryeos bundle install` (the first run already installed the official bundle set); schedules with `ryeos scheduler register`.
 9. Anyone who granted your old node a key or a scope grants the new node again: its key is new.
+### runtime-epoch fragment history-to-158
+Detector: none: the runtime epoch's value does not move; it is now derived from the fragments and freeze markers under `crates/daemon/ryeos-app/runtime-epoch/`, and this fragment holds the per-epoch history that sat above the old constant
+Operator steps:
+- None: the derived epoch is 158, the value the constant held
+
+### runtime-epoch freeze 158
+Detector: none: the first freeze marker releases epoch 158, the value the constant held
+Operator steps:
+- None: no stored epoch moves
+
 ### version crates/clients/runtime/src/platform/native.rs::OPERATOR_GENESIS_SCHEMA
 
 The terminal client now reads the node's operator genesis record (`<app>/.ryeos/node/operator/genesis.json`, schema `ryeos/operator-genesis/v1`) to decide whether its signer is the configured operator: it mints the operator's local seat only when it is linked to this app root's own daemon and its key is the operator key the record names, and otherwise asks for a hosted-lane seat. This constant is the client's copy of the schema id the node already writes and reads; no format changes, and no record is written by the client.

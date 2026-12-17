@@ -3503,10 +3503,10 @@ rows:
   gap: none
   params:
     class: local_client
-    membership_class: answer-table
+    role: answer-table
     scopes: ''
   today:
-    g01_full: stopped:membership_class_unknown
+    g01_full: stopped:admission_role_unknown
     g02_exact: refuse:local_operator_required
     g03_none: refuse:missing_required_capability
     g04_other: refuse:local_operator_required
@@ -3517,14 +3517,14 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:membership_class_unknown
-    g02_exact: stopped:membership_class_unknown
+    g01_full: stopped:admission_role_unknown
+    g02_exact: stopped:admission_role_unknown
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:membership_class_unknown
-    g05_second_key: stopped:membership_class_unknown
-    g06_remote_principal: stopped:membership_class_unknown
-    g07_remote_node: stopped:membership_class_unknown
-    g08_class: stopped:membership_class_unknown
+    g04_other: stopped:admission_role_unknown
+    g05_second_key: stopped:admission_role_unknown
+    g06_remote_principal: stopped:admission_role_unknown
+    g07_remote_node: stopped:admission_role_unknown
+    g08_class: stopped:admission_role_unknown
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true

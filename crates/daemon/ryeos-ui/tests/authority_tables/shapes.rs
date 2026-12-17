@@ -15,7 +15,6 @@ use ryeos_node_runtime::identity::{
 };
 
 pub const ORIGIN_SITE: &str = "site:answer-table-origin";
-pub const PLANTED_CLASS: &str = "answer-table-class";
 /// Seed of shape g02's key, whose grant a row's `params` may name.
 pub const EXACT_SEED: u8 = 0xa2;
 
@@ -49,7 +48,7 @@ pub const SHAPES: [(&str, &str); 10] = [
     ),
     (
         "g08_class",
-        "a grant admitted into a planted membership class whose ceiling lists every capability under test a class may hold (no launch capability), shape g02",
+        "a grant admitted by token holding every capability under test but the launch ones, what a retired membership class gave, shape g02",
     ),
     (
         "g09_lapsed",
@@ -245,8 +244,14 @@ pub fn plant_grants(state: &AppState, keys: &Keys, caps: &[String]) {
         },
     );
     remove_grant(state, &keys.class);
-    let scopes: Vec<&str> = caps.iter().map(String::as_str).collect();
-    ryeos_api::test_support::admit_key_into_class(state, &keys.class, PLANTED_CLASS, &scopes);
+    let scopes: Vec<&str> = caps
+        .iter()
+        .map(String::as_str)
+        .filter(|cap| {
+            !ryeos_node_runtime::node_policy::sections::self_enrolment::names_launch_capability(cap)
+        })
+        .collect();
+    ryeos_api::test_support::admit_key(state, &keys.class, &scopes);
     local_grant(state, &keys.lapsed, caps, GrantExpiry::At(1_000_000_000));
 }
 
@@ -309,9 +314,8 @@ pub struct Planted {
     pub operator_id: String,
 }
 
-/// Build the planted node. `every_cap` is every capability under test; the
-/// planted membership class's ceiling lists those a class may hold.
-pub fn planted_node(every_cap: &[&str]) -> Planted {
+/// Build the planted node.
+pub fn planted_node() -> Planted {
     let (_tmp, _owner, mut state) = ryeos_ui::test_support::build_test_state_with_live_bundles_and(
         install_every_service_bundle,
     );
@@ -331,16 +335,6 @@ pub fn planted_node(every_cap: &[&str]) -> Planted {
         lapsed: key(0xa9),
         forwarder: key(0xaa),
     };
-    let class_caps: Vec<&str> = every_cap
-        .iter()
-        .copied()
-        .filter(|cap| {
-            !ryeos_node_runtime::node_policy::sections::membership::names_launch_capability(cap)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    ryeos_api::test_support::set_membership_classes(&mut state, &[(PLANTED_CLASS, &class_caps)]);
     ryeos_api::test_support::add_key_to_operator_record(&mut state, &keys.second);
     let operator_id = operator.principal_id();
     remote_grant(

@@ -159,7 +159,7 @@ pub struct CallerGrant {
 impl CallerGrant {
     /// A context with no grant behind it: its capability names at scope any,
     /// conditions met.
-    pub fn carried(scopes: &[String]) -> Self {
+    pub(crate) fn carried(scopes: &[String]) -> Self {
         Self {
             identity: None,
             entries: scopes
@@ -172,8 +172,7 @@ impl CallerGrant {
     /// What the gate judges for a context holding `scopes`, the unnarrowed
     /// capability names it may hand on, and `grant`, the grant behind it when
     /// it has one. The scope-any part is `scopes` exactly, so whatever
-    /// narrowed that list (a membership ceiling, a forwarding node's own
-    /// grant) narrows the gate too; the grant adds only its entries that are
+    /// narrowed that list (a forwarding node's own grant) narrows the gate too; the grant adds only its entries that are
     /// not unnarrowed (scope own or named owners, narrowed to resources, or
     /// with an unmet condition), each judged by its own scope.
     pub fn at_gate(grant: Option<&CallerGrant>, scopes: &[String]) -> Self {
@@ -223,6 +222,27 @@ impl CallerGrant {
                 _ => None,
             })
     }
+}
+
+/// The capability names a thread was minted with when it launched, sealed
+/// then and read back from the thread's own record. They hold at scope any,
+/// because they were judged where they were sealed. Built only at the sites
+/// that read a thread's minted list (pinned by `thread_caps_sites_guard`),
+/// never from a request.
+#[derive(Debug, Clone, Copy)]
+pub struct ThreadCaps<'a>(&'a [String]);
+
+impl<'a> ThreadCaps<'a> {
+    /// The thread's minted capability names, as its record holds them.
+    pub fn from_minted(names: &'a [String]) -> Self {
+        Self(names)
+    }
+}
+
+/// Whether the capability name `pattern` covers `required`. It only words a
+/// refusal (which broken link to name); it admits nothing.
+pub fn name_covers(pattern: &str, required: &str) -> bool {
+    crate::authorizer::cap_matches(pattern, required)
 }
 
 /// Whose object a service acts on.
@@ -420,6 +440,16 @@ fn specificity(pattern: &str) -> (u8, usize) {
 }
 
 impl Authorizer {
+    /// Judge a thread's minted capabilities against `policy`: the one check,
+    /// over the names at scope any, on a target that names no owner.
+    pub fn check_thread(
+        &self,
+        caps: &ThreadCaps<'_>,
+        policy: &AuthorizationPolicy,
+    ) -> Result<Proof, Refusal> {
+        self.check(&CallerGrant::carried(caps.0), policy, &Target::undeclared())
+    }
+
     /// Judge `grant` against `policy` for `target`.
     pub fn check(
         &self,

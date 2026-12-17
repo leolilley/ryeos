@@ -125,20 +125,9 @@ fn callee_of(term: &str) -> Option<&'static str> {
         }
         "admit_signer(" => "offline_operation::envelope::admit_signer",
         "AuthorizationPolicy::Public" => "AuthorizationPolicy::Public",
-        "running_class_enforces_member_tools(" => {
-            "membership_judgement::running_class_enforces_member_tools"
-        }
-        "refuse_member_launch_capability(" => {
-            "membership_judgement::refuse_member_launch_capability"
-        }
-        "member_class_and_ceiling(" => "membership_judgement::member_class_and_ceiling",
-        "judge_membership(" => "membership_judgement::judge_membership",
-        "admit_member_launch(" => "membership_judgement::admit_member_launch",
-        "delegated_capabilities(" => "membership_judgement::delegated_capabilities",
-        "admit_member_launch_inputs(" => "membership_judgement::admit_member_launch_inputs",
-        "admit_member_callback_start(" => "membership_judgement::admit_member_callback_start",
-        "member_ceilings_hold(" => "self_enrol::member_ceilings_hold",
+        "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "service_gate::judge(" => "service_gate::judge",
+        "require_surface_admitted(" => "session_surface_policy::require_surface_admitted",
         _ => return None,
     })
 }
@@ -397,7 +386,7 @@ async fn live_probes() -> Vec<Probe> {
         state,
         keys,
         operator_id: _,
-    } = planted_node(&[PROBE_CAP]);
+    } = planted_node();
     plant_grants(&state, &keys, &[PROBE_CAP.to_owned()]);
     let operator_key = format!("fp:{}", fingerprint(&keys.operator));
     let mut cells: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
@@ -406,7 +395,7 @@ async fn live_probes() -> Vec<Probe> {
         let answers = match shape_context(&state, signer, forwarder).await {
             Ok(context) => {
                 let mut answers = probe_shape(&state, &context, &operator_key);
-                answers.extend(more_probes::per_shape(&state, &context, PROBE_CAP));
+                answers.extend(more_probes::per_shape(&state, &context));
                 answers
             }
             Err(before) => PROBED_HERE[..8]
@@ -423,7 +412,7 @@ async fn live_probes() -> Vec<Probe> {
         }
     }
     cells.insert(PROBED_HERE[8], callback_cases());
-    for (callee, cases) in more_probes::per_case(&state) {
+    for (callee, cases) in more_probes::per_case() {
         cells.insert(callee, cases);
     }
     probed_here()
@@ -460,9 +449,7 @@ fn header() -> String {
      # Probe cells, per grant shape of authority_answer_table.yaml: admit;\n\
      # refuse:<code> (the check's typed refusal; untyped when it carries no\n\
      # code; false when the check answers no); before:<code> (the node's\n\
-     # signed-request verifier refuses the request, so no check runs);\n\
-     # not_judged (membership does not judge the caller's grant, so the check\n\
-     # leaves it to the others).\n\
+     # signed-request verifier refuses the request, so no check runs).\n\
      # A callee that judges another credential has one cell per case.\n\
      #\n\
      # A family row that changes a check edits its rows in the same branch:\n\

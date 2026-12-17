@@ -66,6 +66,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     let signer_project = super::signed_item_topology::seat_live_project(
         &state,
         caller.principal_id(),
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
         project_access.map(|access| access.path()),
     );

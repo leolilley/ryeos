@@ -118,6 +118,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         Some(root) => ryeos_app::project_registry::live_logical_project(
             &state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             root,
         ),

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T04:36:39Z:c946a3573131cfc475137b0179ddeeacac601d3dfc1d45801b2595a18597f13c:2nC9wHg6G7ObgcFPFproh3n2UO16giKtwOxFNByuwgL2ByS1MdxsTrbvuRPr/Ezp2fkMSF/69T+lBZSwXW5cBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T17:05:00Z:8ff397581bd0fa286838ea255c2411c8b58ec53284de7cc55459cf6172deb116:ediEIL+nPhdiI/VpSUmiUQTu4tRNEU9IFXvF3CFKIZybKoRzc8zqb/jebr3uSmcHdfR7K7wcsE1kGU+gFZoeCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -297,9 +297,6 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []

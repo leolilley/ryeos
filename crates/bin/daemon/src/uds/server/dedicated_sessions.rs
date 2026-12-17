@@ -134,30 +134,33 @@ fn release_credential_after_unadmitted_start(
 fn require_start_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(START_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 fn require_command_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(COMMAND_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
 fn require_terminate_authority(state: &AppState, cap: &CallbackCapability) -> Result<()> {
     state
         .authorizer
-        .authorize(
-            &cap.effective_caps,
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(&cap.effective_caps),
             &AuthorizationPolicy::require(TERMINATE_CAPABILITY),
         )
+        .map(|_| ())
         .map_err(|error| anyhow!(error.to_string()))
 }
 
@@ -1141,14 +1144,6 @@ pub(super) async fn start(
     credentials: Option<ryeos_app::DedicatedWorkerCredentialTransport>,
 ) -> Result<Value> {
     require_start_authority(state, cap)?;
-    // A member's session worker passes the membership launch gate, judged
-    // on the key the starting job acts for.
-    ryeos_app::membership_judgement::admit_member_callback_start(
-        state,
-        &cap.thread_id,
-        &cap.effective_caps,
-    )
-    .map_err(|error| anyhow!("{error}"))?;
     // Every key is judged by the one check on its live grant.
     ryeos_app::launch_authority::admit_callback_start(state, &cap.thread_id, &cap.effective_caps)
         .map_err(|error| anyhow!("{error}"))?;

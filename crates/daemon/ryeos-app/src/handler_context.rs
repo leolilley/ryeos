@@ -199,14 +199,6 @@ pub struct HandlerContext {
     #[serde(skip)]
     pub source_address:
         Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
-    /// Membership class of the caller, when its grant was issued by an
-    /// admission token and the key is not the operator by key. The request
-    /// verifier resolves it once from the node's membership policy and the
-    /// retained token record; the caller's scopes are already narrowed by the
-    /// class ceiling. `None` for every other caller. Local dispatch context
-    /// only: never serialized and never caller input.
-    #[serde(skip)]
-    pub member_class: Option<String>,
     /// Scopes the forwarding node's own grant holds, for a request that node
     /// forwarded under a delegation. `None` for a request that was not
     /// forwarded. Local dispatch context only: never serialized and never
@@ -303,7 +295,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -336,7 +327,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -370,7 +360,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -405,7 +394,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -543,13 +531,6 @@ impl HandlerContext {
         address: Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
     ) -> Self {
         self.source_address = address;
-        self
-    }
-
-    /// Record the membership class the request verifier resolved for the
-    /// caller.
-    pub fn with_member_class(mut self, class: Option<String>) -> Self {
-        self.member_class = class;
         self
     }
 
