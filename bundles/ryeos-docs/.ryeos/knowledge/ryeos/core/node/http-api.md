@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:d6349d138025061de2528218059d005db45f39381c0bd6621ab174d4dea9b507:55hDkFNud2wkA4oShL2pLhx/+jSsH/n2hB4iiCuIjiKdzgxwI+yXDtCW2715UxIDJpl7hse6mnMHpWHrc4dvDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:45:36Z:aba77d2b62b9e2b37da4c76c52a094c82de12b541b863689f54803ec23e9972c:mF6jNdOxM3HHVnlAFV+WF+HpNynB43QGHPzqnNyInG0DUR5chzN2+UyEGFcbLOiXIh6Xgu4S6Md0o/QzQSw7AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, api, http, routes, remote]
@@ -222,7 +222,7 @@ being admitted.
 - **Source:** `service:admission/claim`
 - **Auth:** none; validates token hash file, token expiry, requested
   scopes subset, nonce/timestamp, and claimant signature
-- **Request:** `{ protocol_version: 3, token, public_key, principal_class, origin_site_id?, label, scopes, signed_at, nonce, signature, forwarding_key_id?, forwarding_signature? }`.
+- **Request:** `{ protocol_version: 4, token, public_key, principal_class, origin_site_id?, label, scopes, signed_at, nonce, custody?, signature, forwarding_key_id?, forwarding_signature? }`.
   `principal_class` must equal the class the token admits; a
   `remote_principal` claim carries the origin node's co-signature in the
   `forwarding_*` fields.

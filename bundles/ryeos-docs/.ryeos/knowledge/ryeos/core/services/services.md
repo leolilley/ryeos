@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:cb72e3680c2b7a3fba63090a60a056e7b35eb272d504c08cd254ae3909aaa648:yWnAZunEYas0/njvlWkDR+6Xf/OOVBut3k1m3ueByxbeV1VSV04X2hUI/cFqxsIRD+hkozKIBgorxcUlXvt8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:45:36Z:f53dc33c674d61e8567bab3d929542b52b24d496855cd44c7f0b497e6de9480a:pYSL/P3LUthW/hpnbwj1ZCXVuk5ckpfuclj2FcUTwRutRParJ7nmf25gXb+2NyEhUaD5R/VYz70cx5K0ozO2CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -139,8 +139,14 @@ grant's role.
 The claim signature covers:
 
 ```text
-ryeos-admission-claim-v3\n{target_node_principal_id}\n{token_hash}\n{principal_class}\n{public_key}\n{origin_site_id_or_empty}\n{sorted_scopes_csv}\n{signed_at_unix}\n{nonce}
+ryeos-admission-claim-v4\n{target_node_principal_id}\n{token_hash}\n{principal_class}\n{public_key}\n{origin_site_id_or_empty}\n{sorted_scopes_csv}\n{signed_at_unix}\n{nonce}\n{custody_or_empty}
 ```
+
+`custody` (`file`, `hardware_store` or `browser_non_extractable`) is the
+claimant's statement of where its key is held. It is required when the
+token's role has an entry that asks for custody (`grant_custody_missing`),
+refused when the node already knows the key otherwise
+(`grant_custody_conflict`), and recorded as the grant's `issued.custody`.
 
 A `remote_principal` claim also carries `forwarding_key_id` and
 `forwarding_signature`: the co-signature of an admitted `remote_node` of the

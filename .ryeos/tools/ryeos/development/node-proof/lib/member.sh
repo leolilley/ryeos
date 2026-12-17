@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:10:28Z:a89459bb565ffff79eb67c94ccbf8d2d6de7c439037c5bf277d760f514e48e30:T/FJhVhDV2YY5EmcH2DaLYL0HtDZUYxfC/iGmoPMv2gv+pktETOVdaIfdRG4zORDjtM6gkKPYgotnmBmaYXeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:45:36Z:d03d5cac3f91f54f8c21b70db31508803c164a56572bf8a8884c199ac526c645:/adcFxIOoPgB9ZdeeVYAGc9pnHyWeNHshLq1NDFCil6P/NeXnYxY7cOYSKfaPqQeD0gKRFcpAuV2z91AGSAjCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -75,7 +75,7 @@ admit_member() {
         --role member --scopes "$scopes" --label "proof-$name" --ttl-secs 600 \
         >"$work/$name.token.json" </dev/null
     RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$name.pem" timeout 120 \
-        "$ryeos" admission claim --token-file "$work/$name.token.json" \
+        "$ryeos" admission claim --token-file "$work/$name.token.json" --custody file \
         >"$work/$name.claim.json" </dev/null
     note "$name admitted: $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("fingerprint"), "class", d.get("principal_class"), "admitted", d.get("admitted"))' <"$work/$name.claim.json")"
 }

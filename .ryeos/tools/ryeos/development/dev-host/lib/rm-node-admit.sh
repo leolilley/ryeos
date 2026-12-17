@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:10:28Z:4a23f61772cbb2228f4d678ca80af141650336470ab77810dcfe1dd6e2cfc700:te9MP2MqE7IB2DbrqxbfJgR+pQPid8MaMMZaYgz33WTE8OFaZXg4wGbeyPiUDYidB4Gtv9ulZLf7CVFhw+DDAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:45:36Z:04f89c9ce7c4f6d12c0678e4c02e71bffe4776c0d32559257654750391138b5d:p0I/XWS4M6bng2ubwO7XQiS/bITOntTo4Drc5nxFwSR6VbZH0vPdnmtog3NRb/o2AEhD2TP9T+APVTlpZ11gBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority: the node's operator mints the token and the node
@@ -122,7 +122,7 @@ token="$(mktemp "${keys_dir%/}/.token.XXXXXX")"
 trap 'rm -f -- "$token"' EXIT
 "$ryeos" admission-token --class local_client --role "$grant_role" --scopes "$scopes" --label "rm-$role" >"$token" \
     || fail 5 "the node did not mint a token for role $grant_role"
-RYEOS_CLIENT_KEY="${keys_dir%/}/$role.pem" "$ryeos" admission claim --token-file "$token" >/dev/null \
+RYEOS_CLIENT_KEY="${keys_dir%/}/$role.pem" "$ryeos" admission claim --token-file "$token" --custody file >/dev/null \
     || fail 6 "the node did not admit the $role key"
 granted || fail 6 "the claim returned but the node holds no grant for $fingerprint"
 record

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:10:28Z:457e636cda34d0addf5a6ae6cbd16fa95572cece9e17d0b8dceeb119dd3a504c:cbQnomFCwapUtPKSehW2+QQTtNKQfoKLLLWMvKuAvAZeG5tF+8ON7tf3AayIM2hDkAcjw+THKI4/z8aGOMwKAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:45:36Z:bf12ed9834b4d510abce92265c73d549eea3ac221c546213f6c8ed8392f8884d:ZhlJoN3f0qcAeBIojzUbMo37w+ObJYJQhB7etQzpHiBIwRHe00CFm+pgI7wic3sdLvW6L2JcF6wqFl681eIvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.
@@ -54,6 +54,7 @@ check "admits" "$(run test-person)" 0
 check "says admitted" "$(awk '{print $NF}' "$work/out")" admitted
 check "mints with the operator key and the role" "$(sed -n 1p "$CALLS" | grep -c 'key=none admission-token --class local_client --role member --scopes a,b')" 1
 check "claims with the role key" "$(sed -n 2p "$CALLS" | grep -c "key=$keys/test-person.pem admission claim --token-file")" 1
+check "states the key's custody" "$(sed -n 2p "$CALLS" | grep -c -- '--custody file')" 1
 check "one registry row" "$(rows)" 1
 check "the row is in the table" "$(sed -n 5p "$reg" | grep -c '^| test-person | [0-9a-f]\{64\} | alpha |$')" 1
 check "text after the table is kept" "$(grep -c '^After the table.$' "$reg")" 1

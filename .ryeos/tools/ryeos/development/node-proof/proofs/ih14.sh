@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:10:28Z:d0b9249c91c31cd6157853009237bbd3ff892f77e7abe364cbefd99531405f91:QeRIMCg+4OM62fmVs+p04GaPPKBBgu1WYCG56m84KFKCNRLRPceuufZJQLze06OdW4UKZPPLH/rYvG9rKuKUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:45:36Z:3c861d07cb09d3c2ce6d3c3bd0cafb2a79e53b2fa132771748416396d4fdaba3:RXLAb07rm2urAcZ80GaDRLki2X1Q+/biHGkqO6dKf5qFzclNITwf2vXozfsqB+2O44Ljbr50n6Z4jczuq5tcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -145,7 +145,7 @@ op admission-token --class local_client --role member \
     --scopes "$member_scopes" --label ih14-person --ttl-secs 600 >"$work/token.json"
 note "(c) token minted for class $(python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["class"], "role", d["role"])' <"$work/token.json")"
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/person.pem" timeout 120 \
-    "$ryeos" admission claim --token-file "$work/token.json" >"$work/claim.json" </dev/null
+    "$ryeos" admission claim --token-file "$work/token.json" --custody file >"$work/claim.json" </dev/null
 note "(c) claim answer: $(cat "$work/claim.json")"
 python3 -I - "$work/claim.json" >"$work/claim-check.txt" <<'PY' || true
 import json, sys

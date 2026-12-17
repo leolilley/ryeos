@@ -356,6 +356,16 @@ grant's `roles` in place of `membership_class` and `scope_ceiling`. Only the
 node's operator opens a UI Surface until Surfaces carry their own open
 capability.
 
+Admission claims are protocol 4: the claim signature covers the claimant's
+stated custody (`--custody file|hardware_store|browser_non_extractable` on
+`ryeos admission claim`), which the claim must carry when the token's role has
+an entry that asks where the holder's key is held (`grant_custody_missing`),
+is checked against what the node already knows of the key
+(`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
+is refused. `ryeos policy-apply membership` is refused with
+`node_policy_section_unknown`. A remote node or remote principal claim states
+no custody, so a token for such a key names a role whose entries ask for none.
+
 ## Error text for callers
 
 A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
