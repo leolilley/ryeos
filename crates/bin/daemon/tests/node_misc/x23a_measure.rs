@@ -270,3 +270,140 @@ async fn measure_large_family() -> Result<()> {
     )
     .await
 }
+
+/// The real Qwen3-0.6B release artifacts the local-inference limits were
+/// sized for: download, check the digest, extract, and import the extracted
+/// tree through the node. Nothing is paid for; the release is this repository's.
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_qwen3_artifacts() -> Result<()> {
+    use std::process::Command;
+    let limits = profile_limits("local-inference")?;
+    let work = tempfile::tempdir()?;
+    let inputs = tempfile::tempdir()?;
+    let root = inputs.path().to_path_buf();
+    let setup = Limits { ..limits };
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        move |state, _u, fixture| admit(state, fixture, &root, &setup),
+        |_| {},
+    )
+    .await?;
+    let base = "https://github.com/leolilley/ryeos/releases/download/local-inference-qwen3-0.6b-v1";
+    let artifacts = [
+        (
+            "runtime",
+            "ryeos-local-inference-qwen3-0.6b-runtime-v1",
+            "content",
+            "7d6239902fb584ef27aee8c97f5e9a0e66409750611f74d7e16235ddd4278eef",
+        ),
+        (
+            "model",
+            "ryeos-local-inference-qwen3-0.6b-model-v1",
+            "large_content",
+            "fe0ace6724a2d8e83f3f051a3b5d8c4c792cdf2108c26be1b6bcca7bfb2d9e20",
+        ),
+    ];
+    for (id, stem, storage, sha) in artifacts {
+        let archive = work.path().join(format!("{stem}.tar.gz"));
+        let started = Instant::now();
+        let mut curl = Command::new("curl");
+        curl.args(["-sSL", "--fail", "-o"])
+            .arg(&archive)
+            .arg(format!("{base}/{stem}.tar.gz"));
+        if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+            curl.args(["-H", &format!("Authorization: Bearer {token}")]);
+        }
+        let status = curl.status()?;
+        println!(
+            "X23A qwen3 artifact={id} download_ok={} download_s={:.1}",
+            status.success(),
+            started.elapsed().as_secs_f64()
+        );
+        if !status.success() {
+            continue;
+        }
+        let bytes = std::fs::read(&archive)?;
+        println!(
+            "X23A qwen3 artifact={id} compressed_bytes={} sha256_matches={}",
+            bytes.len(),
+            lillux::sha256_hex(&bytes) == sha
+        );
+        drop(bytes);
+        let target = inputs.path().join(id);
+        std::fs::create_dir_all(&target)?;
+        let status = Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&target)
+            .status()?;
+        ensure!(status.success(), "extract {id}");
+        std::fs::remove_file(&archive)?;
+        let t = Instant::now();
+        let (ok, response) = call(
+            &h,
+            "service:external-content/import",
+            json!({"source":"filesystem","root":ROOT,"path":id,"shape":"tree",
+                   "storage":storage,"maximum_bytes":limits.max_total_bytes}),
+        )
+        .await?;
+        let summary: String = response.to_string().chars().take(400).collect();
+        println!(
+            "X23A qwen3 artifact={id} storage={storage} import_ok={ok} import_s={:.2} response={summary}",
+            t.elapsed().as_secs_f64()
+        );
+        let t = Instant::now();
+        let (sok, scrubbed) = call(&h, "service:external-content/scrub", json!({})).await?;
+        println!(
+            "X23A qwen3 artifact={id} scrub_ok={sok} scrub_s={:.2} result={}",
+            t.elapsed().as_secs_f64(),
+            scrubbed
+                .pointer("/result")
+                .map(|v| v.to_string().chars().take(200).collect::<String>())
+                .unwrap_or_default()
+        );
+    }
+    Ok(())
+}
+
+/// Where the profile limit stops being the bound: flat trees at and past the
+/// node's own entry ceiling, on both storage tiers.
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_entry_ceilings() -> Result<()> {
+    let limits = profile_limits("development")?;
+    let inputs = tempfile::tempdir()?;
+    let root = inputs.path().to_path_buf();
+    let setup = Limits { ..limits };
+    let (h, _fixture) = DaemonHarness::start_fast_with(
+        move |state, _u, fixture| admit(state, fixture, &root, &setup),
+        |_| {},
+    )
+    .await?;
+    for (storage, counts) in [
+        ("content", vec![9000usize, 9980, 9989, 9990, 10000]),
+        ("large_content", vec![9000, 20000, 65000, 65535]),
+    ] {
+        for entries in counts {
+            let name = format!("flat-{storage}-{entries}");
+            let dir = inputs.path().join(&name);
+            std::fs::create_dir_all(&dir)?;
+            for index in 0..entries {
+                std::fs::write(dir.join(format!("f{index:06}.txt")), b"x")?;
+            }
+            let t = Instant::now();
+            let (ok, response) = call(
+                &h,
+                "service:external-content/import",
+                json!({"source":"filesystem","root":ROOT,"path":name,"shape":"tree",
+                       "storage":storage,"maximum_bytes":limits.max_total_bytes}),
+            )
+            .await?;
+            let summary: String = response.to_string().chars().take(220).collect();
+            println!(
+                "X23A ceiling storage={storage} flat_entries={entries} ok={ok} import_s={:.2} response={summary}",
+                t.elapsed().as_secs_f64()
+            );
+            std::fs::remove_dir_all(&dir)?;
+        }
+    }
+    Ok(())
+}
