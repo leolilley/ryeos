@@ -3625,7 +3625,9 @@ pub(crate) mod tests {
             assert_eq!(dispatch.code(), "subprocess_run_failed");
             assert!(!dispatch.retryable());
             assert!(dispatch.to_string().contains(status));
-            assert!(dispatch.to_string().contains("fixture_failure"));
+            // The producer's own error stays on its thread.
+            assert!(dispatch.to_string().contains("T-producer"));
+            assert!(!dispatch.to_string().contains("fixture_failure"));
         }
 
         let oversized =
