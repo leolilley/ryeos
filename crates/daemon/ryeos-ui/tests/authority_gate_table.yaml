@@ -732,6 +732,12 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: publish
+  term: .authorize(
+  calls: 1
+  callee: Authorizer::authorize
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
+  function: publish
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
