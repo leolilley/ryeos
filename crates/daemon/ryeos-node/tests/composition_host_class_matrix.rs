@@ -664,8 +664,8 @@ fn member_hosted_class_matches_the_standard_hosted_class_and_follows_its_matrix(
 
 /// The member profile is the standard profile with only its intended
 /// differences: the host classes it declares (hosted only), the browser-session
-/// scopes (no live project access), sign-up and its membership classes. Any
-/// other section drifting from standard fails here.
+/// scopes (no live project access) and sign-up. Any other section drifting
+/// from standard fails here.
 #[test]
 fn member_equals_standard_except_its_intended_differences() {
     let member = load_profile("member");
@@ -687,14 +687,6 @@ fn member_equals_standard_except_its_intended_differences() {
         let mut ours = member["policies"][section.as_str()].clone();
         let mut theirs = standard["policies"][section.as_str()].clone();
         match section.as_str() {
-            "membership" => {
-                for value in [&mut ours, &mut theirs] {
-                    value
-                        .as_mapping_mut()
-                        .expect("membership section")
-                        .remove("classes");
-                }
-            }
             "isolation" => {
                 for value in [&mut ours, &mut theirs] {
                     value["policy"]
@@ -738,11 +730,10 @@ fn member_equals_standard_except_its_intended_differences() {
     }
 }
 
-/// Sign-up and membership classes per shipped profile. A profile gaining a
-/// class, or flipping `hosted.admission_enabled`, is a reviewed edit of this
-/// table.
+/// Sign-up per shipped profile. A profile flipping
+/// `hosted.admission_enabled` is a reviewed edit of this table.
 #[test]
-fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today() {
+fn the_profile_matrix_pins_sign_up() {
     let expected: [(&str, bool); 16] = [
         ("bundle-source", false),
         ("central-host", false),
@@ -773,23 +764,6 @@ fn the_profile_matrix_pins_sign_up_and_forbids_a_member_class_everywhere_today()
             profile["policies"]["hosted"]["admission_enabled"].as_bool(),
             Some(admission_enabled),
             "{name}: hosted.admission_enabled"
-        );
-        let classes = profile["policies"]["membership"]["classes"]
-            .as_mapping()
-            .unwrap_or_else(|| panic!("{name}: membership.classes is a mapping"));
-        assert!(
-            classes.is_empty(),
-            "{name}: no shipped profile carries a membership class yet; adding one is a \
-             reviewed edit of this table"
-        );
-        let hosts_ui = profile["exact_bundles"]
-            .as_sequence()
-            .expect("exact_bundles")
-            .iter()
-            .any(|bundle| bundle.as_str() == Some("ryeos-ui"));
-        assert!(
-            hosts_ui || classes.is_empty(),
-            "{name}: a profile without ryeos-ui in exact_bundles cannot carry a class"
         );
     }
 }

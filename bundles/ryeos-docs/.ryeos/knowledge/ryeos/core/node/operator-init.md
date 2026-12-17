@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:25:20Z:be0ac9d32dbc4b303c9ddfd727a893b4affad2dfe7d09c45ad722467f88147ac:8QyKVR9DDviDSLCapLM5axLRHdniMLfCA+mxjumeFTQgsODwPtVN44DE1BU6PgIlDWtx02IxL+KK9JR8ZbqqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:11:11Z:137b2921194e951328b09eee78a59a46cea32813a262c319ab245da3385b8d65:Fxq0RMEXHp/hZSqh89AnA98jPmED52JuRySWzB+lJKubhHMVAptrxhD41XywWHvYOdgnDFOuqtlLwRhsqQfqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -321,9 +321,10 @@ The `member` profile is the `standard` bundle set on a durable hosted node that
 hosts members: its only host class is `hosted`, whose floor requires
 `storage:durable_root`, so an ephemeral root is refused before any key is
 created (`ryeos init --node-profile member --host-class hosted`). Sign-up is
-enabled, and no member class ships yet. A profile whose `membership` section
-declares a class is refused at policy compile unless every host class it
-declares requires durable storage (`membership_requires_durable_storage`).
+enabled. A node policy generation or profile holding a section this release
+does not read (a `membership` section, for one) is refused
+(`node_policy_section_unknown`); the stopped-node policy generation
+replacement is the cure.
 
 The `hosted-node`, `hosted-workflow` and `hosted-controller` profiles are
 single-operator nodes, and their `ui_browser_sessions.session_scopes` give a
