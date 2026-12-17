@@ -380,7 +380,7 @@ fn sign_and_pack(
     carried: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(Vec<u8>, BackupSummary)> {
     let signature = node.signing_key().sign(&manifest.payload()?);
-    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
 
     let mut builder = tar::Builder::new(Vec::new());
     append_entry(

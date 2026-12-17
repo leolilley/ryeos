@@ -971,7 +971,7 @@ impl RetainedExternalExecutionBinding {
             document,
             signed_source,
             signer,
-            signer_verifying_key,
+            signer_verifying_key.try_into().unwrap(),
         }
     }
 
@@ -1126,7 +1126,7 @@ impl RetainedExternalExecutionBinding {
             document,
             signed_source,
             signer,
-            signer_verifying_key,
+            signer_verifying_key.try_into().unwrap(),
         };
         fixture.validate()?;
         Ok(fixture)
@@ -2426,7 +2426,7 @@ mod persistent_placement_credential_tests {
         .unwrap();
         let mut binding = InstalledExternalExecutionBinding::test_fixture();
         binding.signer = identity.fingerprint().to_owned();
-        binding.signer_verifying_key = identity.verifying_key().raw_bytes();
+        binding.signer_verifying_key = identity.verifying_key().raw_bytes().try_into().unwrap();
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             identity.signing_key(),

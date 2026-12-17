@@ -2184,7 +2184,7 @@ mod declared_publisher_tests {
                 frozen: false,
                 calibration_run_attestation_hash: hash('9'),
                 calibration_execution_environment: environment(),
-                qualification_signer_public_key: signer_key,
+                qualification_signer_public_key: signer_key.try_into().unwrap(),
                 qualification_signer_fingerprint: signer_fingerprint.clone(),
                 portable_qualification_policy: qualification(
                     "config:bundle-release/portable-qualification",
@@ -2226,7 +2226,7 @@ mod declared_publisher_tests {
                 required_core_seed_qualification_claims: vec![
                     contract::CORE_SEED_QUALIFICATION_CLAIM.to_owned(),
                 ],
-                substrate_build_signer_public_key: signer_key,
+                substrate_build_signer_public_key: signer_key.try_into().unwrap(),
                 substrate_build_signer_fingerprint: signer_fingerprint,
                 publisher_tool_effective_definition_digest: tool
                     .effective_definition_digest

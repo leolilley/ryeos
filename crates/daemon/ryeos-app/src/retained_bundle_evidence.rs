@@ -102,5 +102,5 @@ pub(crate) fn retained_verifier(
         key.fingerprint().to_hex() == signer.signer_fingerprint,
         "retained recipe verifier differs from fingerprint"
     );
-    key
+    Ok(key)
 }

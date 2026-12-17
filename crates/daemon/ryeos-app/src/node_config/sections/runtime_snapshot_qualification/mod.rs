@@ -319,7 +319,7 @@ impl InstalledRuntimeSnapshotQualificationBinding {
         );
         let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         fixture.signer = lillux::signature::compute_fingerprint(&key.public_key());
-        fixture.signer_verifying_key = key.public_key().raw_bytes();
+        fixture.signer_verifying_key = key.public_key().raw_bytes().try_into().unwrap();
         let signed = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&fixture.document).unwrap(),
             &key,

@@ -82,7 +82,7 @@ pub fn accept_product_for_owner(
     let evidence = ReceivedProductEvidence {
         schema: RECEIVED_PRODUCT_SCHEMA.into(),
         owner_principal: owner_principal.to_owned(),
-        origin_verifying_key: *pinned_origin_key.raw_bytes(),
+        origin_verifying_key: pinned_origin_key.raw_bytes().try_into().unwrap(),
     };
     let signer = crate::state_store::NodeIdentitySigner::from_identity(&state.identity);
     let candidate =

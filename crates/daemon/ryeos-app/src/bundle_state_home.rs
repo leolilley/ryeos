@@ -119,7 +119,7 @@ impl HomeRecord {
             created_at: created_at.to_owned(),
             created_by_generation: created_by_generation.to_owned(),
             signer: identity.principal_id(),
-            signature: base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            signature: base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         })
     }
 

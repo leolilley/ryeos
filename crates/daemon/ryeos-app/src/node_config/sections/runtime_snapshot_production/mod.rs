@@ -287,7 +287,7 @@ impl InstalledRuntimeSnapshotProductionBinding {
             document,
             signed_source: signed_source.into(),
             signer,
-            signer_verifying_key: key.public_key().raw_bytes(),
+            signer_verifying_key: key.public_key().raw_bytes().try_into().unwrap(),
             digest,
         }
     }
@@ -504,7 +504,7 @@ mod tests {
             document: document.clone(),
             signed_source: signed_source.into(),
             signer,
-            signer_verifying_key: key.public_key().raw_bytes(),
+            signer_verifying_key: key.public_key().raw_bytes().try_into().unwrap(),
             digest,
         };
         let retained = installed.retained_generation().unwrap();

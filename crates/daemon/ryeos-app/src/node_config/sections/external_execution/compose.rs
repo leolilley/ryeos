@@ -769,7 +769,7 @@ pub(crate) fn admit_signed_binding(
         document,
         signed_source: signed.into(),
         signer,
-        signer_verifying_key: identity.verifying_key().raw_bytes(),
+        signer_verifying_key: identity.verifying_key().raw_bytes().try_into().unwrap(),
     })
 }
 

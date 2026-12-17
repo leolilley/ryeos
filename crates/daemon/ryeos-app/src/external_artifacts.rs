@@ -858,7 +858,7 @@ pub fn resolve_external_execution_artifacts(
                 bundle_manifest_digest: verified.body_digest.clone(),
                 signer_fingerprint: verified.signer_fingerprint.clone(),
                 signed_bundle_manifest: signed_manifest.signed_bytes,
-                bundle_verifying_key: verifier.verifying_key.raw_bytes(),
+                bundle_verifying_key: verifier.verifying_key.raw_bytes().try_into().unwrap(),
                 adapter: capture_declared_executable(
                     root,
                     node_trust_store,
