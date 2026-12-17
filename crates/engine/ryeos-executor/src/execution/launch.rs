@@ -4771,9 +4771,9 @@ async fn prepare_managed_launch_authority_in_mode(
         )
         .map_err(BuildAndLaunchError::Internal)?;
         ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         })?;
@@ -6632,9 +6632,9 @@ fn seal_rebound_launch_metadata(
         })?;
     ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
         |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         },
@@ -10711,9 +10711,9 @@ pub async fn prepare_operator_rebind_successor_launch(
 ) -> Result<PreparedOperatorSuccessorLaunch, BuildAndLaunchError> {
     let rebind_refused = |code: &'static str| {
         move |error: anyhow::Error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 code,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         }
