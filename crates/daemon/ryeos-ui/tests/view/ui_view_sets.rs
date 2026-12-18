@@ -20,7 +20,7 @@ use ryeos_ui::test_support as test_state;
 use serde_json::Value;
 
 fn golden() -> BTreeMap<String, Vec<ViewSetSeedSpec>> {
-    let text = include_str!("fixtures/view-sets/shipped-surface-view-sets.json");
+    let text = include_str!("../fixtures/view-sets/shipped-surface-view-sets.json");
     let raw: BTreeMap<String, Value> = serde_json::from_str(text).expect("golden parses");
     raw.into_iter()
         .map(|(surface, seeds)| {
