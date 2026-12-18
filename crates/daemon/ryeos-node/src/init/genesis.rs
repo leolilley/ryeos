@@ -266,6 +266,10 @@ pub(super) struct FirstGenesis<'a> {
     pub holder_custody: KeyCustody,
     /// More identities to name as holders (`ryeos init --holder`).
     pub extra_holders: &'a [GenesisHolderKey],
+    /// The node's state lock, under which the authority log is written.
+    pub state_lock: &'a ryeos_node_runtime::state_lock::StateLock,
+    /// The profile's authority log envelope window, in seconds.
+    pub envelope_window_secs: u64,
 }
 
 /// Write the node's genesis and the grants it names. Runs on a first
@@ -331,6 +335,7 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
         holders: entries,
     };
     write_node_genesis(first.app_root, first.node_key, &genesis)?;
+    write_genesis_log(&first, &genesis)?;
     write_genesis_grants(
         &first
             .app_root
@@ -342,6 +347,73 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
         first.node_key,
     )
 }
+
+/// The authority log's first entries: one grant issue per genesis grant,
+/// the node's own first, each performed by the node. A log that already
+/// holds entries (a resumed first run) is left as it is.
+fn write_genesis_log(first: &FirstGenesis<'_>, genesis: &NodeGenesis) -> Result<()> {
+    use ryeos_node_runtime::authority_log::{AuthorityLog, Body};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .context("the clock is before 1970")?
+        .as_secs();
+    let mut log = AuthorityLog::open(
+        first.app_root,
+        first.state_lock,
+        first.node_key,
+        first.envelope_window_secs,
+        now,
+    )?;
+    if !log.entries().is_empty() {
+        return Ok(());
+    }
+    let grants = std::iter::once((
+        &genesis.node.identity,
+        &genesis.node.key,
+        &genesis.node.role,
+    ))
+    .chain(
+        genesis
+            .holders
+            .iter()
+            .map(|holder| (&holder.identity, &holder.key, &holder.role)),
+    );
+    for (identity, key, role) in grants {
+        log.append(
+            first.state_lock,
+            first.node_key,
+            first.envelope_window_secs,
+            now,
+            GENESIS_GRANT_KIND,
+            Body {
+                actor: genesis.node.identity.clone(),
+                subject: Some(identity.clone()),
+                act: serde_json::json!({"issue": "genesis", "key": key, "role": role}),
+                before: None,
+                after: None,
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// The envelope window a profile's authority log section declares.
+pub(super) fn profile_envelope_window_secs(
+    policies: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<u64> {
+    use ryeos_node_runtime::node_policy::sections::authority_log::{
+        AuthorityLogPolicy, SECTION_NAME,
+    };
+    let body = policies.get(SECTION_NAME).with_context(|| {
+        format!("node_policy_section_missing: the profile declares no `{SECTION_NAME}` section")
+    })?;
+    Ok(AuthorityLogPolicy::from_value(body)?
+        .retention()
+        .envelope_retention_secs)
+}
+
+/// The kind of a genesis grant's log entry.
+pub const GENESIS_GRANT_KIND: &str = "genesis_grant";
 
 /// One more holder named at first init: a public key read from a file
 /// outside the app root, and the custody stated for it.
