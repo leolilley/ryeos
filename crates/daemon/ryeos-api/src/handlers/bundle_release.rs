@@ -713,7 +713,13 @@ fn calibration_invocation_recipe(
         producer_ref,
         parameters,
     )?;
-    let signed = lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None);
+    let signed = lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Document,
+        &body,
+        state.identity.signing_key(),
+        "#",
+        None,
+    );
     Ok((signed, sha256_bytes(body.as_bytes())))
 }
 

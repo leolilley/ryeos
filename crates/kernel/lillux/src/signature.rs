@@ -228,6 +228,25 @@ pub fn sign_content_bounded(
     suffix: Option<&str>,
     maximum_bytes: usize,
 ) -> Result<String, &'static str> {
+    sign_content_bounded_for(
+        envelope::LineDomain::Item,
+        body,
+        signing_key,
+        prefix,
+        suffix,
+        maximum_bytes,
+    )
+}
+
+/// [`sign_content_bounded`] for the document kind `domain` names.
+pub fn sign_content_bounded_for(
+    domain: envelope::LineDomain,
+    body: &str,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    maximum_bytes: usize,
+) -> Result<String, &'static str> {
     refuse_framed_item_content(body).map_err(|refused| refused.code())?;
     let newline = preferred_newline(body);
     let mut signed_at = FixedSignedAt {
@@ -274,7 +293,7 @@ pub fn sign_content_bounded(
     // one output allocation above.
     let encoded = envelope::sign_field(
         signing_key,
-        envelope::LineDomain::Item,
+        domain,
         std::str::from_utf8(&signed_at.bytes[..signed_at.used])
             .map_err(|_| "signature timestamp is not UTF-8")?,
         std::str::from_utf8(&hash).map_err(|_| "content hash is not UTF-8")?,
@@ -335,6 +354,29 @@ pub fn try_sign_content_with_options(
         &crate::time::iso8601_now(),
         after_shebang,
     )
+}
+
+/// [`sign_content`] for the document kind `domain` names: the signature covers
+/// the domain, so the line verifies only under it.
+pub fn sign_content_for(
+    domain: envelope::LineDomain,
+    body: &str,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+) -> String {
+    match try_sign_content_at_for(
+        domain,
+        body,
+        signing_key,
+        prefix,
+        suffix,
+        &crate::time::iso8601_now(),
+        false,
+    ) {
+        Ok(signed) => signed,
+        Err(refused) => panic!("{refused}"),
+    }
 }
 
 pub fn sign_content_with_options(

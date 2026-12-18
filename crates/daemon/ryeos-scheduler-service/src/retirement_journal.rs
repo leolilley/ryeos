@@ -3453,7 +3453,13 @@ where
 {
     let body = encode_scheduler_retirement_record(value)?;
     let body = std::str::from_utf8(&body)?;
-    let signed = lillux::signature::sign_content(body, identity.signing_key(), "#", None);
+    let signed = lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Evidence,
+        body,
+        identity.signing_key(),
+        "#",
+        None,
+    );
     ensure!(
         signed.len() <= ryeos_scheduler_contract::SCHEDULER_RETIREMENT_RECORD_MAX_BYTES,
         "signed scheduler retirement record exceeds the bounded file size"

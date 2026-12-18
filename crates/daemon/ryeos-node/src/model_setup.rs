@@ -81,7 +81,13 @@ pub fn persist_default_model_route(
         None => false,
     };
     let body = managed_route_body(&options.provider_id, &options.routes);
-    let signed = lillux::signature::sign_content(&body, &signing_key, "#", None);
+    let signed = lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Document,
+        &body,
+        &signing_key,
+        "#",
+        None,
+    );
     parent
         .atomic_write_if_same(
             name,

@@ -3339,7 +3339,12 @@ mod tests {
         let manifest_hash = lillux::sha256_hex(manifest_bytes.as_bytes());
         let manifest_body = format!("ryeos:bundle-executor-manifest\n{manifest_hash}\n");
         let content_hash = lillux::sha256_hex(manifest_body.as_bytes());
-        let signature = base64::engine::general_purpose::STANDARD.encode([0_u8; 64]);
+        // The capsule check only reads the signature field's shape; the
+        // signature itself is judged elsewhere.
+        let signature = format!(
+            "ed25519.{}",
+            base64::engine::general_purpose::STANDARD.encode([0_u8; 64])
+        );
         let signed_executor_manifest_ref = format!(
             "# ryeos:signed:2026-10-05T00:00:00Z:{content_hash}:{signature}:{}\n{manifest_body}",
             "5".repeat(64),

@@ -342,7 +342,14 @@ pub(super) fn fixture_signed_reservation(
     };
     record.validate().unwrap();
     let body = lillux::canonical_json(&serde_json::to_value(&record).unwrap()).unwrap();
-    lillux::signature::sign_content(&body, identity.signing_key(), "#", None).into_bytes()
+    lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Evidence,
+        &body,
+        identity.signing_key(),
+        "#",
+        None,
+    )
+    .into_bytes()
 }
 
 /// Registers a claim on `ledger` as alive in this process until dropped,
@@ -3267,8 +3274,14 @@ impl OriginalQuotaClaim {
         };
         record.validate()?;
         let body = lillux::canonical_json(&serde_json::to_value(&record)?)?;
-        let signed =
-            lillux::signature::sign_content(&body, identity.signing_key(), "#", None).into_bytes();
+        let signed = lillux::signature::sign_content_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &body,
+            identity.signing_key(),
+            "#",
+            None,
+        )
+        .into_bytes();
         ensure!(
             signed.len() <= MAX_RECORD_BYTES,
             "offline quota claim exceeds record bound"
@@ -5547,9 +5560,14 @@ mod clock_controls {
         claim.signer = signer.fingerprint().to_owned();
         claim.copy_root_identity = serde_json::to_string(&root.identity().unwrap()).unwrap();
         let claim_body = lillux::canonical_json(&serde_json::to_value(&claim).unwrap()).unwrap();
-        let claim_bytes =
-            lillux::signature::sign_content(&claim_body, signer.signing_key(), "#", None)
-                .into_bytes();
+        let claim_bytes = lillux::signature::sign_content_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &claim_body,
+            signer.signing_key(),
+            "#",
+            None,
+        )
+        .into_bytes();
         let hash = lillux::sha256_hex(&claim_bytes);
         assert_eq!(
             ClaimRecord::verified(&claim_bytes, &signer)
@@ -5658,8 +5676,14 @@ mod clock_controls {
             claim[field] = serde_json::json!(value);
         }
         let body = lillux::canonical_json(&claim).unwrap();
-        let bytes =
-            lillux::signature::sign_content(&body, signer.signing_key(), "#", None).into_bytes();
+        let bytes = lillux::signature::sign_content_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &body,
+            signer.signing_key(),
+            "#",
+            None,
+        )
+        .into_bytes();
         let error = ClaimRecord::verified(&bytes, &signer).unwrap_err();
         let message = format!("{error:#}");
         assert!(
