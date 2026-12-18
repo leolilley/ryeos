@@ -209,7 +209,7 @@ pub(crate) fn authenticate_consumer_callback_root(
         .callback_tokens
         .validate_token_and_thread(token, &coordinate.accepted_root_id)?;
     let expected = CallbackRuntimeMethodSurface::qualification_remote_consumer();
-    expected.authorize(method)?;
+    expected.permits_runtime_method(method)?;
     if cap.runtime_method_surface != expected {
         bail!("consumer callback has no exact remote method ceiling");
     }

@@ -582,7 +582,7 @@ pub async fn handle(params: &Value, state: &AppState) -> Result<Value> {
         .callback_tokens
         .validate_token_and_thread(&params.callback_token, &params.thread_id)?;
     cap.runtime_method_surface
-        .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
+        .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)?;
     refuse_unjudged_route_under_ceiling(&cap.thread_ceiling, &params)?;
     if let Some(grant) = cap.workload_client_grant.as_ref() {
         if params.hook_dispatch.is_some() || params.effect_dispatch.is_some() {
