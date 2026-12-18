@@ -162,7 +162,7 @@ category: "{dir_relative}"
 }
 
 /// Plant a directive with a `context:` block referencing knowledge items.
-fn plant_directive_with_context(
+pub(super) fn plant_directive_with_context(
     user_space: &Path,
     rel_path: &str,
     body_text: &str,
