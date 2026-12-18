@@ -413,7 +413,8 @@ impl PublicKey {
         }
     }
 
-    /// The Ed25519 library key, for code not yet moved onto this type.
+    /// The Ed25519 library key, for this crate's own tests.
+    #[cfg(test)]
     pub(crate) fn as_ed25519(&self) -> Option<&ed25519_dalek::VerifyingKey> {
         match &self.0 {
             KeyInner::Ed25519(key) => Some(key),
