@@ -2045,7 +2045,7 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        &client_key
+        client_key
             .public_key()
             .verify(
                 digest.as_bytes(),

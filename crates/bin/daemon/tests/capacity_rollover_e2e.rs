@@ -239,7 +239,7 @@ fn operator_reissue_opens_one_epoch_reruns_idempotently_and_refuses_tampering() 
     let signature = foreign.sign(canonical.as_bytes());
     let foreign_document = serde_json::json!({
         "body": body,
-        "signature": format!("ed25519:{}", base64_standard(&signature.as_bytes())),
+        "signature": format!("ed25519:{}", base64_standard(signature.as_bytes())),
     });
     std::fs::write(
         &document_path,
