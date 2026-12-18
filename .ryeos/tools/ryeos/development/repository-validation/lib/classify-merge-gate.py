@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-16T15:22:09Z:c737de306ea78041fd00f5afdb49c22ccb7c8fa6f27080b71d61f6a780854b27:KGuyQYRUDtcg38tHRjHHdBbszlY2KvK1OmJgN6BFO764XCeKCEzFJeb83xomBWfliB1OdZCzOELz09UjDULcCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T23:36:13Z:f23b9d7fee6c013d369ecba5c3674a19e4df7e6ba374cb30957243c189b9288a:DUAN+Z/itnFVTm5k2zdNbu4xNd968CJLF+o3nb7PFL7GRrlsrFzkxl/U5JpyStHMNTIHBpw3pjxACaxPI4F0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -540,10 +540,10 @@ def reads_changed_path(named: str, changed: str) -> bool:
     return named.startswith(".ryeos/") and changed.startswith("bundles/") and f"/{named}/" in f"/{changed}/"
 
 
-def data_readers(root: Path, members: dict[str, str], changed: list[str]) -> set[str]:
-    """Workspace packages with a test file that names a path one of `changed` is or sits in."""
-    wanted = {c for c in changed if c.startswith(("bundles/", ".ryeos/"))}
-    found: set[str] = set()
+def data_reader_paths(root: Path, members: dict[str, str], changed: list[str]) -> dict[str, str]:
+    """Workspace packages with a test file that names a path one of `changed` is or sits in, each with the first such changed path."""
+    wanted = [c for c in changed if c.startswith(("bundles/", ".ryeos/"))]
+    found: dict[str, str] = {}
     if not wanted:
         return found
     for name, directory in members.items():
@@ -557,18 +557,27 @@ def data_readers(root: Path, members: dict[str, str], changed: list[str]) -> set
                 continue
             if relative[0] != "tests" and not HAS_TEST.search(text):
                 continue
-            if any(reads_changed_path(n, c) for n in data_paths_named(text) for c in wanted):
-                found.add(name)
+            named = data_paths_named(text)
+            hit = next((c for c in wanted if any(reads_changed_path(n, c) for n in named)), None)
+            if hit is not None:
+                found[name] = hit
                 break
     return found
+
+
+def data_readers(root: Path, members: dict[str, str], changed: list[str]) -> set[str]:
+    """Workspace packages with a test file that names a path one of `changed` is or sits in."""
+    return set(data_reader_paths(root, members, changed))
 
 
 def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> list[dict]:
     """Add the packages that read a changed shared fixture or shipped data.
 
-    A package already selected keeps its entry. The heavy daemon package is
-    added with its lib and bin tests only (its e2e binaries are the coverage
-    map's to select).
+    A package already selected only for its source guards (`--test ...`
+    arguments) would skip the library tests that read the changed data, so a
+    reader of a changed shipped path runs whole: its arguments are cleared. The
+    heavy daemon package runs its lib and bin tests only (its e2e binaries are
+    the coverage map's to select).
     """
     top = Path(root).resolve()
     readers = load_readers(top)
@@ -584,7 +593,11 @@ def add_reader_packages(root: str, paths: list[str], packages: list[dict]) -> li
     if owners:
         edges = workspace_edges(top, READER_DEPENDENCY_KINDS)
         wanted |= {name for name, deps in edges.items() if deps & owners}
-    wanted |= data_readers(top, members, paths)
+    shipped_readers = data_readers(top, members, paths)
+    wanted |= shipped_readers
+    for entry in packages:
+        if entry["package"] in shipped_readers:
+            entry["args"] = list(LIB_AND_BIN_ARGS) if entry["package"] in HEAVY_E2E_PACKAGES else []
     have = {p["package"] for p in packages}
     for name in sorted(wanted - have):
         args = list(LIB_AND_BIN_ARGS) if name in HEAVY_E2E_PACKAGES else []
@@ -1353,6 +1366,15 @@ def classify(root: str, base_ref: str) -> tuple[str, list[str], str, bool, str]:
     outside = [p for p in paths if not p.startswith(UI_PREFIXES)]
     if outside:
         return "full", paths, f"paths outside the UI set, first: {outside[0]}", bundles_changed, why
+    try:
+        top = Path(root).resolve()
+        readers = data_reader_paths(top, workspace_packages(top), paths)
+    except BaseException as error:  # a fault in finding readers is doubt: full
+        return "full", paths, f"readers of the changed data not found ({error})", bundles_changed, why
+    unrun = {name: path for name, path in readers.items() if name not in UI_GATE_PACKAGES}
+    if unrun:
+        name = sorted(unrun)[0]
+        return "full", paths, f"{name} reads {unrun[name]}, and the UI-only gate does not run {name}", bundles_changed, why
     return "ui-only", paths, "every changed path is in the UI set", bundles_changed, why
 
 

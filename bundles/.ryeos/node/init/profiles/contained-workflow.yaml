@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T17:05:00Z:3d9d43c411f6eab85b582d6f44337c840951e53b8b53376e16a8bab07d79415e:vZF1sekzIshj6Fzgp5IfBE5YFx8MD7SJmeZ4AtKkreJDjkJGGbGJY4RMpbaWUbKAnX5nbYbw3MWd232BC2sOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T01:57:08Z:df31643515f162afcce9e025f1f7e5a9fb769f618c183580f205d387a39b657b:YcQAnV93cWW6qYn/zipDm8nQ1Y84jcMTndgckSgm1VN0spHg1GsNzd8Ceu2fzp41y/MlbonAJ9udDGvaag5pAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -422,6 +422,16 @@ policies:
         verified_artifact_file_bytes: 268435456
         verified_artifact_total_bytes: 1073741824
         verified_artifact_files: 4096
+  # The node's authority log keeps bodies body_retention_days; envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
   # Which key storage satisfies each key role and each named workload. A host
   # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
   # secret in the host platform's secret store) and memory_only; a role whose
@@ -511,7 +521,7 @@ policies:
       # Hosted development selects the same retained platform and vendor
       # products as the local development profile. The aggregate bound must
       # admit those exact manifests; other profiles remain unchanged.
-      max_entries: 65536
+      max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296

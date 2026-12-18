@@ -2690,6 +2690,8 @@ jobs:
             partition: hash:2/2
           - label: child admission lineage cuts
             phase: child-lineage
+          - label: pending-transition quarantine cut
+            phase: pending-removal
     env:
       RUSTC_WRAPPER: ""
     steps:
