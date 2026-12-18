@@ -1451,6 +1451,7 @@ fn a_node_that_died_inside_a_handler_three_times_is_stuck() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         })
         .unwrap();
     fx.store
@@ -1511,6 +1512,7 @@ fn a_node_that_died_after_the_effect_writes_the_receipt_without_rerunning_it() {
             result: Some(json!({ "done": true })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         })
         .unwrap();
     let report = fx.run();
@@ -1545,6 +1547,7 @@ fn a_node_that_died_after_the_receipt_only_cleans_up() {
             result: Some(json!({})),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         })
         .unwrap();
     let report = fx.run();
@@ -1573,6 +1576,7 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         })
         .unwrap();
     let report = fx.run();
@@ -1697,6 +1701,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         })
         .unwrap();
     let report = fx.run();
@@ -1718,6 +1723,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
     let request = reset_request(&fx);
     let digest = request.digest().unwrap();
     let candidate = Candidate {
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes().unwrap(),
         digest,
@@ -1924,6 +1930,7 @@ fn pending_for(fx: &Fixture, request: SignedRequest, phase: Phase) -> Pending {
         result: Some(json!({ "done": true })),
         discarded_grant_digests: Vec::new(),
         started_at: "2026-10-28T00:00:00Z".to_owned(),
+        arrived_local: false,
     }
 }
 
