@@ -732,12 +732,27 @@ mod tests {
         let fx = fixture();
         let operation = machine_only_operation();
         let key = lillux::crypto::generate_signing_key();
-        let grant = fx.grant(&key, &["*"], WildcardPolicy::AllowBootstrap);
+        // A signer on this machine holding `*` and no exact entry.
+        reconcile_authorized_key_toml_scopes(
+            &authorized_keys_dir(fx.path()),
+            &fingerprint(&key),
+            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "local wildcard",
+                &["*".to_owned()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &fx.node,
+            WildcardPolicy::AllowBootstrap,
+            false,
+            None,
+            true,
+        )
+        .unwrap();
         let mut body = fx.body();
         body.operation = operation.id.to_owned();
         body.signer_fingerprint = fingerprint(&key);
-        body.signer_grant_digest = Some(grant);
-        body.signer_origin_site_id = Some(SITE.to_owned());
         let request = SignedRequest::sign(body, &key).unwrap();
         let result = accept(
             fx.path(),

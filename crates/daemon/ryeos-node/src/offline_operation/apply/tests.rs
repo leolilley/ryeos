@@ -1451,7 +1451,7 @@ fn a_node_that_died_inside_a_handler_three_times_is_stuck() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
-            arrived_local: false,
+            arrived_local: true,
         })
         .unwrap();
     fx.store
@@ -1512,7 +1512,7 @@ fn a_node_that_died_after_the_effect_writes_the_receipt_without_rerunning_it() {
             result: Some(json!({ "done": true })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
-            arrived_local: false,
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1547,7 +1547,7 @@ fn a_node_that_died_after_the_receipt_only_cleans_up() {
             result: Some(json!({})),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
-            arrived_local: false,
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1576,7 +1576,7 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
-            arrived_local: false,
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1701,7 +1701,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
-            arrived_local: false,
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1930,7 +1930,7 @@ fn pending_for(fx: &Fixture, request: SignedRequest, phase: Phase) -> Pending {
         result: Some(json!({ "done": true })),
         discarded_grant_digests: Vec::new(),
         started_at: "2026-10-28T00:00:00Z".to_owned(),
-        arrived_local: false,
+        arrived_local: true,
     }
 }
 
@@ -3918,7 +3918,7 @@ mod apply_staged {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: stamp(-10),
-                arrived_local: false,
+                arrived_local: true,
             })
             .unwrap();
         let host = StagingHost::new(Behaviour::Install);

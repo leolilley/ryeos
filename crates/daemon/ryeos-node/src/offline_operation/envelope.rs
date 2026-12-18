@@ -89,6 +89,12 @@ fn offline_refusal(
             RefusalReason::ConditionUnmet,
             format!("{}: `{}`: {unmet}", unmet.code(), spec.id),
         ),
+        // An entry that names the capability but whose condition the request
+        // does not meet: the same refusal as a grant-level condition.
+        OfflineRefusal::Refused { code, detail } if code == "condition_unmet" => Refusal::new(
+            RefusalReason::ConditionUnmet,
+            format!("{code}: `{}`: {detail}", spec.id),
+        ),
         OfflineRefusal::Refused { code, detail } => Refusal::new(
             RefusalReason::ScopeNotGranted,
             format!(
