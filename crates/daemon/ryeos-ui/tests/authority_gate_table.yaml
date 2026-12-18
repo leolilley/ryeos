@@ -1120,12 +1120,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/threads_input.rs
-  function: authorize_execution_refs_for
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/tool_env_check.rs
   function: handle
   term: .authorize(
