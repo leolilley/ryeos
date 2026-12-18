@@ -425,13 +425,18 @@ pub fn sha256_hex(data: &[u8]) -> String {
 }
 
 pub fn valid_hash(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+    s.len() == crate::digest::HASH_HEX_LEN && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Hex characters per shard directory level.
+const SHARD_WIDTH: usize = 2;
+
 pub fn shard_path(root: &Path, namespace: &str, hash: &str, ext: &str) -> PathBuf {
+    // A hash is at least two shard levels long whatever the algorithm.
+    const _: () = assert!(crate::digest::HASH_HEX_LEN >= 2 * SHARD_WIDTH);
     root.join(namespace)
-        .join(&hash[..2])
-        .join(&hash[2..4])
+        .join(&hash[..SHARD_WIDTH])
+        .join(&hash[SHARD_WIDTH..2 * SHARD_WIDTH])
         .join(format!("{hash}{ext}"))
 }
 

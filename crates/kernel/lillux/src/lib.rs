@@ -57,7 +57,7 @@ pub use custody::{
     Abandoned, AbandonedCustodyReport, Held, Settled, abandon, abandoned_custody, foreign_process,
     relinquish_in_foreign_process,
 };
-pub use digest::{DigestParseError, Sha256Digest};
+pub use digest::{DigestParseError, HASH_HEX_LEN, Sha256Digest};
 pub use environment::take_environment_values;
 pub use exec::InheritedReadonlyDocument;
 #[cfg(target_os = "linux")]
