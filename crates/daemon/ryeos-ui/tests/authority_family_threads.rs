@@ -72,6 +72,17 @@ const STACK_BYTES: usize = 64 << 20;
 /// for the operator.
 const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
 
+/// The answer a read the gate admitted gets on a planted thread. The planted
+/// node registers no stream route, so the tail descriptor stops there once
+/// the gate has admitted the call; every other read answers.
+fn admitted(service: &str) -> &'static str {
+    if service == "threads/tail" {
+        "stopped:internal"
+    } else {
+        "admit"
+    }
+}
+
 fn cap(service: &str) -> String {
     format!("ryeos.execute.service.{service}")
 }
@@ -217,12 +228,12 @@ async fn check_the_family() {
     for (service, field) in BY_THREAD {
         assert_eq!(
             cell(&family, &family.own_a, service, naming(field, THREAD_OF_A)).await,
-            "admit",
+            admitted(service),
             "{service}: a scope-own holder reads its own thread",
         );
         assert_eq!(
             cell(&family, &family.own_b, service, naming(field, THREAD_OF_B)).await,
-            "admit",
+            admitted(service),
             "{service}: the second identity reads its own thread",
         );
         assert_eq!(
@@ -240,7 +251,7 @@ async fn check_the_family() {
         for thread in [THREAD_OF_A, THREAD_OF_B] {
             assert_eq!(
                 cell(&family, &family.any, service, naming(field, thread)).await,
-                "admit",
+                admitted(service),
                 "{service}: a scope-any holder reads {thread}",
             );
         }
