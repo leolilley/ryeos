@@ -77,7 +77,7 @@ async fn acknowledge(
     ctx: &HandlerContext,
     item_id: &str,
 ) -> anyhow::Result<Value> {
-    ryeos_app::state::test_support::call_service(
+    ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"item_id": item_id}),
         ctx.clone(),
@@ -87,7 +87,7 @@ async fn acknowledge(
 }
 
 async fn queue(state: &Arc<AppState>, ctx: &HandlerContext) -> Value {
-    ryeos_app::state::test_support::call_service(
+    ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR,
         json!({"limit": 50}),
         ctx.clone(),
@@ -154,7 +154,7 @@ async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
         );
     }
     // Malformed requests are refused too.
-    let error = ryeos_app::state::test_support::call_service(
+    let error = ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"item_id": "failed_run:T-mine", "principal": "fp:someone-else"}),
         operator.clone(),
