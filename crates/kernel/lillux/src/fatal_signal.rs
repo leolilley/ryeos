@@ -7,6 +7,7 @@
 //! signal then fires again and meets that previous action: the standard
 //! library's stack-overflow handler still prints its message, and any other
 //! previous action, the default included, ends the process as it would have.
+//! A signal a process sent itself is ended by the default action instead.
 
 use std::os::fd::RawFd;
 use std::sync::OnceLock;
@@ -54,12 +55,17 @@ extern "C" fn record_and_hand_back(
             // handling; a short or failed write loses only the line.
             unsafe {
                 libc::write(table.fd, entry.line.as_ptr().cast(), entry.line.len());
-                libc::sigaction(signal, &entry.previous, std::ptr::null_mut());
-                // A fault fires again on return and meets the restored action.
-                // A signal sent by a process (raise, abort, kill) does not, so
-                // it is sent again.
                 if !info.is_null() && (*info).si_code <= 0 {
+                    // A signal a process sent (raise, abort, kill) does not
+                    // fire again on return, and a previous handler that only
+                    // looks for a stack guard would let it pass: end it by the
+                    // default action.
+                    libc::signal(signal, libc::SIG_DFL);
                     libc::raise(signal);
+                } else {
+                    // A fault fires again on return and meets what was
+                    // installed before this recorder.
+                    libc::sigaction(signal, &entry.previous, std::ptr::null_mut());
                 }
             }
             return;
@@ -101,7 +107,7 @@ pub fn install(fd: RawFd, prefix: &str) -> std::io::Result<()> {
         // library gives every thread one) so a stack overflow can be recorded.
         unsafe {
             let mut action: libc::sigaction = std::mem::zeroed();
-            action.sa_sigaction = record_and_hand_back as usize;
+            action.sa_sigaction = record_and_hand_back as *const () as usize;
             action.sa_flags = libc::SA_ONSTACK | libc::SA_NODEFER | libc::SA_SIGINFO;
             libc::sigemptyset(&mut action.sa_mask);
             if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {

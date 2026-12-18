@@ -48,6 +48,7 @@ fn child_segfaults() {
 fn child_overflows_its_stack() {
     let Some(dir) = child_state() else { return };
     install(&dir, STARTED_AT).unwrap();
+    #[allow(unconditional_recursion)]
     fn recurse(depth: u64) -> u64 {
         let pad = [depth as u8; 4096];
         std::hint::black_box(&pad);

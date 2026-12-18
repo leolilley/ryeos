@@ -29,6 +29,7 @@ pub fn plant_if_selected() {
             unsafe { libc::raise(libc::SIGSEGV) };
         }
         Some("overflow") => {
+            #[allow(unconditional_recursion)]
             fn recurse(depth: u64) -> u64 {
                 let pad = [depth as u8; 4096];
                 std::hint::black_box(&pad);
