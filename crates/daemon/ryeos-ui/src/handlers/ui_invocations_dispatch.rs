@@ -345,6 +345,16 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?,
     };
 
+    // A service owned by the project its request names reads the seat's
+    // bound project: the field is filled here, before the gate judges the
+    // project's owner, so the handler opens the project the gate judged.
+    if crate::seat_project_field::reads_named_project(&verified.resolved.metadata.extra) {
+        crate::seat_project_field::fill_seat_project(
+            &mut bound.params,
+            crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+        )?;
+    }
+
     let invocation_id = uuid::Uuid::new_v4().to_string();
     // The one place a seat's reader is attached to a call: a core thread read
     // then judges this seat, not its bare key.
@@ -3447,15 +3457,18 @@ mod tests {
         // The owner read names the registration's owner, and no owner for a
         // path nothing registers.
         let target = ryeos_app::project_registry::live_project_target(&state, &canonical)
+            .expect("the registry reads")
             .expect("a registered checkout names its owner");
         assert_eq!(target.owner, Owner::Known(identity.owner().clone()));
         assert_eq!(
-            ryeos_app::project_registry::live_project_target(&state, &elsewhere),
+            ryeos_app::project_registry::live_project_target(&state, &elsewhere)
+                .expect("the registry reads"),
             None::<Target>
         );
 
         let holds = |grant: &CallerGrant, scopes: &[String], path: &std::path::Path| {
             ryeos_app::project_registry::holds_live_project_write(&state, Some(grant), scopes, path)
+                .expect("the registry reads")
         };
         let owner_own = own_of(identity.owner());
         let stranger_own = own_of(&stranger);
@@ -3494,9 +3507,12 @@ mod tests {
             format!("fp:{}", operator.fingerprint)
         };
         let scopes = vec!["ryeos.execute.service.*".to_owned()];
-        assert!(!ryeos_app::project_registry::holds_live_project_write(
-            &state, None, &scopes, &canonical
-        ));
+        assert!(
+            !ryeos_app::project_registry::holds_live_project_write(
+                &state, None, &scopes, &canonical
+            )
+            .expect("the registry reads")
+        );
         let mut launch = crate::test_support::launch_context(
             "surface:ryeos/ui/base",
             Some(&canonical.to_string_lossy()),

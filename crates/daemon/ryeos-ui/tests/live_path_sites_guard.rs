@@ -681,24 +681,31 @@ fn the_exempt_daemon_sites_get_their_roots_only_from_admission() {
     let end = projects[start..].find("\n}\n").expect("the function ends") + start;
     let body = &projects[start..end];
     assert!(
-        body.contains("require_admitted_operator(") && body.contains("project_seat_operator_only"),
-        "authorize_launch_project admits only the operator and refuses every other key"
+        body.contains("require_local_configured_operator(")
+            && body.contains("project_seat_operator_only"),
+        "authorize_launch_project admits only the configured local operator and refuses every other key"
     );
 
     let items = read("crates/daemon/ryeos-ui/src/handlers/ui_items.rs");
     let items = non_test_text("ui_items.rs", &items);
     assert_eq!(
-        items.matches("seat_project_path(&caller").count(),
+        items.matches("take_read_project(&caller").count(),
         1,
-        "item.inspect chooses its project with seat_project_path"
-    );
-    assert_eq!(
-        items.matches("get(\"project_path\")").count(),
-        1,
-        "the request's project_path is read only in seat_project_path"
+        "item.inspect takes its project from the field the gate judged"
     );
     assert!(
-        items.contains("SeatCaller::Operator { .. }, named)"),
-        "only the operator's seat may name a project"
+        !items.contains("\"project_path\""),
+        "item.inspect reads no project_path of its own"
+    );
+    let field = read("crates/daemon/ryeos-ui/src/seat_project_field.rs");
+    let field = non_test_text("seat_project_field.rs", &field);
+    assert_eq!(
+        field.matches("params.get(PROJECT_FIELD)").count(),
+        1,
+        "the project field is read in one place"
+    );
+    assert!(
+        field.contains("SeatCaller::Direct { .. } =>"),
+        "only a signed direct caller, which the gate has judged, may name a project"
     );
 }
