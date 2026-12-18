@@ -53,7 +53,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
         .is_ok()
     };
     let filter = match &caller {
-        SeatCaller::Operator { .. } => None,
+        SeatCaller::Direct { .. } => None,
         SeatCaller::Attachment(_) => Some(ThreadFilter { admits: &admits }),
     };
     timeline_response(
