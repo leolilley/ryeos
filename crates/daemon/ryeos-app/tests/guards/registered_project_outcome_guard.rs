@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 const ALLOWED: &[&str] = &[
     "crates/daemon/ryeos-app/src/project_registry.rs",
     "crates/daemon/ryeos-app/src/seat_authority.rs",
-    "crates/daemon/ryeos-app/tests/registered_project_outcome_guard.rs",
+    "crates/daemon/ryeos-app/tests/guards/registered_project_outcome_guard.rs",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

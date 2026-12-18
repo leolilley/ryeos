@@ -32,8 +32,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 const FORBIDDEN_CALL: &str = "disable_recursion_limit";
 const FORBIDDEN_FEATURE: &str = "unbounded_depth";
