@@ -28,8 +28,6 @@ pub const SCHEMA: &str = "ryeos.read.authority-log/v1";
 /// The capability this read requires, and the one a body read is judged for
 /// at each party's ownership.
 pub const CAPABILITY: &str = "ryeos.execute.service.authority-log/read";
-/// The most envelopes one answer carries.
-const MAX_LIMIT: usize = 1000;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,34 +68,87 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> HandlerResult<Value> {
     ctx.require_verified()?;
-    let limit = req.limit.unwrap_or(MAX_LIMIT);
-    if limit == 0 || limit > MAX_LIMIT {
-        return Err(typed_refusal(
-            "authority_log_limit_out_of_range",
-            400,
-            format!("limit must be between 1 and {MAX_LIMIT}"),
-        ));
-    }
+    let bound = item_max_items(&state)?;
     let from = req.from.unwrap_or(1);
     tokio::task::spawn_blocking(move || {
         let log = AuthorityLog::open_read(&state.config.app_root, state.identity.verifying_key())
             .map_err(internal)?;
-        answer(&log, from, limit, ctx.caller_grant.as_ref(), &ctx.scopes)
+        answer(
+            &log,
+            from,
+            req.limit,
+            bound,
+            ctx.caller_grant.as_ref(),
+            &ctx.scopes,
+        )
     })
     .await
     .map_err(|error| HandlerError::Internal(format!("authority log read task failed: {error}")))?
 }
 
+/// The most envelopes one answer carries: the signed service item's
+/// `disclosure.max_items`, the bound its result is shaped by.
+fn item_max_items(state: &AppState) -> HandlerResult<usize> {
+    let plan_ctx = ryeos_engine::contracts::PlanContext {
+        logical_project: ryeos_engine::contracts::LogicalProject::Absent(
+            ryeos_engine::contracts::LogicalProjectAbsence::Projectless,
+        ),
+        requested_by: ryeos_engine::contracts::EffectivePrincipal::Local(
+            ryeos_engine::contracts::Principal {
+                fingerprint: state.identity.principal_id(),
+                scopes: Vec::new(),
+            },
+        ),
+        project_context: ryeos_engine::contracts::ProjectContext::None,
+        subject_resolution_authority:
+            ryeos_engine::contracts::SubjectResolutionAuthority::Projectless,
+        current_site_id: "site:local".into(),
+        origin_site_id: "site:local".into(),
+        execution_hints: ryeos_engine::contracts::ExecutionHints::default(),
+        scheduled_fire: None,
+        validate_only: true,
+    };
+    let verified = ryeos_executor::executor::resolve_and_verify(
+        &state.engine,
+        &plan_ctx,
+        DESCRIPTOR.service_ref,
+        Some("service"),
+    )
+    .map_err(internal)?;
+    max_items_of(verified.resolved.metadata.extra.get("disclosure"))
+}
+
+/// The `max_items` bound a service item's disclosure block declares (its
+/// default when the block names none).
+fn max_items_of(disclosure: Option<&Value>) -> HandlerResult<usize> {
+    let bounds = match disclosure {
+        Some(block) => ryeos_node_runtime::disclosure::ServiceDisclosure::parse(block)
+            .map_err(internal)?
+            .bounds(),
+        None => Default::default(),
+    };
+    Ok(usize::try_from(bounds.max_items).unwrap_or(usize::MAX))
+}
+
 /// The answer for a caller holding `grant` and `scopes`: the head, every
-/// envelope from `from` (at most `limit`), and each body the one check lets
-/// the caller read.
+/// envelope from `from` (at most `limit`, which may not pass `bound`), and
+/// each body the one check lets the caller read.
 fn answer(
     log: &AuthorityLog,
     from: u64,
-    limit: usize,
+    limit: Option<usize>,
+    bound: usize,
     grant: Option<&CallerGrant>,
     scopes: &[String],
 ) -> HandlerResult<Value> {
+    let limit = limit.unwrap_or(bound);
+    if limit == 0 || limit > bound {
+        return Err(typed_refusal(
+            "authority_log_limit_out_of_range",
+            400,
+            format!("limit must be between 1 and {bound}, the service's max_items"),
+        ));
+    }
     let Some(fetched) = log.fetch_from(from) else {
         return Err(typed_refusal(
             "authority_log_unsigned",
