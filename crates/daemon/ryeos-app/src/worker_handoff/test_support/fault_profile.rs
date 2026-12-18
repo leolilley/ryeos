@@ -119,6 +119,7 @@ pub fn assert_equals_matrix(profile: &FaultProfile) -> Result<()> {
 /// The data file the matrix implies, as YAML. With
 /// `RYEOS_PRINT_FAULT_PROFILE=1 cargo test -p ryeos-app --lib fault_profile -- --nocapture`
 /// the equality test prints it first, to regenerate the file after a matrix change.
+#[cfg(test)]
 fn generated_profile_yaml() -> String {
     let points: Vec<Value> = HANDOFF_ACCEPTANCE_MATRIX
         .iter()
