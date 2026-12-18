@@ -269,6 +269,10 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
         &ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path(),
     )
     .unwrap();
+    let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+        &ryeos_node_runtime::state_lock::default_lock_path(&state),
+    )
+    .unwrap();
     // The check runs after the bundles are installed: `full` is installed
     // by now, and a role no bundle provides is refused by name.
     let first = |roles: Option<&ryeos_node_runtime::node_policy::generation::GenesisRoles>| {
@@ -280,6 +284,8 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
             holder_key: &operator.verifying_key(),
             holder_custody: KeyCustody::NodeVolumeFile,
             extra_holders: &[],
+            state_lock: &state_lock,
+            envelope_window_secs: 86_400,
         })
     };
     let unknown = ryeos_node_runtime::node_policy::generation::GenesisRoles {
@@ -295,6 +301,34 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
         node: "node-own".to_owned(),
     };
     first(Some(&known)).expect("the installed roles are accepted, and the same genesis kept");
+}
+
+#[test]
+fn a_first_init_writes_one_log_entry_per_genesis_grant() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+        .unwrap()
+        .expect("a genesis");
+    let log =
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.verifying_key())
+            .unwrap();
+    let subjects: Vec<_> = log
+        .entries()
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry.envelope.kind, genesis::GENESIS_GRANT_KIND);
+            let body = entry.body.as_ref().expect("a kept body");
+            assert_eq!(body.actor, genesis.node.identity);
+            body.subject.clone().expect("a subject")
+        })
+        .collect();
+    let mut expected = vec![genesis.node.identity.clone()];
+    expected.extend(genesis.holders.iter().map(|holder| holder.identity.clone()));
+    assert_eq!(subjects, expected);
+    assert_eq!(log.head().unwrap().body.seq, expected.len() as u64);
 }
 
 #[test]

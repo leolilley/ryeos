@@ -18,6 +18,7 @@ pub mod handler_error;
 pub mod handlers;
 pub mod machine_declaration;
 pub mod maintenance;
+pub mod maintenance_park;
 pub mod objects_read_scope;
 pub mod operator_socket;
 pub mod owner_resolvers;
