@@ -1856,6 +1856,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: events/replay
   gap: none
@@ -1884,6 +1885,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: external-content/accept-qualification-testimony
   gap: none
