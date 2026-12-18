@@ -8,7 +8,6 @@
 //! judged on its own, so the caller receives the events (and the cost) of the
 //! threads its scope reaches: a scope-any holder sees the whole chain.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -63,22 +62,7 @@ pub async fn handle(
     // events and the cost of the threads its scope reaches.
     let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
     let every = scope == OwnerFilter::Every;
-    let reaches = |thread_id: &str| -> Result<bool, HandlerError> {
-        let Some(detail) = state
-            .state_store
-            .get_thread(thread_id)
-            .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
-        else {
-            return Ok(false);
-        };
-        let owner = ryeos_app::record_owner::thread_owner(
-            &state,
-            &detail.chain_root_id,
-            &detail.thread_id,
-        )?;
-        Ok(scope.admits(owner.as_ref()))
-    };
-    let admits = |thread_id: &str| reaches(thread_id).unwrap_or(false);
+    let admits = |thread_id: &str| scope.reaches_thread(&state, thread_id).unwrap_or(false);
     let filter = ThreadFilter { admits: &admits };
 
     // Deep-watch summary: the chain's status plus its usage totals (the
@@ -103,26 +87,7 @@ pub async fn handle(
     // caller's scope reaches that thread's owner. `next_cursor` comes from the
     // unfiltered page, so the cursor advances over events the caller may not
     // see.
-    let events = if every {
-        result.events
-    } else {
-        let mut visible: HashMap<String, bool> = HashMap::new();
-        let mut kept = Vec::with_capacity(result.events.len());
-        for event in result.events {
-            let reached = match visible.get(&event.thread_id) {
-                Some(reached) => *reached,
-                None => {
-                    let reached = reaches(&event.thread_id)?;
-                    visible.insert(event.thread_id.clone(), reached);
-                    reached
-                }
-            };
-            if reached {
-                kept.push(event);
-            }
-        }
-        kept
-    };
+    let events = scope.retain_events(&state, result.events)?;
 
     Ok(serde_json::json!({
         "events": events,

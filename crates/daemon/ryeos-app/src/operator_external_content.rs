@@ -18,6 +18,25 @@ use crate::handler_context::HandlerContext;
 use crate::state::AppState;
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
 
+/// The key a call on node-wide external content acts as. Such a call reaches
+/// every owner's content, so the gate must have admitted every capability
+/// the service required at scope any. A browser seat never does: the
+/// capability names it was minted with carry no owner scope.
+pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
+    context
+        .require_verified()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    if context.has_seat_reader() || !context.gate_reaches_every_owner() {
+        return Err(crate::handler_error::typed_refusal(
+            "scope_any_required",
+            403,
+            "this action needs the service's capability at scope any",
+        )
+        .into());
+    }
+    Ok(context.fingerprint.clone())
+}
+
 pub mod candidate_program;
 pub mod consumer_qualification_context;
 pub mod content_qualification;
