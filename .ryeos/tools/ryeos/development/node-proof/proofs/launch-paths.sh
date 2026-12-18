@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T02:25:04Z:96700c03c3591e1e6f8c095d3899b27475cfc65cad0e06ff73761b30b9d06a7c:9AcvC36rMEn3z9hFG9jiWULvqa5TKrIos9i0km3ZAWM27bkADKStm6Jzv66IGPWXyDYBLrgQ38Atsjg6B0D+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T03:27:39Z:a8c44c6c41264c18bb47a845a17a3538f196e40512d0c85f719a6b5fe5d2864e:sz5FvlggiY87cptMqF5jf5ntMCesYObz5V6akKwsAuiIv2B0sVKtIm9QMyZo+wupEP58Lm7aTtvlR3IGVVMrAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -22,8 +22,8 @@
 #                 terminal status (never left running or claimed), and a new
 #                 launch by launcher still runs;
 #   route         an `auth: none` launch route (route principal, no grant) of
-#                 an installed bundle launches the directive with its `model`
-#                 bound to a second directive; with the bound directive outside
+#                 an installed bundle launches a directive with no model block
+#                 whose `model` is bound to a second directive; with the bound directive outside
 #                 the route's sealed capability list the launch is refused
 #                 ref_binding_unauthorized naming the binding, and a route
 #                 whose list carries it launches to completion.
@@ -140,13 +140,22 @@ model:
 ---
 Answer briefly.
 MD
+cat >"$project/.ryeos/directives/launchpaths/behave.md" <<'MD'
+---
+name: behave
+category: "launchpaths"
+description: "launch paths proof behaviour, modelled by its binding"
+---
+Answer briefly.
+MD
 printf 'name: launch-paths-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
 rc=0
 (cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
     tool:launchpaths/sleep tool:launchpaths/echo config:ryeos-runtime/model_routing \
-    directive:launchpaths/run directive:launchpaths/model --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
+    directive:launchpaths/run directive:launchpaths/model directive:launchpaths/behave --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
 note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-300) $(tail -c 300 "$work/sign.err")"
 ((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
+[[ -f "$project/.ryeos/manifest.yaml" ]] || printf 'name: launch-paths-proof\n' >"$project/.ryeos/manifest.yaml"
 
 # The model: the first reply calls the project's echo tool, the second
 # closes the directive thread, the third answers its continuation, the rest
@@ -172,7 +181,7 @@ note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
 tool="ryeos/core/identity/public_key"
 reads="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list"
 services="$reads,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
-launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.read.project.live"
+launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 make_key launcher
 make_key bare
 member_role "$launches,$services"
@@ -183,6 +192,25 @@ op authorize-client --custody file --public-key "$(public_key_b64 bare)" \
     --scopes "$reads" --label launch-paths-bare >"$work/bare.grant.json" 2>"$work/bare.grant.err" \
     || { note "FAIL grant for bare: $(tail -c 400 "$work/bare.grant.err")"; exit 1; }
 note "bare granted: $(tr -d '\n' <"$work/bare.grant.json" | cut -c1-300)"
+# The project is a checkout registered to launcher's own identity, so the
+# key may run it live (the node registers it while stopped).
+launcher_pid="$(python3 -I - "$launcher_fp" <<'PY'
+import hashlib, json, sys
+fp = sys.argv[1].removeprefix("fp:")
+solo = json.dumps({"key_fingerprint": fp, "kind": "key", "schema": "ryeos/principal-inception/v1"}, separators=(",", ":"))
+print("pid:v1:" + hashlib.sha256(solo.encode()).hexdigest())
+PY
+)"
+register_project() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" project register "$project" --owner "$launcher_pid" \
+        --app-root "$app_root" --json >"$work/register-project.out" 2>"$work/register-project.err" </dev/null
+}
+if stopped register_project; then
+    note "project registered to launcher's identity $launcher_pid: $(tr -d '\n' <"$work/register-project.out" | cut -c1-200)"
+else
+    note "FAIL registering the project to launcher: $(tail -c 400 "$work/register-project.err")"
+    exit 1
+fi
 launched=()
 
 as_cli() { # NAME ARGS...: the CLI as NAME's key
@@ -229,11 +257,17 @@ wait_terminal() { # NAME THREAD SECONDS: the terminal status, or the last seen
 
 # 1. request
 rc=0
-as_cli launcher execute "tool:$tool" --no-project --no-stream >"$work/req.out" 2>"$work/req.err" || rc=$?
-note "launcher request: exit $rc; $(head -c 300 "$work/req.out" | tr -d '\n')"
+as_cli launcher execute "tool:$tool" --no-project --async --no-stream >"$work/req.out" 2>"$work/req.err" || rc=$?
+note "launcher request: exit $rc; $(head -c 300 "$work/req.out" | tr -d '\n') $(tail -c 300 "$work/req.err" | tr -d '\n')"
 req_thread="$(thread_id_in "$work/req.out")"
-((rc == 0)) && pass "request: launcher ($launcher_fp) runs tool:$tool under its grant, thread ${req_thread:-unnamed}" \
-    || fail_check "request: launcher refused: $(tail -c 400 "$work/req.err")"
+if ((rc == 0)) && [[ -n "$req_thread" ]]; then
+    status="$(wait_terminal launcher "$req_thread" 120)"
+    [[ "$status" == completed ]] \
+        && pass "request: launcher ($launcher_fp) ran tool:$tool under its grant, thread $req_thread completed" \
+        || fail_check "request: thread $req_thread status $status"
+else
+    fail_check "request: launcher refused: $(tail -c 400 "$work/req.err")"
+fi
 [[ -z "$req_thread" ]] || launched+=("request:$req_thread")
 
 # 2. callback child, 3. continuation
@@ -272,8 +306,8 @@ else
 fi
 rc=0
 as_cli bare execute "tool:$tool" --no-project --no-stream >"$work/bare.out" 2>"$work/bare.err" || rc=$?
-if ((rc != 0)) && grep -q 'capability_missing' "$work/bare.out" "$work/bare.err"; then
-    pass "request: bare refused capability_missing ($(tail -c 240 "$work/bare.err" | tr -d '\n'))"
+if ((rc != 0)) && grep -qE 'capability_missing|missing_required_capability' "$work/bare.out" "$work/bare.err"; then
+    pass "request: bare refused naming the capability ($(tail -c 240 "$work/bare.err" | tr -d '\n'))"
 else
     fail_check "request: bare exit $rc, want capability_missing: $(tail -c 400 "$work/bare.err")"
 fi
@@ -382,13 +416,13 @@ route_file() { # NAME CAPABILITY...: an auth none launch route lending CAPABILIT
     {
         printf 'id: %s/%s\npath: /%s/%s\nmethods:\n  - POST\nauth: none\n' "$routes_bundle" "$name" "$routes_bundle" "$name"
         printf 'request:\n  body: json\nlimits:\n  body_bytes_max: 4096\n  timeout_ms: 30000\n  concurrent_max: 4\n'
-        printf 'response:\n  mode: launch\n  source_config:\n    item_ref: directive:launchpaths/run\n'
+        printf 'response:\n  mode: launch\n  source_config:\n    item_ref: directive:launchpaths/behave\n'
         printf '    ref_bindings:\n      model: directive:launchpaths/model\n    project_path: %s\n' "$project"
         printf 'authority:\n  capabilities:\n'
         printf '    - "%s"\n' "$@"
     } >"$bundle_dir/.ryeos/node/routes/$name.yaml"
 }
-route_profile=(ryeos.read.project.live ryeos.write.project.live ryeos.use.vault.operator ryeos.execute.directive.launchpaths/run 'ryeos.execute.tool.launchpaths/*')
+route_profile=(ryeos.read.project.live ryeos.write.project.live ryeos.use.vault.operator ryeos.execute.directive.launchpaths/behave)
 route_file narrow "${route_profile[@]}"
 route_file covered "${route_profile[@]}" ryeos.execute.directive.launchpaths/model
 chmod 0644 "$bundle_dir/.ryeos/manifest.yaml" "$bundle_dir/.ryeos/node/routes/"*.yaml
