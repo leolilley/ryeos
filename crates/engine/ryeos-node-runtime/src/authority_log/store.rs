@@ -42,7 +42,7 @@ impl AuthorityLog {
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
         let dir = authority_log_dir(app_root);
-        let mut log = Self::load(app_root, &dir, &node_key.verifying_key(), true)?;
+        let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         if log.last_seq() > head_seq {
             log.write_head(node_key, envelope_window_secs, now)?;

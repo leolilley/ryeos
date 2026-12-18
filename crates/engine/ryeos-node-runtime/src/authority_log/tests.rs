@@ -66,7 +66,7 @@ impl Node {
     }
 
     fn vk(&self) -> lillux::crypto::PublicKey {
-        self.key.verifying_key()
+        self.key.public_key()
     }
 }
 
@@ -178,7 +178,7 @@ fn a_head_another_key_signed_does_not_verify() {
     let pin = Pin::of(log.head().unwrap());
     let stranger = lillux::crypto::signing_key_from_seed(&[9; 32]);
     assert!(matches!(
-        check(&pin, &log.fetch_from(1).unwrap(), &stranger.verifying_key()),
+        check(&pin, &log.fetch_from(1).unwrap(), &stranger.public_key()),
         PinCheck::Unverifiable(_)
     ));
 }
