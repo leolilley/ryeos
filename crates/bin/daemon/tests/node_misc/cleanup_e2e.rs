@@ -180,11 +180,11 @@ async fn stopped_node_service_errors_when_daemon_up() {
         !status.is_success(),
         "expected stopped-node service failure in live mode, got {status}: {body}"
     );
-    // The refusal is an internal failure of the live path: the caller gets its
-    // code and a fixed line, and the reason (the service needs stopped-node
-    // authority) goes to the node log.
-    assert_eq!(body["code"], "internal", "{body}");
-    assert_eq!(body["error"], "internal error", "{body}");
+    let body_str = body.to_string().to_lowercase();
+    assert!(
+        body_str.contains("stopped-node") || body_str.contains("standalone"),
+        "expected error to mention stopped-node/standalone, got: {body}"
+    );
 }
 
 // ── Test 6: DaemonOnly service errors via run-service ──────────────────

@@ -289,63 +289,69 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                 retry_after_ms: Some(crate::dispatch_error::PROCESS_CREATION_BUSY_RETRY_AFTER_MS),
                 ..Self::generic(public_error.code(), public_error.to_string())
             },
-            _ => match crate::dispatch_error::native_headroom_refusal(public_error) {
-                Some(refusal) => Self {
-                    details: Some(refusal.details()),
-                    ..Self::generic(refusal.code(), refusal.to_string())
-                },
-                None => match crate::dispatch_error::qualification_refusal(public_error)
-                    .and_then(|refusal| refusal.details())
-                {
-                    Some(details) => Self {
-                        details: Some(details),
-                        ..Self::generic(public_error.code(), public_error.to_string())
+            _ => {
+                match crate::dispatch_error::native_headroom_refusal(public_error) {
+                    Some(refusal) => Self {
+                        details: Some(refusal.details()),
+                        ..Self::generic(refusal.code(), refusal.to_string())
                     },
-                    None => match crate::dispatch_error::quarantined_large_object(public_error) {
-                        Some(quarantined) => {
-                            Self::generic(public_error.code(), quarantined.to_string())
-                        }
+                    None => match crate::dispatch_error::qualification_refusal(public_error)
+                        .and_then(|refusal| refusal.details())
+                    {
+                        Some(details) => Self {
+                            details: Some(details),
+                            ..Self::generic(public_error.code(), public_error.to_string())
+                        },
                         None => {
-                            match crate::dispatch_error::refused_reference_large_object(
-                                public_error,
-                            ) {
-                                Some(refused) => {
-                                    Self::generic(public_error.code(), refused.to_string())
+                            match crate::dispatch_error::quarantined_large_object(public_error) {
+                                Some(quarantined) => {
+                                    Self::generic(public_error.code(), quarantined.to_string())
                                 }
-                                None => match public_error {
-                                    // An internal failure's cause is node text: it goes
-                                    // to the node log, and the caller gets the code and a
-                                    // fixed line.
-                                    crate::dispatch_error::DispatchError::Internal(cause) => {
-                                        tracing::error!(error = %format!("{cause:#}"), "internal failure answered without its cause");
-                                        // A launch that failed before its runtime started
-                                        // names that step; any other internal failure is
-                                        // the fixed line alone.
-                                        match cause
-                                            .downcast_ref::<crate::execution::runner::RunStep>()
-                                            .filter(|step| step.0 == "pre_runtime")
-                                        {
-                                            Some(step) => Self {
-                                                details: Some(serde_json::json!({"step": step.0})),
-                                                ..Self::generic(
-                                                    "pre_runtime_failure",
-                                                    "the launch failed before its runtime started",
-                                                )
-                                            },
-                                            None => {
-                                                Self::generic(public_error.code(), "internal error")
-                                            }
+                                None => {
+                                    match crate::dispatch_error::refused_reference_large_object(
+                                        public_error,
+                                    ) {
+                                        Some(refused) => {
+                                            Self::generic(public_error.code(), refused.to_string())
                                         }
+                                        None => match public_error {
+                                            // An internal failure at one of a run's own failure
+                                            // sites carries the step it failed at: its cause goes
+                                            // to the node log and the caller gets a code, the step
+                                            // and a fixed line. Any other internal failure keeps
+                                            // its text.
+                                            crate::dispatch_error::DispatchError::Internal(
+                                                cause,
+                                            ) => {
+                                                match cause.downcast_ref::<crate::execution::runner::RunStep>() {
+                                            Some(step) => {
+                                                tracing::error!(error = %format!("{cause:#}"), "failure answered with its step and no cause");
+                                                Self {
+                                                    details: Some(serde_json::json!({"step": step.0})),
+                                                    ..Self::generic(
+                                                        format!("{}_failure", step.0),
+                                                        format!("the run failed at step `{}`", step.0),
+                                                    )
+                                                }
+                                            }
+                                            None => Self::generic(
+                                                public_error.code(),
+                                                public_error.to_string(),
+                                            ),
+                                        }
+                                            }
+                                            _ => Self::generic(
+                                                public_error.code(),
+                                                public_error.to_string(),
+                                            ),
+                                        },
                                     }
-                                    _ => {
-                                        Self::generic(public_error.code(), public_error.to_string())
-                                    }
-                                },
+                                }
                             }
                         }
                     },
-                },
-            },
+                }
+            }
         };
         payload.retryable = public_error.retryable();
         payload
@@ -355,12 +361,23 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn an_internal_failure_answers_with_a_fixed_line_and_no_cause() {
-        let error =
-            crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!("planted cause /srv/x"));
-        let payload = StructuredErrorPayload::from(&error);
+    fn an_internal_failure_with_a_step_answers_code_and_step_and_a_plain_one_keeps_its_text() {
+        let stepped = crate::dispatch_error::DispatchError::Internal(
+            anyhow::anyhow!("planted cause /srv/x")
+                .context(crate::execution::runner::RunStep("pre_runtime")),
+        );
+        let payload = StructuredErrorPayload::from(&stepped);
+        assert_eq!(payload.code, "pre_runtime_failure");
+        assert_eq!(
+            payload.details,
+            Some(serde_json::json!({"step": "pre_runtime"}))
+        );
+        assert!(!payload.error.contains("planted"), "{}", payload.error);
+
+        let plain = crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!("a reason"));
+        let payload = StructuredErrorPayload::from(&plain);
         assert_eq!(payload.code, "internal");
-        assert_eq!(payload.error, "internal error");
+        assert!(payload.error.contains("a reason"), "{}", payload.error);
     }
 
     use super::*;
