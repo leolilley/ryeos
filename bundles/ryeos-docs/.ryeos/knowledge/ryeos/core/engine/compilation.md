@@ -1,5 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:57Z:fcda15599148214b3aa7d9aa41497773e6209a69534255aeed4b4bded82ba1fa:ed25519.AmC2YlITxBmtlyRXYY4Z/BIha8z64jvOL/TppURDKlPL7+OyRLY3yIgEBnrw9mu/nvetVFmvJuj1M0Ijh8XwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
-# ryeos:signed:2026-06-07T05:37:38Z:a729eb2a41f2fb70cf13c52c86377f9ae66179b4fd3c88bfcad59450ea426794:Xkv/F3+53OFxqXdq1ZndG8cg8q+ZHLx8kI732/mtVtvb/CWKdz9QAWQrp2aot5CT1U1rKFPXHD/PQPvXmLn+CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+<!-- ryeos:signed:2026-12-18T17:25:04Z:5cf525c63b5f522084c76e0101fcc6c5e4c30e0bf2bbb53a8252803034bc8b05:ed25519.oVTyVrA2Ozt5k93t+gh/nHAzizzolGYnpIR82/ddxhIquhhAZQzNrX3jVHcjOyDdnzzdSg0DUIzuXlTVlAAxBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, compilation, compose, handlers, plan-builder]
