@@ -318,7 +318,24 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                                     // fixed line.
                                     crate::dispatch_error::DispatchError::Internal(cause) => {
                                         tracing::error!(error = %format!("{cause:#}"), "internal failure answered without its cause");
-                                        Self::generic(public_error.code(), "internal error")
+                                        // A launch that failed before its runtime started
+                                        // names that step; any other internal failure is
+                                        // the fixed line alone.
+                                        match cause
+                                            .downcast_ref::<crate::execution::runner::RunStep>()
+                                            .filter(|step| step.0 == "pre_runtime")
+                                        {
+                                            Some(step) => Self {
+                                                details: Some(serde_json::json!({"step": step.0})),
+                                                ..Self::generic(
+                                                    "pre_runtime_failure",
+                                                    "the launch failed before its runtime started",
+                                                )
+                                            },
+                                            None => {
+                                                Self::generic(public_error.code(), "internal error")
+                                            }
+                                        }
                                     }
                                     _ => {
                                         Self::generic(public_error.code(), public_error.to_string())

@@ -222,6 +222,8 @@ async fn a_pre_runtime_fault_stores_a_code_and_a_step_and_no_cause() {
         .expect("post execute");
     assert!(!status.is_success(), "{status} {answer}");
     assert_no_planted_text(&answer);
+    assert_eq!(answer["code"], "pre_runtime_failure", "{answer}");
+    assert_eq!(answer["details"]["step"], "pre_runtime", "{answer}");
 
     let thread_id = newest_thread_id(&h).await;
     let (_, thread) = h
@@ -230,6 +232,7 @@ async fn a_pre_runtime_fault_stores_a_code_and_a_step_and_no_cause() {
         .expect("threads/get");
     assert_no_planted_text(&thread);
     let error = &thread["result"]["result"]["error"];
+    assert_eq!(error["code"], "pre_runtime_failure", "{thread}");
     assert_eq!(error["step"], "pre_runtime", "{thread}");
     assert!(error.get("message").is_none(), "{thread}");
     let reason = diagnostics_reason(&h, &thread_id)

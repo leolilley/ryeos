@@ -911,6 +911,7 @@ fn settle_unattached_runtime(
     error: anyhow::Error,
     how: UnattachedSettlement,
 ) -> anyhow::Error {
+    let failed = matches!(how, UnattachedSettlement::Failed);
     let settlement = (|| -> Result<()> {
         // Shutdown owns recovery once attachment admission closes. An active
         // request must not erase the coordinator's retained obligations.
@@ -986,6 +987,13 @@ fn settle_unattached_runtime(
         }
         Ok(())
     })();
+    // The answer names the step the launch failed at; the cause stays in the
+    // chain for the typed arms and the node log.
+    let error = if failed {
+        error.context(super::super::runner::RunStep("pre_runtime"))
+    } else {
+        error
+    };
     match settlement {
         Ok(()) => error,
         Err(cleanup) => error.context(format!(
