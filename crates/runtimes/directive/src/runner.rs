@@ -12137,7 +12137,7 @@ mod tests {
         store.push("cognition_in", json!({"turn": 1, "purpose": "turn"}));
         store.push(
             "cognition_out",
-            json!({"turn": 1, "parts": [], "finish": "stop"}),
+            json!({"turn": 1, "parts": [], "finish": "stop", "provider_accounting": {"replayed_from": "ab".repeat(32)}}),
         );
         store.push_input(
             &ryeos_runtime::CognitionInput::text("harness", "answer or call").with_kind(&kind),
@@ -12145,7 +12145,7 @@ mod tests {
         store.push("cognition_in", json!({"turn": 2, "purpose": "turn"}));
         store.push(
             "cognition_out",
-            json!({"turn": 2, "parts": [{"type": "text", "text": "the answer"}], "finish": "stop"}),
+            json!({"turn": 2, "parts": [{"type": "text", "text": "the answer"}], "finish": "stop", "provider_accounting": {"replayed_from": "ab".repeat(32)}}),
         );
         runner.empty_correction_carried = true;
         kind
