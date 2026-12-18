@@ -112,6 +112,10 @@ Known gaps in this release: the start failure for old bundles does not name this
 
 Every sentence a client draws about a signature now comes from one signed entry, `config:ryeos/ui/signature-wording`, served with the node capability wording under `signature`. The provenance line reads `signed by a key this node labels <label> (<key>)` for a key the node's trust registry labels, and `signed by key <key>` for one it does not; the label is the node's own, not a name the key's holder chose. A guard test fails a client or UI source that carries its own signature sentence.
 
+## Answered corrections in the timeline
+
+The thread timeline now draws a run's empty-reply correction as one entry that reads `carried` until the run records that it stopped carrying it, then `answered`. The record is new in this release, so a thread recorded before it shows its answered corrections as `carried`; there is no backfill.
+
 ## Node status exit
 
 `ryeos node status` now exits non-zero in two states, each with a stable `code` in `--json`: an uninitialized node (`node_not_initialized`) and a daemon that could not start (`daemon_start_failed`). Every other state, a stopped or starting node included, still exits zero. A script that treated every exit as success reads the code instead. Existing nodes need no step.
