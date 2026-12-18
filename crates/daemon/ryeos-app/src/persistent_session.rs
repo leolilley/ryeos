@@ -19,6 +19,10 @@ use ryeos_node_runtime::node_policy::sections::persistent_sessions::PersistentSe
 
 use ryeos_state::objects::{PersistentSessionLifecycleContract, PersistentSessionWireContract};
 
+mod park;
+
+pub use park::{ParkedExclusiveSessions, SessionParkRefusal};
+
 const IO_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STREAM_BACKLOG_EVENTS: usize = 128;
 const TERMINAL_STREAM_RETENTION_MS: u64 = 5 * 60 * 1_000;
@@ -2831,6 +2835,9 @@ struct PoolState {
     exclusive_starts_in_flight: usize,
     /// The stage of each exclusive start counted above, by session id.
     exclusive_start_stages: HashMap<String, AdmittedStartStageCell>,
+    /// Exclusive sessions an online GC is parking: a request for one of them
+    /// waits for the release instead of being refused as busy.
+    parked: std::collections::HashSet<String>,
     /// Once process-tree cleanup cannot be proved, the pool admits no further
     /// work in this daemon generation. Capacity must never be recycled while
     /// an old ownership unit may still exist.
@@ -3130,6 +3137,7 @@ impl PersistentSessionPool {
                 exclusive_notes: HashMap::new(),
                 exclusive_starts_in_flight: 0,
                 exclusive_start_stages: HashMap::new(),
+                parked: std::collections::HashSet::new(),
                 cleanup_unproved: None,
             }),
             changed: Condvar::new(),
@@ -3404,13 +3412,12 @@ impl PersistentSessionPool {
                 .ok_or_else(|| anyhow!("exclusive persistent session is not attached"))?;
             (Arc::clone(&entry.process), entry.contract.clone())
         };
-        if process
-            .leased
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            bail!("exclusive persistent session already has an active request");
-        }
+        self.lease_exclusive(
+            session_id,
+            &process,
+            absolute_deadline,
+            "exclusive persistent session already has an active request",
+        )?;
         if let Err(error) =
             require_resource_service_window(&process, contract.lifecycle.request_timeout_ms)
         {
@@ -3523,13 +3530,12 @@ impl PersistentSessionPool {
                 .ok_or_else(|| anyhow!("exclusive persistent session is not attached"))?;
             (Arc::clone(&entry.process), entry.contract.clone())
         };
-        if process
-            .leased
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            bail!("exclusive persistent session already has an active control request");
-        }
+        self.lease_exclusive(
+            session_id,
+            &process,
+            absolute_deadline,
+            "exclusive persistent session already has an active control request",
+        )?;
         if let Err(error) =
             require_resource_service_window(&process, contract.lifecycle.request_timeout_ms)
         {
@@ -6792,6 +6798,8 @@ fn spawn_idle_reaper(inner: Weak<PoolInner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod park_tests;
 
     #[test]
     fn manifest_initial_missing_budget_and_cancel_refuse_with_actual_mutex_held() {

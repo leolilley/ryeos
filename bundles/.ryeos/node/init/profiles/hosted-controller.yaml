@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T17:05:00Z:05333a4ddd2f4d776ecb1ca77e78073d3615d37af4952eed179f42f36765ac76:URE3k1YnCh27WRIDPFPkUCXZItKlV91eQurK5UUIRZpHAP9D9OELbbKYmlzSnRcYmE9bSFdaIaixn3ZMs4LCDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:47:46Z:21b988b5a3c61d9fd620962119c32fce9e2502abda750a9cea6a459c2a9d9e71:s9QI/ILwV6c0vMhyefrqOKELDpcYRSV7bdbKN5/CuDJYPg1KWwK2rG5YeN2UYsh4qy99bS43+yqfHbaL5W6EDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -263,7 +263,11 @@ policies:
       - image/webp
       - text/plain
   maintenance:
-    schema: 5
+    schema: 6
+    # How long one online-GC attempt waits for a live persistent session's
+    # turn to end, and how many attempts it makes before refusing, typed.
+    gc_park_wait_millis: 60000
+    gc_park_retries: 3
     # Process-scoped native envelopes for stopped-node maintenance, keyed by
     # operation class. A class absent here is refused.
     offline_native:
@@ -454,6 +458,16 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # The node's authority log keeps bodies body_retention_days; envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
   # Which key storage satisfies each key role and each named workload. A host
   # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
   # secret in the host platform's secret store) and memory_only; a role whose

@@ -557,7 +557,9 @@ mod tests {
         .unwrap();
     }
 
-    const POLICY: &str = r#"schema: 5
+    const POLICY: &str = r#"schema: 6
+gc_park_wait_millis: 60000
+gc_park_retries: 3
 offline_native: {}
 remote_offline_operations: []
 offline_reset: null
@@ -811,11 +813,13 @@ schedules:
         write_operator_schedule(&node_dir, &id, "operator-job");
 
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         apply_maintenance_schedules(&node_dir, &id, &trust, &empty).unwrap();
 
@@ -836,11 +840,13 @@ schedules:
         let id = identity();
         let trust = trust_store(&id);
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
 
         apply_maintenance_schedules(&node_dir, &id, &trust, &empty).unwrap();
@@ -865,11 +871,13 @@ schedules:
         let id = identity();
         let trust = trust_store(&id);
         let empty = NodeMaintenancePolicy {
-            schema: 5,
+            schema: 6,
             offline_reset: None,
             offline_native: Default::default(),
             schedules: Vec::new(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         let schedules = node_dir.join("schedules");
 

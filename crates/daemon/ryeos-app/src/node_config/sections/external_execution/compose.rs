@@ -1943,6 +1943,8 @@ pub(crate) mod tests {
             .into_iter()
             .collect(),
             remote_offline_operations: Vec::new(),
+            gc_park_wait_millis: 60_000,
+            gc_park_retries: 3,
         };
         let execution =
             ryeos_node_runtime::node_policy::sections::execution::NodeExecutionAdmissionPolicy {
