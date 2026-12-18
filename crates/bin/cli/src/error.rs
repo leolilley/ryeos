@@ -304,6 +304,9 @@ impl CliError {
         {
             error["details"] = details.clone();
         }
+        if let Some(refusal) = self.daemon_refusal() {
+            error["details"] = refusal.details();
+        }
         serde_json::json!({ "error": error })
     }
 
@@ -357,7 +360,123 @@ impl CliError {
         {
             diagnostic = diagnostic.with_context(format!("HTTP status {status}"));
         }
+        if let Some(refusal) = self.daemon_refusal() {
+            for line in refusal.context_lines() {
+                diagnostic = diagnostic.with_context(line);
+            }
+        }
         diagnostic
+    }
+
+    /// The typed refusal a daemon answered with, read from the HTTP error
+    /// body: nothing is read out of any text that is not a JSON object.
+    fn daemon_refusal(&self) -> Option<DaemonRefusal> {
+        let (Self::Transport(CliTransportError::HttpError { status, body })
+        | Self::Dispatch(CliDispatchError::Transport(CliTransportError::HttpError {
+            status,
+            body,
+        }))) = self
+        else {
+            return None;
+        };
+        DaemonRefusal::read(*status, body)
+    }
+}
+
+/// A daemon's refusal as its HTTP error body states it: the status, the typed
+/// `code` when the body carries a valid one, the whole body, and, for a refusal
+/// the daemon passed on from a peer node (`remote_http_error`), the peer's own
+/// answer, which is the peer's refusal and not the daemon's.
+struct DaemonRefusal {
+    status: u16,
+    code: Option<String>,
+    body: serde_json::Value,
+    peer: Option<PeerRefusal>,
+}
+
+struct PeerRefusal {
+    url: Option<String>,
+    status: Option<u64>,
+    code: Option<String>,
+    body: serde_json::Value,
+}
+
+impl DaemonRefusal {
+    fn read(status: u16, body: &str) -> Option<Self> {
+        let body: serde_json::Value = serde_json::from_str(body).ok()?;
+        let object = body.as_object()?;
+        let valid_code = |value: Option<&serde_json::Value>| {
+            value
+                .and_then(serde_json::Value::as_str)
+                .filter(|code| is_snake_case_code(code))
+                .map(str::to_owned)
+        };
+        let code = valid_code(object.get("code"));
+        let peer = (code.as_deref() == Some("remote_http_error"))
+            .then(|| object.get("remote").and_then(serde_json::Value::as_object))
+            .flatten()
+            .map(|remote| PeerRefusal {
+                url: remote
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
+                status: remote.get("status").and_then(serde_json::Value::as_u64),
+                code: valid_code(remote.get("code")),
+                body: remote
+                    .get("body")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            });
+        Some(Self {
+            status,
+            code,
+            body,
+            peer,
+        })
+    }
+
+    /// The `details` of the `--json` error: the daemon's status, code and
+    /// body, and the peer's own status, code and body when a peer refused.
+    fn details(&self) -> serde_json::Value {
+        let mut details = serde_json::json!({
+            "http_status": self.status,
+            "daemon_body": self.body,
+        });
+        if let Some(code) = &self.code {
+            details["daemon_code"] = serde_json::Value::String(code.clone());
+        }
+        if let Some(peer) = &self.peer {
+            details["peer"] = serde_json::json!({
+                "url": peer.url,
+                "status": peer.status,
+                "code": peer.code,
+                "body": peer.body,
+            });
+        }
+        details
+    }
+
+    /// The text output's lines: the daemon's code, and the peer's refusal
+    /// named as the peer's.
+    fn context_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if let Some(peer) = &self.peer {
+            let mut line = String::from("refused by the peer node");
+            if let Some(url) = &peer.url {
+                line.push_str(&format!(" at {url}"));
+            }
+            if let Some(status) = peer.status {
+                line.push_str(&format!(": HTTP status {status}"));
+            }
+            if let Some(code) = &peer.code {
+                line.push_str(&format!(", code {code}"));
+            }
+            lines.push(line);
+        }
+        if let Some(code) = &self.code {
+            lines.push(format!("daemon code {code}"));
+        }
+        lines
     }
 }
 
@@ -674,6 +793,68 @@ mod tests {
         })
         .diagnostic();
         assert_eq!(diagnostic.context, ["HTTP status 500"]);
+    }
+
+    #[test]
+    fn a_daemon_refusal_shows_its_typed_code_and_body() {
+        let error = CliError::Transport(CliTransportError::HttpError {
+            status: 403,
+            body: r#"{"code":"capability_missing","error":"no grant"}"#.to_owned(),
+        });
+        let json = error.json_error();
+        assert_eq!(json["error"]["code"], "cli_daemon_request_failed");
+        assert_eq!(json["error"]["details"]["http_status"], 403);
+        assert_eq!(
+            json["error"]["details"]["daemon_code"],
+            "capability_missing"
+        );
+        assert_eq!(json["error"]["details"]["daemon_body"]["error"], "no grant");
+        assert!(json["error"]["details"].get("peer").is_none());
+        let diagnostic = error.diagnostic();
+        assert_eq!(
+            diagnostic.context,
+            ["HTTP status 403", "daemon code capability_missing"]
+        );
+        // The exit status is the transport's for that HTTP status.
+        assert_eq!(error.exit_code(), crate::exit::EX_NOPERM);
+        // A body that is not a JSON object adds nothing.
+        let plain = CliError::Transport(CliTransportError::HttpError {
+            status: 502,
+            body: "bad gateway".to_owned(),
+        });
+        assert!(plain.json_error()["error"].get("details").is_none());
+    }
+
+    #[test]
+    fn a_peer_refusal_is_shown_as_the_peers() {
+        let body = serde_json::json!({
+            "code": "remote_http_error",
+            "error": "pull: remote node returned HTTP 403",
+            "remote": {
+                "method": "POST",
+                "url": "https://peer.example/execute",
+                "status": 403,
+                "body": {"code": "peer_scope_missing"},
+                "code": "peer_scope_missing"
+            },
+            "retryable": false
+        });
+        let error = CliError::Transport(CliTransportError::HttpError {
+            status: 502,
+            body: body.to_string(),
+        });
+        let json = error.json_error();
+        let peer = &json["error"]["details"]["peer"];
+        assert_eq!(json["error"]["details"]["daemon_code"], "remote_http_error");
+        assert_eq!(peer["status"], 403);
+        assert_eq!(peer["code"], "peer_scope_missing");
+        assert_eq!(peer["url"], "https://peer.example/execute");
+        let context = error.diagnostic().context;
+        assert_eq!(
+            context[1],
+            "refused by the peer node at https://peer.example/execute: HTTP status 403, code peer_scope_missing"
+        );
+        assert_eq!(context[2], "daemon code remote_http_error");
     }
 
     #[test]
