@@ -7148,6 +7148,10 @@ pub async fn run_and_wait(
     let spawn_handle = task::spawn_blocking(move || {
         let _spawn_owner = wait_spawn_owner;
         let _spawn_workspace_lifeline = spawn_workspace_lifeline;
+        #[cfg(feature = "test-support")]
+        if let Some(text) = super::fault_injection::take(super::fault_injection::Site::Spawn) {
+            panic!("{text}");
+        }
         thread_lifecycle::spawn_item(thread_lifecycle::SpawnItemParams {
             state: &wait_spawn_state,
             engine: &engine,

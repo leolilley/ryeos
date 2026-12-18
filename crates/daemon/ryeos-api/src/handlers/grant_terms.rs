@@ -109,8 +109,17 @@ fn caller_live_holdings(
     state: &AppState,
     context: &HandlerContext,
 ) -> Result<(PrincipalId, Vec<ryeos_node_runtime::issuer_chain::Holding>), HandlerError> {
+    key_live_holdings(state, &context.fingerprint)
+}
+
+/// [`caller_live_holdings`] of the key `key` (bare hex or `fp:<hex>`), with
+/// no request: the identity it acts for and that identity's live holdings.
+fn key_live_holdings(
+    state: &AppState,
+    key: &str,
+) -> Result<(PrincipalId, Vec<ryeos_node_runtime::issuer_chain::Holding>), HandlerError> {
     use ryeos_node_runtime::issuer_chain::{IssuerRefusal, live_holdings};
-    let issuer = identity_of(state, &context.fingerprint)?;
+    let issuer = identity_of(state, key)?;
     let node_fingerprint = state.identity.fingerprint().to_owned();
     let mut source = ryeos_node_runtime::issuer_chain_source::DirectoryIssuerGrants::new(
         &state.config.authorized_keys_dir,
@@ -129,6 +138,29 @@ fn caller_live_holdings(
         Err(_) => Vec::new(),
     };
     Ok((issuer, held))
+}
+
+/// The conditions a grant passing each of `names` on at scope any through
+/// the key `key` carries: every condition of the key's identity's covering
+/// entries, as [`require_caller_holds`] collects them for a caller, read
+/// with no request. Used when an admission token's claim writes the grant
+/// its minting key passes on.
+pub(crate) fn conditions_key_passes_on(
+    state: &AppState,
+    key: &str,
+    names: &[String],
+) -> Result<Vec<ryeos_node_runtime::condition::Condition>, HandlerError> {
+    use ryeos_node_runtime::issuer_chain::conditions_passed_on;
+    let (_, held) = key_live_holdings(state, key)?;
+    let mut carried = Vec::new();
+    for name in names {
+        for condition in conditions_passed_on(&held, name) {
+            if !carried.contains(&condition) {
+                carried.push(condition);
+            }
+        }
+    }
+    Ok(carried)
 }
 
 /// A token or grant that gives `role` is minted only by a caller that holds

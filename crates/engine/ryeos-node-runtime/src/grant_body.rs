@@ -167,6 +167,27 @@ impl Issuance {
         self
     }
 
+    /// Passed on by `issuer` through its key `key` to the key that claimed
+    /// the admission token `evidence` names (`admission:<token hash prefix>`):
+    /// judged at use against what the minting key still holds, as any
+    /// passed-on grant is.
+    pub fn passed_on_by_token(issuer: PrincipalId, key: &str, evidence: String) -> Self {
+        Self {
+            evidence: Some(evidence),
+            ..Self::passed_on(issuer, key)
+        }
+    }
+
+    /// Whether this passed-on grant was written by the claim of an admission
+    /// token the issuer's key minted.
+    pub fn is_token_passed_on(&self) -> bool {
+        self.kind == IssueKind::PassedOn
+            && self
+                .evidence
+                .as_deref()
+                .is_some_and(|evidence| evidence.starts_with(TOKEN_EVIDENCE_PREFIX))
+    }
+
     /// Issued for the node by `issuer` under `evidence`.
     pub fn admission(issuer: PrincipalId, evidence: impl Into<String>) -> Self {
         Self {
@@ -265,10 +286,14 @@ impl Issuance {
                 "issued.evidence",
                 "is required on an admission",
             )),
-            (IssueKind::PassedOn, Some(_)) => Err(GrantFieldError::new(
-                "issued.evidence",
-                "is not stated on a passed-on grant",
-            )),
+            (IssueKind::PassedOn, Some(evidence))
+                if !evidence.starts_with(TOKEN_EVIDENCE_PREFIX) =>
+            {
+                Err(GrantFieldError::new(
+                    "issued.evidence",
+                    "is stated on a passed-on grant only when an admission token's claim wrote it",
+                ))
+            }
             (_, Some(evidence)) if !is_plain_text(evidence) => Err(GrantFieldError::new(
                 "issued.evidence",
                 "must be non-empty text with no control character",
@@ -280,9 +305,13 @@ impl Issuance {
 
 /// Whether a grant issued as `issued` may name the roles of `content`: a
 /// passed-on grant gives capabilities its issuer holds, and a role is not a
-/// capability, so it names none. The writer and the loader both ask.
+/// capability, so it names none. The one exception is the grant an
+/// admission token's claim writes: the token names a role its minter held
+/// entry by entry with leave to pass it on, and each entry of that role is
+/// judged at use against what the minting key still holds. The writer and
+/// the loader both ask.
 pub fn passes_on_no_role(issued: &Issuance, content: &GrantContent) -> bool {
-    issued.kind != IssueKind::PassedOn || content.roles.is_empty()
+    issued.kind != IssueKind::PassedOn || content.roles.is_empty() || issued.is_token_passed_on()
 }
 
 /// Everything a grant says about who holds it and what it gives.

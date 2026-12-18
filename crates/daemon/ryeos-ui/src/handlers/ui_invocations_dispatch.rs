@@ -365,7 +365,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = ingress.authorize(&state, &session, &producer)?;
+        let admitted = ingress.admit_ingress(&state, &session, &producer)?;
         match (
             bound.target.result_effect,
             presentation_operation_id.as_deref(),
@@ -548,7 +548,7 @@ pub async fn handle(input: Value, ctx: HandlerContext, state: Arc<AppState>) -> 
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let admitted = fresh.authorize(&state, &session, &producer)?;
+        let admitted = fresh.admit_ingress(&state, &session, &producer)?;
         return state
             .engine
             .with_checked_bundle_generation(|generation| -> Result<Value> {
