@@ -475,8 +475,6 @@ fn write_maintenance_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::EncodePrivateKey;
-    use rand::rngs::OsRng;
 
     fn identity() -> NodeIdentity {
         let tmp = tempfile::tempdir().unwrap();
@@ -490,7 +488,7 @@ mod tests {
     fn trust_store(identity: &NodeIdentity) -> ryeos_engine::trust::TrustStore {
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: identity.fingerprint().to_string(),
-            verifying_key: *identity.verifying_key(),
+            verifying_key: identity.verifying_key().clone(),
             label: Some("test".into()),
         }])
         .with_succession_chain(&[])
@@ -713,7 +711,7 @@ schedules:
                 .into_iter()
                 .map(|id| ryeos_engine::trust::TrustedSigner {
                     fingerprint: id.fingerprint().to_owned(),
-                    verifying_key: *id.verifying_key(),
+                    verifying_key: id.verifying_key().clone(),
                     label: None,
                 })
                 .collect(),
