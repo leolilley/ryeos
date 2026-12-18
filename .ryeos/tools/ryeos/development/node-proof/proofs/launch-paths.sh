@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T03:27:39Z:a8c44c6c41264c18bb47a845a17a3538f196e40512d0c85f719a6b5fe5d2864e:sz5FvlggiY87cptMqF5jf5ntMCesYObz5V6akKwsAuiIv2B0sVKtIm9QMyZo+wupEP58Lm7aTtvlR3IGVVMrAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T04:08:21Z:00af7f76eb3823a3db8f2cafce5af0a1a7a32fd94c08ae72d3b413d37f5f92f6:RPRiDNGvEjlsweDLApz/8vkbOOfl/l+n40jnB+J8fmjwEdp7qOpO59IaLYxod00rueD/HfxonLOvwVvMJK5rCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -126,7 +126,7 @@ model:
 requires:
   capabilities:
     declared:
-      - "ryeos.execute.tool.launchpaths/*"
+      - "ryeos.execute.tool.launchpaths/echo"
 ---
 Call the tool the model names, then report completion.
 MD
@@ -146,7 +146,7 @@ name: behave
 category: "launchpaths"
 description: "launch paths proof behaviour, modelled by its binding"
 ---
-Answer briefly.
+Behave for the route.
 MD
 printf 'name: launch-paths-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
 rc=0
@@ -464,16 +464,22 @@ if stopped install_routes; then
     else
         fail_check "route: narrow launch not refused ref_binding_unauthorized: ${refused_text:0:600}"
     fi
-    # covered: launches to completion.
+    # covered: accepted, and the launched directive reaches its bound model
+    # (the stub records the request carrying the primary's text). The route's
+    # thread belongs to the route, so no key here reads it.
     got="$(post_route covered)"
     note "route covered (principal route:$routes_bundle/covered): $got"
     printf '%s' "${got#* }" >"$work/covered.json"
     thread="$(thread_id_in "$work/covered.json")"
     if [[ "$got" == 202\ * && -n "$thread" ]]; then
-        status="$(wait_terminal operator "$thread" 240)"
-        [[ "$status" == completed ]] \
-            && pass "route: route:$routes_bundle/covered, whose sealed list carries the binding, launched thread $thread to completion; $(route_thread_text "$thread" | grep -o '"requested_by":"[^"]*"' | head -1)" \
-            || fail_check "route: covered thread $thread status $status: $(route_thread_text "$thread" | cut -c1-600)"
+        reached=0
+        for _ in $(seq 1 60); do
+            grep -q 'Behave for the route' "$record" && { reached=1; break; }
+            sleep 2
+        done
+        ((reached)) \
+            && pass "route: route:$routes_bundle/covered, whose sealed list carries the binding, launched thread $thread and it ran on its bound model (the model was asked)" \
+            || fail_check "route: covered thread $thread never reached its model in 120 s"
     else
         fail_check "route: covered launch not accepted: $got"
     fi
