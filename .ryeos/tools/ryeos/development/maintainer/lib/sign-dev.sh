@@ -63,7 +63,14 @@ sign_file() {
   # outside the hash: the hashed text is the body without those leading lines
   # of what follows the signature line.
   stamp_prefix="${prefix}ryeos:stamp:"
-  drop_leading_stamps() { awk -v pfx="$stamp_prefix" 'lead != 1 && index($0, pfx) == 1 { next } { lead = 1; print }'; }
+  # Count the leading stamp lines, then cut them with tail so the final line
+  # keeps (or lacks) its newline exactly as the file has it.
+  drop_leading_stamps() {
+    local text count
+    text="$(cat; printf x)"; text="${text%x}"
+    count="$(printf '%s' "$text" | awk -v pfx="$stamp_prefix" 'index($0, pfx) == 1 { n++; next } { exit } END { print n + 0 }')"
+    printf '%s' "$text" | tail -n +"$((count + 1))"
+  }
   hashed_tmp="$(mktemp)"
   if [[ "$after_shebang" == true ]] && head -n 1 "$body_tmp" | grep -q '^#!'; then
     { head -n 1 "$body_tmp"; tail -n +2 "$body_tmp" | drop_leading_stamps; } > "$hashed_tmp"
