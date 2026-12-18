@@ -198,13 +198,17 @@ pub fn write_genesis_grant(
 /// Write the grants `genesis` names: one for each holder's key, carrying
 /// `holder_rule` (the holder role's custody rule) and stating the custody the
 /// holder stated, and one for the node's own key. `holder_keys` gives each
-/// holder's public key, in the record's order.
+/// holder's public key, in the record's order. A grant for a key in `logged`
+/// (keys whose genesis entries the authority log already holds) that is
+/// already on disk is kept as written, so a resumed first run leaves the
+/// digests those entries name true.
 pub fn write_genesis_grants(
     authorized_keys_dir: &Path,
     genesis: &NodeGenesis,
     holder_keys: &[VerifyingKey],
     holder_rule: Option<&Condition>,
     node_key: &SigningKey,
+    logged: &[String],
 ) -> Result<()> {
     genesis.validate()?;
     if holder_keys.len() != genesis.holders.len() {
@@ -213,6 +217,11 @@ pub fn write_genesis_grants(
     std::fs::create_dir_all(authorized_keys_dir)
         .with_context(|| format!("create {}", authorized_keys_dir.display()))?;
     let now = lillux::time::iso8601_now();
+    let kept = |key: &VerifyingKey| {
+        let hex = ryeos_engine::trust::compute_fingerprint(key);
+        logged.contains(&format!("fp:{hex}"))
+            && authorized_keys_dir.join(format!("{hex}.toml")).is_file()
+    };
     for (holder, key) in genesis.holders.iter().zip(holder_keys) {
         let fingerprint = format!("fp:{}", ryeos_engine::trust::compute_fingerprint(key));
         if fingerprint != holder.key {
@@ -220,6 +229,9 @@ pub fn write_genesis_grants(
                 "genesis_invalid: the key given for holder {} is {fingerprint}",
                 holder.key
             );
+        }
+        if kept(key) {
+            continue;
         }
         write_genesis_grant(
             authorized_keys_dir,
@@ -231,6 +243,9 @@ pub fn write_genesis_grants(
             &now,
             None,
         )?;
+    }
+    if kept(&node_key.verifying_key()) {
+        return Ok(());
     }
     write_genesis_grant(
         authorized_keys_dir,
@@ -341,12 +356,19 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
         .app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/auth/authorized_keys");
+    let logged = logged_genesis_keys(
+        first.app_root,
+        first.state_lock,
+        first.node_key,
+        &first.log_retention,
+    )?;
     write_genesis_grants(
         &authorized_keys_dir,
         &genesis,
         &holders.iter().map(|(key, _)| *key).collect::<Vec<_>>(),
         holder_rule.as_ref(),
         first.node_key,
+        &logged,
     )?;
     write_genesis_log(
         first.app_root,
@@ -358,10 +380,42 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
     )
 }
 
+/// The keys whose genesis grant entries the authority log already holds: a
+/// first run that crashed after logging them resumes with their grants kept.
+fn logged_genesis_keys(
+    app_root: &Path,
+    state_lock: &ryeos_node_runtime::state_lock::StateLock,
+    node_key: &SigningKey,
+    retention: &ryeos_node_runtime::authority_log::trim::Retention,
+) -> Result<Vec<String>> {
+    let log = ryeos_node_runtime::authority_log::AuthorityLog::open(
+        app_root,
+        state_lock,
+        node_key,
+        retention,
+        unix_now()?,
+    )?;
+    Ok(log
+        .entries()
+        .iter()
+        .filter(|entry| entry.envelope.kind == GENESIS_GRANT_KIND)
+        .filter_map(|entry| entry.body.as_ref()?.act.get("key")?.as_str())
+        .map(str::to_owned)
+        .collect())
+}
+
+fn unix_now() -> Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .context("the clock is before 1970")?
+        .as_secs())
+}
+
 /// The authority log's first entries: one grant issue per genesis grant,
 /// the node's own first, each performed by the node, its `after` the digest
 /// of the grant file it issued. A resumed first run appends the entries a
-/// crash left out; a log whose entries are not a prefix of these is refused.
+/// crash left out; a log whose entries are not a prefix of these, or whose
+/// entries name a digest that is not the grant file's on disk, is refused.
 pub(super) fn write_genesis_log(
     app_root: &Path,
     state_lock: &ryeos_node_runtime::state_lock::StateLock,
@@ -371,10 +425,7 @@ pub(super) fn write_genesis_log(
     authorized_keys_dir: &Path,
 ) -> Result<()> {
     use ryeos_node_runtime::authority_log::{AuthorityLog, Body};
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .context("the clock is before 1970")?
-        .as_secs();
+    let now = unix_now()?;
     let mut expected = Vec::with_capacity(genesis.holders.len() + 1);
     for (identity, key, role) in std::iter::once((
         &genesis.node.identity,
@@ -404,16 +455,15 @@ pub(super) fn write_genesis_log(
     let is_prefix = held <= expected.len()
         && log.entries().iter().zip(&expected).all(|(entry, want)| {
             entry.envelope.kind == GENESIS_GRANT_KIND
-                && entry
-                    .body
-                    .as_ref()
-                    .is_some_and(|body| body.subject == want.subject && body.act == want.act)
+                && entry.body.as_ref().is_some_and(|body| {
+                    body.subject == want.subject && body.act == want.act && body.after == want.after
+                })
         });
     if !is_prefix {
         bail!(
             "authority_log_genesis_mismatch: the authority log holds {held} entries that are not \
-             the start of this node's genesis grants; a first run writes into an empty log or \
-             resumes its own"
+             the start of this node's genesis grants as their files stand; a first run writes \
+             into an empty log or resumes its own"
         );
     }
     for body in expected.into_iter().skip(held) {
