@@ -235,7 +235,7 @@ fn load_authorized_key_unjudged(
     )?
     .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
     Ok(AuthorizedKey {
-        public_key: grant.public_key,
+        public_key: grant.public_key.clone(),
         scopes: grant.gate_scopes(),
         principal_class: grant.principal_class,
         configured_origin_site_id: grant.configured_origin_site_id.clone(),
