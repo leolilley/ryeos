@@ -1,4 +1,4 @@
-//! Shared RyeOS local node lifecycle and bootstrap semantics.
+//! Shared ryeos local node lifecycle and bootstrap semantics.
 
 /// Owner token carried by the secure temporaries this crate publishes.
 pub(crate) const NODE_TEMP_PURPOSE: lillux::TempPurpose = lillux::TempPurpose::new("node");
@@ -9,6 +9,7 @@ pub mod bundle_set_apply;
 pub mod bundle_set_update;
 pub mod bundle_staging;
 pub mod capability_report;
+pub mod capability_report_depths;
 mod control;
 pub mod credential_backup;
 pub mod daemon_identity;
@@ -223,6 +224,21 @@ impl LocalLifecycleEnv {
 
     pub fn rpc_timeout(&self) -> Duration {
         Self::RPC_TIMEOUT
+    }
+
+    /// Call `method` on this node's operator socket (the first liveness
+    /// candidate) with the bounded RPC timeout.
+    pub async fn call_operator_socket(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        let socket = self
+            .uds_candidates()
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("the node names no operator socket"))?;
+        control::call(&socket, method, params, self.rpc_timeout()).await
     }
 
     /// Acquire the Lillux-pinned lifecycle lock guarding concurrent start and

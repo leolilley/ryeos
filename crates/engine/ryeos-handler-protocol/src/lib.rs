@@ -553,11 +553,23 @@ pub enum EffectiveValidateResponse {
     Valid {
         normalized: Value,
         effect_authorizations: Vec<ryeos_effect_contract::EffectAuthorizationProjection>,
+        /// Statically named callees of recorded nodes, for the engine to read
+        /// each callee's own declaration. Absent in older handler responses.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        recorded_callees: Vec<RecordedCallee>,
     },
     Invalid {
         code: String,
         message: String,
     },
+}
+
+/// One recorded node and the canonical ref of the item it calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordedCallee {
+    pub node: String,
+    pub callee_ref: String,
 }
 
 // ── Launch preparation ──────────────────────────────────────────
@@ -653,7 +665,7 @@ pub struct LaunchPrepareSuccess {
     pub execution_dependencies: BTreeMap<String, LaunchExecutionDependencyRequestWire>,
     // Do not add deferred/child execution contexts here. A launch preparer
     // describes the program this managed runtime is admitting now. Later
-    // child dispatches are ordinary RyeOS executions with their own resolved
+    // child dispatches are ordinary ryeos executions with their own resolved
     // effective program, external realizations, capsule, and isolation
     // authority. Retaining those here would create a parallel child-admission
     // authority inside the parent capsule.
@@ -1205,6 +1217,22 @@ impl<'de> Visitor<'de> for StrictJsonValueVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_older_valid_response_without_recorded_callees_still_decodes() {
+        let older = serde_json::json!({
+            "status": "valid",
+            "normalized": {"schema": "fixture"},
+            "effect_authorizations": [],
+        });
+        let EffectiveValidateResponse::Valid {
+            recorded_callees, ..
+        } = serde_json::from_value(older).unwrap()
+        else {
+            panic!("an older valid response stays valid");
+        };
+        assert!(recorded_callees.is_empty());
+    }
 
     #[test]
     fn parse_request_round_trips() {

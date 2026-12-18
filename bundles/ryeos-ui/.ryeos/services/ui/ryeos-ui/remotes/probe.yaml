@@ -1,10 +1,12 @@
-# ryeos:signed:2026-12-01T23:40:13Z:b960ad4293e267b4e776db5c9a1be71461f510ad6ad1772c72be08a5c0cbcae2:SX3yGtd3jKgd0Dzx4LeYaCuMJ048iLtoojAC9M8FkChq3+orPh8799GU7wV1R7JP+AlRmB1LQmF4NTNslU32Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:cc4c1ed1dda53225e2f63b35180f9386696621f4c8223c83eda1e7b0a9d10fb4:uyh4YDE6+ZmdPbIIgVmbU+DsQ+5MvbKocRK4YMzUEdegJwzZ6YZ1SmFpwrGg7Ijh4LRe+00UKAGANGd+yc9dBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/remotes/probe"]
 name: ryeos-ui/remotes/probe
 version: "1.0.0"
 description: Probe a configured remote for the active RyeOS UI project session.
 endpoint: ui.ryeos.remotes.probe
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 availability: daemon_only
 disclosure:

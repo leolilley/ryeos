@@ -1,10 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:93ec5e2242cc42c72b3eb2f76aa4d1dbc83428e31540239e8852680e63324876:sjYn9DjMz/RDYjxuvu+EUe5YZBZXcg8OKLlcyOwAhUA6EuUNaRi9jgqAZHXQ4rIfqMbfOuuSNhKAD40igM9UBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:2068b19184cc5a61f8fa5b84fe6ba94b04f04023839e2fded62c19b623e7c5b2:BN4WrVng9Je79pYqrIdH9QAugfLr72TcTn/K62Hs5Jd9BIY58/nw59hs0SUSIapC7hx5xs1O16NmrzT3Hh8MBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/touch"]
 name: ryeos-ui/recent/touch
 version: "1.0.0"
 description: Mark a known local RyeOS UI project as recently opened.
 endpoint: ui.ryeos.recent.touch
-class: owner_filtered
+owner:
+  record_kind: project
+  of: caller
 issues_authority: false
 availability: daemon_only
 disclosure:

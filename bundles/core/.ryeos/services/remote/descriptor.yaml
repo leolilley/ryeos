@@ -1,16 +1,22 @@
-# ryeos:signed:2026-12-01T23:40:12Z:e246d8fcb26cd96ac56a6b30731952381896876d8cb60dbee4192365507d4d4f:jGop7Em47dgbaZx4SEf4y3/CqRrCLOCuNdbOOUGZVdLs05x4PDMdg6QJyCC7B9gn/ZVo0gdE7dyj+3Kac4HiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:05Z:4b19d81e2725b02fa84253672862e9c14a2071f4db5d4a44cbd5afbd3dd39dc7:38eIYiei32OumUoC4gwpy0CQOwA8MstKj/135Q8mz38lw0BqSM33Lz4wFfAutZ3/O/rKlaIIPdl+a/2YV/DrAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.descriptor
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.remote/descriptor"]
 schema:
-  name: string
+  name: string?
   url: string?
   capabilities: string[]?
   admission_mode: string?
   provider_name: string?
-description: "Export this node's signed remote descriptor; read-only, signed by the node key inside the daemon"
+  serves: string[]?
+  issue: boolean?
+  fetch_url: string?
+  expect_fingerprint: string?
+  allow_internal: boolean?
+description: "Export this node's signed remote descriptor; with issue keep it as the one the keyless node route serves, or with fetch_url fetch and verify another node's issued descriptor against an expected fingerprint (keeps nothing, pins nothing); signed by the node key inside the daemon"
 disclosure:
   principal:
     - "/descriptor/version"
@@ -23,6 +29,12 @@ disclosure:
     - "/descriptor/capabilities"
     - "/descriptor/admission/mode"
     - "/descriptor/provider/name"
+    - "/descriptor/issued_at"
+    - "/descriptor/protocol_versions"
+    - "/descriptor/serves"
+    - "/descriptor_id"
+    - "/issued"
+    - "/fetched"
   free_text:
     - "/descriptor/ingest_ignore"
     - "/yaml"

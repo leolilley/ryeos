@@ -149,7 +149,8 @@ pub struct StoredRecordFinding {
     /// What the record is: `principal pin`, `principal-pin store`,
     /// `principal record`, `calibration platform evidence`,
     /// `accounting ledger`, `provider config tariff`,
-    /// `provider config charge cap`, `key link` or `registry pin`.
+    /// `provider config charge cap`, `key link`, `registry pin`,
+    /// `remote pin`, `authorized-key grant` or `admission token`.
     pub record_kind: &'static str,
     /// The file that holds it.
     pub file: String,
@@ -1336,11 +1337,20 @@ pub fn plan_digest(plan: &Plan) -> Result<String> {
 async fn detect_running(env: &ryeos_node::LocalLifecycleEnv) -> Result<bool> {
     match ryeos_node::status::status(env).await? {
         ryeos_node::LifecycleStatus::Stopped { .. } => Ok(false),
-        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => anyhow::bail!(
-            "there is no initialized node at {} to upgrade: {}",
-            env.config().app_root.display(),
-            diagnostics.message
-        ),
+        ryeos_node::LifecycleStatus::NotInitialized { diagnostics } => Err(anyhow::Error::new(
+            crate::error::CodedRefusal::new(
+                "upgrade_node_not_initialized",
+                format!(
+                    "there is no initialized node at {} to upgrade: {}",
+                    env.config().app_root.display(),
+                    diagnostics.message
+                ),
+                "check that the app root names the node you mean (RYEOS_APP_ROOT or --app-root); \
+                 a new node needs `ryeos init`, not an upgrade",
+                None,
+            )
+            .expect("a fixed snake_case code"),
+        )),
         _ => Ok(true),
     }
 }
@@ -2297,6 +2307,19 @@ fn detect_restart_inhibited(app_root: &Path) -> bool {
     )
 }
 
+/// What a principal record with no signed inception is reported as found.
+const PRINCIPAL_RECORD_NO_INCEPTION: &str = "no signed inception";
+
+/// The shape this build reads: events of the current schema after a signed
+/// inception of the current schema.
+fn principal_record_expected() -> String {
+    format!(
+        "{} with a signed {} inception",
+        ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA,
+        ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA
+    )
+}
+
 const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals directory aside, start the node, re-issue each principal record with this release and pin it again with `ryeos trust principal pin`, passing the head as `sha256:<hex>`";
 
 /// D8: node-stored records whose schema this build refuses. Each reader peeks
@@ -2306,8 +2329,10 @@ const PRINCIPAL_RECORD_CURE_PINS: &str = "stop the node, move the principals dir
 /// is an unobserved check. The readers are the principal-pin store (1 to 3),
 /// the calibration platform evidence (4), the accounting ledger's header (5),
 /// the operator-authored provider configs' tariff and charge-cap documents
-/// (6), the files left in the removed key links directory (7) and the
-/// registry pin records' node fingerprints (8).
+/// (6), the files left in the removed key links directory (7), the
+/// registry pin records' node fingerprints (8), the stored remote pins'
+/// vault fingerprints (10), and, in `node_upgrade_grants`, the grant files
+/// (11) and the unclaimed admission tokens (12).
 fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     let mut found = detect_principal_store(app_root)?;
     found.extend(detect_calibration_evidence(app_root)?);
@@ -2315,6 +2340,11 @@ fn detect_stored_records(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> 
     found.extend(detect_provider_config_spend_schemas(app_root)?);
     found.extend(detect_retired_key_links(app_root)?);
     found.extend(detect_registry_pin_fingerprints(app_root)?);
+    found.extend(remote_pins::detect_remote_pins(app_root)?);
+    found.extend(crate::node_upgrade_grants::detect_stale_grants(app_root)?);
+    found.extend(crate::node_upgrade_grants::detect_stale_admission_tokens(
+        app_root,
+    )?);
     Ok(found)
 }
 
@@ -2406,15 +2436,18 @@ fn peek_store_version(document: &serde_json::Value) -> std::result::Result<Optio
     )
 }
 
-/// Reader 3: the `schema` of each event of a principal record; the first
-/// refused one is reported.
+/// Reader 3: a principal record's signed inception, then the `schema` of each
+/// event; the first refused one is reported.
 ///
-/// Mirrors `PrincipalRecord::verify` (its event shape check) in
-/// `principal_record.rs`, after the record file is parsed as a
-/// `PrincipalRecord` in `read_raw` of `principal_pin.rs`: an event body whose
-/// `schema` text is missing or not text is a record that does not parse,
-/// refused as malformed before the schema is looked at (damaged here); a
-/// present `schema` of `ryeos/principal-event/v1` is
+/// Mirrors `PrincipalRecord::verify` (its inception check, then its event
+/// shape check) in `principal_record.rs`, after the record file is parsed as a
+/// `PrincipalRecord` in `read_raw` of `principal_pin.rs`: a record with no
+/// `inception` parses and is `principal_record_inception_missing`, and an
+/// inception whose body `schema` is another text is
+/// `principal_record_inception_malformed`, both findings here; an inception
+/// or event body whose `schema` is missing or not text is a record that does
+/// not parse, refused as malformed before the schema is looked at (damaged
+/// here); a present event `schema` of `ryeos/principal-event/v1` is
 /// `principal_record_schema_retired` and any other unknown one is
 /// `principal_record_malformed`, both findings here.
 fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Option<String>, String> {
@@ -2422,7 +2455,18 @@ fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Optio
         .get("events")
         .and_then(serde_json::Value::as_array)
         .ok_or_else(|| "has no `events` list".to_owned())?;
-    let mut refused = None;
+    let mut refused = match document.get("inception") {
+        None => Some(PRINCIPAL_RECORD_NO_INCEPTION.to_owned()),
+        Some(inception) => {
+            let found = inception
+                .get("body")
+                .and_then(|body| body.get("schema"))
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| "has an inception with no `body.schema` text".to_owned())?;
+            (found != ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA)
+                .then(|| format!("inception {found}"))
+        }
+    };
     for event in events {
         let found = event
             .get("body")
@@ -2442,8 +2486,8 @@ fn peek_record_schema(document: &serde_json::Value) -> std::result::Result<Optio
 fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>> {
     use ryeos_engine::trust::{
         MAX_TRUST_DIRECTORY_BYTES, MAX_TRUST_DOCUMENT_BYTES, MAX_TRUST_DOCUMENTS,
-        MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_EVENT_SCHEMA, PRINCIPAL_PIN_REVOKED_DIR,
-        PRINCIPAL_PIN_SCHEMA, PRINCIPAL_PIN_STORE_SCHEMA_VERSION,
+        MAX_TRUST_TRAVERSAL_ENTRIES, PRINCIPAL_PIN_REVOKED_DIR, PRINCIPAL_PIN_SCHEMA,
+        PRINCIPAL_PIN_STORE_SCHEMA_VERSION,
     };
     let root = ryeos_engine::trust::principal_pins_dir(app_root);
     let cure = format!(
@@ -2505,7 +2549,7 @@ fn detect_principal_store(app_root: &Path) -> Observed<Vec<StoredRecordFinding>>
                 (
                     "principal record",
                     peek_record_schema(&peeked),
-                    PRINCIPAL_EVENT_SCHEMA.to_owned(),
+                    principal_record_expected(),
                 )
             };
             let refused =
@@ -3258,6 +3302,16 @@ fn plan_lines(plan: &Plan, digest: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if plan.is_empty() {
         lines.push("nothing to upgrade".to_owned());
+        lines.push(
+            "  the new binaries run on this node in place: its runtime epoch and installed bundles match this build, so no reset and no reinstall is planned"
+                .to_owned(),
+        );
+        lines.extend(
+            plan.findings
+                .iter()
+                .filter(|finding| finding.starts_with("runtime epoch:"))
+                .map(|finding| format!("  {finding}")),
+        );
         return lines;
     }
     lines.push(format!("upgrade plan for {}", plan.app_root.display()));
@@ -3794,6 +3848,8 @@ pub async fn run_node_upgrade_command(
     emit(console, args.json, &plan, shown, refusal.as_ref())
 }
 
+mod remote_pins;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3914,10 +3970,37 @@ mod tests {
     fn a_settled_node_has_an_empty_plan() {
         let plan = build_plan(&settled());
         assert!(plan.is_empty());
-        assert_eq!(plan_lines(&plan, None), vec!["nothing to upgrade"]);
+        let lines = plan_lines(&plan, None);
+        assert_eq!(lines[0], "nothing to upgrade");
+        assert!(
+            lines[1].contains("in place") && lines[1].contains("no reset and no reinstall"),
+            "{lines:?}"
+        );
+        assert_eq!(lines[2], "  runtime epoch: 7 (current)");
+        assert_eq!(lines.len(), 3, "{lines:?}");
         let mut running = settled();
         running.running = true;
         assert!(build_plan(&running).is_empty());
+    }
+
+    #[test]
+    fn a_moved_epoch_alone_resets_the_store_and_a_moved_bundle_alone_reinstalls() {
+        // The epoch moved, nothing installed did: the reset runs, no init.
+        let mut epoch_moved = settled();
+        epoch_moved.stored_epoch = Ok(Some(6));
+        let plan = build_plan(&epoch_moved);
+        assert!(!plan.is_empty());
+        assert!(plan.steps.iter().any(|step| step.kind == "epoch_reset"));
+        assert!(plan.steps.iter().all(|step| step.kind != "init"));
+        assert!(plan_lines(&plan, None)[0].starts_with("upgrade plan"));
+
+        // An installed bundle moved, the epoch did not: the init runs, no reset.
+        let plan = build_plan(&drifted(BundleDrift {
+            differing: vec![versions("core", "0.5.0", "0.5.1")],
+            ..BundleDrift::default()
+        }));
+        assert!(plan.steps.iter().any(|step| step.kind == "init"));
+        assert!(plan.steps.iter().all(|step| step.kind != "epoch_reset"));
     }
 
     #[test]
@@ -5528,81 +5611,6 @@ mod tests {
         );
     }
 
-    fn membership_body(sessions: serde_json::Value) -> serde_json::Value {
-        json!({
-            "schema": 2,
-            "classes": {"guest": {
-                "admitted_through": ["admission_token"],
-                "scope_ceiling": ["ryeos.fetch.item.*"],
-                "surfaces": ["surface:ryeos/ui/member-home"],
-                "execute_allowlist": [],
-                "runtime_cap_bundles_reviewed": [],
-                "interpreter_products": [],
-                "quotas": {
-                    "sessions": sessions,
-                    "requests_per_minute": 60,
-                    "max_request_bytes": 1048576,
-                    "max_response_bytes": 1048576,
-                    "enrolled_keys": 3,
-                    "storage_bytes": null,
-                    "live_threads": 0,
-                    "schedules": 0,
-                    "provider_contacts_per_day": 0
-                },
-                "lifetime": {
-                    "session_sliding_days": 7,
-                    "retention_days_after_last_renewal": 90,
-                    "purge_after_retention": true
-                },
-                "directory_listed_by_default": false,
-                "self_enrolment": {"enabled": false},
-                "owner_head_statements": "not_required",
-                "record_self_extension": "not_allowed"
-            }}
-        })
-    }
-
-    #[test]
-    fn a_retaken_membership_section_with_a_raised_limit_is_wider_and_needs_a_choice() {
-        let node = membership_body(json!(2));
-        let shipped = membership_body(json!(3));
-        let sections = one_section("membership", node.clone(), Some(shipped.clone()), false);
-        assert_eq!(sections[0].judgement, Judgement::Wider);
-        assert!(!sections[0].unparsed);
-        assert!(
-            sections[0]
-                .verdict_text()
-                .contains("shipped value is WIDER")
-        );
-        let mut facts = with_sections(sections, true);
-        let plan = build_plan(&facts);
-        assert_eq!(plan.section_choices_needed, ["membership"]);
-        assert_eq!(
-            apply_preconditions(&plan, everything_allowed())
-                .unwrap_err()
-                .code,
-            CODE_SECTION_CHOICE_REQUIRED
-        );
-        facts.section_choices.keep.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&facts), everything_allowed()).is_ok());
-
-        let mut reset = with_sections(
-            one_section("membership", node.clone(), Some(shipped.clone()), false),
-            true,
-        );
-        reset.section_choices.reset.insert("membership".to_owned());
-        assert!(apply_preconditions(&build_plan(&reset), everything_allowed()).is_ok());
-
-        // A shipped limit that is lower, or the same, needs no choice.
-        let lowered = one_section("membership", shipped, Some(node), false);
-        assert_eq!(lowered[0].judgement, Judgement::NotWider);
-        assert!(
-            build_plan(&with_sections(lowered, true))
-                .section_choices_needed
-                .is_empty()
-        );
-    }
-
     #[test]
     fn a_new_command_registration_section_with_any_entry_needs_a_reset() {
         let new = only_in_profile(
@@ -6235,8 +6243,15 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     }
 
     fn record_text(schema: &str) -> String {
+        record_text_with(
+            ryeos_engine::trust::PRINCIPAL_RECORD_INCEPTION_SCHEMA,
+            schema,
+        )
+    }
+
+    fn record_text_with(inception: &str, schema: &str) -> String {
         format!(
-            r#"{{"principal":"p","root_public":"k","events":[{{"body":{{"schema":"{schema}"}}}}]}}"#
+            r#"{{"principal":"p","root_public":"k","inception":{{"body":{{"schema":"{inception}"}}}},"events":[{{"body":{{"schema":"{schema}"}}}}]}}"#
         )
     }
 
@@ -6417,9 +6432,46 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         let found = detect_stored_records(app.path()).unwrap();
         assert_eq!(kinds_found(&found), ["principal record"]);
         assert_eq!(found[0].found, "ryeos/principal-event/v1");
+        assert_eq!(found[0].expected, principal_record_expected());
+    }
+
+    #[test]
+    fn a_principal_record_without_its_signed_inception_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &record_name(),
+            &format!(
+                r#"{{"principal":"p","root_public":"k","events":[{{"body":{{"schema":"{}"}}}}]}}"#,
+                ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA
+            ),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal record"]);
+        assert_eq!(found[0].found, "no signed inception");
+        assert!(
+            found[0]
+                .expected
+                .contains("ryeos/principal-record-inception/v1")
+        );
+    }
+
+    #[test]
+    fn a_principal_record_with_another_inception_schema_is_a_finding() {
+        let app = tempfile::tempdir().unwrap();
+        plant(
+            app.path(),
+            &record_name(),
+            &record_text_with(
+                "ryeos/principal-record-inception/v0",
+                ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA,
+            ),
+        );
+        let found = detect_stored_records(app.path()).unwrap();
+        assert_eq!(kinds_found(&found), ["principal record"]);
         assert_eq!(
-            found[0].expected,
-            ryeos_engine::trust::PRINCIPAL_EVENT_SCHEMA
+            found[0].found,
+            "inception ryeos/principal-record-inception/v0"
         );
     }
 
@@ -6550,6 +6602,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             (pin_name(), r#"{"principal":"p"}"#),
             (tombstone_name(), r#"{"pin_id":"x"}"#),
             (record_name(), r#"{"events":[{"body":{"seq":1}}]}"#),
+            (record_name(), r#"{"inception":{"body":{}},"events":[]}"#),
         ] {
             let app = tempfile::tempdir().unwrap();
             plant(app.path(), &name, text);

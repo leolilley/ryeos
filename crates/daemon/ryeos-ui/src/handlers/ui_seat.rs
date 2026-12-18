@@ -1,4 +1,4 @@
-//! Session-authenticated RyeOS UI seat services for browser renderers.
+//! Session-authenticated ryeos UI seat services for browser renderers.
 //!
 //! Renderers arrive through a `session:<id>` wrapper and open a seat against
 //! one exact retained binding-attachment triple. The triple is only a lookup
@@ -32,6 +32,8 @@ use crate::state::get_ui_state;
 mod append_ack;
 mod authenticated_history;
 mod composition;
+#[cfg(all(test, feature = "test-support"))]
+mod gate_probe_tests;
 pub(crate) mod initialization;
 pub(crate) mod paired_read;
 mod transfer_ingress;
@@ -199,7 +201,7 @@ struct ReceiptLookupRequest {
 }
 
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    ctx.fingerprint.strip_prefix("session:").map(String::from)
+    ctx.browser_session_id().map(String::from)
 }
 
 fn browser_session(ctx: &HandlerContext, state: &AppState) -> Result<BrowserSession, HandlerError> {
@@ -1348,10 +1350,10 @@ fn producer_response(
 }
 
 /// The seat thread `thread_id` that `membership`, a presentation membership of
-/// `session` the daemon bound, names, when its signed launcher is the
-/// session's key. Both halves are required: another session of the same key
-/// holds no membership naming this thread, and a membership never makes a
-/// thread another key launched this session's seat.
+/// `session` the daemon bound, names, when the identity stamped on its birth
+/// is the identity the session's key acts for. Both halves are required:
+/// another session holds no membership naming this thread, and a membership
+/// never makes a thread another identity owns this session's seat.
 fn require_owned_seat(
     state: &AppState,
     session: &BrowserSession,
@@ -1371,7 +1373,12 @@ fn require_owned_seat(
             "thread {thread_id} is not a seat session"
         )));
     }
-    if detail.requested_by.as_deref() != Some(seat_launcher(session)) {
+    let identity = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        seat_launcher(session),
+    )?;
+    let owner = ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, thread_id)?;
+    if owner.as_ref() != Some(&identity) {
         return Err(HandlerError::NotFound);
     }
     Ok(detail)
@@ -2072,7 +2079,10 @@ pub(crate) async fn read_completed_seat_history(
 impl CompletedSeatIngressRead {
     /// Caller holds the transition lock. Actual publication must additionally
     /// hold every returned anchor through the existing atomic action owner.
-    pub(crate) fn authorize(
+    /// Whether the presented session and producer match this completed read
+    /// of the seat. It judges the seat's own state, not a capability: the
+    /// capability check is `Authorizer::check`.
+    pub(crate) fn admit_ingress(
         &self,
         state: &AppState,
         session: &BrowserSession,
@@ -2182,7 +2192,7 @@ impl CompletedSeatIngressRead {
         operation_id: &str,
         request: &ryeos_client_base::ui::UiBindingRequest,
     ) -> Result<ryeos_client_base::ui::admission_operation::UiPreparedPresentationOperation> {
-        self.authorize(state, session, producer)?;
+        self.admit_ingress(state, session, producer)?;
         if !canonical_operation_id(operation_id) {
             return Err(
                 HandlerError::BadRequest("invalid presentation operation UUID".into()).into(),
@@ -3174,16 +3184,14 @@ pub static OPEN_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/open",
     endpoint: "ui.seat.open",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(handle_open(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_open(params, ctx, state)),
 };
 
 pub static APPEND_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/append",
     endpoint: "ui.seat.append",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(handle_append(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_append(params, ctx, state)),
 };
 
 /// Transfer testimony has its own authenticated paired publication owner.
@@ -3192,32 +3200,30 @@ pub static TRANSFER_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/transfer",
     endpoint: "ui.seat.transfer",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(transfer_ingress::handle_transfer(params, ctx, state)),
+    handler: |params, ctx, _proof, state| {
+        Box::pin(transfer_ingress::handle_transfer(params, ctx, state))
+    },
 };
 
 pub static REPLAY_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/replay",
     endpoint: "ui.seat.replay",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(handle_receipt_lookup(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_receipt_lookup(params, ctx, state)),
 };
 
 pub static CLOSE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/close",
     endpoint: "ui.seat.close",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(handle_close(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_close(params, ctx, state)),
 };
 
 pub static TOUCH_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/seat/touch",
     endpoint: "ui.seat.touch",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(handle_touch(params, ctx, state)),
+    handler: |params, ctx, _proof, state| Box::pin(handle_touch(params, ctx, state)),
 };
 
 #[cfg(test)]

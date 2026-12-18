@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T06:59:40Z:ba00680bdbf73bc95cac18f07e2f6dac63904ed1fada31994019aea26870bc9f:ijOWd1CfXHt82TmjbW6kAynPZg4UjGE1zjIsxo7siyL/3BjsWw9XvbDcTLWS+hC0SDzmfwKI3/g/+Wukc+0RDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T15:55:44Z:45927004765fdaa85413ceb17da871ede6b96b303c577fbebe23ad4dfbb50fb8:uyYWILKZ/5GRoG/hRIfgGzN/sEJsB8mws/bIVGsrqcv+9SUxL87ArqVNmkh670Ixjgn6T9uElo3zkp9szmX8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -158,7 +158,7 @@ done
 # not gain render-sandbox. Only modal-sandbox, which no installable set names,
 # is published by the release build but absent from the archive.
 mapfile -t release_archive < <(ryeos_release_archive_bundle_names)
-[[ "${release_archive[*]}" == "browser bundle-release bundle-source central-auth claude-code codex core directive environment-qualification graph knowledge local-inference opencode render-sandbox ryeos-docs ryeos-ui scheduling web" ]]
+[[ "${release_archive[*]}" == "browser bundle-release bundle-source central-auth claude-code clients codex core directive environment-qualification graph knowledge local-inference opencode render-sandbox ryeos-docs ryeos-ui scheduling web" ]]
 for installable_set in "${bundle_set_ids[@]}"; do
   mapfile -t installable_members < <(ryeos_bundle_set_names "$installable_set")
   for member in "${installable_members[@]}"; do
@@ -171,10 +171,10 @@ for member in "${release_archive[@]}"; do
   contains "$member" "${release_artifacts[@]}"
 done
 assert_rejected contains render-sandbox "${standard[@]}"
-# Development is standard plus central-auth, environment-qualification,
+# Development is standard plus central-auth, clients, environment-qualification,
 # render-sandbox and claude-code, in that published order. The claude-code
 # worker bundle is not part of any deployable image set yet.
-[[ "${development[*]}" == "core central-auth scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code" ]]
+[[ "${development[*]}" == "core central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex opencode render-sandbox claude-code" ]]
 assert_rejected contains claude-code "${standard[@]}"
 assert_rejected contains claude-code "${hosted_workflow[@]}"
 mapfile -t hosted_controller < <(ryeos_bundle_set_names hosted-controller)
@@ -192,7 +192,7 @@ assert_rejected ryeos_bundle_set_cargo_features unknown ryeosd
 for forbidden in codex render-sandbox opencode web browser ryeos-ui; do
   assert_rejected contains "$forbidden" "${local_inference[@]}"
 done
-[[ "${release_artifacts[*]}" == "core central-auth scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release" ]]
+[[ "${release_artifacts[*]}" == "core central-auth clients scheduling knowledge directive graph ryeos-docs environment-qualification web browser ryeos-ui codex render-sandbox modal-sandbox opencode claude-code local-inference bundle-source bundle-release" ]]
 [[ "${release_authority[*]}" == "core graph environment-qualification bundle-release" ]]
 for forbidden in central-auth scheduling knowledge directive ryeos-docs web browser ryeos-ui codex opencode render-sandbox; do
   assert_rejected contains "$forbidden" "${release_authority[@]}"

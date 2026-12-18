@@ -47,7 +47,10 @@ fn failed_run(state: &AppState, thread_id: &str, requested_by: &str) {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(requested_by.strip_prefix("fp:").unwrap())
+                .ok()
+                .map(|owner| owner.principal),
         })
         .unwrap();
     state
@@ -74,7 +77,8 @@ async fn acknowledge(
     ctx: &HandlerContext,
     item_id: &str,
 ) -> anyhow::Result<Value> {
-    (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
+    ryeos_ui::test_support::call_seat_service(
+        &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"item_id": item_id}),
         ctx.clone(),
         state.clone(),
@@ -83,7 +87,8 @@ async fn acknowledge(
 }
 
 async fn queue(state: &Arc<AppState>, ctx: &HandlerContext) -> Value {
-    (ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR.handler)(
+    ryeos_ui::test_support::call_seat_service(
+        &ryeos_ui::handlers::ui_work::ATTENTION_DESCRIPTOR,
         json!({"limit": 50}),
         ctx.clone(),
         state.clone(),
@@ -96,10 +101,6 @@ async fn queue(state: &Arc<AppState>, ctx: &HandlerContext) -> Value {
 fn the_service_requires_its_own_capability() {
     let descriptor = ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR;
     assert_eq!(descriptor.endpoint, "ui.ryeos.work.acknowledge");
-    assert_eq!(
-        descriptor.required_caps,
-        &["ryeos.execute.service.ui/ryeos-ui/work/acknowledge"]
-    );
 }
 
 #[tokio::test]
@@ -107,7 +108,8 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
     let (_tmp, _owner, state) = build_test_state();
     let state = Arc::new(state);
     let anonymous = HandlerContext::new("anonymous:test".to_string(), Vec::new(), false);
-    let error = (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
+    let error = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"not": "a valid acknowledge request"}),
         anonymous,
         state,
@@ -115,7 +117,7 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
     .await
     .expect_err("acknowledging requires an admitted operator");
     assert!(
-        format!("{error:#}").contains("admitted operator required"),
+        format!("{error:#}").contains("missing a required capability"),
         "{error:#}"
     );
 }
@@ -124,7 +126,10 @@ async fn an_unadmitted_caller_is_refused_before_the_request_is_read() {
 async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = build_test_state_with_live_bundles();
-    let operator = local_operator_context(&state, Vec::new());
+    let operator = local_operator_context(
+        &state,
+        vec!["ryeos.execute.service.ui/ryeos-ui/work/acknowledge".to_owned()],
+    );
     failed_run(&state, "T-mine", &operator.fingerprint);
     failed_run(&state, "T-theirs", "fp:someone-else");
     let state = Arc::new(state);
@@ -149,7 +154,8 @@ async fn an_operator_acknowledges_only_their_own_items_and_the_queue_follows() {
         );
     }
     // Malformed requests are refused too.
-    let error = (ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR.handler)(
+    let error = ryeos_ui::test_support::call_seat_service(
+        &ryeos_ui::handlers::ui_work::ACKNOWLEDGE_DESCRIPTOR,
         json!({"item_id": "failed_run:T-mine", "principal": "fp:someone-else"}),
         operator.clone(),
         state.clone(),

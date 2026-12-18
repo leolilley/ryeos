@@ -6,6 +6,8 @@
 
 #![recursion_limit = "256"]
 
+mod caller_error_seam_e2e;
+mod caller_error_text_e2e;
 mod cancel_follow_e2e;
 mod cancel_running_tool_e2e;
 mod capability_provider_e2e;

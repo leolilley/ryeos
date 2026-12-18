@@ -4,8 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ryeos_app::handler_context::HandlerContext;
-use ryeos_app::handler_error::HandlerError;
 use ryeos_client_base::ui::content::{
     ViewBinding, project_table, table_columns, table_hierarchy_rows, views_from_surface,
 };
@@ -16,9 +14,7 @@ use ryeos_effect_contract::locality::{
     REASON_SERVICE_NOT_INSTALLED, REASON_SITE_MISMATCH, REASON_TIMEOUT, REASON_UNREACHABLE,
     REASON_UNRECOGNISED, REASON_USER_NAMESPACE, RelationFact, compare_locality,
 };
-use ryeos_ui::handlers::ui_machines::{
-    MachinesWords, NODE_CAPABILITY, machines_response, require_node_capability,
-};
+use ryeos_ui::handlers::ui_machines::{MachinesWords, machines_response};
 use serde_json::{Value, json};
 
 const AS_OF: &str = "2026-11-18T01:45:00.123Z";
@@ -602,45 +598,17 @@ fn the_view_offers_no_action() {
     assert!(raw.get("selection").is_none());
 }
 
-fn caller(scopes: &[&str]) -> HandlerContext {
-    HandlerContext::new(
-        "fp:caller".to_owned(),
-        scopes.iter().map(|scope| (*scope).to_owned()).collect(),
-        true,
-    )
-}
-
 #[test]
-fn the_service_needs_what_the_node_service_needs() {
-    assert!(require_node_capability(&caller(&[NODE_CAPABILITY])).is_ok());
-    assert!(require_node_capability(&caller(&["ryeos.execute.service.*"])).is_ok());
-    assert!(require_node_capability(&caller(&["ryeos.execute.service.node/*"])).is_ok());
-    for scopes in [
-        &[][..],
-        &["ryeos.execute.service.ui/ryeos-ui/node/machines"][..],
-        &["ryeos.execute.service.node/status"][..],
-        &["ryeos.execute.service.node/locality"][..],
-    ] {
-        assert!(
-            matches!(
-                require_node_capability(&caller(scopes)),
-                Err(HandlerError::Forbidden(_))
-            ),
-            "{scopes:?}"
-        );
-    }
-}
-
-#[test]
-fn the_signed_service_and_the_node_service_name_the_same_capability() {
-    assert_eq!(
-        NODE_CAPABILITY,
-        ryeos_api::handlers::node_locality_groups::CAPABILITY
-    );
-    assert_eq!(
-        ryeos_ui::handlers::ui_machines::MACHINES_DESCRIPTOR.required_caps,
-        &[NODE_CAPABILITY]
-    );
+fn the_signed_service_names_the_capability_the_node_service_needs() {
+    let item: serde_yaml::Value =
+        serde_yaml::from_str(&bundle_file("services/ui/ryeos-ui/node/machines.yaml")).unwrap();
+    let required: Vec<&str> = item["required_caps"]
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .map(|cap| cap.as_str().unwrap())
+        .collect();
+    assert!(required.contains(&ryeos_api::handlers::node_locality_groups::CAPABILITY));
 }
 
 #[test]
@@ -652,7 +620,7 @@ fn the_node_surface_admits_both_the_service_and_the_capability_it_needs() {
         .iter()
         .map(|cap| cap.as_str().unwrap())
         .collect();
-    assert!(sources.contains(&NODE_CAPABILITY));
+    assert!(sources.contains(&ryeos_api::handlers::node_locality_groups::CAPABILITY));
     assert!(sources.contains(&"ryeos.execute.service.ui/ryeos-ui/node/machines"));
     let library = surface["library"].to_string();
     assert!(library.contains(VIEW_REF));

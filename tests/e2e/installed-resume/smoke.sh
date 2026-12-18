@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Golden-path smoke for an installed RyeOS distribution. Exercises durable
+# Golden-path smoke for an installed ryeos distribution. Exercises durable
 # thread recovery across a graceful daemon restart using a deterministic,
 # long-running subprocess fixture.
 
@@ -535,7 +535,7 @@ time.sleep(600)
       kill "$holder_pid" 2>/dev/null || true
       return 1
     fi
-    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for RyeOS daemon lifecycle readiness" <<<"$output"; then
+    if [[ "$status" == "124" ]] || grep -Fq "timed out waiting for ryeos daemon lifecycle readiness" <<<"$output"; then
       ryeos_term_fail "the $attempt supervised start waited instead of reporting the bind failure"
       printf '%s\n' "$output" >&2
       kill "$holder_pid" 2>/dev/null || true

@@ -36,8 +36,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/machine/remove",
     endpoint: "node.machine.remove",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CAPABILITY],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -51,7 +50,6 @@ mod tests {
 
     #[test]
     fn the_descriptor_names_one_capability() {
-        assert_eq!(DESCRIPTOR.required_caps, &[CAPABILITY]);
         assert_eq!(DESCRIPTOR.service_ref, "service:node/machine/remove");
     }
 }

@@ -79,7 +79,12 @@ fn create_project_thread_stating(
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(test_state::FIXTURE_KEY)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create fixture thread");
     state
@@ -119,7 +124,12 @@ fn create_outside_thread(
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(test_state::FIXTURE_KEY)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create outside fixture thread");
     state
@@ -156,13 +166,13 @@ fn root_attachment(
 }
 
 async fn expect_not_found(
-    handler: ryeos_app::service_registry::RawHandlerFn,
+    descriptor: &ryeos_app::service_registry::ServiceDescriptor,
     params: serde_json::Value,
     ctx: HandlerContext,
     state: Arc<AppState>,
     what: &str,
 ) {
-    match handler(params, ctx, state).await {
+    match ryeos_ui::test_support::call_seat_service(descriptor, params, ctx, state).await {
         Ok(value) => panic!("{what} must not be readable, got {value}"),
         Err(error) => assert!(
             matches!(
@@ -192,7 +202,7 @@ async fn project_authored_field_definition_source_refuses_threads_outside_the_se
         async {
             for thread_id in ["T-second", "T-projectless"] {
                 expect_not_found(
-                    ryeos_ui::handlers::ui_field_definition::DESCRIPTOR.handler,
+                    &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
                     serde_json::json!({ "thread_id": thread_id }),
                     ctx.clone(),
                     state.clone(),
@@ -222,7 +232,7 @@ async fn project_authored_field_execution_source_refuses_threads_outside_the_ses
         async {
             for thread_id in ["T-second", "T-projectless"] {
                 expect_not_found(
-                    ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler,
+                    &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
                     serde_json::json!({ "thread_id": thread_id }),
                     ctx.clone(),
                     state.clone(),
@@ -249,7 +259,8 @@ async fn project_authored_field_runs_source_lists_only_the_session_project() {
     );
     let state = Arc::new(state);
     let list = |ctx: HandlerContext, state: Arc<AppState>| async move {
-        let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let runs = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({ "limit": 1000 }),
             ctx,
             state,
@@ -291,8 +302,8 @@ async fn project_authored_field_sources_never_read_a_pinned_generation_thread() 
         root_attachment(&session),
         async {
             for handler in [
-                ryeos_ui::handlers::ui_field_definition::DESCRIPTOR.handler,
-                ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler,
+                &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
+                &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
             ] {
                 expect_not_found(
                     handler,
@@ -303,7 +314,8 @@ async fn project_authored_field_sources_never_read_a_pinned_generation_thread() 
                 )
                 .await;
             }
-            let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+            let runs = ryeos_ui::test_support::call_seat_service(
+                &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
                 serde_json::json!({ "limit": 1000 }),
                 ctx.clone(),
                 state.clone(),
@@ -409,7 +421,8 @@ async fn dispatch_project_threads(
     coordinate: &ryeos_ui::browser_session::BindingAttachmentCoordinate,
     params: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
-    (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    ryeos_ui::test_support::call_seat_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         serde_json::json!({
             "producer": producer,
             "binding": {
@@ -486,7 +499,8 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
         // seat's own reader narrows it to the seat's project.
         let seat_ctx = HandlerContext::new(attachment_principal, vec!["ui.read".into()], true)
             .with_seat_reader(seat_reader);
-        let threads = (ryeos_api::handlers::threads_list::DESCRIPTOR.handler)(
+        let threads = ryeos_ui::test_support::call_seat_service(
+            &ryeos_api::handlers::threads_list::DESCRIPTOR,
             serde_json::json!({"limit": 10}),
             seat_ctx,
             state.clone(),
@@ -501,7 +515,8 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
             .collect::<Vec<_>>();
         assert_eq!(thread_ids, vec!["T-first"]);
 
-        let work = (ryeos_ui::handlers::ui_work::DESCRIPTOR.handler)(
+        let work = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_work::DESCRIPTOR,
             serde_json::json!({"project": "current", "limit": 10}),
             ctx.clone(),
             state.clone(),
@@ -516,7 +531,8 @@ async fn compiled_project_sources_query_only_the_canonical_session_project() {
             .collect::<Vec<_>>();
         assert_eq!(work_ids, vec!["T-first"]);
 
-        let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let runs = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({"limit": 10}),
             ctx,
             state,
@@ -564,7 +580,7 @@ fn two_project_session(
 }
 
 #[tokio::test]
-async fn field_project_refuses_an_authored_project_path() {
+async fn field_project_refuses_a_project_path_other_than_the_seat_project() {
     let (_state_dir, _state_owner, state) = test_state::build_test_state();
     let (_projects, session, ctx) = two_project_session(&state);
     let state = Arc::new(state);
@@ -574,18 +590,20 @@ async fn field_project_refuses_an_authored_project_path() {
         .expect("surface attachment")
         .clone();
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {
-        // The service takes no project selector; an authored project path
-        // is an unknown field and is refused before any project is read.
-        let error = (ryeos_ui::handlers::ui_field_project::DESCRIPTOR.handler)(
+        // The seat reads only its bound project: a request naming another
+        // is refused, typed, before any project is read.
+        let error = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_project::DESCRIPTOR,
             serde_json::json!({"project_path": "/"}),
             ctx,
             state,
         )
         .await
-        .expect_err("an authored project path must be refused");
+        .expect_err("a project path other than the seat's must be refused");
         assert!(matches!(
             error.downcast_ref::<ryeos_app::handler_error::HandlerError>(),
-            Some(ryeos_app::handler_error::HandlerError::BadRequest(_))
+            Some(ryeos_app::handler_error::HandlerError::Structured { code, .. })
+                if code == "seat_project_mismatch"
         ));
     })
     .await;
@@ -602,7 +620,8 @@ async fn field_definition_refuses_a_thread_of_another_project() {
         .expect("surface attachment")
         .clone();
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {
-        let error = (ryeos_ui::handlers::ui_field_definition::DESCRIPTOR.handler)(
+        let error = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_definition::DESCRIPTOR,
             serde_json::json!({
                 "thread_id": "T-second",
                 "definition_ref": "directive:test/project-authority",
@@ -631,7 +650,8 @@ async fn field_execution_refuses_a_thread_of_another_project() {
         .expect("surface attachment")
         .clone();
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {
-        let error = (ryeos_ui::handlers::ui_field_execution::DESCRIPTOR.handler)(
+        let error = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_execution::DESCRIPTOR,
             serde_json::json!({"thread_id": "T-second", "max_depth": 8, "max_nodes": 64}),
             ctx,
             state,
@@ -659,7 +679,8 @@ async fn field_runs_with_an_item_ref_lists_only_the_session_project() {
     ryeos_ui::seat_auth::with_compiled_ui_attachment(attachment, async {
         // Both fixture threads run this item; only the session project's
         // run may come back.
-        let runs = (ryeos_ui::handlers::ui_field_runs::DESCRIPTOR.handler)(
+        let runs = ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_field_runs::DESCRIPTOR,
             serde_json::json!({
                 "item_ref": "directive:test/project-authority",
                 "limit": 1000,

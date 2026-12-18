@@ -22,7 +22,7 @@ const DELEGATED_CONTROL_DIRECTORY_MODE: libc::mode_t = 0o710;
 /// the administrator may alter the namespace or its records.
 const DELEGATED_READONLY_DIRECTORY_MODE: libc::mode_t = 0o750;
 
-/// Administrator-selected host account for a controller, not a RyeOS signing
+/// Administrator-selected host account for a controller, not a ryeos signing
 /// identity. Native account coordinates and credential-drop interpretation
 /// stay in Lillux; applications retain this value without matching on its OS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -479,7 +479,7 @@ impl ControllerAccount {
 
 /// Require the administrator identity for a host-maintenance entrypoint.
 ///
-/// This is deliberately an OS boundary rather than a RyeOS policy decision:
+/// This is deliberately an OS boundary rather than a ryeos policy decision:
 /// callers use it only before creating or replacing administrator-owned host
 /// configuration. It is not an execution capability and must never be
 /// threaded into worker requests, node policy, or durable execution state.
@@ -925,7 +925,7 @@ enum BackendAllocation {
 pub struct ProcessScopeRecovery {
     version: u32,
     // Retain the original admitted node-local generation. Cleanup after a
-    // policy change must not look up a replacement provider or require RyeOS
+    // policy change must not look up a replacement provider or require ryeos
     // to decode platform paths. This grants control only, never new launch.
     configuration: ProcessScopeConfiguration,
     // Selected by the admitting owner, never an OS default. Retaining the
@@ -2893,7 +2893,7 @@ impl ProcessScope {
     }
 
     // Wiring stays inside Lillux's existing subprocess lifecycle. Do not make
-    // RyeOS configure raw Command hooks or inspect the backend variant.
+    // Ryeos configure raw Command hooks or inspect the backend variant.
     pub(crate) fn configure_command(
         &self,
         command: &mut std::process::Command,
@@ -3670,13 +3670,17 @@ mod tests {
         assert!(refused.result.stderr.contains("not a new launch"));
         let running = pending.release_after_attachment().unwrap();
         assert_eq!(running.scope_recovery(), Some(&recovery));
+        // The workload creates the marker before it finishes writing it, so
+        // wait for its contents, not merely for the file to appear.
+        let mut seen = Vec::new();
         for _ in 0..100 {
-            if std::fs::read(&marker).is_ok_and(|bytes| !bytes.is_empty()) {
+            seen = std::fs::read(&marker).unwrap_or_default();
+            if seen == b"ran" {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(std::fs::read(&marker).unwrap(), b"ran");
+        assert_eq!(seen, b"ran");
         let running = match running.wait_for_natural_exit(Duration::from_millis(100)) {
             Ok(_) => panic!("live scoped descendant was misreported as natural exit"),
             Err(running) => running,

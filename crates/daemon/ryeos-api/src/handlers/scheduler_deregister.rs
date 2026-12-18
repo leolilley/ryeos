@@ -46,7 +46,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(Some(spec.execution.principal_id()))?;
+    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
 
     let yaml_path = super::scheduler_register::canonical_schedule_source_path(
         scheduler.app_root(),
@@ -184,8 +184,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/deregister",
     endpoint: "scheduler.deregister",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.scheduler/deregister"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

@@ -353,6 +353,7 @@ impl SchedulerContext for AppSchedulerContext {
         ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
             &spec.execution.policy,
             &handler_context.scopes,
+            handler_context.caller_grant.as_ref(),
             &self.0,
         )?;
 
@@ -403,6 +404,7 @@ impl SchedulerContext for AppSchedulerContext {
                         Some(&canonical),
                         None,
                         spec.execution.principal_id(),
+                        handler_context.caller_grant.as_ref(),
                         &handler_context.scopes,
                     )?,
                 )?;
@@ -491,6 +493,7 @@ impl SchedulerContext for AppSchedulerContext {
                                 Some(&context.original_path),
                                 context.current_head_destination.as_ref(),
                                 execution.principal_id(),
+                                handler_context.caller_grant.as_ref(),
                                 &handler_context.scopes,
                             )?
                         }
@@ -500,6 +503,7 @@ impl SchedulerContext for AppSchedulerContext {
                         context.current_head_destination.as_ref(),
                         execution.principal_id(),
                         &handler_context.scopes,
+                        handler_context.caller_grant.as_ref(),
                         context.snapshot_hash.as_deref(),
                         &state,
                     )?;
@@ -575,6 +579,7 @@ impl AppSchedulerContext {
         ryeos_api::routes::response_modes::execute_mode::preauthorize_execution_policy(
             &spec.execution.policy,
             &handler_context.scopes,
+            handler_context.caller_grant.as_ref(),
             &self.0,
         )?;
         let provenance = self
@@ -619,6 +624,7 @@ impl AppSchedulerContext {
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: spec.execution.principal_id().to_owned(),
             caller_scopes: spec.execution.capabilities.clone(),
+            caller_grant: None,
             engine: provenance.request_engine().clone(),
             plan_ctx,
             requested_call: None,

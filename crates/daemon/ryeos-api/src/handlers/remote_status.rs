@@ -61,7 +61,10 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         .map(|error| format!("{error:#}"));
     let configured_principal_matches = pubkey.principal_id == remote_cfg.principal_id;
     let configured_site_matches = pubkey.site_id == remote_cfg.site_id;
-    let configured_vault_matches = pubkey.vault_fingerprint == remote_cfg.vault_fingerprint;
+    let configured_vault_matches = crate::remote::descriptor::vault_fingerprints_match(
+        &pubkey.vault_fingerprint,
+        &remote_cfg.vault_fingerprint,
+    );
     let local_public_key = format!(
         "ed25519:{}",
         base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
@@ -153,8 +156,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/status",
     endpoint: "remote.status",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/status"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, state).await

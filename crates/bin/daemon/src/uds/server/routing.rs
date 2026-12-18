@@ -41,6 +41,17 @@ pub(super) async fn dispatch_dynamic_with_credentials(
     credentials: Option<lillux::PeerCredentials>,
     surface: super::SocketSurface,
 ) -> RpcResponse {
+    if request.method == ryeos_api::operator_socket::SERVICE_REQUEST_METHOD {
+        // The callback-only socket answers it as it answers any method it
+        // does not serve.
+        if surface != super::SocketSurface::Operator {
+            return unknown_method(request.request_id, &request.method);
+        }
+        return match state.signed_requests() {
+            Some(service) => service_request(request, service).await,
+            None => application_unavailable(request.request_id, &state.lifecycle()),
+        };
+    }
     let lifecycle = state.lifecycle();
     let application = state.application();
     let app = application
@@ -130,27 +141,36 @@ async fn dispatch_with_state(
 /// `/proc/self/exe` pointing at the original inode. The bytes of the running
 /// image therefore never change after start. Hashing a large binary on every
 /// proof made a proof slower than a caller's deadline on a loaded host.
-static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<std::result::Result<String, String>> =
-    std::sync::OnceLock::new();
+static OWN_EXECUTABLE_SHA256: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// The cached digest of this process's own executable image; the first call
-/// computes it, later calls clone it. A failure to read the image is cached
-/// and reported on every call.
+/// The cached digest of this process's own executable image. Only a
+/// successful read is kept: a failed read is reported to its caller and tried
+/// again on the next call, so a transient error at start does not leave every
+/// later proof unavailable.
 pub(crate) fn own_executable_sha256() -> Result<String> {
-    OWN_EXECUTABLE_SHA256
-        .get_or_init(|| lillux::current_executable_sha256().map_err(|error| format!("{error:#}")))
-        .clone()
-        .map_err(|message| anyhow::anyhow!("{message}"))
+    cache_successful_digest(&OWN_EXECUTABLE_SHA256, lillux::current_executable_sha256)
+}
+
+/// Return the cached value, or compute it and keep it only when it succeeds.
+fn cache_successful_digest(
+    cell: &std::sync::OnceLock<String>,
+    compute: impl FnOnce() -> Result<String>,
+) -> Result<String> {
+    if let Some(digest) = cell.get() {
+        return Ok(digest.clone());
+    }
+    let digest = compute()?;
+    Ok(cell.get_or_init(|| digest).clone())
 }
 
 /// Compute the executable digest now, so the first identity proof does not
-/// pay for it. A failure is logged and does not stop the daemon: proofs then
-/// report it as unavailable.
+/// pay for it. A failure is logged and does not stop the daemon: each proof
+/// tries the read again, and reports it unavailable while it still fails.
 pub fn prime_own_executable_sha256() {
     if let Err(error) = own_executable_sha256() {
         tracing::warn!(
             error = %format!("{error:#}"),
-            "cannot digest the daemon executable; identity proofs will be unavailable"
+            "cannot digest the daemon executable yet; each identity proof tries again"
         );
     }
 }
@@ -281,6 +301,70 @@ fn service_window_at(
         rolls_at: lillux::time::iso8601_from_unix_secs(
             now_unix_secs.saturating_add(headroom.service_seconds),
         ),
+    }
+}
+
+/// One signed service request carried as data: `method`, `path` (with its
+/// query), `headers` (signed-request headers and content type only) and
+/// `body` (base64). It goes to the HTTP listener's own admission and router;
+/// the answer carries the status, the same header allow-list and the body.
+async fn service_request(request: RpcRequest, service: super::SignedRequestService) -> RpcResponse {
+    use base64::Engine as _;
+    let id = request.request_id;
+    let refuse = |message: String| RpcResponse::err(id, "service_request_invalid", message);
+    let params = &request.params;
+    let text = |name: &str| params.get(name).and_then(serde_json::Value::as_str);
+    let (Some(method), Some(path)) = (text("method"), text("path")) else {
+        return refuse("service.request names a method and a path".to_owned());
+    };
+    let body = match text("body").map(|body| base64::engine::general_purpose::STANDARD.decode(body))
+    {
+        None => Vec::new(),
+        Some(Ok(body)) => body,
+        Some(Err(_)) => return refuse("body is not base64".to_owned()),
+    };
+    let mut builder = axum::http::Request::builder().method(method).uri(path);
+    if let Some(headers) = params.get("headers").and_then(serde_json::Value::as_object) {
+        for (name, value) in headers {
+            let Ok(header) = axum::http::HeaderName::from_bytes(name.as_bytes()) else {
+                return refuse(format!("header {name:?} is not a header name"));
+            };
+            if !ryeos_api::operator_socket::header_allowed(&header) {
+                return refuse(format!("header {name:?} may not travel on the socket"));
+            }
+            let Some(value) = value.as_str() else {
+                return refuse(format!("header {name:?} is not text"));
+            };
+            builder = builder.header(header, value);
+        }
+    }
+    let http_request = match builder.body(axum::body::Body::from(body)) {
+        Ok(http_request) => http_request,
+        Err(error) => return refuse(format!("not a request: {error}")),
+    };
+    let response = service(http_request).await;
+    let status = response.status().as_u16();
+    let headers: serde_json::Map<String, serde_json::Value> = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| ryeos_api::operator_socket::header_allowed(name))
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), json!(value)))
+        })
+        .collect();
+    match axum::body::to_bytes(response.into_body(), super::MAX_UDS_IN_FLIGHT_FRAME_BYTES).await {
+        Ok(body) => RpcResponse::ok(
+            id,
+            json!({
+                "status": status,
+                "headers": headers,
+                "body": base64::engine::general_purpose::STANDARD.encode(body),
+            }),
+        ),
+        Err(error) => RpcResponse::err(id, "service_response_too_large", error.to_string()),
     }
 }
 
@@ -417,7 +501,22 @@ mod tests {
         let cached = OWN_EXECUTABLE_SHA256
             .get()
             .expect("the first call fills the cache");
-        assert_eq!(cached.as_ref().unwrap(), &first);
+        assert_eq!(cached, &first);
+    }
+
+    #[test]
+    fn a_failed_digest_read_is_not_cached_and_a_success_is() {
+        let cell = std::sync::OnceLock::new();
+        let failed = cache_successful_digest(&cell, || Err(anyhow::anyhow!("transient")));
+        assert!(failed.is_err());
+        assert!(cell.get().is_none(), "a failure must not fill the cache");
+        let read = cache_successful_digest(&cell, || Ok("a".repeat(64))).unwrap();
+        assert_eq!(read, "a".repeat(64));
+        let cached = cache_successful_digest(&cell, || -> Result<String> {
+            panic!("a cached digest is never recomputed")
+        })
+        .unwrap();
+        assert_eq!(cached, "a".repeat(64));
     }
 
     #[test]

@@ -68,6 +68,7 @@ use ryeos_engine::trust::{TrustStore, compute_fingerprint};
 mod bundle_install;
 mod completion_chain;
 mod derived_views;
+pub mod genesis;
 mod policy_profile_identity;
 mod rollback;
 
@@ -187,12 +188,16 @@ pub struct InitOperatorCeremony {
     /// and is dropped with the ceremony; it is never written into the app
     /// root.
     pub supplied_key: Option<SuppliedOperatorKey>,
+    /// More identities the genesis names as holders, each by a public key
+    /// and the custody stated for it (`ryeos init --holder`).
+    pub holders: Vec<genesis::GenesisHolderKey>,
 }
 
 /// An operator key read from a path outside the app root. The key material
 /// lives only in this value, which zeroizes it when dropped.
 pub struct SuppliedOperatorKey {
     key: SigningKey,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 impl SuppliedOperatorKey {
@@ -228,7 +233,15 @@ impl SuppliedOperatorKey {
         )?);
         let key = SigningKey::from_pkcs8_pem(pem.as_str())
             .with_context(|| format!("parse the supplied operator key {}", path.display()))?;
-        Ok(Self { key })
+        Ok(Self { key, custody: None })
+    }
+
+    /// Where the operator says this key is held (`ryeos init
+    /// --operator-custody`). The node's genesis records it as stated; an
+    /// initialization with a supplied key and no stated custody is refused.
+    pub fn with_custody(mut self, custody: ryeos_node_runtime::condition::KeyCustody) -> Self {
+        self.custody = Some(custody);
+        self
     }
 
     pub fn fingerprint(&self) -> String {
@@ -241,6 +254,7 @@ impl std::fmt::Debug for SuppliedOperatorKey {
         formatter
             .debug_struct("SuppliedOperatorKey")
             .field("fingerprint", &self.fingerprint())
+            .field("custody", &self.custody)
             .finish()
     }
 }
@@ -252,6 +266,7 @@ impl std::fmt::Debug for InitOperatorCeremony {
             .field("profile", &self.profile)
             .field("entropy_contribution", &"[REDACTED]")
             .field("supplied_key", &self.supplied_key)
+            .field("holders", &self.holders)
             .finish()
     }
 }
@@ -1182,6 +1197,20 @@ fn run_init_under_lock_on_storage(
         .join("identity")
         .join("private_key.pem");
     let operator_key_supplied = supplied.is_some();
+    let extra_holders = ceremony
+        .as_mut()
+        .map(|ceremony| std::mem::take(&mut ceremony.holders))
+        .unwrap_or_default();
+    // The custody genesis states for the operator's key: the init-made key
+    // is a file on the node's volume; a supplied key's custody is what the
+    // operator states for it, and stating none is refused.
+    let holder_custody = match supplied.as_ref() {
+        Some(supplied) => supplied.custody.context(
+            "genesis_holder_custody_missing: a supplied operator key needs its custody stated \
+             with --operator-custody (file or hardware_store)",
+        )?,
+        None => ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile,
+    };
     let (user_key, user_vk, user_fp) = match authority {
         InitAuthority::OperatorProcess => {
             let (user_key, user_key_created, contribution_digest) = match supplied {
@@ -1945,6 +1974,27 @@ fn run_init_under_lock_on_storage(
             node_fp,
             registry_dir.display()
         );
+    }
+
+    // ── 9a. Genesis ──
+    // Only a first initialization of a profile writes the node's genesis and
+    // the grants it names; the bundles holding the named role items are
+    // installed by now. A run over an initialized node writes no grant: a
+    // grant lost there is recovered by another holder's act or a new node.
+    if start != StartKind::Existing
+        && let Some(profile) = selected_node_profile.as_ref()
+    {
+        genesis::write_first_genesis(genesis::FirstGenesis {
+            app_root: &opts.app_root,
+            roles: profile.genesis_roles.as_ref(),
+            trust: &post_trust,
+            node_key: &node_key,
+            holder_key: &user_vk,
+            holder_custody,
+            extra_holders: &extra_holders,
+            state_lock,
+            envelope_window_secs: genesis::profile_envelope_window_secs(&profile.policies)?,
+        })?;
     }
 
     let vault_pubkey_fingerprint = vault_sk.public_key().fingerprint();
@@ -5057,6 +5107,34 @@ mod tests {
         }
     }
 
+    /// Every shipped profile states `frame_ancestors` in its
+    /// `ui_browser_sessions` section, and the section reads it at the current
+    /// schema: no profile leaves the UI's frame policy to a default.
+    #[test]
+    fn every_shipped_profile_states_the_ui_frame_ancestors() {
+        let dir = workspace_root().join("bundles/.ryeos/node/init/profiles");
+        let mut checked = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "yaml") {
+                continue;
+            }
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let profile = authored_profile(&name);
+            let section = &profile.policies["ui_browser_sessions"];
+            assert!(
+                section["frame_ancestors"].is_array(),
+                "{name} does not state ui_browser_sessions.frame_ancestors"
+            );
+            assert!(
+                ryeos_node_runtime::node_policy::sections::ui_browser_sessions::parses(section),
+                "{name}: ui_browser_sessions does not read at the current schema"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 16, "only {checked} profiles found");
+    }
+
     #[test]
     fn the_substrate_identity_binds_the_host_class_with_the_profile() {
         let digest = format!("sha256:{}", "1".repeat(64));
@@ -5358,13 +5436,17 @@ mod tests {
             &grants,
             &old_fp,
             &base64::engine::general_purpose::STANDARD.encode(old_key.verifying_key().as_bytes()),
-            &["*".to_string()],
-            "operator",
-            &old_fp,
+            &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
-            &ryeos_node_runtime::identity::GrantTerms::operator(
-                ryeos_node_runtime::identity::AuthorizedBy::principal_request(&old_fp, None),
-            ),
+            &ryeos_node_runtime::identity::GrantTerms {
+                expires_at: ryeos_node_runtime::identity::GrantExpiry::None,
+                authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
+                    &old_fp, None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::genesis(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                ),
+            },
             node.signing_key(),
             ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
         )
@@ -5476,7 +5558,7 @@ mod tests {
                 .expect("new operator grant");
         assert_eq!(
             grant.expires_at,
-            ryeos_node_runtime::identity::GrantExpiry::Never
+            ryeos_node_runtime::identity::GrantExpiry::None
         );
         assert_eq!(grant.authorized_by.principal, format!("fp:{old_fp}"));
         assert_eq!(
@@ -5849,7 +5931,7 @@ mod tests {
             ) && rendered.contains("--confirm")
                 && rendered.contains("`ui_browser_sessions`")
                 && rendered.contains("schema 5")
-                && rendered.contains("schema 6"),
+                && rendered.contains("schema 7"),
             "{rendered}"
         );
 
@@ -8123,3 +8205,7 @@ typo_field: oops
             .to_path_buf()
     }
 }
+
+#[cfg(test)]
+#[path = "init/genesis_init_tests.rs"]
+mod genesis_init_tests;

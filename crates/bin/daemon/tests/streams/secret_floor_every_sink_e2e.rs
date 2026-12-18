@@ -249,6 +249,7 @@ fn plant_provider(
 ) -> anyhow::Result<()> {
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -685,7 +686,7 @@ async fn secret_floor_holds_at_every_sink_for_a_non_operator_key() {
 
     // Positive control: the configured operator's own run result carries the
     // value unmasked, so the masking above is not vacuous. The operator reads
-    // its own run: a thread belongs only to the key that launched it.
+    // its own run: a thread belongs to the identity whose key launched it.
     let (status, body) = request_as(
         &h,
         &operator_key,

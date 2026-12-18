@@ -253,7 +253,7 @@ pub struct IsolationPolicy {
     /// grades that capability no higher than trusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_lifetime_bound: Option<lillux::process_control::HostLifetimeBound>,
-    /// Explicit opt-in for trusted dedicated workers that use RyeOS's direct
+    /// Explicit opt-in for trusted dedicated workers that use ryeos's direct
     /// process-group lifecycle without claiming qualified containment.
     pub trusted_process_group_sessions: bool,
     /// Whether this host class offers the host-direct execution posture at
@@ -430,6 +430,21 @@ pub fn member_tool_enforcement_gap(
         .iter()
         .find(|name| !floor_requires_outright(floor, name))
         .map(|name| format!("its capability floor does not require `{name}` outright"))
+}
+
+impl super::inspection::IsolationInspection {
+    /// [`member_tool_enforcement_gap`] of the policy the node booted under.
+    pub fn member_tool_enforcement_gap(&self) -> Option<String> {
+        member_tool_enforcement_gap(
+            self.mode,
+            self.backend.selection.is_some(),
+            &self.process_scopes,
+            self.process_scope_readiness
+                .descendant_containment
+                .trusted_process_group,
+            &self.requires_capabilities,
+        )
+    }
 }
 
 impl IsolationHostClass {

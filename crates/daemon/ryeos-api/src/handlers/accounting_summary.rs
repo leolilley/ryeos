@@ -405,8 +405,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/accounting/summary",
     endpoint: "threads.accounting.summary",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/accounting/summary"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

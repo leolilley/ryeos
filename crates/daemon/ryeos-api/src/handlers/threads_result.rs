@@ -37,7 +37,15 @@ pub async fn handle(
     let Some(view) = view else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(view.thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(
+            &state,
+            &view.thread.chain_root_id,
+            &view.thread.thread_id,
+        )?
+        .as_ref(),
+    )?;
     let record = state
         .threads
         .get_thread_result(&req.thread_id)
@@ -59,8 +67,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/result",
     endpoint: "threads.result",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

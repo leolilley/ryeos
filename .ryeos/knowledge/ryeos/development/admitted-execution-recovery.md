@@ -1,9 +1,9 @@
-<!-- ryeos:signed:2026-11-25T07:27:26Z:6e2e5de4a4968c368b4e536a6d214b32d89166a835ffe7d3cfbf9b6fcc829c91:6ET6LZLS91ZZc+BRFXWbxhvy5r/ZmtWTotaiJNA228/tOA32MiJ8dhQJ1KSPnj6mgX2hBd9km5pRFCdsvZm5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:bf477336e9d83c9f304e89d154988cf1b37f8c6c722e94a36bafe00e7330f7b9:kSIIMeBJQ2pep6eRsIh6vq5r8BllieDOW2Y3lb+q06TnBDXCbraiEhPGjGlhGw3p/vEqOoJRDemPSQfVyQm8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "admitted-execution-recovery"
 title: "Admitted Execution Closure & Recovery"
-description: "How a managed launch is sealed at first admission into its signed capsule and recovered/relocated verbatim, never re-derived from mutable registries"
+description: "How a managed launch is sealed at first admission into its signed admitted launch capsule and recovered/relocated verbatim, never re-derived from mutable registries"
 entry_type: reference
 version: "1.1.14"
 ```
@@ -52,7 +52,7 @@ thread's signed `AdmittedLaunchCapsule`. Two shapes:
   terminal executor remains `execution_plan.root_executor_id`.
 
 External material is sealed by content hash or signed descriptor identity.
-Exact embedded values are covered by the signed capsule and cross-checked
+Exact embedded values are covered by the signed admitted launch capsule and cross-checked
 against its independently rooted authority; none is a pointer into mutable
 registry or project space.
 
@@ -128,7 +128,7 @@ The signed worker requirement also selects `captured_product` or
 selections. The second resolves from an authenticated activated-content
 qualification and requires a unique signed placement binding for the exact
 provider, protocol and runtime manifest. Admission compares that prepared
-testimony with a fresh placement preflight before sealing the capsule; it
+testimony with a fresh placement preflight before sealing the admitted launch capsule; it
 cannot silently switch lanes when one source is absent or unqualified.
 Persistent-session recovery reconstructs that program from its retained
 content testimony and checks the exact source-specific program identity.
@@ -163,9 +163,9 @@ claims until applied-runtime parity and hosted lifecycle evidence are joined.
 
 The current qualification purpose is a tagged source: a captured product and
 an activated content subject have different provenance. Sealed-root schema 22
-and admitted capsule schema 34 retain that distinction. The current decoder
+and admitted launch capsule schema 34 retain that distinction. The current decoder
 does not reinterpret predecessor schema-21 roots or schema-30 through 33
-capsules as new launch authority. A node retaining those heads must complete an explicit,
+admitted launch capsules as new launch authority. A node retaining those heads must complete an explicit,
 reviewed execution-history recovery cut before the new generation can admit
 fresh execution. Retained CAS bytes can remain archival evidence; they do not
 become current qualification or consumer permission.
@@ -179,13 +179,13 @@ static-input qualifications remain evidence of their earlier verifier runs,
 not current four-slot `native-build` or `core-seed-build` permission.
 
 Dispatch-effect replay moves to operational epoch 20 for the schema-41
-contract. Capsule 41 seals `workspace_input` (the parent workspace generation a
+contract. Admitted launch capsule 41 seals `workspace_input` (the parent workspace generation a
 detached child reads as data) and `evaluator_origin_chain`, both
 required-nullable. Both are data and lineage, so the product-build replay
 digest omits them, and a launch carrying a workspace input is refused product
 build reuse with `product_build_reuse_workspace_input_refused`. Epoch 19 paired
 with the schema-40
-contract. Capsule 40 seals the thread workload ceiling, the required bound on
+contract. Admitted launch capsule 40 seals the thread workload ceiling, the required bound on
 the effect class and workspace access of every tool call made from the launch's
 thread tree. A root launch seals `unbounded`; a callback-dispatched child
 seals its parent's ceiling, so a ceiling is only ever narrowed. Under a bounded
@@ -193,17 +193,17 @@ ceiling every dispatch is judged against the child's own declared effect class
 and workspace access, a child that declares no workspace-access projection is
 refused, and hook, effect and non-inline spawn routes are refused. Epoch 18
 paired with the schema-39
-contract. Capsule 39 seals an unknown-outcome retry ceiling in every
+contract. Admitted launch capsule 39 seals an unknown-outcome retry ceiling in every
 external-effect authority: the number of leading retries a runtime may issue
 after a provider failure that leaves it unknown whether the provider acted
 (zero unless the directive declares repeatable provider contact on a remote
-transport). Threads admitted under capsule 38 cannot be admitted or resumed
-afterwards, so drain a node before the cut. Capsule 38 records the request's live-project intent (`default` or
+transport). Threads admitted under admitted launch capsule 38 cannot be admitted or resumed
+afterwards, so drain a node before the cut. Admitted launch capsule 38 records the request's live-project intent (`default` or
 `live`) in every live project authority; an explicit live demand is refused
-where the resolved root is not live. Capsule 37 seals the admitted recipient principal and its own
+where the resolved root is not live. Admitted launch capsule 37 seals the admitted recipient principal and its own
 scopes into every vault-reading environment authority (project overlay and
 vault namespace); delivery judges that recipient, not the project's access
-ceiling. Capsule 34 first bound retained remote-verifier sources and complete
+ceiling. Admitted launch capsule 34 first bound retained remote-verifier sources and complete
 production consumer inputs into the launch authority. Exact source retention
 and protected contact joins remain separate admission requirements. The
 supported explicit reset retires
@@ -220,7 +220,7 @@ schema. It does not migrate selected predecessor tables. Its dry-run reports
 runtime row counts as unavailable for that predecessor layout, so the operator
 must review a separate read-only inventory of nonempty tables and retained
 chain/project heads before confirming the cut. The reset also requires settled
-process-scope lifetimes and a stopped node; an incompatible capsule alone is
+process-scope lifetimes and a stopped node; an incompatible admitted launch capsule alone is
 not permission to discard live execution authority.
 Runtime operator epoch 95 introduced pre-release executable, argv,
 environment and cwd commitments in the scoped attempt journal. A later
@@ -271,8 +271,8 @@ runtime, launch-preparer, capability-manifest, or executor registries.
 
 `SealedRootExecutionRequest::restore_from_admitted_capsule`
 (`crates/daemon/ryeos-app/src/thread_lifecycle/sealed_request.rs`) does not
-trust the sealed blob blindly. It decodes the capsule's `sealed_invocation` and
-cross-checks it against the capsule's *independently rooted* fields, failing
+trust the sealed blob blindly. It decodes the admitted launch capsule's `sealed_invocation` and
+cross-checks it against the admitted launch capsule's *independently rooted* fields, failing
 closed on any divergence:
 
 - sealed program value == `capsule.exact_program`
@@ -282,12 +282,12 @@ closed on any divergence:
 - sealed executor ref == `capsule.executor_ref`
 - sealed typed executor route == `capsule.artifact_identity`
 
-The capsule's `effective_caps` are also the exact admitted capability closure.
+The admitted launch capsule's `effective_caps` are also the exact admitted capability closure.
 Recovery may validate an additional captured equality assertion, but it never
 re-mints runtime-manifest capabilities or re-derives composed grants.
 
 A mismatch bails with *"admitted capsule invocation contradicts its rooted
-program authority."* Only a self-consistent capsule is restored, via
+program authority."* Only a self-consistent admitted launch capsule is restored, via
 `restore_for_reconstructed_provenance`. `recover_from_execution_closure`
 (the `PreparedItemPlan` side in
 `crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs`) additionally
@@ -303,14 +303,14 @@ materialization, e.g. a fresh project root) via `relocate_admitted_direct_plan` 
 move, and the **project authority of one admitted continuation segment is not
 permitted to change during recovery** — relocation moves *where* that segment
 runs, never *what* authority it runs under. A COW continuation that advances
-generation receives a new segment-specific capsule rooted in the new operational
+generation receives a new segment-specific admitted launch capsule rooted in the new operational
 authority while retaining its stable base lineage.
 
-The retained `subject.source` file lives under a private capsule directory, but
+The retained `subject.source` file lives under a private admitted launch capsule directory, but
 that directory is never project authority. Projectless recovery keeps
 `materialized_project_root = None`; live/pinned/COW recovery rebinds both the
 request subject and admitted subject to the exact reconstructed provenance
-workspace. Only `source_path` points into the capsule.
+workspace. Only `source_path` points into the admitted launch capsule.
 
 ## Relationship to the resolution cache
 
@@ -334,4 +334,4 @@ overlap.
   the durability/portability thesis this implements.
 - `../standard/runtimes/graph-runtime.md` — the forward execution-model and
   durability contract (checkpoints, continuation, the commit fence).
-- `filesystem-durability.md` — the durable-write primitives the capsule relies on.
+- `filesystem-durability.md` — the durable-write primitives the admitted launch capsule relies on.

@@ -48,7 +48,15 @@ pub async fn handle(
 
     let status = match root {
         Some(detail) => {
-            ctx.require_owner(detail.requested_by.as_deref())?;
+            ctx.require_owner(
+                &state.engine.trust_store,
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )?
+                .as_ref(),
+            )?;
             detail.status
         }
         None => return Err(HandlerError::NotFound),
@@ -63,7 +71,15 @@ pub async fn handle(
             .get_thread(thread_id)
             .ok()
             .flatten()
-            .is_some_and(|detail| ctx.is_owner(detail.requested_by.as_deref()))
+            .and_then(|detail| {
+                ryeos_app::record_owner::stamped_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )
+                .ok()
+            })
+            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
     };
     let filter = ThreadFilter { admits: &owns };
 
@@ -102,8 +118,18 @@ pub async fn handle(
                         .state_store
                         .get_thread(&event.thread_id)
                         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-                    let owned =
-                        thread.is_some_and(|detail| ctx.is_owner(detail.requested_by.as_deref()));
+                    let owned = match thread {
+                        Some(detail) => ctx.is_owner(
+                            &state.engine.trust_store,
+                            ryeos_app::record_owner::thread_owner(
+                                &state,
+                                &detail.chain_root_id,
+                                &detail.thread_id,
+                            )?
+                            .as_ref(),
+                        ),
+                        None => false,
+                    };
                     visible.insert(event.thread_id.clone(), owned);
                     owned
                 }
@@ -132,8 +158,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:events/chain_replay",
     endpoint: "events.chain_replay",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

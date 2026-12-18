@@ -37,7 +37,7 @@ while IFS= read -r node_init_profile; do
         printf 'schema: 1\nexact_bundles:\n'
         ryeos_bundle_set_names "$(ryeos_node_init_profile_bundle_set "$node_init_profile")" \
             | sort | sed 's/^/  - /'
-        # This fixture exercises shell packaging structure. The fake RyeOS
+        # This fixture exercises shell packaging structure. The fake ryeos
         # below is its type oracle; production packaging uses the real release
         # binary and therefore the live Rust node-policy registry/cardinalities.
         printf '%s\n' 'policies:' '  fixture_policy:' '    schema: 1' \
@@ -454,5 +454,53 @@ if "$root/scripts/release/verify-bundle-artifact.sh" --rehearsal --version 1.2.3
     --archive "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz" \
     --checksum "$tmp/renamed/ryeos-bundles-1.2.3-x86_64.rehearsal.tar.gz.sha256" >/dev/null 2>&1; then
     echo "expected the rehearsal verifier to refuse an official archive" >&2
+    exit 1
+fi
+
+# The `publish` job of the release workflow never names a rehearsal: a
+# rehearsal archive carries the development publisher, so the job that
+# publishes official archives must not package, verify or stage one.
+publish_job_text() {
+    awk '
+        /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_publish = ($1 == "publish:") }
+        in_publish { print }
+    ' "$1"
+}
+publish_job_names_rehearsal() {
+    publish_job_text "$1" | grep -qiE -- '--rehearsal|rehearsal-bundle-artifact|\.rehearsal\.'
+}
+
+publish_workflow="$root/.github/workflows/publish-ryeosd.yml"
+if [ -z "$(publish_job_text "$publish_workflow")" ]; then
+    echo "expected the release workflow to have a publish job" >&2
+    exit 1
+fi
+if publish_job_names_rehearsal "$publish_workflow"; then
+    echo "the publish job must never name --rehearsal or a rehearsal target" >&2
+    exit 1
+fi
+# The check fails on a publish job that does name one, and ignores a rehearsal
+# named only by another job.
+cat > "$tmp/workflow-rehearsal-in-publish.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+  rehearse:
+    steps:
+      - run: echo done
+WORKFLOW
+publish_job_names_rehearsal "$tmp/workflow-rehearsal-in-publish.yml"
+cat > "$tmp/workflow-rehearsal-elsewhere.yml" <<'WORKFLOW'
+jobs:
+  publish:
+    steps:
+      - run: echo official
+  rehearse:
+    steps:
+      - run: scripts/release/package-bundle-artifact.sh --rehearsal --version 1
+WORKFLOW
+if publish_job_names_rehearsal "$tmp/workflow-rehearsal-elsewhere.yml"; then
+    echo "a rehearsal named by another job must not trip the publish-job check" >&2
     exit 1
 fi

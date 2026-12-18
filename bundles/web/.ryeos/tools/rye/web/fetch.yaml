@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T12:51:39Z:64955e87624b8826436ca86094888ce936b2d6b92cd7c5ab960eba74ecf51f4f:VkJn8ooqoo4jHs8XXAcZRP1S2kqL98+D9XxF3XCBIPLfA7e6UK3evRZQq9EA/jjidN5u1QeUFmgbU92Q07n2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-10T09:10:40Z:0b7ed2b2d3a3c2b68e63628acb645fe194ff09a5877284993ae84c00faa4bf41:zMjn7CSzd76exAO3fMFRK5j7TXHmFPooSWu134ezNf0axJNzzweS5WrJrJxWGyPP4qpgrY5SbFNp1dmCaiCpCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "rye/web"
 version: "1.0.0"
 tool_type: "subprocess"
@@ -13,6 +13,10 @@ presentation:
   headline: [arguments.url]
   detail: [arguments.format]
   body: [result.output]
+
+config_resolve:
+  type: trusted_node_over_bundle
+  config_path: web/fetch.yaml
 
 config:
   command: "bin:ryeos-web-tools"
@@ -51,5 +55,5 @@ config_schema:
     block_private_networks:
       type: boolean
       default: true
-      description: "May tighten fetch policy. Private/local targets remain blocked unless operator config allows opt-out."
+      description: "May tighten fetch policy. Private/local targets remain blocked unless the node's signed fetch config allows opt-out."
   required: [url]

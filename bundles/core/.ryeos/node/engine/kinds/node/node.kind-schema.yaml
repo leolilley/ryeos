@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:29Z:294847681286a29f0efb470a46491faa7bc2a0f06636aaa8fde4151e6278374f:rDk9qsJNn4RY4FnyKASw+G6G4EnIFwuZ3KLYj/b0SNEdkKRoO0t96WP/fbzZ60ly0qOLU97StTuKYYZtmo5SAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-12T03:51:33Z:682d35a41478c6d03781e298356a35561a5224a781a548f10209ce6f7f41c666:fCe4/iPUfW6haQaRNBKQvrKk6menoMeN3qgtcXghjlSGr0eEzDB7xMp96AkQue4Uu/2uBpPqNVfClF9pjQtICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/node"
 version: "1.0.0"
 # `node` items are signed YAMLs that describe per-node configuration
@@ -11,6 +11,8 @@ version: "1.0.0"
 # `config:*` does.
 location:
   directory: node
+  # Role items live under node/roles and are their own kind.
+  excluded_directories: [roles]
 effective_trust:
   include_references: false
 resolution: []

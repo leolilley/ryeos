@@ -21,6 +21,7 @@ use ryeos_accounting::{
 };
 
 mod cache_marks;
+mod codec;
 mod effective;
 mod empty_replies;
 mod image_input;
@@ -29,6 +30,7 @@ mod malformed_replies;
 mod request_rejections;
 
 pub use cache_marks::{CACHE_MARKS_MAX, CacheMarkPosition, CacheMarksConfig};
+pub use codec::{Codec, RecordCapabilities, registered as registered_codecs};
 pub use effective::{
     ContinuationConfig, ContinuationEnabled, DELEGATE_DEFAULT_WAIT_SECONDS, DELEGATE_MAX_REF_BYTES,
     DELEGATE_MAX_REFS, DELEGATE_MAX_WAIT_SECONDS, DIRECTIVE_EFFECTIVE_HEADER_KEYS, DeadlineSpec,
@@ -116,6 +118,10 @@ pub struct ProviderConfig {
     #[serde(default)]
     pub category: Option<String>,
     pub family: ProtocolFamily,
+    /// What this provider accepts in a request body. Required: no codec
+    /// default stands in for it, and a record may not claim more than its
+    /// codec can encode.
+    pub capabilities: RecordCapabilities,
     pub transport: ProviderTransportConfig,
     #[serde(default)]
     pub auth: AuthConfig,
@@ -229,6 +235,8 @@ pub struct ProviderProfile {
     pub r#match: Vec<String>,
     #[serde(default)]
     pub family: Option<ProtocolFamily>,
+    #[serde(default)]
+    pub capabilities: Option<RecordCapabilities>,
     #[serde(default)]
     pub transport: Option<ProviderTransportConfig>,
     #[serde(default)]
@@ -358,12 +366,50 @@ pub struct AuthConfig {
     pub prefix: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+/// A wire shape a provider record may name. The set is closed and each member
+/// is a codec named for its protocol (see [`codec`]).
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ProtocolFamily {
     ChatCompletions,
-    AnthropicMessages,
-    GoogleGenerateContent,
+    ContentBlocks,
+    GenerateContent,
+}
+
+impl ProtocolFamily {
+    /// The value a record writes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ChatCompletions => "chat_completions",
+            Self::ContentBlocks => "content_blocks",
+            Self::GenerateContent => "generate_content",
+        }
+    }
+
+    /// The family a record's value names, or `None` when no codec holds it.
+    pub fn parse(value: &str) -> Option<Self> {
+        codec::registered()
+            .into_iter()
+            .map(|codec| codec.family())
+            .find(|family| family.as_str() == value)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProtocolFamily {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::parse(&value).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "provider_family_unregistered: no codec is registered for family `{value}`; \
+                 a record names one of: {}",
+                codec::registered()
+                    .iter()
+                    .map(|codec| codec.family().as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1831,6 +1877,7 @@ impl ProviderConfig {
             if let Some(policy) = &profile.empty_replies {
                 policy.validate(&format!("{context} profile {}", profile.name))?;
             }
+            codec::validate_against_codec(&resolved, &profile_context)?;
         }
         if self.body_template.is_none() {
             bail!("provider config{context} has no body_template");
@@ -2027,38 +2074,6 @@ impl ProviderConfig {
         if streaming.mode.is_none() {
             bail!("provider config{context}: schemas.streaming.mode is required");
         }
-        {
-            match streaming.mode {
-                Some(StreamingMode::EventTyped)
-                    if self.family != ProtocolFamily::AnthropicMessages =>
-                {
-                    bail!(
-                        "provider config{context}: streaming mode event_typed requires family anthropic_messages"
-                    );
-                }
-                Some(StreamingMode::DeltaMerge)
-                    if self.family != ProtocolFamily::ChatCompletions =>
-                {
-                    bail!(
-                        "provider config{context}: streaming mode delta_merge requires family chat_completions"
-                    );
-                }
-                Some(StreamingMode::CompleteChunks) => {
-                    if self.family != ProtocolFamily::GoogleGenerateContent {
-                        bail!(
-                            "provider config{context}: streaming mode complete_chunks requires family google_generate_content"
-                        );
-                    }
-                    if streaming.paths.is_none() {
-                        bail!(
-                            "provider config{context}: streaming mode complete_chunks requires streaming.paths"
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
-
         if self
             .schemas
             .as_ref()
@@ -2212,28 +2227,7 @@ impl ProviderConfig {
         self.validate_cache_included_in_input_tariff(context)?;
         self.validate_setup_tiers(context)?;
 
-        match self.family {
-            ProtocolFamily::AnthropicMessages => {
-                if let Some(messages) = self.schemas.as_ref().and_then(|s| s.messages.as_ref())
-                    && messages.assistant_tool_calls_placement
-                        != Some(AssistantToolCallsPlacement::InlineBlocks)
-                {
-                    bail!(
-                        "provider config{context}: anthropic_messages requires inline_blocks tool calls"
-                    );
-                }
-            }
-            ProtocolFamily::GoogleGenerateContent => {
-                if let Some(messages) = self.schemas.as_ref().and_then(|s| s.messages.as_ref())
-                    && messages.content_key.as_deref() != Some("parts")
-                {
-                    bail!(
-                        "provider config{context}: google_generate_content requires messages.content_key=parts"
-                    );
-                }
-            }
-            ProtocolFamily::ChatCompletions => {}
-        }
+        codec::validate_against_codec(self, context)?;
 
         Ok(())
     }
@@ -2345,6 +2339,9 @@ impl ProviderConfig {
 
     fn merge_profile(&self, profile: &ProviderProfile) -> ProviderConfig {
         let mut resolved = self.clone();
+        if let Some(capabilities) = profile.capabilities {
+            resolved.capabilities = capabilities;
+        }
         if let Some(family) = profile.family {
             resolved.family = family;
         }
@@ -2546,6 +2543,15 @@ where
 }
 
 impl ResolvedProviderSnapshot {
+    /// Reads a sealed snapshot at resume through the same decoder a record
+    /// loads through, so a family this build no longer registers is refused
+    /// `provider_family_unregistered` and a snapshot sealed before records
+    /// carried `capabilities` fails as a missing field, never guessed at.
+    pub fn from_sealed_value(value: Value) -> Result<Self> {
+        serde_json::from_value(value)
+            .map_err(|e| anyhow::anyhow!("sealed provider snapshot does not decode: {e}"))
+    }
+
     pub fn compute_hash(provider: &ProviderConfig) -> Result<String> {
         let value = serde_json::to_value(provider)?;
         Ok(lillux::sha256_hex(
@@ -3536,6 +3542,10 @@ mod reasoning_tests {
         let provider = ProviderConfig {
             category: None,
             family: ProtocolFamily::ChatCompletions,
+            capabilities: RecordCapabilities {
+                seed: true,
+                temperature: true,
+            },
             transport: ProviderTransportConfig::RemoteHttp {
                 base_url: "https://example.invalid".to_string(),
             },
@@ -3584,7 +3594,7 @@ mod reasoning_tests {
 
     fn launch_provider() -> ProviderConfig {
         serde_json::from_value(serde_json::json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": {
                 "streaming": {"mode": "delta_merge"},
@@ -4496,7 +4506,7 @@ mod reasoning_capture_config_tests {
 
     fn provider_with(streaming_mode: &str, reasoning: Value) -> ProviderConfig {
         serde_json::from_value(json!({
-            "family": "chat_completions",
+            "family": "chat_completions", "capabilities": {"seed": true, "temperature": true},
             "transport": {"kind": "remote_http", "base_url": "https://example.invalid"},
             "schemas": {
                 "streaming": {"mode": streaming_mode},
@@ -4625,10 +4635,12 @@ mod reasoning_capture_config_tests {
     fn capture_is_refused_outside_delta_merge() {
         let effort = json!({"effort": {"path": "reasoning_effort", "values": {"high": "high"}}});
         let mut control = provider_with("event_typed", effort);
-        control.family = ProtocolFamily::AnthropicMessages;
+        control.family = ProtocolFamily::ContentBlocks;
+        control.capabilities.seed = false;
         control.validate("").expect("control validates");
         let mut anthropic = provider_with("event_typed", claude_shape());
-        anthropic.family = ProtocolFamily::AnthropicMessages;
+        anthropic.family = ProtocolFamily::ContentBlocks;
+        anthropic.capabilities.seed = false;
         let error = anthropic
             .validate("")
             .expect_err("capture needs delta_merge");
@@ -4753,6 +4765,7 @@ mod image_input_profile_tests {
 
     const BASE: &str = r#"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport: {kind: remote_http, base_url: "https://example.invalid"}
 body_template: {model: "{model}"}
 image_input:
@@ -4823,6 +4836,7 @@ cache_marks:
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -4903,7 +4917,7 @@ profiles:
     #[test]
     fn a_marked_route_must_be_chat_completions_unrenamed_and_inline() {
         let mut provider = load(MARKS, "    extra: {}", "");
-        provider.family = ProtocolFamily::AnthropicMessages;
+        provider.family = ProtocolFamily::ContentBlocks;
         let error = provider.validate("").unwrap_err().to_string();
         assert!(error.contains("chat_completions"), "{error}");
 
@@ -5134,6 +5148,7 @@ request_rejections:
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5187,7 +5202,7 @@ profiles:
         let yaml = ROWS.replace("statuses:", "status:");
         let parsed: Result<ProviderConfig, _> = serde_json::from_value(
             serde_yaml::from_str::<Value>(&format!(
-                "family: chat_completions\ntransport: {{kind: remote_http, base_url: \"https://example.invalid\"}}\n{yaml}"
+                "family: chat_completions\ncapabilities: {{seed: true, temperature: true}}\ntransport: {{kind: remote_http, base_url: \"https://example.invalid\"}}\n{yaml}"
             ))
             .unwrap(),
         );
@@ -5203,6 +5218,7 @@ mod malformed_replies_config_tests {
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5266,6 +5282,7 @@ mod empty_replies_config_tests {
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming:
@@ -5328,6 +5345,7 @@ mod setup_tiers_config_tests {
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}

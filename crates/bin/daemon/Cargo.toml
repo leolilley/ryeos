@@ -28,6 +28,10 @@ required-features = ["test-support"]
 default = []
 scheduling = ["dep:ryeos-scheduler", "dep:ryeos-scheduler-service", "ryeos-api/scheduling", "ryeos-node/scheduling", "ryeos-ui/scheduling"]
 model-provider-setup = ["ryeos-api/model-provider-setup"]
+# A development daemon that serves browser assets from the directory named by
+# RYEOS_UI_ASSET_DIR. Never enabled in a release build; without it the variable
+# is ignored.
+dev-ui-assets = ["ryeos-ui/dev-ui-assets"]
 # Propagate release-equivalent latency instrumentation and make the compiled
 # artifact profile observable through daemon build info.
 latency-profiling = ["ryeos-app/latency-profiling", "ryeos-engine/latency-profiling"]
@@ -43,6 +47,7 @@ test-support = [
   "dep:tempfile",
   "ryeos-app/test-support",
   "ryeos-engine/test-support",
+  "ryeos-executor/test-support",
   "ryeos-node/test-support",
   "ryeos-node-runtime/test-support",
 ]
@@ -152,6 +157,16 @@ path = "tests/detached_birth_refusal_e2e.rs"
 
 # feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]
+name = "child_lineage_crash_e2e"
+path = "tests/child_lineage_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "pending_removal_crash_e2e"
+path = "tests/pending_removal_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
 name = "directive_compaction_crash_e2e"
 path = "tests/directive_compaction_crash_e2e.rs"
 
@@ -164,6 +179,10 @@ path = "tests/directive_crash_recovery_e2e.rs"
 [[test]]
 name = "execution_history_reset_scheduler_e2e"
 path = "tests/execution_history_reset_scheduler_e2e.rs"
+
+[[test]]
+name = "epoch_cut_survival_e2e"
+path = "tests/epoch_cut_survival_e2e.rs"
 
 # includes 17 external-execution support modules by #[path] and a local mod host_backed_qualification.
 [[test]]

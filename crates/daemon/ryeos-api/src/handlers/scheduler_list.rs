@@ -3,7 +3,6 @@
 //! Supports owner filtering: verified callers see only their schedules, and
 //! anonymous/unverified callers see none.
 
-use std::ops::Not;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -47,14 +46,10 @@ pub async fn handle(
     let _read_guard = scheduler.acquire_read().await?;
     let db = scheduler.scheduler_db();
     let sees_node_owned = operator_sees_node_owned(state.as_ref(), &ctx);
-    let mut specs = db.list_specs_filtered(
-        req.enabled_only,
-        req.schedule_type.as_deref(),
-        sees_node_owned.not().then_some(filter_requester),
-    )?;
-    if sees_node_owned {
-        specs.retain(|spec| visible_to(&spec.execution.authority, filter_requester, true));
-    }
+    // A schedule is listed to every key of the identity that owns it.
+    let identity = ctx.acting_identity(&state.engine.trust_store);
+    let mut specs = db.list_specs_filtered(req.enabled_only, req.schedule_type.as_deref(), None)?;
+    specs.retain(|spec| visible_to(&spec.execution, identity.as_ref(), sees_node_owned));
 
     // Batch-load last fires to avoid N+1 queries
     let schedule_ids: Vec<String> = specs.iter().map(|s| s.schedule_id.clone()).collect();
@@ -144,16 +139,17 @@ pub(super) fn operator_sees_node_owned(
     ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_ok()
 }
 
-/// Whether a schedule with this execution authority is visible to `requester`.
+/// Whether a schedule is visible to a caller acting for `requester`: its
+/// owner, or, when `sees_node_owned`, any caller for a node-owned schedule.
 pub(super) fn visible_to(
-    authority: &ryeos_scheduler_contract::ScheduleExecutionAuthority,
-    requester: &str,
+    execution: &ryeos_scheduler_contract::ScheduleExecution,
+    requester: Option<&ryeos_state::principal_id::PrincipalId>,
     sees_node_owned: bool,
 ) -> bool {
-    authority.principal_id() == requester
+    requester == Some(&execution.owner)
         || (sees_node_owned
             && matches!(
-                authority,
+                execution.authority,
                 ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
             ))
 }
@@ -162,8 +158,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/list",
     endpoint: "scheduler.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -187,19 +182,35 @@ fn load_fire_counts(
 mod tests {
     use super::*;
 
-    fn node_authority() -> ryeos_scheduler_contract::ScheduleExecutionAuthority {
-        ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
-            principal_id: "fp:node".to_owned(),
-            effective_origin_site_id: "site:local".to_owned(),
+    fn identity(byte: &str) -> ryeos_state::principal_id::PrincipalId {
+        format!("pid:v1:{}", byte.repeat(32)).parse().unwrap()
+    }
+
+    fn node_owned() -> ryeos_scheduler_contract::ScheduleExecution {
+        ryeos_scheduler_contract::ScheduleExecution {
+            authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
+                principal_id: format!("fp:{}", "11".repeat(32)),
+                effective_origin_site_id: "site:local".to_owned(),
+            },
+            owner: identity("aa"),
+            capabilities: vec!["ryeos.execute.tool.test/job".to_owned()],
+            policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+            ),
+            limits: None,
+            max_fires: None,
+            expires_at: None,
+            sealed_project: None,
         }
     }
 
     #[test]
-    fn local_operator_sees_node_owned_schedules_others_do_not() {
-        let authority = node_authority();
-        assert!(visible_to(&authority, "fp:operator", true));
-        assert!(!visible_to(&authority, "fp:operator", false));
-        assert!(visible_to(&authority, "fp:node", false));
+    fn a_schedule_is_visible_to_its_owner_and_node_owned_ones_to_the_operator() {
+        let execution = node_owned();
+        assert!(visible_to(&execution, Some(&identity("bb")), true));
+        assert!(!visible_to(&execution, Some(&identity("bb")), false));
+        assert!(!visible_to(&execution, None, false));
+        assert!(visible_to(&execution, Some(&identity("aa")), false));
     }
 
     #[test]

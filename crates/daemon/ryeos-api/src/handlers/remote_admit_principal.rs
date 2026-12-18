@@ -106,6 +106,7 @@ fn cosigned_claim_body(
         &scopes,
         claim.signed_at,
         claim.nonce,
+        None,
     );
     let claim_digest = lillux::cas::sha256_hex(claim_text.as_bytes());
     crate::signature_check::verify_ed25519_base64(
@@ -137,7 +138,7 @@ fn cosigned_claim_body(
     );
     let cosignature = state.identity.signing_key().sign(content_hash.as_bytes());
     let mut body = json!({
-        "protocol_version": 3,
+        "protocol_version": 4,
         "token": claim.token,
         "public_key": public_key,
         "principal_class": AuthorizedKeyPrincipalClass::RemotePrincipal.as_str(),
@@ -238,8 +239,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/admit-principal",
     endpoint: "remote.admit-principal",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/admit-principal"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -260,9 +260,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fingerprint,
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &["ryeos.execute.service.remote/admit-principal".to_string()],
-            "test-principal",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-principal",
+                &["ryeos.execute.service.remote/admit-principal".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.identity.signing_key(),
@@ -280,9 +281,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &lillux::signature::compute_fingerprint(vk),
             &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "origin-node",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "origin-node",
+                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.threads.site_id(),
@@ -308,6 +310,7 @@ mod tests {
             scopes,
             signed_at,
             &nonce,
+            None,
         );
         let digest = lillux::cas::sha256_hex(text.as_bytes());
         let signature = key.sign(digest.as_bytes());
@@ -375,6 +378,7 @@ mod tests {
                 &scopes,
                 signed_at,
                 &nonce,
+                None,
             )
             .as_bytes(),
         );

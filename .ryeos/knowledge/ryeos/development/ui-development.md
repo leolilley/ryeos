@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T07:48:50Z:2c5d79749c0a4517df877a2c68191c53ac68b4289a564fbe670d0ba4439fe751:TMGrx0PtOz9Ue/fMwLe5dVqQILozYSUl9Jczj6QGqCxEcIiRvLxARuQ4q9LSQm5Yu7DkRwUBR7/XHHSVa1yODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T03:52:57Z:1c5ce2197421b0422602adca53844bc07f48a2c377541ad81b6fdcb8f1f7d1a0:EdL22bH9UjJ4bhiTBmyiZem/wgSKEBW1rPMe23wTQvLsIODzSepRgeUu6yCPpmrDDs8ObAQVmd5Z0BavNoJkDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-development"
@@ -299,7 +299,7 @@ list and bounds, and an event that cannot be shaped ends the stream with a
 
 Attachment count is bounded by the signed `ui_browser_sessions` node policy.
 There is no daemon fallback value. Test fixtures must supply that policy too.
-The same policy (schema 6) bounds the picture grants a session may hold
+The same policy (schema 7) bounds the picture grants a session may hold
 (`max_art_grants`); `BrowserSessionStore::grant_art` takes the bound from the
 caller, which reads it from the policy. A node still on schema 5 needs
 `ryeos node reset policy-generation` after the new profile is installed.
@@ -763,6 +763,8 @@ Ordinary Cargo builds only embed and validate the checked-in asset generation.
 - bypassing the single FIFO reducer/effect commit path;
 - importing daemon endpoints from visual components;
 - restoring predecessor module names or fallback logic;
-- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`;
+- using an incomplete asset directory with `RYEOS_UI_ASSET_DIR`, or expecting a
+  release daemon to read it (only a daemon built with the `dev-ui-assets`
+  feature does; every other build serves its embedded, manifest-pinned assets);
 - accepting a build produced by ambient host tool versions as deterministic
   release evidence.

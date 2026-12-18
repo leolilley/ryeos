@@ -112,6 +112,14 @@ pub fn extract_handler_error(err: &anyhow::Error) -> Option<HandlerError> {
         if let Some(refusal) = typed_operator_refusal(e) {
             return Some(refusal);
         }
+        // A remote node's HTTP refusal is found by type, never by its text, so no handler has to
+        // remember to map it: the peer's status, typed code and body reach the caller as sent.
+        if let Some(http) = e.downcast_ref::<crate::remote_http_error::RemoteHttpError>() {
+            return Some(crate::remote_http_error::remote_http_handler_error(
+                http,
+                "remote call",
+            ));
+        }
         source = e.source();
     }
     None

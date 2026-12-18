@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T09:24:43Z:1d57dce0c4a6784ca85ccddf921fc986d2a18143c1e97d029f35ef8871e9d7d6:oTUyHIkRMDM0UckDzC2FxuodFLMnwbVMO9KaANmWcbttNwg0C+hvzGQj+RWAsHhGg7FGv42OhFD5I46mifPbDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T09:59:44Z:475c59091b9b699178d957e0b54bb3ed8a17b2043ef58315306706adce876871:HzTJbtWLmmX8U5hJ8M56o3DyfH17N7FJPGQ8GG56zLSWSex84TeCznZ95IbSa+VmhEemN+gB6aNiff4cIsJiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -74,13 +74,10 @@ the listed capability.
 read envelope, ordered by fingerprint and paged with `limit` (1 to 200, default
 50) and `cursor`. Each row carries the fingerprint, label, principal class,
 scopes, creation and expiry time and a `state` of `current`, `stale`, `invalid`
-or `revoked` (a revoked grant stays listed from its revocation tombstone). A
-key admitted through an admission token also shows its `membership_class` and
-that class's `scope_ceiling`; a grant carries no ceiling of its own, so the
-class comes from the node-signed retained token record and the ceiling from the
-applied membership policy. The operator sees every grant and who granted it.
+or `revoked` (a revoked grant stays listed from its revocation tombstone). Each
+row also names the roles its grant gives (`roles`). The operator sees every grant and how it was issued (`issued`).
 Any other verified key sees only the grants of keys with its own owner (its own
-grant and those of the other keys its owner's principal record adds) and never `granted_by`; the page total counts only
+grant and those of the other keys its owner's principal record adds) and never `issued`; the page total counts only
 those rows. Coverage is `partial` with reason `revocation_ledger_unreadable`
 for every caller when any revocation tombstone on the node fails to verify:
 that is a fact about the node, and it names no grant and no count. A label
@@ -128,26 +125,38 @@ grant_lifetime_secs = 86400       # optional; bounded by the authorization polic
 The minted grant takes the token's class and origin site, the claim's scopes,
 and an expiry bounded by the node's signed authorization policy. Its
 `authorized_by` is the claimant and the digest of its signed claim, and its
-`granted_by` names the token. Tokens are a stored format with no reader for
+`[issued]` table is of kind `admission` with `evidence` naming the token. Tokens are a stored format with no reader for
 older versions: a token of any other version is refused with
 the same single refusal as an unknown, spent or forged token, and the cure is to
-mint a new one. Version 3 tokens
-record the membership class the admitted key belongs to
-(`membership_class`, required at mint and naming a class of the node's
-membership policy); the claimed token file keeps it, and request
-authentication reads it back through the grant's `granted_by`. A token grant
-whose retained record is missing, altered or classless, or whose class the
-policy no longer names, is refused `membership_class_unknown`; a key that
-is the operator (the configured operator key, or an Active Operator-role
-signer) is never judged by membership. Another key of the operator's
-principal holds no operator authority and is judged by membership like any
-other.
+mint a new one. Version 5 tokens record the identity that minted them
+(`minted_by`, the grant's `issued.issuer`; a token minted on disk with no
+request names the node's own identity) and the role the admitted key's grant
+gives (`role`, required at mint and naming a role installed on this node; the
+minter must hold every capability of the role with leave to pass it on). The
+claim writes the grant with that role, read live at each request like any
+grant's role. A token minted through the daemon also records the minting key
+(`minted_key`), and the minter must hold the token's direct scopes with leave
+to pass them on too. Its claim writes the grant as passed on by that key
+(`issued.kind = passed_on`, `issued.key` the minting key, `issued.evidence`
+the token's `admission:<hash prefix>`), carrying the conditions of the
+minter's entries that cover its scopes; at each request the grant's role and
+scopes hold only while the minting key still holds them with leave to pass
+them on, as for any passed-on grant. A token with no `minted_key` must be the
+node's own (`admission_token_unbound_minter` otherwise), and a minting key
+that no longer acts for `minted_by` is refused
+(`admission_token_minter_moved`).
 
 The claim signature covers:
 
 ```text
-ryeos-admission-claim-v3\n{target_node_principal_id}\n{token_hash}\n{principal_class}\n{public_key}\n{origin_site_id_or_empty}\n{sorted_scopes_csv}\n{signed_at_unix}\n{nonce}
+ryeos-admission-claim-v4\n{target_node_principal_id}\n{token_hash}\n{principal_class}\n{public_key}\n{origin_site_id_or_empty}\n{sorted_scopes_csv}\n{signed_at_unix}\n{nonce}\n{custody_or_empty}
 ```
+
+`custody` (`file`, `hardware_store` or `browser_non_extractable`) is the
+claimant's statement of where its key is held. It is required when the
+token's role has an entry that asks for custody (`grant_custody_missing`),
+refused when the node already knows the key otherwise
+(`grant_custody_conflict`), and recorded as the grant's `issued.custody`.
 
 A `remote_principal` claim also carries `forwarding_key_id` and
 `forwarding_signature`: the co-signature of an admitted `remote_node` of the

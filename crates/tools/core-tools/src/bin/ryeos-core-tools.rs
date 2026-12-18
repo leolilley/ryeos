@@ -2,7 +2,7 @@
 //!
 //! Subcommands: fetch, verify, snapshot, identity, authorize-client.
 //!
-//! Multi-tool binary for inspecting RyeOS items and building bundles. Signing
+//! Multi-tool binary for inspecting ryeos items and building bundles. Signing
 //! items or a bundle with the operator key is not a subcommand here; it runs
 //! only in the operator's own CLI process.
 //! Invoked by tool YAMLs via `bin:ryeos-core-tools <subcommand>`.
@@ -246,12 +246,12 @@ enum Cmd {
         #[arg(long)]
         merge_scopes: bool,
 
-        /// Bind this operator key to an authenticated forwarding RyeOS site.
+        /// Bind this operator key to an authenticated forwarding ryeos site.
         /// Emits a remote_principal grant and rejects wildcard scopes.
         #[arg(long)]
         origin_site_id: Option<String>,
 
-        /// Bind this key as the authenticated identity of a remote RyeOS
+        /// Bind this key as the authenticated identity of a remote ryeos
         /// node at this site. Mutually exclusive with --origin-site-id.
         #[arg(long, conflicts_with = "origin_site_id")]
         remote_node_origin_site_id: Option<String>,
@@ -1516,6 +1516,7 @@ fn run_authorize_client(
         remote_node_origin_site_id,
         allow_semantic_conversion,
         lifetime_secs,
+        custody: None,
     }
     .into_params_as_local_operator(app_root)?;
     if lillux::crypto::fingerprint(&params.public_key) == operator.fingerprint() {
@@ -1524,11 +1525,17 @@ fn run_authorize_client(
              `ryeos node reset authorization`; it cannot be rewritten through authorize-client"
         );
     }
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_core_tools::actions::authorize::authorize_client_terms(
         &params,
         lifetime_secs,
         &policy,
         ryeos_node_runtime::identity::AuthorizedBy::principal_request(operator.fingerprint(), None),
+        ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,
+            operator.fingerprint(),
+        ),
     )?;
     let result = run(params, &terms)?;
 

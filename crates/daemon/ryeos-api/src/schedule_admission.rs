@@ -12,6 +12,16 @@ pub const SCHEDULED_AUTHORITY_REFUSED: &str = "scheduled_authority_refused";
 /// execution policy needs.
 pub const SCHEDULE_POLICY_CAPABILITY_NOT_COVERED: &str = "schedule_policy_capability_not_covered";
 
+/// The identity a registration is owned by: the one the caller acts for,
+/// refused by cause when it has none.
+pub(crate) fn registering_owner(
+    ctx: &ryeos_app::handler_context::HandlerContext,
+    trust: &ryeos_engine::trust::TrustStore,
+) -> Result<ryeos_state::principal_id::PrincipalId> {
+    ctx.require_acting_identity(trust)
+        .map_err(anyhow::Error::new)
+}
+
 pub(crate) fn structured_refusal(
     status: u16,
     code: &str,
@@ -67,6 +77,7 @@ pub(crate) fn refuse_authority_that_cannot_hold_at_fire(
     crate::routes::response_modes::execute_mode::preauthorize_execution_policy_with(
         &execution.policy,
         &handler_context.scopes,
+        handler_context.caller_grant.as_ref(),
         &parts.authorizer,
     )
     .map_err(|error| {

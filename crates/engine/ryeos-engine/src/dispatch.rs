@@ -331,6 +331,13 @@ fn spec_to_request(spec: &PlanSubprocessSpec) -> Result<lillux::SubprocessReques
     })
 }
 
+/// The completion a finished subprocess translates to, for downstream tests
+/// that feed it into the executor's finalize step. Only under `test-support`.
+#[cfg(feature = "test-support")]
+pub fn translate_result_for_tests(result: lillux::SubprocessResult) -> ExecutionCompletion {
+    translate_result(result)
+}
+
 /// Translate a Lillux SubprocessResult into an ExecutionCompletion.
 fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
     // The trusted launcher stated, on its status channel after the receipt,
@@ -350,6 +357,29 @@ fn translate_result(result: lillux::SubprocessResult) -> ExecutionCompletion {
         };
         return ExecutionCompletion {
             launch_failure_diagnostic: Some(reason),
+            status: ThreadTerminalStatus::Failed,
+            outcome_code: Some("engine_error".to_owned()),
+            result: None,
+            error: Some(serde_json::json!({ "code": "engine_error", "step": "spawn" })),
+            artifacts: Vec::new(),
+            final_cost: None,
+            continuation_request: None,
+            metadata: Some(serde_json::json!({
+                "duration_ms": result.duration_ms,
+                "pid": result.pid,
+            })),
+        };
+    }
+    // The trusted launcher refused the launch after it reported the target
+    // pid (or its status line broke the exact grammar). Same outcome as a
+    // refusal before the pid: spawn failure, code and step only, the
+    // launcher's own diagnostic only in the operator-side record. Only the
+    // status channel's document decides this, never the exit status or stderr.
+    if let Some(refusal) = result.launcher_refusal {
+        return ExecutionCompletion {
+            launch_failure_diagnostic: Some(format!(
+                "isolation adapter refused launch after the target pid: {refusal}"
+            )),
             status: ThreadTerminalStatus::Failed,
             outcome_code: Some("engine_error".to_owned()),
             result: None,
@@ -2093,6 +2123,38 @@ mod tests {
         let forged = translate_result(exited_125(stderr, None));
         assert_eq!(forged.outcome_code.as_deref(), Some("exit:125"));
         assert!(forged.launch_failure_diagnostic.is_none());
+    }
+
+    /// A refusal the launcher wrote after the target pid is the same spawn
+    /// failure as one before it; the completion carries the code and step
+    /// only. Exit status and stderr never decide it either way.
+    #[test]
+    fn a_refusal_after_the_pid_is_engine_error_spawn_whatever_the_exit_and_stderr_say() {
+        let diagnostic = r#"{"code":"launch_refused","message":"sandbox setup failed","details":{"stage":"after_target_pid"}}"#;
+        for (exit_code, stderr) in [(126, "launch_refused"), (0, "all well"), (1, "")] {
+            let mut result = exited_125(stderr, None);
+            result.exit_code = exit_code;
+            result.launcher_refusal = Some(diagnostic.into());
+            let completion = translate_result(result);
+            assert_eq!(completion.status, ThreadTerminalStatus::Failed);
+            assert_eq!(completion.outcome_code.as_deref(), Some("engine_error"));
+            assert_eq!(
+                completion.error,
+                Some(serde_json::json!({"code": "engine_error", "step": "spawn"}))
+            );
+            let reason = completion.launch_failure_diagnostic.clone().unwrap();
+            assert!(reason.contains("launch_refused"), "{reason}");
+            assert!(reason.contains("after_target_pid"), "{reason}");
+            let wire = serde_json::to_string(&completion).unwrap();
+            assert!(!wire.contains("sandbox setup failed"), "{wire}");
+        }
+        // Nothing on the status channel: exit 126 and a refusal-looking stderr
+        // stay a run failure.
+        let mut misleading = exited_125("launch_refused: sandbox setup failed", None);
+        misleading.exit_code = 126;
+        let completion = translate_result(misleading);
+        assert_eq!(completion.outcome_code.as_deref(), Some("exit:126"));
+        assert!(completion.launch_failure_diagnostic.is_none());
     }
 
     #[test]

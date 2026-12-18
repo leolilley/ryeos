@@ -3,7 +3,7 @@ name = "ryeos-state"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "CAS-as-truth persistence plane for RyeOS"
+description = "CAS-as-truth persistence plane for ryeos"
 
 [features]
 default = []
@@ -35,6 +35,16 @@ lillux = { workspace = true, features = ["test-support"] }
 lillux-sqlite = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 ryeos-tracing = { workspace = true, features = ["test-harness"] }
+
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/principal_owner_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "principal_owner_guard"
+path = "tests/principal_owner_guard.rs"
+
+# named by the merge-gate classifier as a workspace source guard, which looks for tests/project_head_key_guard.rs and runs it on any changed Rust file.
+[[test]]
+name = "project_head_key_guard"
+path = "tests/project_head_key_guard.rs"
 
 [lints]
 workspace = true

@@ -61,7 +61,12 @@ fn create_thread(state: &AppState, thread_id: &str, requested_by: &str) {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: Some(captured_policy()),
-            owner: None,
+            owner: state
+                .engine
+                .trust_store
+                .owner_for(requested_by)
+                .ok()
+                .map(|owner| owner.principal),
         })
         .expect("create fixture thread");
     state
@@ -110,7 +115,8 @@ async fn inspect(
     test_state::with_session_dispatch(
         session,
         attachment,
-        (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
+        ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": thread_id, "event_limit": 1}),
             ctx,
             state.clone(),

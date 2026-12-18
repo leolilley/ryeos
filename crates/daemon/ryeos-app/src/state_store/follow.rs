@@ -588,11 +588,37 @@ impl StateStore {
         child_thread_id: &str,
         payload: Value,
     ) -> Result<ChildLineageAppend> {
+        let permit = self.acquire_write_permit()?;
+        let g = self.lock()?;
+        self.append_child_lineage_locked(
+            &g,
+            &permit,
+            chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            payload,
+            LineageAppendMode::Admission,
+        )
+    }
+
+    /// The child-lineage append under the caller's permit and store lock.
+    /// `Admission` refuses unless the parent is running with no stop intent
+    /// and admission is open. `Record` records a child that already exists:
+    /// it refuses only a terminal parent.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn append_child_lineage_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        permit: &StateMutationPermit,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        payload: Value,
+        mode: LineageAppendMode,
+    ) -> Result<ChildLineageAppend> {
         if payload.get("child_thread_id").and_then(Value::as_str) != Some(child_thread_id) {
             bail!("child lineage payload does not name child {child_thread_id}");
         }
-        let permit = self.acquire_write_permit()?;
-        let g = self.lock()?;
         if !self.projection_health.is_current() {
             bail!("child lineage admission requires a current thread projection");
         }
@@ -621,23 +647,18 @@ impl StateStore {
                 persisted: Vec::new(),
             });
         }
-        let runtime = g
-            .runtime_db
-            .get_runtime_info(parent_thread_id)?
-            .ok_or_else(|| anyhow!("parent runtime row missing: {parent_thread_id}"))?;
-        if parent.status != ThreadStatus::Running.as_str()
-            || runtime.stop_intent.is_some()
-            || !self
-                .process_attachment_admission_open
-                .load(Ordering::Acquire)
-        {
+        let refused = match mode {
+            LineageAppendMode::Admission => !self.parent_admits_child_locked(g, &parent)?,
+            LineageAppendMode::Record => is_terminal_status(&parent.status),
+        };
+        if refused {
             return Ok(ChildLineageAppend {
                 outcome: ChildLineageAppendOutcome::ParentSettled,
                 persisted: Vec::new(),
             });
         }
         let persisted = append_events_locked(
-            &g,
+            g,
             Some(permit.cas_guard()),
             chain_root_id,
             parent_thread_id,
@@ -652,4 +673,262 @@ impl StateStore {
             persisted,
         })
     }
+
+    /// Whether `parent` can author a child-lineage event for a new child: it
+    /// is running, has no stop intent, and process admission is open.
+    fn parent_admits_child_locked(
+        &self,
+        g: &StateStoreGuard<'_>,
+        parent: &ryeos_state::queries::ThreadRow,
+    ) -> Result<bool> {
+        let runtime = g
+            .runtime_db
+            .get_runtime_info(&parent.thread_id)?
+            .ok_or_else(|| anyhow!("parent runtime row missing: {}", parent.thread_id))?;
+        Ok(parent.status == ThreadStatus::Running.as_str()
+            && runtime.stop_intent.is_none()
+            && self
+                .process_attachment_admission_open
+                .load(Ordering::Acquire))
+    }
+
+    /// Admit one child of a running parent: the child's birth (when given),
+    /// its link and the parent's signed lineage event, in one store-lock hold
+    /// after one parent check. The child is linked under the parent that
+    /// authors its event, so the edge and the event that proves it agree.
+    /// When `birth_refusal` names the reservation (an operation id and a
+    /// code), a refused admission records that code on it in the same hold,
+    /// so the reservation is never born later. A parent that cannot admit a child gets
+    /// `ParentSettled` and nothing is written, so no child is ever left named
+    /// only by its link. Once admitted, the event is recorded even if the link
+    /// tombstoned the child for a shutdown that closed admission meanwhile:
+    /// the child exists, and the event records that fact.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn admit_child_with_lineage(
+        &self,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<ChildBirth<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        payload: Value,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            birth.map(BirthKind::Root),
+            relation,
+            cancel_on_parent_end,
+            Some(payload),
+            birth_refusal,
+        )
+    }
+
+    /// A child declared a hook's own dispatch: its birth and its link in one
+    /// critical section, after the same parent check, and no lineage event,
+    /// because no caller authors one. A parent that cannot admit a child
+    /// leaves nothing written.
+    pub(crate) fn admit_link_only_child(
+        &self,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: ChildBirth<'_>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+    ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            chain_root_id,
+            parent_thread_id,
+            child_thread_id,
+            Some(BirthKind::Root(birth)),
+            relation,
+            cancel_on_parent_end,
+            None,
+            None,
+        )
+    }
+
+    /// As [`Self::admit_child_with_lineage`] for a child born as a member of
+    /// the parent's own chain, with the same parent check, link and event.
+    pub(crate) fn admit_chain_member_with_lineage(
+        &self,
+        thread: &NewThreadRecord,
+        parent_thread_id: &str,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        payload: Value,
+    ) -> Result<ChildAdmission> {
+        self.admit_child_core(
+            &thread.chain_root_id,
+            parent_thread_id,
+            &thread.thread_id,
+            Some(BirthKind::ChainMember(thread)),
+            relation,
+            cancel_on_parent_end,
+            Some(payload),
+            None,
+        )
+    }
+
+    /// Whether the parent's `child_thread_spawned` event for this child is
+    /// recorded. A link without it is a child an older node wrote.
+    pub fn child_lineage_event_recorded(
+        &self,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+    ) -> Result<bool> {
+        let g = self.lock()?;
+        queries::thread_spawn_event_edge_exists(
+            g.state_db.projection(),
+            parent_thread_id,
+            child_thread_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn admit_child_core(
+        &self,
+        chain_root_id: &str,
+        parent_thread_id: &str,
+        child_thread_id: &str,
+        birth: Option<BirthKind<'_>>,
+        relation: &str,
+        cancel_on_parent_end: bool,
+        payload: Option<Value>,
+        birth_refusal: Option<(&str, &str)>,
+    ) -> Result<ChildAdmission> {
+        if let Some(birth) = &birth
+            && birth.thread().thread_id != child_thread_id
+        {
+            bail!(
+                "child birth names {}, not child {child_thread_id}",
+                birth.thread().thread_id
+            );
+        }
+        let permit = self.acquire_write_permit()?;
+        // Capsule verification and CAS publication need only the permit; an
+        // admission refused below leaves at most unreferenced content.
+        let prepared = match &birth {
+            Some(BirthKind::Root(birth)) => Some(self.prepare_root_birth(
+                &permit,
+                birth.thread,
+                &birth.initial_events,
+                birth.launch_metadata,
+                &RootBirthOwner::External,
+            )?),
+            _ => None,
+        };
+        let active = self
+            .active_in_process_handlers
+            .lock()
+            .map_err(|_| anyhow!("active in-process-handler registry poisoned"))?;
+        let g = self.lock()?;
+        if !self.projection_health.is_current() {
+            bail!("child admission requires a current thread projection");
+        }
+        let refuse = || -> Result<ChildAdmission> {
+            if let Some((operation_id, code)) = birth_refusal {
+                g.runtime_db.set_runtime_action_birth_refusal(
+                    operation_id,
+                    child_thread_id,
+                    code,
+                )?;
+            }
+            Ok(ChildAdmission::ParentSettled)
+        };
+        let Some(parent) = g.state_db.get_thread(parent_thread_id)? else {
+            return refuse();
+        };
+        if parent.chain_root_id != chain_root_id {
+            bail!(
+                "parent thread {parent_thread_id} belongs to chain {}, not {chain_root_id}",
+                parent.chain_root_id
+            );
+        }
+        if !self.parent_admits_child_locked(&g, &parent)? {
+            return refuse();
+        }
+        let mut member_persisted = Vec::new();
+        let birth = match (birth, prepared) {
+            (Some(BirthKind::Root(birth)), Some(prepared)) => Some(self.commit_root_birth_locked(
+                &g,
+                &permit,
+                birth.thread,
+                birth.initial_events,
+                birth.launch_metadata,
+                RootBirthOwner::External,
+                prepared,
+            )?),
+            (Some(BirthKind::ChainMember(thread)), _) => {
+                member_persisted = self.create_chain_member_locked(&g, &permit, thread)?;
+                None
+            }
+            _ => None,
+        };
+        let inherited_stop = self.record_child_link_locked(
+            &g,
+            &active,
+            parent_thread_id,
+            child_thread_id,
+            relation,
+            cancel_on_parent_end,
+        )?;
+        #[cfg(feature = "crash-qualification-test-support")]
+        crate::env_contract::reach_child_lineage_crash_cut();
+        // The parent's event is authored here, in the same hold, unless the
+        // child is declared a hook's own dispatch, which is only linked.
+        let (lineage, persisted) = match payload {
+            Some(payload) => {
+                let appended = self.append_child_lineage_locked(
+                    &g,
+                    &permit,
+                    chain_root_id,
+                    parent_thread_id,
+                    child_thread_id,
+                    payload,
+                    LineageAppendMode::Record,
+                )?;
+                (appended.outcome, appended.persisted)
+            }
+            None => (ChildLineageAppendOutcome::NotAuthored, Vec::new()),
+        };
+        Ok(ChildAdmission::Admitted {
+            birth,
+            member_persisted,
+            inherited_stop,
+            lineage,
+            persisted,
+        })
+    }
+}
+
+/// How a child admission births its child.
+enum BirthKind<'a> {
+    /// A fresh chain root, born through the managed-root path.
+    Root(ChildBirth<'a>),
+    /// A member of the parent's own chain.
+    ChainMember(&'a NewThreadRecord),
+}
+
+impl BirthKind<'_> {
+    fn thread(&self) -> &NewThreadRecord {
+        match self {
+            BirthKind::Root(birth) => birth.thread,
+            BirthKind::ChainMember(thread) => thread,
+        }
+    }
+}
+
+/// How a child-lineage append judges its parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LineageAppendMode {
+    /// Admitting a new child: the parent must be running, with no stop intent,
+    /// and admission open.
+    Admission,
+    /// Recording a child that already exists: only a terminal parent refuses.
+    Record,
 }

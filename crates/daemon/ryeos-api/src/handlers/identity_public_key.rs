@@ -34,7 +34,8 @@ pub async fn handle(_req: Request, state: Arc<AppState>) -> Result<Value> {
         "version": state.daemon_build.version,
     });
     if let Some(ref vfp) = state.vault_fingerprint {
-        resp["vault_fingerprint"] = Value::String(vfp.clone());
+        resp["vault_fingerprint"] =
+            Value::String(crate::remote::descriptor::tagged_vault_fingerprint(vfp));
     }
     Ok(resp)
 }
@@ -43,8 +44,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:identity/public_key",
     endpoint: "identity.public_key",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

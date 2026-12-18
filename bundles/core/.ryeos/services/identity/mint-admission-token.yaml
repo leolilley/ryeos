@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:11Z:ec82b0dbc4394e217bde619b7ef0eb6295a6cdf2cee192b6b20443494dbefc9f:0Cwhp125IVqpqPQJsowPJImI79Fw5TZTnJqdz/oAevzqn1xRv7n5za/YC9iS+d74J/nXDrDSR8XG7SEfR8PlBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T05:08:00Z:748dff246a5ad0f287ee0ad6bb43a5f9bb35e104f9832141f4b2fc7cb5cf294f:68tu9JzbUIOZMlo4rsnZCa51qmIT4BHVDZTsa2GlmT297b5PHmfsFWrFbzoVSYcf2iPsiwMUNWFpDSYLOnfvAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.mint-admission-token
-class: operator_only
+owner:
+  none: true
 issues_authority: true
 availability: both
 state_access: read_only_existing
@@ -12,9 +13,9 @@ schema:
   label: string?
   ttl_secs: number?
   class: string
-  membership_class: string
+  role: string
   origin_site_id: string?
   grant_lifetime_secs: number?
-description: "Mint one bounded target-local remote-admission token, placed in a membership class the node policy names, through retained node policy authority"
+description: "Mint one bounded target-local remote-admission token, whose grant gives a role installed on this node, through retained node policy authority"
 # Minting an admission token requires the local configured operator; no principal is served.
 disclosure: {}

@@ -4,7 +4,7 @@
 use super::*;
 use crate::runtime_db::RuntimeActionMode;
 
-fn thread_record(thread_id: &str) -> NewThreadRecord {
+pub(super) fn thread_record(thread_id: &str) -> NewThreadRecord {
     let hash = "a".repeat(64);
     NewThreadRecord {
         thread_id: thread_id.to_string(),
@@ -103,100 +103,6 @@ fn settle(state: &crate::state::AppState, thread_id: &str) {
             },
         )
         .expect("settle thread");
-}
-
-#[test]
-fn dispatched_child_gets_exactly_one_generic_lineage_event() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "c".repeat(64);
-    dispatched_child(&state, "T-parent", "T-child", &operation);
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
-    );
-    assert_eq!(
-        spawned_events(&state, "T-parent"),
-        vec![json!({
-            "child_thread_id": "T-child",
-            "item_id": "directive:test/T-child",
-            "operation_id": operation,
-            "spawn_reason": "dispatch",
-        })]
-    );
-
-    // A repeated drive (a retry, or the reconcile pass) writes nothing more.
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::AlreadyPresent)
-    );
-    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
-}
-
-#[test]
-fn child_without_an_action_intent_is_owed_no_event() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let store = &state.state_store;
-    store
-        .create_thread_for_test(&thread_record("T-parent"))
-        .unwrap();
-    store.mark_thread_running("T-parent", None).unwrap();
-    store
-        .create_thread_for_test(&thread_record("T-child"))
-        .unwrap();
-    store
-        .record_child_link("T-parent", "T-child", "dispatch")
-        .unwrap();
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::NotOwed
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
-}
-
-#[test]
-fn a_child_with_an_upstream_and_no_action_intent_is_refused() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let store = &state.state_store;
-    store
-        .create_thread_for_test(&thread_record("T-parent"))
-        .unwrap();
-    store.mark_thread_running("T-parent", None).unwrap();
-    let mut member = thread_record("T-member");
-    member.chain_root_id = "T-parent".to_string();
-    member.upstream_thread_id = Some("T-parent".to_string());
-    member.captured_history_policy = None;
-    store.create_thread_for_test(&member).unwrap();
-
-    let error = state
-        .threads
-        .record_dispatch_child_lineage("T-member")
-        .expect_err("an upstream child with no intent has no event to prove it");
-    assert!(
-        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
-        "{error:#}"
-    );
-    assert!(
-        state
-            .threads
-            .require_dispatch_child_lineage("T-member")
-            .is_err(),
-        "the birth that requires the lineage is refused"
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
 }
 
 #[test]
@@ -361,33 +267,6 @@ fn a_signed_continued_edge_verifies() {
         .expect("a continuation edge the parent signed verifies");
 }
 
-#[test]
-fn parent_settling_before_the_append_writes_nothing_and_requires_fails_closed() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    dispatched_child(&state, "T-parent", "T-child", &"d".repeat(64));
-
-    // The window between creating and linking the child and recording its
-    // lineage: the parent settles inside it.
-    settle(&state, "T-parent");
-
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::ParentSettled)
-    );
-    assert!(
-        state
-            .threads
-            .require_dispatch_child_lineage("T-child")
-            .is_err(),
-        "a live dispatch site must refuse a child whose parent cannot author its lineage"
-    );
-    assert!(spawned_events(&state, "T-parent").is_empty());
-}
-
 fn append_batch(
     state: &crate::state::AppState,
     thread_id: &str,
@@ -411,57 +290,6 @@ fn append_batch(
         &ryeos_node_runtime::node_policy::sections::event_storage::EventStoragePolicy::as_shipped(),
         &ryeos_node_runtime::node_policy::sections::thread_attachments::ThreadAttachmentsPolicy::as_shipped(),
     )
-}
-
-#[test]
-fn an_inline_dispatched_child_gets_its_lineage_from_the_daemon_and_a_runtime_cannot_write_it() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "e".repeat(64);
-    dispatched_child_in_mode(
-        &state,
-        "T-parent",
-        "T-child",
-        &operation,
-        RuntimeActionMode::Inline,
-    );
-
-    // The parent's own runtime append of the lineage event is refused, whole
-    // batch included, and writes nothing.
-    let forged = json!({
-        "child_thread_id": "T-child",
-        "node": "n",
-        "step": 0,
-        "item_id": "directive:test/T-child",
-        "spawn_reason": "dispatch",
-    });
-    let error = append_batch(
-        &state,
-        "T-parent",
-        vec![("observation", json!({})), ("child_thread_spawned", forged)],
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("daemon-authored"), "{error:#}");
-    assert!(spawned_events(&state, "T-parent").is_empty());
-
-    // The daemon writes it from the retained action intent: the parent is the
-    // intent's first caller, and the payload names the occurrence.
-    assert_eq!(
-        state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
-    );
-    assert_eq!(
-        spawned_events(&state, "T-parent"),
-        vec![json!({
-            "child_thread_id": "T-child",
-            "item_id": "directive:test/T-child",
-            "operation_id": operation,
-            "spawn_reason": "dispatch",
-        })]
-    );
 }
 
 fn usage_payload(completed_turns: u32, input_tokens: u64, spend_nanos: i64) -> Value {
@@ -594,48 +422,448 @@ fn racing_lineage_appends_leave_exactly_one_event() {
     assert_eq!(spawned_events(&state, "T-parent"), vec![payload]);
 }
 
-/// A same-chain child (its `upstream_thread_id` is the parent) already has an
-/// edge derived from that field, and still owes the daemon-written event.
+/// Admit `child` under `parent` with a fresh birth, as a follow spawn does.
+fn admit_fresh(
+    state: &crate::state::AppState,
+    parent: &str,
+    child: &str,
+) -> crate::state_store::ChildAdmission {
+    let record = thread_record(child);
+    state
+        .state_store
+        .admit_child_with_lineage(
+            parent,
+            parent,
+            child,
+            Some(crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: Vec::new(),
+                launch_metadata: None,
+            }),
+            "follow",
+            false,
+            json!({"child_thread_id": child, "spawn_reason": "follow"}),
+            None,
+        )
+        .expect("admission runs")
+}
+
+/// No child row and no link: the refused admission wrote nothing.
+fn assert_nothing_written(state: &crate::state::AppState, child: &str) {
+    assert!(
+        state.state_store.get_thread(child).unwrap().is_none(),
+        "no child row"
+    );
+    assert_eq!(
+        state.state_store.child_link_relation(child).unwrap(),
+        None,
+        "no link"
+    );
+}
+
+pub(super) fn running_parent(state: &crate::state::AppState, parent: &str) {
+    state
+        .state_store
+        .create_thread_for_test(&thread_record(parent))
+        .expect("parent thread");
+    state
+        .state_store
+        .mark_thread_running(parent, None)
+        .expect("start parent");
+}
+
 #[test]
-fn same_chain_child_with_a_derived_edge_still_gets_its_lineage_event() {
+fn an_admitted_child_has_its_row_link_and_lineage_event_and_a_redrive_adds_nothing() {
     let root = tempfile::tempdir().expect("tempdir");
     let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
-    let operation = "9".repeat(64);
-    let store = &state.state_store;
-    store
+    running_parent(&state, "T-parent");
+
+    match admit_fresh(&state, "T-parent", "T-child") {
+        crate::state_store::ChildAdmission::Admitted {
+            birth,
+            inherited_stop,
+            lineage,
+            ..
+        } => {
+            assert!(birth.is_some());
+            assert_eq!(inherited_stop, None);
+            assert_eq!(lineage, ChildLineageAppendOutcome::Appended);
+        }
+        other => panic!("expected an admitted child, got {other:?}"),
+    }
+    assert!(state.state_store.get_thread("T-child").unwrap().is_some());
+    assert_eq!(
+        state
+            .state_store
+            .child_link_relation("T-child")
+            .unwrap()
+            .as_deref(),
+        Some("follow")
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+
+    // A re-drive of the same slot: the row exists, so no birth is given.
+    let again = state
+        .state_store
+        .admit_child_with_lineage(
+            "T-parent",
+            "T-parent",
+            "T-child",
+            None,
+            "follow",
+            false,
+            json!({"child_thread_id": "T-child", "spawn_reason": "follow"}),
+            None,
+        )
+        .unwrap();
+    assert!(
+        matches!(
+            again,
+            crate::state_store::ChildAdmission::Admitted {
+                lineage: ChildLineageAppendOutcome::AlreadyPresent,
+                ..
+            }
+        ),
+        "{again:?}"
+    );
+    assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+}
+
+#[test]
+fn a_missing_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    assert!(matches!(
+        admit_fresh(&state, "T-gone", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+}
+
+#[test]
+fn a_parent_that_is_not_running_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    state
+        .state_store
         .create_thread_for_test(&thread_record("T-parent"))
-        .expect("parent thread");
-    store
-        .mark_thread_running("T-parent", None)
-        .expect("start parent");
-    store
+        .unwrap();
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn a_settled_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    settle(&state, "T-parent");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn a_stop_requested_parent_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .request_thread_stop(
+            "T-parent",
+            crate::runtime_db::StopIntent::Cancel,
+            crate::runtime_db::StopOrigin::Explicit,
+        )
+        .expect("request stop");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn closed_admission_admits_nothing() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .close_process_attachment_admission()
+        .expect("close admission");
+    assert!(matches!(
+        admit_fresh(&state, "T-parent", "T-child"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+/// A dispatch replayed from a later thread of the chain: the operation's first
+/// caller has continued, so it cannot admit the child. Nothing is written and
+/// the same hold records the refusal on the reservation; there is no edge for
+/// a tree read or the verifier to prove.
+#[test]
+fn a_later_thread_replay_is_refused_and_the_reservation_records_it() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    let operation = "e".repeat(64);
+    state
+        .state_store
         .reserve_runtime_action_intent(
             &operation,
             "T-parent",
-            RuntimeActionMode::Inline,
+            RuntimeActionMode::Detached,
             &"b".repeat(64),
             "T-child",
             None,
         )
         .expect("reserve action intent");
-    let mut child = thread_record("T-child");
-    child.chain_root_id = "T-parent".to_string();
-    child.upstream_thread_id = Some("T-parent".to_string());
-    // A non-root thread carries no captured history policy of its own.
-    child.captured_history_policy = None;
-    store
-        .create_thread_for_test(&child)
-        .expect("same-chain child");
-    store
-        .record_child_link("T-parent", "T-child", "dispatch")
-        .expect("link child");
-
+    settle(&state, "T-parent");
+    let record = thread_record("T-child");
+    let refused = state
+        .state_store
+        .admit_child_with_lineage(
+            "T-parent",
+            "T-parent",
+            "T-child",
+            Some(crate::state_store::ChildBirth {
+                thread: &record,
+                initial_events: Vec::new(),
+                launch_metadata: None,
+            }),
+            "dispatch",
+            false,
+            json!({"child_thread_id": "T-child", "spawn_reason": "dispatch"}),
+            Some((operation.as_str(), PARENT_CANNOT_ADMIT_CHILD)),
+        )
+        .unwrap();
+    assert!(matches!(
+        refused,
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-child");
     assert_eq!(
         state
-            .threads
-            .record_dispatch_child_lineage("T-child")
-            .unwrap(),
-        DispatchChildLineage::Recorded(ChildLineageAppendOutcome::Appended)
+            .state_store
+            .get_runtime_action_intent(&operation)
+            .unwrap()
+            .expect("the reservation is kept")
+            .birth_refusal
+            .as_deref(),
+        Some(PARENT_CANNOT_ADMIT_CHILD)
+    );
+}
+
+/// Admit `child` as a member of `parent`'s own chain, as a method child is.
+pub(super) fn admit_member(
+    state: &crate::state::AppState,
+    parent: &str,
+    child: &str,
+) -> crate::state_store::ChildAdmission {
+    let mut record = thread_record(child);
+    record.chain_root_id = parent.to_string();
+    record.upstream_thread_id = Some(parent.to_string());
+    record.captured_history_policy = None;
+    state
+        .state_store
+        .admit_chain_member_with_lineage(
+            &record,
+            parent,
+            "dispatch",
+            false,
+            json!({"child_thread_id": child, "spawn_reason": "dispatch"}),
+        )
+        .expect("admission runs")
+}
+
+#[test]
+fn an_admitted_chain_member_has_its_row_link_and_lineage_event() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+
+    match admit_member(&state, "T-parent", "T-member") {
+        crate::state_store::ChildAdmission::Admitted {
+            birth,
+            member_persisted,
+            inherited_stop,
+            lineage,
+            ..
+        } => {
+            assert!(birth.is_none(), "a chain member is not a root birth");
+            assert!(
+                !member_persisted.is_empty(),
+                "its birth events are published"
+            );
+            assert_eq!(inherited_stop, None);
+            assert_eq!(lineage, ChildLineageAppendOutcome::Appended);
+        }
+        other => panic!("expected an admitted chain member, got {other:?}"),
+    }
+    assert!(state.state_store.get_thread("T-member").unwrap().is_some());
+    assert_eq!(
+        state
+            .state_store
+            .child_link_relation("T-member")
+            .unwrap()
+            .as_deref(),
+        Some("dispatch")
     );
     assert_eq!(spawned_events(&state, "T-parent").len(), 1);
+}
+
+#[test]
+fn a_chain_member_under_a_settled_or_stopped_or_absent_parent_leaves_no_row_and_no_link() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    // An absent parent.
+    assert!(matches!(
+        admit_member(&state, "T-gone", "T-member-a"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-a");
+    // A settled parent.
+    running_parent(&state, "T-settled");
+    settle(&state, "T-settled");
+    assert!(matches!(
+        admit_member(&state, "T-settled", "T-member-b"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-b");
+    assert!(spawned_events(&state, "T-settled").is_empty());
+    // A stop-requested parent.
+    running_parent(&state, "T-stopped");
+    state
+        .state_store
+        .request_thread_stop(
+            "T-stopped",
+            crate::runtime_db::StopIntent::Cancel,
+            crate::runtime_db::StopOrigin::Explicit,
+        )
+        .expect("request stop");
+    assert!(matches!(
+        admit_member(&state, "T-stopped", "T-member-c"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member-c");
+    assert!(spawned_events(&state, "T-stopped").is_empty());
+}
+
+#[test]
+fn a_chain_member_under_closed_admission_leaves_no_row_and_no_link() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    running_parent(&state, "T-parent");
+    state
+        .state_store
+        .close_process_attachment_admission()
+        .expect("close admission");
+    assert!(matches!(
+        admit_member(&state, "T-parent", "T-member"),
+        crate::state_store::ChildAdmission::ParentSettled
+    ));
+    assert_nothing_written(&state, "T-member");
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn an_in_process_child_with_no_retained_intent_has_no_lineage_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("no intent, no author for the event");
+    assert!(
+        error.to_string().contains(CHILD_LINEAGE_UNRECORDABLE),
+        "{error:#}"
+    );
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(store.child_link_relation("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_another_thread_is_refused_and_nothing_is_written() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    for thread in ["T-parent", "T-other"] {
+        store
+            .create_thread_for_test(&thread_record(thread))
+            .unwrap();
+        store.mark_thread_running(thread, None).unwrap();
+    }
+    store
+        .reserve_runtime_action_intent(
+            &"0".repeat(64),
+            "T-other",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let error = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect_err("reserved by another thread");
+    assert!(error.to_string().contains("not by its parent"), "{error:#}");
+    assert!(store.get_thread("T-child").unwrap().is_none());
+    assert!(spawned_events(&state, "T-parent").is_empty());
+    assert!(spawned_events(&state, "T-other").is_empty());
+}
+
+#[test]
+fn an_in_process_child_reserved_by_its_parent_gets_the_dispatch_payload() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let (_owner, state) = crate::state::test_support::build(root.path()).expect("compose");
+    let store = &state.state_store;
+    store
+        .create_thread_for_test(&thread_record("T-parent"))
+        .unwrap();
+    store.mark_thread_running("T-parent", None).unwrap();
+    let operation = "0".repeat(64);
+    store
+        .reserve_runtime_action_intent(
+            &operation,
+            "T-parent",
+            RuntimeActionMode::Detached,
+            &"b".repeat(64),
+            "T-child",
+            None,
+        )
+        .expect("reserve action intent");
+
+    let payload = state
+        .threads
+        .recorded_service_child_lineage("T-parent", "T-child", "service:test/echo")
+        .expect("a reserved child has its author");
+    assert_eq!(
+        payload,
+        json!({
+            "child_thread_id": "T-child",
+            "item_id": "service:test/echo",
+            "operation_id": operation,
+            "spawn_reason": "dispatch",
+        })
+    );
 }

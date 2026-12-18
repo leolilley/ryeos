@@ -196,7 +196,7 @@ pub(super) fn with_execution_schema_cutover_hint(error: anyhow::Error) -> anyhow
         .any(ryeos_state::IncompatibleCurrentObjectSchema::is_predecessor)
     {
         error.context(format!(
-            "authoritative execution history predates the exact current contract; RyeOS will not reinterpret or rewrite it in place. Stop the daemon and run `{}` to retire that history epoch, then restart",
+            "authoritative execution history predates the exact current contract; ryeos will not reinterpret or rewrite it in place. Stop the daemon and run `{}` to retire that history epoch, then restart",
             crate::execution_history_reset::OBJECT_SCHEMA_CUTOVER_COMMAND
         ))
     } else {
@@ -368,6 +368,17 @@ impl StateStore {
         self.close_live(Arc::clone(&factory))?.into_census(factory)
     }
 
+    /// [`Self::close_in_process_census`] waiting up to `wait` for holders of
+    /// a Store clone to let go.
+    pub fn close_in_process_census_within(
+        self: Arc<Self>,
+        factory: Arc<lillux_sqlite::OriginalNativeFactory>,
+        wait: std::time::Duration,
+    ) -> std::result::Result<StateStoreCensus, LiveStateStoreCloseFailure> {
+        self.close_live_within(Arc::clone(&factory), wait)?
+            .into_census(factory)
+    }
+
     pub(super) fn open(
         app_root: PathBuf,
         runtime_state_dir: PathBuf,
@@ -468,6 +479,7 @@ impl StateStore {
             write_barrier,
             process_attachment_admission_open: AtomicBool::new(true),
             workspace_release_tokens: Mutex::default(),
+            service_owners: Arc::default(),
             external_guest_owner_reports: Mutex::new(std::collections::BTreeMap::new()),
             process_attachment_admission_closed: tokio::sync::Notify::new(),
             fenced_chain_kinds: std::sync::OnceLock::new(),

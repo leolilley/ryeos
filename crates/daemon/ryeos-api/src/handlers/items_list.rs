@@ -420,6 +420,7 @@ fn admit_project(
     let logical = ryeos_app::project_registry::live_logical_project(
         state,
         reader.key(),
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
         &admitted.canonical,
     );
@@ -724,8 +725,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:items/list",
     endpoint: "items.list",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

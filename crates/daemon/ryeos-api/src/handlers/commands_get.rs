@@ -50,7 +50,11 @@ pub(crate) fn load_owned_command(
         .get_thread(&record.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)?
+            .as_ref(),
+    )?;
     Ok(record)
 }
 
@@ -58,8 +62,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:commands/get",
     endpoint: "commands.get",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.commands/get"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -86,9 +89,5 @@ mod tests {
     fn descriptor_declares_its_cap_and_route() {
         assert_eq!(DESCRIPTOR.endpoint, "commands.get");
         assert_eq!(DESCRIPTOR.service_ref, "service:commands/get");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.commands/get"]
-        );
     }
 }

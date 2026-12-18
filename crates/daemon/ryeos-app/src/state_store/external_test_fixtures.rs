@@ -410,7 +410,7 @@ impl StateStore {
                 usage_subject: None,
                 usage_subject_asserted_by: None,
                 captured_history_policy: Some(captured_history_policy.clone()),
-                owner: None,
+                owner: fixture_owner(owner_principal),
             })?;
         }
         let placement_thread = NewThreadRecord {
@@ -431,7 +431,7 @@ impl StateStore {
             usage_subject: None,
             usage_subject_asserted_by: None,
             captured_history_policy: placement_is_chain_root.then_some(captured_history_policy),
-            owner: None,
+            owner: fixture_owner(owner_principal),
         };
         if let Some(metadata) = root_launch_metadata {
             self.create_root_thread_for_test_with_launch_metadata(&placement_thread, metadata)?;
@@ -503,6 +503,10 @@ impl StateStore {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: &profile,
                 owner_principal,
+                owner_identity:
+                    &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                        .parse()
+                        .unwrap(),
                 home_id: credential_home_id,
             })?;
         g.runtime_db.acquire_credential_profile(
@@ -828,4 +832,14 @@ impl StateStore {
             }
         }
     }
+}
+
+/// The identity a fixture key acts for on a node whose registry records no
+/// key: the key's own solo identity, as the test application states answer.
+fn fixture_owner(key: &str) -> Option<ryeos_state::principal_id::PrincipalId> {
+    ryeos_engine::trust::TrustStore::empty()
+        .with_succession_chain(&[])
+        .owner_for(key)
+        .ok()
+        .map(|owner| owner.principal)
 }

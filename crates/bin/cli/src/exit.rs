@@ -9,6 +9,9 @@ pub const EX_USAGE: i32 = 64;
 pub const EX_UNAVAILABLE: i32 = 69;
 pub const EX_SOFTWARE: i32 = 70;
 pub const EX_TEMPFAIL: i32 = 75;
+/// A streamed run finished and the read of its final result then failed. The
+/// run is not to be repeated: read its record.
+pub const EX_PROTOCOL: i32 = 76;
 /// The node refused the caller (HTTP 401 or 403).
 pub const EX_NOPERM: i32 = 77;
 pub const EX_CONFIG: i32 = 78;
@@ -20,10 +23,13 @@ impl CliError {
             CliError::Dispatch(d) => d.exit_code(),
             CliError::Transport(t) => transport_exit_code(t),
             CliError::Io(_) => EX_SOFTWARE,
-            CliError::Local { .. } => 1,
+            CliError::Local { .. } | CliError::Refused(_) => 1,
             CliError::NodeState { state, .. } => node_state_exit_code(*state),
             CliError::Reported { .. } => 1,
+            CliError::ResultFetchLost { .. } => EX_PROTOCOL,
             CliError::ProjectResolution(_) | CliError::ProjectRequired(_) => EX_USAGE,
+            CliError::CommandItemUnverified { .. } => EX_CONFIG,
+            CliError::CommandNeedsNode { .. } => EX_CONFIG,
         }
     }
 }
@@ -80,9 +86,21 @@ mod tests {
             let error = CliError::NodeState {
                 state,
                 detail: String::new(),
+                fix: String::new(),
             };
             assert_eq!(error.exit_code(), code, "{state:?}");
         }
+    }
+
+    #[test]
+    fn a_lost_final_result_read_has_its_own_status_apart_from_retry() {
+        let error = CliError::ResultFetchLost {
+            detail: String::new(),
+            fix: String::new(),
+        };
+        assert_eq!(error.exit_code(), 76);
+        assert_ne!(error.exit_code(), EX_TEMPFAIL);
+        assert_eq!(error.code(), "result_fetch_lost");
     }
 
     #[test]

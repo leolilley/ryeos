@@ -157,8 +157,7 @@ pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trust/list",
     endpoint: "trust.list",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.trust/list"],
-    handler: |params, _ctx, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: ListRequest = if params.is_null() {
                 ListRequest::default()
@@ -174,8 +173,7 @@ pub const SHOW_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trust/show",
     endpoint: "trust.show",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.trust/show"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             // A signer's record and event chain are the operator's to read,
             // judged before the request is read.

@@ -229,7 +229,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
                 ),
             ));
         }
-        if pubkey.vault_fingerprint != descriptor.vault_fingerprint {
+        if !crate::remote::descriptor::vault_fingerprints_match(
+            &pubkey.vault_fingerprint,
+            &descriptor.vault_fingerprint,
+        ) {
             return Err(refuse(
                 "remote_descriptor_vault_fingerprint_mismatch",
                 409,
@@ -302,8 +305,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:remote/configure",
     endpoint: "remote.configure",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.remote/configure"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await

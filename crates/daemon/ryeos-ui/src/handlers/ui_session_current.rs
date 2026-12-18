@@ -24,19 +24,9 @@ use ryeos_executor::executor::ServiceAvailability;
 use crate::browser_session::transfer_reservation::{CompletedPairedCut, CompletedRetiredRoot};
 use crate::state::get_ui_state;
 
-/// Extract session_id from the handler context's fingerprint.
-/// The browser_session invoker sets `id` to `session:<session_id>`.
+/// The browser session whose cookie admitted the call.
 fn session_id_from_context(ctx: &HandlerContext) -> Option<String> {
-    if ctx.fingerprint.starts_with("session:") {
-        Some(
-            ctx.fingerprint
-                .strip_prefix("session:")
-                .unwrap()
-                .to_string(),
-        )
-    } else {
-        None
-    }
+    ctx.browser_session_id().map(String::from)
 }
 
 pub async fn handle(_params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
@@ -511,6 +501,5 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/session/current",
     endpoint: "ui.session.current",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
 };

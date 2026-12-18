@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-27T04:21:35Z:4f89670b8917c00d286b170e4d977c113875a54e3837b2a4870e171d9bfcdf07:ADpT8KsORqPCj/akGwUYl3wO7direO4/kVxJNRcWABPq4YHSTnu+nTv6M785AFps0jrxoOuVwokL6/AjjHLZDA==:8faa64a253fbe14970a4ef4f65ed9725c5163ba4defd74591599424c412efb96 -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:2ab426b2de2ff91b890f6f4741c525942ae6e4beed1b1adbe3ec2284d21af301:E1EXJLM1vPtvrw5Z/X9ljfNEa3/bvsnaosorq9VrzuKhSegeZii3h0IPTOXBJczPQkrCY0z9Lhm76Qcdhy3OCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: chat-latency-investigation
@@ -220,7 +220,7 @@ widened into one merely because the process/session mechanics are reusable.
 A future leased class of the same `worker` kind can help chat throughput and
 cold-tail latency by retaining a verified runtime process and, within a
 matching authority/transport partition, a warm HTTP connection. Each chat
-invocation would still require its own admitted capsule, one-use invocation
+invocation would still require its own admitted launch capsule, one-use invocation
 lease, callback/accounting authority, cancellation identity, settlement, and
 reset acknowledgement. Workers do not make a serial reasoning/tool loop
 parallel and do not shorten provider inference.

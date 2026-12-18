@@ -356,9 +356,9 @@ pub struct SchemaCutArguments {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GrantClass {
-    /// The node key of a remote RyeOS node, bound to its site.
+    /// The node key of a remote ryeos node, bound to its site.
     RemoteNode,
-    /// An operator key forwarded by a remote RyeOS node of one origin site.
+    /// An operator key forwarded by a remote ryeos node of one origin site.
     RemotePrincipal,
 }
 
@@ -1734,6 +1734,10 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
         )?;
     // Read once: it dates the grant's signed `created_at` and its expiry.
     let issued_at = lillux::time::unix_secs_now();
+    // The signer passes the grant on from what it holds; the grant is held by
+    // the identity the admitted key acts for.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
     let terms = ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy
             .expiry_for(class, arguments.lifetime_secs, issued_at)
@@ -1742,7 +1746,16 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
             Some(ctx.request_digest.to_owned()),
         ),
+        issued: ryeos_node_runtime::identity::Issuance::passed_on(
+            ryeos_node_runtime::identity::identity_of_key(&trust, &ctx.request.signer_fingerprint)?,
+            &ctx.request.signer_fingerprint,
+        ),
     };
+    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+        ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
+        arguments.label.as_str(),
+        &arguments.scopes,
+    );
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -1761,9 +1774,7 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &super::envelope::authorized_keys_dir(ctx.app_root),
             &fingerprint,
             &arguments.public_key,
-            &arguments.scopes,
-            &arguments.label,
-            &ctx.command_label(),
+            &content,
             &lillux::time::iso8601_from_unix_secs(issued_at),
             &terms,
             ctx.node,
@@ -2668,28 +2679,66 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
             .context("remove authorization reset staging left by an interrupted run")?;
     }
     std::fs::create_dir(&staging)?;
-    let operator_key = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        operator.verifying_key().as_bytes(),
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(ctx.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    // The operator is admitted again as a first holder: the full role and
+    // the offline operations, under the genesis custody rule, with its key's
+    // custody stated on the grant as the node finds it, its genesis or its
+    // pinned record states it.
+    let node_identity = ryeos_node_runtime::identity::identity_of_key(&trust, node.fingerprint())?;
+    let (custody, _) = ryeos_node_runtime::condition::key_custody(
+        ctx.app_root,
+        node.fingerprint(),
+        &trust,
+        operator.fingerprint(),
+        None,
+    )
+    .with_context(|| {
+        format!(
+            "reset_custody_unknown: where the operator key {} is held is neither found by \
+             the node nor stated by its genesis or a pinned record",
+            operator.fingerprint()
+        )
+    })?;
+    ensure!(
+        custody != ryeos_node_runtime::condition::KeyCustody::Unknown,
+        "reset_custody_unknown: the operator key {} is stated as held differently by the \
+         node's records",
+        operator.fingerprint()
     );
-    ryeos_node_runtime::identity::write_authorized_key_toml(
+    // The role is the one genesis gave its first holders, and the custody
+    // rule is the one that role's installed item names now.
+    let genesis = ryeos_node_runtime::node_genesis::read_node_genesis(
+        ctx.app_root,
+        &node.signing_key().verifying_key(),
+    )?
+    .context(
+        "reset_genesis_missing: this node has no genesis record, so the role its first \
+         holder takes is unknown; set the node up again",
+    )?;
+    let role = &genesis
+        .holders
+        .first()
+        .context("reset_genesis_missing: the node's genesis names no holder")?
+        .role;
+    let rule = crate::init::genesis::first_holder_custody_rule(
+        &crate::init::genesis::read_installed_role(ctx.app_root, role)?,
+    )?;
+    crate::init::genesis::write_genesis_grant(
         &staging,
-        operator.fingerprint(),
-        &operator_key,
-        &["*".to_string()],
-        "operator",
-        operator.fingerprint(),
-        &lillux::time::iso8601_now(),
-        // The operator asked for this reset through the signed offline request
-        // whose digest the receipt records; the grant never lapses.
-        &ryeos_node_runtime::identity::GrantTerms::operator(
-            ryeos_node_runtime::identity::AuthorizedBy::principal_request(
-                &ctx.request.signer_fingerprint,
-                Some(ctx.request_digest.to_owned()),
-            ),
+        operator.verifying_key(),
+        &crate::init::genesis::first_holder_content(
+            &ryeos_node_runtime::identity::identity_of_key(&trust, operator.fingerprint())?,
+            role,
+            rule.as_ref(),
         ),
+        Some(custody),
+        &node_identity,
         node.signing_key(),
-        ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+        &lillux::time::iso8601_now(),
+        // The operator asked for this reset through the signed offline
+        // request whose digest the receipt records.
+        Some((ctx.request.signer_fingerprint.as_str(), ctx.request_digest)),
     )?;
     lillux::sync_tree_durable(&staging)
         .context("durably flush reset authorized-key namespace before publication")?;

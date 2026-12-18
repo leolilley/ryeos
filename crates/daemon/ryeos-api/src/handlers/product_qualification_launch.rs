@@ -371,6 +371,7 @@ async fn handle_source(
                 None,
                 &ctx.fingerprint,
                 &ctx.scopes,
+                ctx.caller_grant.as_ref(),
                 &state,
             )
             .map_err(|error| {
@@ -790,8 +791,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-product-qualification",
     endpoint: "external-content.launch-product-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[REQUIRED_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -803,8 +803,7 @@ pub const CONTENT_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-content/launch-content-qualification",
     endpoint: "external-content.launch-content-qualification",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CONTENT_REQUIRED_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest = crate::handler_error::parse_request(params)?;
             handle_source(
@@ -830,8 +829,6 @@ mod tests {
         use ryeos_app::operator_external_content::content_qualification::ContentQualificationLaunchRequest;
         assert_ne!(DESCRIPTOR.service_ref, CONTENT_DESCRIPTOR.service_ref);
         assert_ne!(DESCRIPTOR.endpoint, CONTENT_DESCRIPTOR.endpoint);
-        assert_eq!(CONTENT_DESCRIPTOR.required_caps, &[CONTENT_REQUIRED_CAP]);
-        assert!(!CONTENT_DESCRIPTOR.required_caps.contains(&REQUIRED_CAP));
         let coordinates = json!({
             "launch_id": "L-0123456789abcdef0123456789abcdef",
             "activation_ref": "config:test/activation", "declaration_id": "runtime"
@@ -885,7 +882,6 @@ mod tests {
             forged[forbidden] = json!("caller-defined");
             assert!(serde_json::from_value::<Request>(forged).is_err());
         }
-        assert_eq!(DESCRIPTOR.required_caps, &[REQUIRED_CAP]);
     }
 
     /// Fields drop in declaration order: the state goes before its store

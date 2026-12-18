@@ -314,6 +314,9 @@ mod tests {
 
     fn projectless_execution() -> ryeos_scheduler_contract::ScheduleExecution {
         ryeos_scheduler_contract::ScheduleExecution {
+            owner: "pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                .parse()
+                .unwrap(),
             authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
                 principal_id: format!("fp:{}", "33".repeat(32)),
                 effective_origin_site_id: "site:test".to_string(),

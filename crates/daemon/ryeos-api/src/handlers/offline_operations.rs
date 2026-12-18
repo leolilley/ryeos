@@ -105,6 +105,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::GrantChanged
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted
+        | RefusalReason::ConditionUnmet
         | RefusalReason::LocalSignerOnly
         | RefusalReason::NotDelegable => 403,
         RefusalReason::Expired
@@ -260,8 +261,7 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:offline-operations/submit",
     endpoint: "offline-operations.submit",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.offline-operations/submit"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: SubmitRequest = crate::handler_error::parse_request(params)?;
             submit(req, ctx, state).await.map_err(Into::into)
@@ -273,8 +273,7 @@ pub const FACTS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:offline-operations/facts",
     endpoint: "offline-operations.facts",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.offline-operations/facts"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;
             facts(req, ctx, state).await.map_err(Into::into)
@@ -286,8 +285,7 @@ pub const STATUS: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:offline-operations/status",
     endpoint: "offline-operations.status",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.offline-operations/status"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: ReadRequest = crate::handler_error::parse_request(params)?;
             status(req, ctx, state).await.map_err(Into::into)

@@ -32,9 +32,11 @@ mod acting_operator;
 mod bundle_lane;
 mod endorsement;
 mod holdings;
+mod key_custody;
 mod keys;
 mod known_public;
 mod ownership;
+mod principal_inception;
 mod principal_pin;
 mod principal_record;
 mod publication;
@@ -45,8 +47,10 @@ pub use acting_operator::*;
 pub use bundle_lane::*;
 pub use endorsement::*;
 pub use holdings::*;
+pub use key_custody::*;
 pub use known_public::*;
 pub use ownership::*;
+pub use principal_inception::*;
 pub use principal_pin::*;
 pub use principal_record::*;
 pub use publication::*;
@@ -904,6 +908,18 @@ impl TrustStore {
             .as_deref()
             .ok_or(OwnerRefusal::Unavailable)?;
         graph.ownership_of(key.strip_prefix("fp:").unwrap_or(key))
+    }
+
+    /// The custody a pinned principal record states for `key` (`fp:<hex>` or
+    /// bare hex), or `None` when no pinned record states one. Stated by the
+    /// key's holder, never proven by the node.
+    pub fn stated_custody(&self, key: &str) -> Option<KeyCustody> {
+        let fp = format!("fp:{}", key.strip_prefix("fp:").unwrap_or(key));
+        self.succession
+            .as_deref()?
+            .principal_records()
+            .iter()
+            .find_map(|pin| pin.record.stated_custody(&fp))
     }
 
     /// The principal a signature by `key` speaks for when verified: the

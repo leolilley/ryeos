@@ -16,7 +16,7 @@ use crate::contracts::{
 use crate::error::EngineError;
 use crate::kind_registry::{InProcessRegistryKind, KindRegistry, KindSchema};
 
-/// Maximum source bytes accepted for one resolvable RyeOS item.
+/// Maximum source bytes accepted for one resolvable ryeos item.
 ///
 /// This is shared by live-filesystem and admitted-CAS reads so changing the
 /// source authority cannot change the item language's resource contract.
@@ -1200,6 +1200,7 @@ mod tests {
                 .collect(),
             thread_profile: None,
             composed_value_contract: crate::contracts::ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:ryeos/core/identity".to_owned(),
             composer_config: serde_json::Value::Null,
             runtime: None,
@@ -1213,6 +1214,7 @@ mod tests {
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 

@@ -247,9 +247,10 @@ fn authorize_remote_node(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
         &public_key,
-        &scope_strings(scopes),
-        "testimony-transport-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "testimony-transport-peer",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -262,7 +263,6 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -274,11 +274,18 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &scope_strings(scopes),
-        "testimony-transport-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "testimony-transport-operator",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -856,7 +863,6 @@ async fn start_pair() -> Result<Pair> {
             )?;
             authorize_remote_principal(
                 state_path,
-                fixture,
                 &origin_operator,
                 &origin_site,
                 OPERATOR_SCOPES,

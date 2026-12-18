@@ -170,9 +170,10 @@ pub fn install_operator_grant(state: &ryeos_app::state::AppState) {
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
         &STANDARD.encode(operator.verifying_key().as_bytes()),
-        &scopes,
-        "synthetic runtime qualification test operator",
-        state.identity.fingerprint(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "synthetic runtime qualification test operator",
+            &scopes,
+        ),
         "2026-09-22T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         state.identity.signing_key(),
@@ -263,7 +264,7 @@ fn live_bundle_engine(
         },
     ];
     signers.extend(publisher.cloned());
-    let trust = ryeos_engine::trust::TrustStore::from_signers(signers);
+    let trust = ryeos_engine::trust::TrustStore::from_signers(signers).with_succession_chain(&[]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
     let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];

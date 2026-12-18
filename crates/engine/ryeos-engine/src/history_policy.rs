@@ -707,6 +707,7 @@ mod tests {
             }),
             thread_profile: None,
             composed_value_contract: crate::contracts::ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:identity".to_string(),
             composer_config: Value::Null,
             runtime: None,
@@ -720,6 +721,7 @@ mod tests {
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 

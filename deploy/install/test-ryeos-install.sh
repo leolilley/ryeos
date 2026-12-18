@@ -106,6 +106,13 @@ fi
 
 # An existing bundle tree is refused without --replace and replaced with it.
 must_fail "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}"
+# The refusal is one line: the headline, the cause, then the fix.
+if "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}" 2> "$tmp/refusal.log"; then
+    echo "expected a refusal for an existing bundle tree" >&2
+    exit 1
+fi
+[[ "$(wc -l < "$tmp/refusal.log")" -eq 1 ]]
+grep -Fxq "ERROR INSTALL REFUSED: $tmp/prefix/share/ryeos exists - pass --replace to replace it, or choose another --prefix" "$tmp/refusal.log"
 "$installer" --version "$version" --prefix "$tmp/prefix" --base-url "file://$tmp/release" "${rh[@]}" --replace >/dev/null
 
 # A tampered archive with a matching tampered .sha256 is refused: the sums
@@ -128,6 +135,14 @@ must_fail "$installer" --version "$version" --prefix "$tmp/prefix-other" --base-
 must_fail "$installer" --version 9.9.9 --prefix "$tmp/prefix-missing" --base-url "file://$tmp/release" "${rh[@]}"
 [[ ! -e "$tmp/prefix-missing" ]]
 must_fail "$installer" --version 'v1.2' --prefix "$tmp/prefix-missing" --base-url "file://$tmp/release"
+# A tampered archive's refusal names the fix too.
+"$installer" --version "$version" --prefix "$tmp/prefix-bad" --base-url "file://$tmp/bad" "${rh[@]}" 2> "$tmp/refusal.log" || true
+[[ "$(wc -l < "$tmp/refusal.log")" -eq 1 ]]
+grep -Eq '^ERROR CHECKSUM FAILED: .+: release_archive_(size|digest)_mismatch: .+ - nothing was installed; ' "$tmp/refusal.log"
+# A manifest signed by another key names the verifier's code, on one line.
+"$installer" --version "$version" --prefix "$tmp/prefix-other" --base-url "file://$tmp/release" --rehearsal --trust-pubkey "$tmp/other-pub.pem" 2> "$tmp/refusal.log" || true
+[[ "$(wc -l < "$tmp/refusal.log")" -eq 1 ]]
+grep -Eq '^ERROR MANIFEST NOT VERIFIED: the release manifest did not verify: release_signature_invalid: .+ - nothing was installed; ' "$tmp/refusal.log"
 
 # A host below the floor is told why before anything is fetched or installed.
 refused_with() {

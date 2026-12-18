@@ -94,6 +94,9 @@ pub struct ViewBinding {
     /// The `hero` widget's authored block; absent for every other widget.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hero: Option<super::hero::HeroSpec>,
+    /// The `form` widget's resolved form; absent for every other widget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<super::form::FormSpec>,
     #[serde(default)]
     pub refresh: Value,
     /// Shared renderer-neutral field controls. The complete mapping composes
@@ -3787,11 +3790,6 @@ mod tests {
         // view reads a UI service that fans out through the node's locality service, so the
         // lane carries that capability although no view names the service directly.
         sources.insert("ryeos.execute.service.node/locality/groups".to_owned());
-        // projects/add declares the live-write capability in its signed
-        // required_caps, so a lane that binds it lists that capability too.
-        if actions.contains("ryeos.execute.service.projects/add") {
-            actions.insert("ryeos.write.project.live".to_owned());
-        }
         for (lane, expected) in [("sources", sources), ("affordances", actions)] {
             let declared: std::collections::BTreeSet<String> = node["capabilities"][lane]
                 .as_array()

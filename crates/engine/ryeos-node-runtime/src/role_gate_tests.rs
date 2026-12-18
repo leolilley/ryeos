@@ -1,0 +1,209 @@
+use super::*;
+use crate::condition::RequestFacts;
+use crate::grant_body::{GrantCapability, GrantContent};
+use ryeos_runtime::grant_check::{EntrySource, Judged, Scope};
+
+const LIST: &str = "ryeos.execute.service.trust/list";
+const VAULT: &str = "ryeos.execute.service.vault/list";
+const SEAT: &str = "ryeos.execute.service.ui/seat";
+
+fn role(name: &str, body: &str) -> Role {
+    Role::parse(name, &serde_yaml::from_str(body).unwrap()).unwrap()
+}
+
+fn grant(roles: &[&str], direct: &[&str]) -> GrantContent {
+    let names: Vec<String> = direct.iter().map(|name| (*name).to_owned()).collect();
+    let mut grant = GrantContent::for_tests("roles", &names);
+    grant.roles = roles.iter().map(|name| (*name).to_owned()).collect();
+    grant
+}
+
+#[test]
+fn a_named_role_adds_its_capabilities_and_the_handed_on_names_have_no_repeats() {
+    let reader = role(
+        "reader",
+        &format!(
+            "capabilities:\n  - name: {LIST}\n    scope: any\n  - name: {VAULT}\n    scope: any\nexpiry_required: false\n"
+        ),
+    );
+    let caller = caller_grant_from(
+        &grant(&["reader"], &[LIST]),
+        None,
+        &RequestFacts::default(),
+        |name| {
+            assert_eq!(name, "reader");
+            Ok(reader.clone())
+        },
+    )
+    .unwrap();
+    assert_eq!(caller.entries.len(), 3);
+    assert_eq!(
+        caller.unnarrowed_names(),
+        vec![LIST.to_owned(), VAULT.to_owned()]
+    );
+}
+
+#[test]
+fn every_role_capability_is_an_entry_with_its_scope_and_judged_conditions() {
+    let narrowed = role(
+        "narrowed",
+        &format!(
+            "capabilities:\n  - name: {LIST}\n    scope: own\n  - name: {VAULT}\n    scope: any\n    conditions:\n      - fact: local_socket\n  - name: {SEAT}\n    scope: any\nexpiry_required: false\n"
+        ),
+    );
+    let off_socket = caller_grant_from(
+        &grant(&["narrowed"], &[]),
+        None,
+        &RequestFacts::default(),
+        |_| Ok(narrowed.clone()),
+    )
+    .unwrap();
+    let source = EntrySource::Role {
+        name: "narrowed".to_owned(),
+    };
+    assert_eq!(
+        off_socket
+            .entries
+            .iter()
+            .map(|entry| (
+                entry.capability.as_str(),
+                entry.scope.clone(),
+                &entry.source
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (LIST, Scope::Own, &source),
+            (VAULT, Scope::Any, &source),
+            (SEAT, Scope::Any, &source),
+        ]
+    );
+    assert!(matches!(
+        &off_socket.entries[1].conditions,
+        Judged::Unmet { fact, .. } if fact == "local_socket"
+    ));
+    assert_eq!(off_socket.unnarrowed_names(), vec![SEAT.to_owned()]);
+
+    let on_socket = RequestFacts {
+        local_socket: true,
+        ..RequestFacts::default()
+    };
+    let met = caller_grant_from(&grant(&["narrowed"], &[]), None, &on_socket, |_| {
+        Ok(narrowed.clone())
+    })
+    .unwrap();
+    assert_eq!(
+        met.unnarrowed_names(),
+        vec![VAULT.to_owned(), SEAT.to_owned()]
+    );
+}
+
+#[test]
+fn a_grant_naming_a_missing_role_is_refused_with_a_code_naming_the_role() {
+    let error = caller_grant_from(
+        &grant(&["gone"], &[LIST]),
+        None,
+        &RequestFacts::default(),
+        |name| {
+            Err(RoleRefusal::Source(RoleSourceRefusal::Unknown {
+                name: name.to_owned(),
+            }))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code(), "role_unknown");
+    assert_eq!(error.role(), "gone");
+    assert!(error.to_string().contains("`gone`"), "{error}");
+}
+
+#[test]
+fn an_ambiguous_or_malformed_role_refuses_with_its_own_code() {
+    let ambiguous = caller_grant_from(
+        &grant(&["twice"], &[]),
+        None,
+        &RequestFacts::default(),
+        |name| {
+            Err(RoleRefusal::Source(RoleSourceRefusal::Ambiguous {
+                name: name.to_owned(),
+                first: "a".to_owned(),
+                second: "b".to_owned(),
+            }))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(ambiguous.code(), "role_ambiguous");
+
+    let malformed = Role::parse("bad", &serde_yaml::from_str("capabilities: []\n").unwrap())
+        .map_err(|error| RoleRefusal::Field {
+            role: "bad".to_owned(),
+            error,
+        })
+        .unwrap_err();
+    assert_eq!(malformed.code(), "role_field_invalid");
+    assert_eq!(malformed.role(), "bad");
+}
+
+#[test]
+fn a_grant_naming_no_role_reads_none() {
+    let direct = GrantCapability::any(LIST);
+    let mut content = grant(&[], &[]);
+    content.capabilities = vec![direct];
+    let caller = caller_grant_from(&content, None, &RequestFacts::default(), |_| {
+        panic!("no role is read")
+    })
+    .unwrap();
+    assert_eq!(caller.unnarrowed_names(), vec![LIST.to_owned()]);
+}
+
+/// The shipped full role, as its bundle ships it.
+fn shipped_full_role() -> Role {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|path| path.join("bundles").is_dir())
+        .expect("workspace root with bundles/")
+        .to_path_buf();
+    let raw = std::fs::read_to_string(root.join("bundles/core/.ryeos/node/roles/full.yaml"))
+        .expect("the shipped full role");
+    role("full", &lillux::signature::strip_signature_lines(&raw))
+}
+
+#[test]
+fn a_genesis_grant_under_the_full_role_admits_a_capability_no_bundle_named_when_it_was_written() {
+    use crate::condition::{Condition, CustodyProof, KeyCustody};
+    use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+    use ryeos_runtime::grant_check::Target;
+
+    let full = shipped_full_role();
+    let mut genesis = grant(&["full"], &[]);
+    genesis.conditions = vec![Condition::Custody {
+        accepted: vec![KeyCustody::NodeVolumeFile],
+    }];
+    // A capability of a bundle installed after the role item was written.
+    let later = "ryeos.execute.service.installed-later/act";
+    let found = RequestFacts {
+        custody: Some((KeyCustody::NodeVolumeFile, CustodyProof::FoundByNode)),
+        ..RequestFacts::default()
+    };
+    let caller = caller_grant_from(&genesis, None, &found, |_| Ok(full.clone())).unwrap();
+    Authorizer::new()
+        .check(
+            &caller,
+            &AuthorizationPolicy::require(later),
+            &Target::undeclared(),
+        )
+        .expect("the full role's wildcard admits a capability named after it was written");
+
+    // A key whose custody the node cannot find is refused under it.
+    let stated = RequestFacts {
+        custody: Some((KeyCustody::NodeVolumeFile, CustodyProof::StatedAtGenesis)),
+        ..RequestFacts::default()
+    };
+    let caller = caller_grant_from(&genesis, None, &stated, |_| Ok(full.clone())).unwrap();
+    let refusal = Authorizer::new()
+        .check(
+            &caller,
+            &AuthorizationPolicy::require(later),
+            &Target::undeclared(),
+        )
+        .unwrap_err();
+    assert_eq!(refusal.code(), "condition_unmet");
+}

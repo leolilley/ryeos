@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:5f69892cab5756b3abc2eafc5d38db69f4ece1d9e34cd92c6b15fbd2aefefbdc:CKGC8jIpPXF4UAYKyjTvpqyPWlAG/auBNdxwk9rtR9Bvc/8fyHmGMCivjeKivuoss3lTrKoYMdFPgflwYu18CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-16T13:01:11Z:48829d862ebb3cff6f9ba0bd9e7a20a13124b873fa28c9bd2dc545ea5bf44eb7:1xBxqRvmXcf5m1yUs01N01qkYomX/W83wmXvi5N54RvsikCkAZFexloJT8PWJTtjO0g97ot3RC/sgraoqyaEDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/development
 tags: [development, tooling, production, qualification]
@@ -183,7 +183,7 @@ directory.
 
 | Source family | Final owner / external boundary | Completion criterion |
 | --- | --- | --- |
-| `lint-dependency-layers.py`, `lint-naming.sh`, `lint-cli-presentation.sh`, `lint-no-content-wrap.sh` | Ordinary `tool:ryeos/development/repository-validation/*`; canonical adjacent Python helper; signed `development/ryeos/repository-validation` Config. CI calls that same source before a node is available. No worker grant. | Captured/offline installed execution with the existing exact Python binding; positive, negative, missing-input and bound checks; remove old behavioral implementations and update CI. |
+| `lint-dependency-layers.py`, `lint-naming.sh`, `lint-cli-presentation.sh`, `lint-no-content-wrap.sh`, `os-calls-outside-lillux` (production code only, test files are outside it: a pinned count of matching lines per file that still calls libc or nix directly; a count may only go down and a stale count fails) | Ordinary `tool:ryeos/development/repository-validation/*`; canonical adjacent Python helper; signed `development/ryeos/repository-validation` Config. CI calls that same source before a node is available. No worker grant. | Captured/offline installed execution with the existing exact Python binding; positive, negative, missing-input and bound checks; remove old behavioral implementations and update CI. |
 | `release/fixtures/development-toolchain-stage0/{Cargo.toml,README.md,probe.sh,app/Cargo.toml,app/build.rs,app/native.c,app/src/main.rs,app/tests/child.rs,macro/Cargo.toml,macro/src/lib.rs}` | Moved to `tests/e2e/development-toolchain-stage0/`. Test input, not production, runtime adapter or worker dispatcher. | Caller/path/source-contract checks; preserve historical artifact receipts. A new publisher or admitted run must supply its own reproduction evidence. |
 | `release/qualify-local-inference-node.sh` | Moved to `tests/e2e/local-inference-node/qualify.sh`; disposable-node E2E owns activation/restart/recovery testing. | Workflow and source-qualification path tests; live local-inference qualification remains its own explicitly selected campaign. |
 | `release/qualify-container-image.sh`, `release/container-mock-chat-provider.py` | Moved to `tests/e2e/container-image/`; external test harness owns Docker and mock-provider topology. | Shell/path checks and real image qualification at release, not an added worker capability or mandatory build-time test. |
@@ -308,7 +308,7 @@ driver does not accept `-j1`. The operator approved a target-only change to
 4096 through the existing stopped-node policy application. The rerun passed
 all helpers and nested static compile/run; only six selected products were
 retained. This is not full utility compilation. Exact failed and successful
-thread/capsule/result coordinates are retained in
+thread/admitted-launch-capsule/result coordinates are retained in
 `tests/e2e/authoring-environment/build-support-qualification.json`.
 
 Full fresh utility compilation subsequently passed in a separate execution,
@@ -320,7 +320,7 @@ The ordinary `build-utilities` Tool and independent E2E fixture now use the same
 `utility_production.py` entry boundary and `utilities.py` compiler recipe.
 The E2E's fifth final-runtime input is not a production build dependency.
 Installed execution of the ordinary Tool also passed: 80 retained files,
-92,435,329 bytes, no binding publication. Its own execution/capsule/result
+92,435,329 bytes, no binding publication. Its own execution/admitted-launch-capsule/result
 coordinate is recorded in the evidence index; none of these operations is
 added to a hosted worker's grant. Compiler Stage0 production/transformation
 and the remaining release-artifact families still have the open conversion

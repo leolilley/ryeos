@@ -101,6 +101,7 @@ pub async fn handle(
         logical_project: ryeos_app::project_registry::live_logical_project(
             &state,
             &ctx.fingerprint,
+            ctx.caller_grant.as_ref(),
             &ctx.scopes,
             &project_path,
         ),
@@ -133,6 +134,7 @@ pub async fn handle(
     let exec_ctx = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: ctx.fingerprint.clone(),
         caller_scopes: ctx.scopes.clone(),
+        caller_grant: None,
         engine: state.engine.clone(),
         plan_ctx: plan_ctx.clone(),
         requested_call: None,
@@ -321,8 +323,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:tool/env-check",
     endpoint: "tool.env-check",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.tool/env-check"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

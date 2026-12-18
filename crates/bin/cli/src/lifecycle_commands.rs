@@ -69,6 +69,11 @@ use crate::error::CliError;
 #[error("{0}")]
 pub(crate) struct ReportedLocalFailure(pub(crate) String);
 
+/// The arguments did not parse for the lifecycle command.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct LifecycleUsage(String);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalCommandDescriptor {
     pub tokens: &'static [&'static str],
@@ -382,6 +387,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "meta",
     },
     LocalCommandDescriptor {
+        tokens: &["bundle", "seal"],
+        summary: "Sign a bundle source tree and an init profile with a throwaway publisher key that is destroyed when the command ends, and write its public trust document; reads no node",
+        category: "meta",
+    },
+    LocalCommandDescriptor {
         tokens: &["project", "register"],
         summary: "Register a live checkout under its project name on a stopped node",
         category: "maintenance",
@@ -457,7 +467,9 @@ pub async fn try_dispatch(
         ("init", _) => {
             run_init_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "fix the cause it names, then run `ryeos init` again",
+                ))?;
             Ok(true)
         }
         #[cfg(feature = "model-provider-setup")]
@@ -470,13 +482,13 @@ pub async fn try_dispatch(
         ("node", Some("status")) => {
             run_status_command(&argv[2..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(APP_ROOT_FIX))?;
             Ok(true)
         }
         ("node", Some("doctor")) => {
             run_node_doctor_command(&argv[2..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(APP_ROOT_FIX))?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
@@ -685,6 +697,10 @@ pub async fn try_dispatch(
             crate::lifecycle_bundle_resign::run(&argv[2..], console).map_err(map_local_err)?;
             Ok(true)
         }
+        ("bundle", Some("seal")) => {
+            crate::lifecycle_bundle_seal::run(&argv[2..], console).map_err(map_local_err)?;
+            Ok(true)
+        }
         ("project", Some(verb @ ("register" | "unregister"))) => {
             crate::lifecycle_project::run(verb, &argv[2..], console).map_err(map_local_err)?;
             Ok(true)
@@ -747,7 +763,9 @@ pub async fn try_dispatch(
             Ok(true)
         }
         ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("setup") => {
-            run_node_host_setup_command(&argv[3..], console).map_err(map_local_err)?;
+            run_node_host_setup_command(&argv[3..], console).map_err(map_local_err_with(
+                "fix the cause it names, then run `ryeos node host setup --confirm` again",
+            ))?;
             Ok(true)
         }
         ("node", Some("host")) if argv.get(2).map(String::as_str) == Some("retire") => {
@@ -757,13 +775,17 @@ pub async fn try_dispatch(
         ("start", _) => {
             run_start_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "run `ryeos node doctor` for the cause, then `ryeos start`",
+                ))?;
             Ok(true)
         }
         ("stop", _) => {
             run_stop_command(&argv[1..], console)
                 .await
-                .map_err(map_local_err)?;
+                .map_err(map_local_err_with(
+                    "run `ryeos node status`; if the node is still running, retry `ryeos stop`",
+                ))?;
             Ok(true)
         }
         _ => Ok(false),
@@ -1403,7 +1425,18 @@ fn run_node_policy_apply_command(argv: &[String], console: &crate::tty::Console)
     // generation is computed, while another process applies an upgrade.
     ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&app_root)?;
     let policy =
-        crate::offline_apply::read_input(&source, "policy source", POLICY_SOURCE_MAX_BYTES)?;
+        crate::offline_apply::read_input(&source, "policy source", POLICY_SOURCE_MAX_BYTES)
+            .map_err(|error| {
+                anyhow::Error::new(
+                    crate::error::CodedRefusal::new(
+                        "policy_source_unreadable",
+                        format!("{error:#}"),
+                        "check that the policy source names a readable file, then retry",
+                        None,
+                    )
+                    .expect("a fixed snake_case code"),
+                )
+            })?;
     // The request pins the generation it will publish. Computing it writes
     // nothing; the operation recomputes and refuses before any change if the
     // node's policy moved in between.
@@ -2445,17 +2478,29 @@ fn run_execution_history_reset_command(
     Ok(())
 }
 
+/// A lifecycle command's failure. Its messages come from the node libraries,
+/// so the fix is the command's own: the node-doctor route unless the verb
+/// names a better one with `map_local_err_with`.
 fn map_local_err(e: anyhow::Error) -> CliError {
-    if let Some(error) = e.downcast_ref::<ReportedLocalFailure>() {
-        return CliError::Reported {
-            detail: error.to_string(),
+    map_local_err_with(crate::error::fix::NODE)(e)
+}
+
+fn map_local_err_with(fix: &'static str) -> impl Fn(anyhow::Error) -> CliError {
+    move |e| {
+        if let Some(error) = e.downcast_ref::<ReportedLocalFailure>() {
+            return CliError::Reported {
+                detail: error.to_string(),
+            };
+        }
+        if let Some(error) = e.downcast_ref::<std::io::Error>() {
+            return CliError::Io(std::io::Error::new(error.kind(), error.to_string()));
+        }
+        let fix = if e.downcast_ref::<LifecycleUsage>().is_some() {
+            crate::error::fix::USAGE
+        } else {
+            fix
         };
-    }
-    if let Some(error) = e.downcast_ref::<std::io::Error>() {
-        return CliError::Io(std::io::Error::new(error.kind(), error.to_string()));
-    }
-    CliError::Local {
-        detail: format!("{e:#}"),
+        CliError::from_local_chain(None, e.as_ref(), format!("{e:#}"), fix)
     }
 }
 
@@ -2629,6 +2674,21 @@ struct InitArgs {
     #[arg(long)]
     operator_key: Option<PathBuf>,
 
+    /// Where the key given with --operator-key is held: `file` or
+    /// `hardware_store`. The node's genesis records it as you state it, and
+    /// the first grant's custody condition accepts only it. Required with
+    /// --operator-key.
+    #[arg(long, requires = "operator_key")]
+    operator_custody: Option<String>,
+
+    /// Another identity to hold the first grant, as
+    /// `<public key file>=<custody>`: an absolute path outside the app root
+    /// to the Ed25519 public key (SPKI PEM) of that identity's key, and
+    /// where that key is held (`file` or `hardware_store`). Repeatable. Read
+    /// only by a first initialization.
+    #[arg(long = "holder", action = clap::ArgAction::Append)]
+    holders: Vec<String>,
+
     /// Emit the exact structured initialization report.
     #[arg(long)]
     json: bool,
@@ -2689,9 +2749,13 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
         ryeos_node::preflight_host_service_adapter(&opts, lillux::host_floor::init_system())
         && format!("{error:#}").starts_with("host_service_init_unsupported")
     {
-        console.warning(&crate::tty::Diagnostic::warning(format!(
-            "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
-        )))?;
+        console.warning(&crate::tty::Diagnostic::warning(
+            format!(
+                "{error:#}. `ryeos node host setup` and `ryeos start` refuse it with that code"
+            ),
+            "init goes ahead; follow the fix it names before `ryeos node host setup` or \
+             `ryeos start`",
+        ))?;
     }
 
     // A supplied operator key needs no onboarding ceremony: its identity is
@@ -2699,9 +2763,23 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
     let supplied_key = args
         .operator_key
         .as_deref()
-        .map(|path| ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root))
+        .map(|path| -> anyhow::Result<ryeos_node::SuppliedOperatorKey> {
+            let key = ryeos_node::SuppliedOperatorKey::read(path, &opts.app_root)?;
+            match args.operator_custody.as_deref() {
+                Some(word) => {
+                    Ok(key.with_custody(ryeos_node::init::genesis::parse_key_custody(word)?))
+                }
+                None => Ok(key),
+            }
+        })
         .transpose()?;
+    let holders = args
+        .holders
+        .iter()
+        .map(|spec| ryeos_node::init::genesis::GenesisHolderKey::read(spec, &opts.app_root))
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let interactive = supplied_key.is_none()
+        && holders.is_empty()
         && !args.json
         && !args.non_interactive
         && console.capabilities().interactive();
@@ -2733,11 +2811,13 @@ async fn run_init_command(argv: &[String], console: &crate::tty::Console) -> Res
             "initializing node state",
         )?
     };
-    let ceremony = supplied_key.map(|key| ryeos_node::InitOperatorCeremony {
-        profile: ryeos_node::InitOperatorProfile::default(),
-        entropy_contribution: None,
-        supplied_key: Some(key),
-    });
+    let ceremony =
+        (supplied_key.is_some() || !holders.is_empty()).then(|| ryeos_node::InitOperatorCeremony {
+            profile: ryeos_node::InitOperatorProfile::default(),
+            entropy_contribution: None,
+            supplied_key,
+            holders,
+        });
     let run = |observe: &mut dyn FnMut(&ryeos_node::InitProgress) -> Result<()>| match ceremony {
         Some(ceremony) => ryeos_node::run_init_with_operator_ceremony(&opts, ceremony, observe),
         None => ryeos_node::run_init_with_progress(&opts, observe),
@@ -4052,6 +4132,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         checks.push(process_quarantine_check(&config.app_root));
         checks.push(stranded_job_scopes_check(&config.app_root));
         checks.push(detached_birth_refusal_check(&config.app_root));
+        checks.push(crate::doctor_restart_skipped::check(&config.app_root));
         checks.push(sync_apply_quarantine_check(&config.app_root));
         checks.push(stale_publication_check(&config.app_root));
         checks.push(node_journal_check(&config.app_root));
@@ -4234,6 +4315,17 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
         ));
     }
 
+    // Recorded graph nodes that never replay, as the running daemon reads them
+    // from the graph runs' node receipts.
+    if daemon_running {
+        checks.push(crate::doctor_graph_replay::check(&config.app_root).await);
+    } else {
+        checks.push(crate::doctor_graph_replay::not_checked(
+            "this row asks the running daemon, and the node is not running",
+            initialized.then_some("start the node: ryeos start"),
+        ));
+    }
+
     // What installed runtimes and workers declare they record, as the running
     // daemon lists it. A declaration is information, not a guarantee.
     if daemon_running {
@@ -4244,6 +4336,14 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
             initialized.then_some("start the node: ryeos start"),
         ));
     }
+
+    // The shipped idle-outbound allowed set, read from the installed core
+    // bundle. It is printed, never measured here.
+    checks.push(if initialized {
+        crate::doctor_idle_outbound::check(&config.app_root)
+    } else {
+        crate::doctor_idle_outbound::not_checked("the node is not initialized")
+    });
 
     // Whether a finite spend limit can run on the default (`general`) route.
     #[cfg(feature = "model-provider-setup")]
@@ -4900,8 +5000,10 @@ fn grant_report(
                     ),
                     "class": grant.principal_class.as_str(),
                     "origin_site_id": grant.configured_origin_site_id,
-                    "label": grant.owner,
-                    "scope_count": grant.scopes.len(),
+                    "label": grant.label(),
+                    "identity": grant.content.identity.to_string(),
+                    "scope_count": grant.content.capabilities.len(),
+                    "roles": grant.content.roles,
                     "authorized_by": {
                         "principal": grant.authorized_by.principal,
                         "request_digest": grant.authorized_by.request_digest,
@@ -4909,12 +5011,18 @@ fn grant_report(
                 }));
                 let is_operator = grant.principal_class
                     == ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient
-                    && grant.expires_at == GrantExpiry::Never;
-                if !is_operator && grant.scopes.iter().any(|scope| scope.contains('*')) {
+                    && grant.expires_at == GrantExpiry::None;
+                if !is_operator
+                    && grant
+                        .content
+                        .capability_names()
+                        .iter()
+                        .any(|scope| scope.contains('*'))
+                {
                     report.wildcard_holders.push(serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
+                        "label": grant.label(),
                         "fix": format!(
                             "re-authorize the key with an enumerated scope list: `ryeos authorize-key` for {} without a wildcard",
                             grant.fingerprint
@@ -4928,8 +5036,8 @@ fn grant_report(
                     serde_json::json!({
                         "fingerprint": grant.fingerprint,
                         "class": grant.principal_class.as_str(),
-                        "label": grant.owner,
-                        "granted_by": grant.granted_by,
+                        "label": grant.label(),
+                        "issued": grant.issued,
                         "expires_at": grant.expires_at.to_grant_text(),
                         "fix": fix,
                     })
@@ -6227,7 +6335,7 @@ fn ui_browser_sessions_check(
                 FAIL,
                 serde_json::json!({
                     "error": format!("{error:#}"),
-                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 6 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants); then run `ryeos node doctor` again",
+                    "fix": "publish a complete valid `.ryeos/node/policies/` generation whose ui_browser_sessions section is schema 7 (session_ttl_secs, session_idle_secs, launch_token_ttl_secs, session_scopes, max_art_grants, frame_ancestors); then run `ryeos node doctor` again",
                 }),
             )
         }
@@ -7885,9 +7993,11 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
         return;
     };
     if let Err(error) = ryeos_node::upgrade_lock::refuse_if_upgrade_in_progress(&config.app_root) {
-        let _ = console.warning(&crate::tty::Diagnostic::warning(format!(
-            "offline-operations: not applied: {error:#}"
-        )));
+        let _ = console.warning(&crate::tty::Diagnostic::warning(
+            format!("offline-operations: not applied: {error:#}"),
+            "wait for the upgrade to finish, then run `ryeos start` again; the queued \
+             operations apply then",
+        ));
         return;
     }
     let options = ryeos_node::offline_operation::ApplyOptions {
@@ -7905,9 +8015,11 @@ fn apply_offline_operations_before_start(app_root: Option<PathBuf>, console: &cr
             }
         }
         Err(error) => {
-            let _ = console.warning(&crate::tty::Diagnostic::warning(format!(
-                "offline-operations: not applied: {error:#}"
-            )));
+            let _ = console.warning(&crate::tty::Diagnostic::warning(
+                format!("offline-operations: not applied: {error:#}"),
+                "the start goes ahead and the operations stay queued for the next one; run \
+                 `ryeos node doctor` if this repeats",
+            ));
         }
     }
 }
@@ -8013,13 +8125,13 @@ fn warn_if_last_capacity_incarnation(
     if capacity.incarnations_remaining != 0 {
         return Ok(());
     }
-    let mut diagnostic = crate::tty::Diagnostic::warning(format!(
-        "this start used the last native capacity incarnation of epoch {}",
-        capacity.epoch
-    ));
-    diagnostic.hint = Some(crate::tty::Hint::new(
+    let diagnostic = crate::tty::Diagnostic::warning(
+        format!(
+            "this start used the last native capacity incarnation of epoch {}",
+            capacity.epoch
+        ),
         "the next start is refused with native_capacity_exhausted; run `ryeos node capacity reissue --reason \"...\"` first",
-    ));
+    );
     console.warning(&diagnostic)?;
     Ok(())
 }
@@ -8056,6 +8168,7 @@ fn warn_if_stale_daemon(console: &crate::tty::Console, status: &LifecycleStatus)
     }
     let mut diagnostic = crate::tty::Diagnostic::warning(
         "the running daemon does not match the installed daemon binary",
+        "run `ryeos stop && ryeos start`",
     );
     diagnostic.context = vec![
         format!(
@@ -8069,7 +8182,6 @@ fn warn_if_stale_daemon(console: &crate::tty::Console, status: &LifecycleStatus)
         "newly installed changes do not take effect while the old daemon holds the state lock"
             .to_string(),
     ];
-    diagnostic.hint = Some(crate::tty::Hint::new("run `ryeos stop && ryeos start`"));
     console.warning(&diagnostic)?;
     Ok(())
 }
@@ -8090,16 +8202,35 @@ fn is_revision_skew(recorded: Option<&str>, installed: Option<&str>) -> bool {
 /// remain best-effort and still retain the independent binary-mtime signal.
 fn installed_ryeosd_revision() -> Option<String> {
     let ryeosd = sibling_ryeosd_path()?;
-    let output = std::process::Command::new(ryeosd)
-        .args(["build-info", "--revision"])
-        .env_clear()
-        .output()
-        .ok()?;
-    if !output.status.success() {
+    // Through Lillux's process creation, so a lock this process holds or
+    // re-takes on another thread is never copied into an unbarriered fork.
+    let result = lillux::run(lillux::SubprocessRequest {
+        cmd: ryeosd.to_str()?.to_owned(),
+        argv0: None,
+        args: vec!["build-info".to_owned(), "--revision".to_owned()],
+        cwd: None,
+        envs: Vec::new(),
+        stdin_data: None,
+        timeout: INSTALLED_REVISION_TIMEOUT_SECONDS,
+        limits: Some(lillux::SubprocessLimits {
+            max_stdout_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            max_stderr_bytes: Some(INSTALLED_REVISION_OUTPUT_BYTES),
+            ..lillux::SubprocessLimits::default()
+        }),
+        inherited_fds: Vec::new(),
+        inherited_fd_mappings: Vec::new(),
+        supervised_status: None,
+    });
+    if !result.success {
         return None;
     }
-    parse_installed_revision(&output.stdout)
+    parse_installed_revision(result.stdout.as_bytes())
 }
+
+/// How long the installed daemon binary may take to print its revision.
+const INSTALLED_REVISION_TIMEOUT_SECONDS: f64 = 10.0;
+/// The most output read from that call; a revision is far shorter.
+const INSTALLED_REVISION_OUTPUT_BYTES: u64 = 4096;
 
 fn parse_installed_revision(stdout: &[u8]) -> Option<String> {
     const MAX_REVISION_BYTES: usize = 128;
@@ -8402,10 +8533,14 @@ pub(crate) fn parse_or_render_help<P: Parser>(
                 console.text(&s)?;
                 Ok(None)
             }
-            _ => Err(anyhow::anyhow!("{e}")),
+            _ => Err(LifecycleUsage(e.to_string()).into()),
         },
     }
 }
+
+/// The fix when a command that reads the node's own health cannot run.
+const APP_ROOT_FIX: &str = "check that the app root names the node you mean (RYEOS_APP_ROOT or \
+                            --app-root), then retry";
 
 /// Lifecycle commands act directly on a node's files, with no daemon to check
 /// the caller, so they need the node's operator key. With another key selected
@@ -9770,7 +9905,7 @@ mod tests {
             assert_eq!(row.detail["code"], "node_policy_section_schema_stale");
             assert_eq!(row.detail["section"], "ui_browser_sessions");
             assert_eq!(row.detail["stored_schema"], 5);
-            assert_eq!(row.detail["required_schema"], 6);
+            assert_eq!(row.detail["required_schema"], 7);
             let command = row.detail["command"].as_str().unwrap();
             assert!(
                 command.starts_with(
@@ -10449,12 +10584,27 @@ mod tests {
             "local",
             "--operator-key",
             "/keys/roadmap-operator.pem",
+            "--operator-custody",
+            "file",
             "--non-interactive",
         ])
         .unwrap();
         assert_eq!(
             parsed.operator_key.as_deref(),
             Some(Path::new("/keys/roadmap-operator.pem"))
+        );
+        assert_eq!(parsed.operator_custody.as_deref(), Some("file"));
+        assert!(
+            InitArgs::try_parse_from([
+                "--node-profile",
+                "core",
+                "--host-class",
+                "local",
+                "--operator-custody",
+                "file",
+            ])
+            .is_err(),
+            "a custody with no supplied key is refused"
         );
     }
 
@@ -10520,17 +10670,25 @@ mod tests {
         };
         let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
         let fingerprint = lillux::signature::compute_fingerprint(&key);
+        let identity: ryeos_node_runtime::identity::PrincipalId =
+            format!("pid:v1:{}", "7".repeat(64)).parse().unwrap();
         GrantFileInspection {
             name: fingerprint.clone(),
             state: GrantFileState::Current(Box::new(VerifiedAuthorizedKeyGrant {
                 public_key: key,
-                scopes: vec!["ryeos.execute.service.vault/list".to_owned()],
-                owner: format!("grant-{seed}"),
+                content: ryeos_node_runtime::identity::GrantContent::direct_any(
+                    identity.clone(),
+                    format!("grant-{seed}"),
+                    &["ryeos.execute.service.vault/list".to_owned()],
+                ),
                 principal_class: AuthorizedKeyPrincipalClass::RemoteNode,
                 configured_origin_site_id: Some("site:source".to_owned()),
                 source_file_hash: "0".repeat(64),
                 fingerprint,
-                granted_by: format!("fp:{}", "a".repeat(64)),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    identity,
+                    &"a".repeat(64),
+                ),
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 expires_at,
                 authorized_by: AuthorizedBy::principal_request(&"a".repeat(64), None),
@@ -10544,7 +10702,7 @@ mod tests {
             GrantTombstone, TombstoneInspection, TombstoneState,
         };
         use ryeos_node_runtime::identity::GrantExpiry;
-        let operator_grant = doctor_grant(7, GrantExpiry::Never);
+        let operator_grant = doctor_grant(7, GrantExpiry::None);
         let operator = operator_grant.name.clone();
         let tombstone = |fingerprint: &str| TombstoneInspection {
             name: "t".to_owned(),
@@ -10589,7 +10747,7 @@ mod tests {
             doctor_grant(1, GrantExpiry::At(now - 1)),
             doctor_grant(2, GrantExpiry::At(now + 100)),
             doctor_grant(3, GrantExpiry::At(now + 10_000)),
-            doctor_grant(4, GrantExpiry::Never),
+            doctor_grant(4, GrantExpiry::None),
             GrantFileInspection {
                 name: "old".to_owned(),
                 state: GrantFileState::Stale(AuthorizedKeyError::StaleSchema {

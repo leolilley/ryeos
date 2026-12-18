@@ -1113,7 +1113,7 @@ mod tests {
     fn chunks_of_one_input_must_agree_on_origin_and_pin() {
         let content = "y".repeat(MAX_RUNTIME_EVENT_PAYLOAD_BYTES + 1024);
         let mut payloads = encode_cognition_in_payloads(&launch_input(&content)).unwrap();
-        payloads[1]["origin"] = json!("operator");
+        payloads[1]["origin"] = json!("input");
         let mut assembler = CognitionInAssembler::default();
         assembler.push(&payloads[0]).unwrap();
         let error = assembler.push(&payloads[1]).unwrap_err().to_string();
@@ -1135,7 +1135,7 @@ mod tests {
         );
         assert!(matches!(
             assembler
-                .push(&json!({"origin": "operator", "parts": [{"type": "text", "text": "hi"}]}))
+                .push(&json!({"origin": "input", "parts": [{"type": "text", "text": "hi"}]}))
                 .unwrap(),
             CognitionInAssembly::Complete(_)
         ));
@@ -1145,7 +1145,7 @@ mod tests {
         assert!(assembler.push(&json!({})).is_err());
         assert!(
             assembler
-                .push(&json!({"origin": "operator", "parts": []}))
+                .push(&json!({"origin": "input", "parts": []}))
                 .is_err()
         );
     }

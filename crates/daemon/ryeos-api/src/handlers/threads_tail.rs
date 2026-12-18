@@ -56,7 +56,15 @@ pub async fn handle(
         // caller's are one answer (`NotFound`), so existence is not leaked.
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(view.thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(
+            &state,
+            &view.thread.chain_root_id,
+            &view.thread.thread_id,
+        )?
+        .as_ref(),
+    )?;
 
     // Tailing the braid is the default: the chain stream spans continuations and
     // only ends on EOF, so it never drops the caller when a thread continues.
@@ -197,8 +205,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/tail",
     endpoint: "threads.tail",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -227,6 +234,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: Default::default(),
@@ -252,6 +260,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: Default::default(),

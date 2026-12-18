@@ -1,10 +1,15 @@
-# ryeos:signed:2026-12-01T23:40:13Z:84e28818a2ebe2ff139205c93fe91fd2ae799f59f78aa4cc3f49d17267f792ef:ZLd/a6Ox3Z6btD+NVlgb8hXsucbk99qOyOU+bV8NKLp2NyLGDj7kZXCo3iOVnLvBQPVse4zFoSaLYpjrEeaJCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T06:01:08Z:8862d22d56fb83edfcbc80ca341750794b431258bb666cb8aaee53d9da2180ab:rlnsdeby+MPaqKOqK19r3joR/n3f1q3z/Z4eUooRb4bNY5yCZ4JsG/aGQNMjjPkIybfR71ocRvj5qMf/1+FLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/project"]
 name: ryeos-ui/field/project
 version: "1.0.0"
 description: Returns bounded signed-item and graph-definition facts for the admitted UI project.
 endpoint: ui.ryeos.field.project
-class: owner_filtered
+owner:
+  record_kind: project
+  request_field: [project_path]
+  when_absent: node_wide
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

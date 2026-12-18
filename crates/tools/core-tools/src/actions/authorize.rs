@@ -39,7 +39,7 @@ pub struct AuthorizeClientRequest {
     pub merge_scopes: bool,
     #[serde(default)]
     pub origin_site_id: Option<String>,
-    /// Bind this key as the authenticated identity of a remote RyeOS node.
+    /// Bind this key as the authenticated identity of a remote ryeos node.
     /// Mutually exclusive with `origin_site_id`, which selects a forwarded
     /// remote operator.
     #[serde(default)]
@@ -50,6 +50,11 @@ pub struct AuthorizeClientRequest {
     /// node's authorization policy. Above that maximum: refused.
     #[serde(default)]
     pub lifetime_secs: Option<u64>,
+    /// Where the receiving key's private half is held, as the caller states
+    /// it. The daemon requires it when a capability passed on asks where the
+    /// holder's key is held, and records it on the grant.
+    #[serde(default)]
+    pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 fn default_authorize_client_label() -> String {
@@ -131,6 +136,7 @@ impl AuthorizeClientRequest {
             subject,
             allow_semantic_conversion: self.allow_semantic_conversion,
             issued_at: lillux::time::unix_secs_now(),
+            conditions: Vec::new(),
         })
     }
 }
@@ -171,6 +177,9 @@ pub struct AuthorizeClientParams {
     /// The instant the grant is issued, read once: it dates the grant's
     /// signed `created_at` and its expiry from one value.
     pub issued_at: u64,
+    /// The conditions the grant carries: those of the issuer's entries it
+    /// passes on.
+    pub conditions: Vec<ryeos_node_runtime::identity::GrantCondition>,
 }
 
 impl AuthorizeClientParams {
@@ -187,7 +196,8 @@ impl AuthorizeClientParams {
 
 /// The lifetime and provenance an authorize-client grant is issued with:
 /// `lifetime_secs` (or the class maximum) judged against the node's
-/// authorization `policy`, attributed to `authorized_by`. A lifetime above
+/// authorization `policy`, attributed to `authorized_by` and issued as
+/// `issued`. A lifetime above
 /// the class maximum fails with a typed
 /// [`ryeos_node_runtime::identity::GrantLifetimeError`].
 pub fn authorize_client_terms(
@@ -195,6 +205,7 @@ pub fn authorize_client_terms(
     lifetime_secs: Option<u64>,
     policy: &ryeos_node_runtime::node_policy::sections::authorization::NodeAuthorizationPolicy,
     authorized_by: ryeos_node_runtime::identity::AuthorizedBy,
+    issued: ryeos_node_runtime::identity::Issuance,
 ) -> Result<
     ryeos_node_runtime::identity::GrantTerms,
     ryeos_node_runtime::identity::GrantLifetimeError,
@@ -202,6 +213,7 @@ pub fn authorize_client_terms(
     Ok(ryeos_node_runtime::identity::GrantTerms {
         expires_at: policy.expiry_for(params.principal_class(), lifetime_secs, params.issued_at)?,
         authorized_by,
+        issued,
     })
 }
 
@@ -270,9 +282,9 @@ pub struct MintAdmissionTokenParams {
     pub ttl_secs: u64,
     /// Class of the grant redeeming this token writes.
     pub class: AuthorizedKeyPrincipalClass,
-    /// Membership class the redeemed key belongs to. It names a class of the
-    /// node's membership policy and is recorded on the token.
-    pub membership_class: String,
+    /// Role the redeemed grant is issued under: an installed role item whose
+    /// capabilities the minter holds and may pass on. Recorded on the token.
+    pub role: String,
     /// Site the redeemed grant is bound to. Required for `remote_principal`,
     /// whose claim a node of this site must co-sign; refused for other classes.
     pub origin_site_id: Option<String>,
@@ -296,9 +308,9 @@ pub struct MintAdmissionTokenRequest {
     /// Class of the grant the token admits: `local_client`, `remote_node` or
     /// `remote_principal`.
     pub class: AuthorizedKeyPrincipalClass,
-    /// Membership class the redeemed key belongs to: a class of the node's
-    /// membership policy, chosen by the operator. Required.
-    pub membership_class: String,
+    /// Role the redeemed grant is issued under: an installed role item whose
+    /// capabilities the minter holds and may pass on. Required.
+    pub role: String,
     /// Origin site of a `remote_principal` token (`site:<name>`).
     #[serde(default)]
     pub origin_site_id: Option<String>,
@@ -330,7 +342,7 @@ impl MintAdmissionTokenRequest {
             label: self.label,
             ttl_secs: self.ttl_secs,
             class: self.class,
-            membership_class: self.membership_class,
+            role: self.role,
             origin_site_id: self.origin_site_id,
             grant_lifetime_secs: self.grant_lifetime_secs,
         })
@@ -357,22 +369,30 @@ pub struct MintAdmissionTokenResult {
     pub label: Option<String>,
     /// Class of the grant the token admits.
     pub class: AuthorizedKeyPrincipalClass,
-    /// Membership class the token places the admitted key in.
-    pub membership_class: String,
+    /// Role the admitted grant is issued under.
+    pub role: String,
     /// Origin site a `remote_principal` token is bound to.
     pub origin_site_id: Option<String>,
     /// Lifetime requested for the admitted grant, in seconds.
     pub grant_lifetime_secs: Option<u64>,
 }
 
-/// Stored admission token format. Version 3 carries the class of the grant it
-/// admits and the membership class of the key it admits, under a node
-/// signature line; the claim side refuses any other version as stale and any
+/// Stored admission token format. Version 5 carries the class of the grant it
+/// admits and the role that grant is issued under, under a node signature
+/// line; the claim side refuses any other version as stale and any
 /// record the node did not sign.
 #[derive(serde::Serialize)]
 struct AdmissionTokenFile<'a> {
     version: u32,
     token_hash: &'a str,
+    /// The identity that minted the token; the grant its claim writes names
+    /// it as issuer.
+    minted_by: &'a ryeos_node_runtime::identity::PrincipalId,
+    /// The key (`fp:<hex>`) a request minted the token with: the grant its
+    /// claim writes is passed on through it and judged at use against what
+    /// it still holds. Absent on a token the node minted itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minted_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<&'a str>,
     scopes: &'a [String],
@@ -380,7 +400,7 @@ struct AdmissionTokenFile<'a> {
     ttl_secs: u64,
     expires_at_unix: u64,
     class: AuthorizedKeyPrincipalClass,
-    membership_class: &'a str,
+    role: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     origin_site_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -463,6 +483,17 @@ fn reconcile_client_grant(
     let key_b64 = base64::engine::general_purpose::STANDARD.encode(params.public_key.as_bytes());
 
     let now = lillux::time::iso8601_from_unix_secs(params.issued_at);
+    // The grant is held by the identity the authorized key acts for.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)
+        .map_err(|error| anyhow::anyhow!("load the node signer registry: {error}"))?;
+    let content = ryeos_node_runtime::identity::GrantContent {
+        conditions: params.conditions.clone(),
+        ..ryeos_node_runtime::identity::GrantContent::direct_any(
+            ryeos_node_runtime::identity::identity_of_key(&trust, &fp)?,
+            params.label.as_str(),
+            &params.scopes,
+        )
+    };
 
     let wildcard = if params.allow_wildcard {
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap
@@ -489,9 +520,7 @@ fn reconcile_client_grant(
             auth_dir,
             &fp,
             &key_b64,
-            &params.scopes,
-            &params.label,
-            &terms.authorized_by.principal,
+            &content,
             &now,
             terms,
             node_identity,
@@ -523,15 +552,19 @@ pub fn run_mint_admission_token(
         bail!("ttl_secs must be greater than zero");
     }
     let policy = load_hosted_policy(&params.app_root)?;
-    let membership = crate::actions::hosted_policy::load_membership_policy(&params.app_root)?;
     let node_identity = ryeos_node_runtime::identity::NodeIdentity::load(
         &ryeos_engine::roots::RuntimeRoot::new(params.app_root.clone()).node_signing_key_path(),
     )?;
+    // A token minted on disk, with no request, is minted by the node itself.
+    let trust = ryeos_engine::trust::TrustStore::load_node_registry(&params.app_root)?;
+    let minted_by =
+        ryeos_node_runtime::identity::identity_of_key(&trust, node_identity.fingerprint())?;
     mint_admission_token_with_policy(
         params,
+        &minted_by,
+        None,
         &policy.policy,
         &policy.source_file,
-        &membership,
         &node_identity,
     )
 }
@@ -541,9 +574,10 @@ pub fn run_mint_admission_token(
 /// state from a confined subprocess Tool.
 pub fn mint_admission_token_with_policy(
     params: MintAdmissionTokenParams,
+    minted_by: &ryeos_node_runtime::identity::PrincipalId,
+    minted_key: Option<&str>,
     policy: &ryeos_node_runtime::node_policy::sections::hosted::HostedNodePolicy,
     policy_source: &std::path::Path,
-    membership: &ryeos_node_runtime::node_policy::sections::membership::MembershipPolicy,
     node_identity: &ryeos_node_runtime::identity::NodeIdentity,
 ) -> Result<MintAdmissionTokenResult> {
     if params.ttl_secs == 0 {
@@ -567,22 +601,12 @@ pub fn mint_admission_token_with_policy(
         );
     }
 
-    if !membership.classes.contains_key(&params.membership_class) {
-        bail!(
-            "membership_class_unknown: membership class `{}` is not a class of this node's membership policy; it names {}",
-            params.membership_class,
-            if membership.classes.is_empty() {
-                "no class".to_owned()
-            } else {
-                membership
-                    .classes
-                    .keys()
-                    .map(|id| format!("`{id}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }
-        );
-    }
+    ryeos_node_runtime::grant_body::validate_role_name(&params.role).map_err(|problem| {
+        anyhow::anyhow!(
+            "admission_role_unknown: `{}` names no role: {problem}",
+            params.role
+        )
+    })?;
 
     let mut scopes = params
         .scopes
@@ -652,18 +676,20 @@ pub fn mint_admission_token_with_policy(
     let body = toml::to_string(&AdmissionTokenFile {
         version: ADMISSION_TOKEN_FORMAT_VERSION,
         token_hash: &token_hash,
+        minted_by,
+        minted_key,
         label: label.as_deref(),
         scopes: &scopes,
         issued_at_unix: now,
         ttl_secs: params.ttl_secs,
         expires_at_unix,
         class: params.class,
-        membership_class: &params.membership_class,
+        role: &params.role,
         origin_site_id: params.origin_site_id.as_deref(),
         grant_lifetime_secs: params.grant_lifetime_secs,
     })?;
-    // The node signs the record, membership class included, so that claim
-    // and request authentication can trust the class it keeps.
+    // The node signs the record, role included, so that the claim can trust
+    // the role it names.
     let doc = ryeos_node_runtime::identity::sign_node_toml(&body, node_identity);
     let token_dir = lillux::PinnedDirectory::open(&token_dir)?
         .ok_or_else(|| anyhow::anyhow!("admission token directory is unavailable"))?;
@@ -688,7 +714,7 @@ pub fn mint_admission_token_with_policy(
         scopes,
         label,
         class: params.class,
-        membership_class: params.membership_class,
+        role: params.role,
         origin_site_id: params.origin_site_id,
         grant_lifetime_secs: params.grant_lifetime_secs,
     })
@@ -796,7 +822,7 @@ admission_enabled: {admission_enabled}
         let request: MintAdmissionTokenRequest = serde_json::from_value(serde_json::json!({
             "scopes": "ryeos.attest.request.forwarded-operator",
             "class": "remote_node",
-            "membership_class": "guest"
+            "role": "guest"
         }))
         .expect("signed service input must decode");
         let params = request.into_params(PathBuf::from("/node")).unwrap();
@@ -849,6 +875,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -876,6 +903,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -896,6 +924,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -918,6 +947,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -944,6 +974,7 @@ admission_enabled: {admission_enabled}
                 subject: AuthorizeClientSubject::LocalClient,
                 allow_semantic_conversion: true,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -973,6 +1004,7 @@ admission_enabled: {admission_enabled}
                 subject: subject.clone(),
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -990,6 +1022,7 @@ admission_enabled: {admission_enabled}
                 subject,
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1018,6 +1051,7 @@ admission_enabled: {admission_enabled}
                 },
                 allow_semantic_conversion: false,
                 issued_at: lillux::time::unix_secs_now(),
+                conditions: Vec::new(),
             },
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         )
@@ -1037,7 +1071,7 @@ admission_enabled: {admission_enabled}
             label: None,
             ttl_secs: 600,
             class: AuthorizedKeyPrincipalClass::RemoteNode,
-            membership_class: "guest".to_owned(),
+            role: "guest".to_owned(),
             origin_site_id: None,
             grant_lifetime_secs: None,
         }) {
@@ -1063,7 +1097,7 @@ admission_enabled: {admission_enabled}
             label: None,
             ttl_secs: 60,
             class: AuthorizedKeyPrincipalClass::RemoteNode,
-            membership_class: "guest".to_owned(),
+            role: "guest".to_owned(),
             origin_site_id: None,
             grant_lifetime_secs: None,
         })
@@ -1087,6 +1121,7 @@ admission_enabled: {admission_enabled}
             remote_node_origin_site_id: None,
             allow_semantic_conversion: false,
             lifetime_secs: None,
+            custody: None,
         }
     }
 
@@ -1129,76 +1164,29 @@ admission_enabled: {admission_enabled}
         );
     }
 
-    /// Replace the node's membership policy with one that names `ids`, each a
-    /// class with a non-launch ceiling.
-    fn write_membership_policy(
-        app_root: &std::path::Path,
-        ids: &[&str],
-        key: &lillux::crypto::SigningKey,
-    ) {
-        let class = r#"
-    admitted_through: [admission_token]
-    scope_ceiling: ["ryeos.fetch.item.*"]
-    surfaces: ["surface:ryeos/ui/member-home"]
-    execute_allowlist: []
-    runtime_cap_bundles_reviewed: []
-    interpreter_products: []
-    quotas:
-      sessions: 2
-      requests_per_minute: 60
-      max_request_bytes: 1048576
-      max_response_bytes: 1048576
-      enrolled_keys: 3
-      storage_bytes: null
-      live_threads: 0
-      schedules: 0
-      provider_contacts_per_day: 0
-    lifetime:
-      session_sliding_days: 7
-      retention_days_after_last_renewal: 90
-      purge_after_retention: true
-    directory_listed_by_default: false
-    self_enrolment:
-      enabled: false
-    owner_head_statements: not_required
-    record_self_extension: not_allowed
-"#;
-        let classes = if ids.is_empty() {
-            " {}\n".to_owned()
-        } else {
-            ids.iter()
-                .map(|id| format!("\n  {id}:{class}"))
-                .collect::<String>()
-        };
-        let body = format!("schema: 2\nclasses:{classes}");
-        let path = app_root.join(".ryeos/node/policies/membership.yaml");
-        std::fs::write(path, lillux::signature::sign_content(&body, key, "#", None)).unwrap();
-    }
-
     fn mint_for(
         tmp: &std::path::Path,
         class: AuthorizedKeyPrincipalClass,
         origin_site_id: Option<&str>,
     ) -> Result<MintAdmissionTokenResult> {
-        mint_for_membership_class(tmp, class, origin_site_id, "guest")
+        mint_for_role(tmp, class, origin_site_id, "guest")
     }
 
-    fn mint_for_membership_class(
+    fn mint_for_role(
         tmp: &std::path::Path,
         class: AuthorizedKeyPrincipalClass,
         origin_site_id: Option<&str>,
-        membership_class: &str,
+        role: &str,
     ) -> Result<MintAdmissionTokenResult> {
         let fixture = HostedPolicyFixture::new(tmp);
         write_hosted_policy(tmp, true, 600, &fixture.key);
-        write_membership_policy(tmp, &["guest"], &fixture.key);
         run_mint_admission_token(MintAdmissionTokenParams {
             app_root: tmp.to_path_buf(),
             scopes: vec!["ryeos.execute.service.threads".into()],
             label: None,
             ttl_secs: 60,
             class,
-            membership_class: membership_class.to_owned(),
+            role: role.to_owned(),
             origin_site_id: origin_site_id.map(str::to_owned),
             grant_lifetime_secs: None,
         })
@@ -1215,9 +1203,10 @@ admission_enabled: {admission_enabled}
         .unwrap();
         let stored = std::fs::read_to_string(&minted.path).unwrap();
         assert!(stored.starts_with("# ryeos:signed:"), "{stored}");
-        assert!(stored.contains("version = 3"), "{stored}");
+        assert!(stored.contains("version = 5"), "{stored}");
+        assert!(stored.contains("minted_by = \"pid:v1:"), "{stored}");
         assert!(stored.contains("class = \"remote_principal\""), "{stored}");
-        assert!(stored.contains("membership_class = \"guest\""), "{stored}");
+        assert!(stored.contains("role = \"guest\""), "{stored}");
         assert!(
             stored.contains("origin_site_id = \"site:home\""),
             "{stored}"
@@ -1267,34 +1256,34 @@ admission_enabled: {admission_enabled}
     fn token_request_requires_a_class() {
         let error = serde_json::from_value::<MintAdmissionTokenRequest>(serde_json::json!({
             "scopes": "ryeos.execute.service.threads",
-            "membership_class": "guest"
+            "role": "guest"
         }))
         .expect_err("a token without a class must not decode");
         assert!(error.to_string().contains("class"), "{error}");
     }
 
     #[test]
-    fn token_request_requires_a_membership_class() {
+    fn token_request_requires_a_role() {
         let error = serde_json::from_value::<MintAdmissionTokenRequest>(serde_json::json!({
             "scopes": "ryeos.execute.service.threads",
             "class": "remote_node"
         }))
-        .expect_err("a token without a membership class must not decode");
-        assert!(error.to_string().contains("membership_class"), "{error}");
+        .expect_err("a token without a role must not decode");
+        assert!(error.to_string().contains("role"), "{error}");
     }
 
     #[test]
-    fn minting_refuses_a_membership_class_the_policy_does_not_name() {
+    fn minting_refuses_a_role_name_that_names_no_role() {
         let tmp = tempfile::tempdir().unwrap();
-        let error = mint_for_membership_class(
+        let error = mint_for_role(
             tmp.path(),
             AuthorizedKeyPrincipalClass::RemoteNode,
             None,
-            "nobody",
+            "Not A Role",
         )
-        .expect_err("an unknown membership class must not mint");
+        .expect_err("a token naming no role must not mint");
         assert!(
-            format!("{error:#}").contains("membership_class_unknown"),
+            format!("{error:#}").contains("admission_role_unknown"),
             "{error:#}"
         );
         let tokens = tmp.path().join(".ryeos/node/admission/tokens");
@@ -1311,7 +1300,7 @@ admission_enabled: {admission_enabled}
             label: None,
             ttl_secs: 60,
             class: AuthorizedKeyPrincipalClass::RemoteNode,
-            membership_class: "guest".to_owned(),
+            role: "guest".to_owned(),
             origin_site_id: None,
             grant_lifetime_secs: None,
         };

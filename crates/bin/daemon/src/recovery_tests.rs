@@ -35,6 +35,10 @@ async fn unattached_scope_recovery_settles_only_an_ended_host_lifetime() {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
         })
         .unwrap();
@@ -177,6 +181,10 @@ async fn unattached_trusted_holding_recovery_settles_only_an_ended_host_lifetime
         db.create_credential_profile(NewCredentialProfile {
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         })
@@ -352,6 +360,10 @@ async fn periodic_pass_settles_a_predecessor_trusted_holding_session_once() {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: &profile,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{suffix}"),
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         })
@@ -981,7 +993,7 @@ fn resource_owner_startup_reconciliation_retries_settlement_after_cleanup() {
 /// The Store owner sits between the directory and the application so
 /// destructuring drops the application before the Store closes. It stays on
 /// the building thread.
-fn build_test_state() -> (
+pub(super) fn build_test_state() -> (
     tempfile::TempDir,
     ryeos_app::test_support::TestStateStore,
     AppState,
@@ -1135,7 +1147,7 @@ fn build_test_state() -> (
     (tmpdir, store_owner, state)
 }
 
-fn thread_record(
+pub(super) fn thread_record(
     thread_id: &str,
     project_root: Option<std::path::PathBuf>,
     project_authority: ryeos_state::objects::ExecutionProjectAuthority,
@@ -1569,6 +1581,9 @@ async fn startup_recovery_does_not_resume_the_root_of_a_terminal_dedicated_sessi
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: "profile-ended-session",
         owner_principal: "fp:test",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: "home-ended-session",
     })
     .unwrap();
@@ -2168,6 +2183,9 @@ fn seed_dedicated_session_root(state: &AppState, thread_id: &str, project: &std:
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: &profile,
         owner_principal: "fp:test",
+        owner_identity: &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+            .parse()
+            .unwrap(),
         home_id: &home,
     })
     .unwrap();
@@ -3312,6 +3330,10 @@ async fn hosted_startup_replays_root_outboxes_before_detaching_the_old_worker_ep
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:test",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-hosted-root-replay",
         })
         .unwrap();

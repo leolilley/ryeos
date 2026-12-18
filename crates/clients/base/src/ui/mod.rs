@@ -24,6 +24,8 @@ pub mod dto;
 pub mod effect;
 pub mod event;
 pub mod field;
+pub mod field_layout;
+pub mod form;
 pub mod hero;
 pub mod keymap;
 pub mod layout_preferences;
@@ -38,9 +40,12 @@ pub mod seat;
 pub mod seat_digest;
 pub mod seat_project;
 pub mod source_key;
+mod status_words;
 #[cfg(test)]
 mod surface_discovery_tests;
 pub mod timeline;
+#[cfg(test)]
+mod timeline_integration_tests;
 pub mod tokenize;
 pub mod transfer_cancellation_proof_frame;
 mod transfer_capture;

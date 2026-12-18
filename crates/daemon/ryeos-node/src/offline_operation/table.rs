@@ -93,8 +93,10 @@ impl HandlerContext<'_> {
         ensure!(
             self.request.signer_fingerprint == operator.fingerprint()
                 && self.request.signer_grant_digest.is_none(),
-            "operation `{}` writes a document that records the operator's consent, so it must be \
-             signed by this node's own operator {}, not {}",
+            "consent_signer_not_operator: operation `{}` writes a document that records the \
+             operator's consent, and that document names this node's operator key {}, so the \
+             request must be signed by that key, not {}; another holder of the node's grants \
+             cannot run it",
             self.request.operation,
             operator.fingerprint(),
             self.request.signer_fingerprint
@@ -256,7 +258,7 @@ static OPERATIONS: &[OperationSpec] = &[
     OperationSpec {
         id: "node.policy-apply",
         authority_bearing: true,
-        local_signer_only: false,
+        local_signer_only: true,
         alone: false,
         daemon_start_only: false,
         clears_start_gate: false,
@@ -1590,7 +1592,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_signer_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 25);
+        assert!(operations().iter().filter(|s| s.local_signer_only).count() == 26);
     }
 
     #[test]

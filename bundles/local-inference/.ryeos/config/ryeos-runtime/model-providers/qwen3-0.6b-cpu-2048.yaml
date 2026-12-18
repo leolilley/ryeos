@@ -1,6 +1,8 @@
-# ryeos:signed:2026-09-02T13:27:39Z:b2d6d2c459b0010076afae38a8339084b80b9bcb3dc17d7185433345eb2c0706:2EwekbalPEtTi5Q1LRKAnxYEdO+cu1Kp52F+AfUz15/dJ0fjgHb7cnvFpjXIiQMcS79f8MfxGiqVrPVugUdNBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T23:08:07Z:22e745850f207652574b327f32db17de953517fbfd89dc1ccd8f6e1fc07b02dd:wZL3/N67F+X2p8GbPrgiUj9ZMbNV5lBLL0bJkw4QiHuiGRxCf23N+p4u6RV1tzjmqUPM1OzEAcImCCTBdDMOBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Contract fixture only: a 0.6B CPU route that exercises the provider contract; it is not a usable model.
 category: "ryeos-runtime/model-providers"
 family: chat_completions
+capabilities: {seed: true, temperature: true}
 transport:
   kind: admitted_local_worker
   execute: worker:local-inference/qwen3-0.6b-cpu-2048

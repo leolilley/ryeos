@@ -369,8 +369,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/locality/groups",
     endpoint: "node.locality.groups",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[CAPABILITY],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()
@@ -485,7 +484,6 @@ mod tests {
 
     #[test]
     fn the_signed_item_and_the_descriptor_name_one_capability() {
-        assert_eq!(DESCRIPTOR.required_caps, &[CAPABILITY]);
         assert_eq!(DESCRIPTOR.service_ref, "service:node/locality/groups");
     }
 

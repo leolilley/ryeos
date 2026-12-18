@@ -23,6 +23,8 @@ pub(crate) mod external_qualification_local_worker;
 pub(crate) mod external_qualification_relay;
 pub mod external_qualification_start;
 pub(crate) mod external_structured_session_relay;
+#[cfg(feature = "test-support")]
+pub mod fault_injection;
 pub(crate) mod host_access_gate;
 pub mod launch;
 pub(crate) mod launch_claim;
@@ -2960,7 +2962,7 @@ mod head_advance_on_terminal_tests {
 }
 
 #[cfg(test)]
-mod pinned_child_authority_tests {
+pub(crate) mod pinned_child_authority_tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::sync::Arc;
@@ -3523,7 +3525,7 @@ mod pinned_child_authority_tests {
 
     /// Store one project snapshot of exactly these files and return its hash.
     #[cfg(target_os = "linux")]
-    fn store_test_snapshot(
+    pub(crate) fn store_test_snapshot(
         authority: &ryeos_state::PinnedStateAuthority,
         files: &[(&str, &str)],
     ) -> String {

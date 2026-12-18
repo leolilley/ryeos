@@ -153,60 +153,7 @@ impl Console {
     }
 
     pub fn diagnostic(&self, diagnostic: &Diagnostic) -> io::Result<()> {
-        let mut lines = Vec::new();
-        if self.capabilities.tty() {
-            let tone = diagnostic.level.tone();
-            let glyph = theme::style(
-                theme::glyph(tone, self.capabilities.unicode),
-                tone,
-                self.capabilities.color,
-            );
-            let heading = diagnostic
-                .heading
-                .as_deref()
-                .unwrap_or(match diagnostic.level {
-                    DiagnosticLevel::Info => "INFO",
-                    DiagnosticLevel::Warning => "WARNING",
-                    DiagnosticLevel::Error => "COMMAND FAILED",
-                });
-            // Headline, the reason, what to do next, then the raw detail
-            // dimmed underneath.
-            let heading = theme::style(heading, tone, self.capabilities.color);
-            lines.push(format!("{glyph} {heading}"));
-            lines.push(String::new());
-            lines.push(format!("  {}", diagnostic.message));
-            if let Some(hint) = &diagnostic.hint {
-                lines.push(String::new());
-                let label = theme::style("next", Tone::Accent, self.capabilities.color);
-                lines.push(format!("  {label}  {}", hint.0));
-            }
-            if !diagnostic.context.is_empty() {
-                lines.push(String::new());
-                for value in &diagnostic.context {
-                    lines.push(format!(
-                        "  {}",
-                        theme::style(value, Tone::Muted, self.capabilities.color)
-                    ));
-                }
-            }
-        } else {
-            let prefix = match diagnostic.level {
-                DiagnosticLevel::Info => "ryeos: info: ",
-                DiagnosticLevel::Warning => "ryeos: warning: ",
-                DiagnosticLevel::Error => "ryeos: ",
-            };
-            lines.push(format!("{prefix}{}", diagnostic.message));
-            lines.extend(
-                diagnostic
-                    .context
-                    .iter()
-                    .map(|value| format!("ryeos: {value}")),
-            );
-            if let Some(hint) = &diagnostic.hint {
-                lines.push(format!("ryeos: hint: {}", hint.0));
-            }
-        }
-        self.write_stderr(&lines)
+        self.write_stderr(&diagnostic_lines(diagnostic, self.capabilities))
     }
 
     fn document_lines(&self, document: &Document) -> Vec<String> {
@@ -261,6 +208,86 @@ impl Console {
         let mut out = io::stderr().lock();
         write_lines(&mut out, lines)
     }
+}
+
+/// A diagnostic as lines. On a terminal: the headline, the cause, the fix
+/// after an accent `next` label, then the raw detail dimmed. Anywhere else,
+/// one line a log or a script can take whole, `✗ HEADLINE: cause — fix`
+/// (`ERROR HEADLINE: cause - fix` without Unicode), with any raw detail on
+/// indented lines after it.
+pub(crate) fn diagnostic_lines(
+    diagnostic: &Diagnostic,
+    capabilities: TerminalCapabilities,
+) -> Vec<String> {
+    let tone = diagnostic.level.tone();
+    let glyph = theme::style(
+        theme::glyph(tone, capabilities.unicode),
+        tone,
+        capabilities.color,
+    );
+    let mut lines = Vec::new();
+    if capabilities.tty() {
+        let heading = diagnostic
+            .heading
+            .as_deref()
+            .unwrap_or(match diagnostic.level {
+                DiagnosticLevel::Info => "INFO",
+                DiagnosticLevel::Warning => "WARNING",
+                DiagnosticLevel::Error => "COMMAND FAILED",
+            });
+        let heading = theme::style(heading, tone, capabilities.color);
+        lines.push(format!("{glyph} {heading}"));
+        lines.push(String::new());
+        lines.extend(
+            diagnostic
+                .message
+                .lines()
+                .map(|line| format!("  {}", line.trim_start())),
+        );
+        if let Some(fix) = diagnostic.fix() {
+            lines.push(String::new());
+            let label = theme::style("next", Tone::Accent, capabilities.color);
+            lines.push(format!("  {label}  {fix}"));
+        }
+        if !diagnostic.context.is_empty() {
+            lines.push(String::new());
+            for value in &diagnostic.context {
+                lines.push(format!(
+                    "  {}",
+                    theme::style(value, Tone::Muted, capabilities.color)
+                ));
+            }
+        }
+    } else {
+        // The glyph names the level, so a missing heading is left out rather
+        // than spelled as a second level word.
+        // An unheaded note reads as a bullet; an error or warning keeps the
+        // colon after its level word.
+        let heading = match (&diagnostic.heading, diagnostic.level) {
+            (Some(heading), _) => format!(" {heading}:"),
+            (None, DiagnosticLevel::Info) => String::new(),
+            (None, _) => ":".to_string(),
+        };
+        let fix = diagnostic
+            .fix()
+            .map(|fix| {
+                let dash = if capabilities.unicode { "—" } else { "-" };
+                format!(" {dash} {fix}")
+            })
+            .unwrap_or_default();
+        // A message that runs to several lines keeps its first on the one
+        // line; the rest joins the detail underneath.
+        let mut message = diagnostic.message.lines();
+        let cause = message.next().unwrap_or_default();
+        lines.push(format!("{glyph}{heading} {cause}{fix}"));
+        lines.extend(
+            message
+                .chain(diagnostic.context.iter().map(String::as_str))
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| format!("  {}", value.trim_start())),
+        );
+    }
+    lines
 }
 
 fn append_rows(lines: &mut Vec<String>, rows: &[Row], capabilities: TerminalCapabilities) {
@@ -1936,5 +1963,109 @@ mod tests {
     fn visible_clamp_respects_one_and_two_column_viewports() {
         assert_eq!(visible_width(&clamp_visible("abcdef", 1)), 1);
         assert_eq!(visible_width(&clamp_visible("abcdef", 2)), 2);
+    }
+
+    fn card_capabilities(color: bool) -> TerminalCapabilities {
+        TerminalCapabilities {
+            mode: capabilities::HumanOutputMode::Tty,
+            color,
+            unicode: true,
+            width: 80,
+        }
+    }
+
+    fn not_running() -> Diagnostic {
+        Diagnostic::error("ryeos is initialized but not running", "run `ryeos start`")
+            .with_heading("NODE NOT RUNNING")
+    }
+
+    #[test]
+    fn a_refusal_off_the_terminal_is_one_line_with_its_fix() {
+        assert_eq!(
+            diagnostic_lines(&not_running(), TerminalCapabilities::plain(80)),
+            ["ERROR NODE NOT RUNNING: ryeos is initialized but not running - run `ryeos start`"]
+        );
+    }
+
+    #[test]
+    fn a_refusal_with_unicode_uses_the_glyph_and_a_dash() {
+        let capabilities = TerminalCapabilities {
+            unicode: true,
+            ..TerminalCapabilities::plain(80)
+        };
+        assert_eq!(
+            diagnostic_lines(&not_running(), capabilities),
+            ["✗ NODE NOT RUNNING: ryeos is initialized but not running — run `ryeos start`"]
+        );
+    }
+
+    #[test]
+    fn a_plain_line_without_a_heading_does_not_repeat_the_level() {
+        let warning =
+            Diagnostic::warning("a log directory is missing", "run `ryeos node host setup`");
+        assert_eq!(
+            diagnostic_lines(&warning, TerminalCapabilities::plain(80)),
+            ["WARN: a log directory is missing - run `ryeos node host setup`"]
+        );
+    }
+
+    #[test]
+    fn detail_and_further_message_lines_follow_the_one_line_indented() {
+        let diagnostic = Diagnostic::error(
+            "ryeos is not initialized\nno node at /tmp/x",
+            "run `ryeos init`",
+        )
+        .with_heading("NODE NOT INITIALIZED")
+        .with_context("HTTP status 503");
+        assert_eq!(
+            diagnostic_lines(&diagnostic, TerminalCapabilities::plain(80)),
+            [
+                "ERROR NODE NOT INITIALIZED: ryeos is not initialized - run `ryeos init`",
+                "  no node at /tmp/x",
+                "  HTTP status 503",
+            ]
+        );
+    }
+
+    #[test]
+    fn information_off_the_terminal_has_no_fix() {
+        assert_eq!(
+            diagnostic_lines(
+                &Diagnostic::info("resolving surface"),
+                TerminalCapabilities::plain(80)
+            ),
+            ["- resolving surface"]
+        );
+    }
+
+    #[test]
+    fn the_terminal_card_puts_the_fix_after_next() {
+        let diagnostic = not_running().with_context("pid 4242");
+        assert_eq!(
+            diagnostic_lines(&diagnostic, card_capabilities(false)),
+            [
+                "✗ NODE NOT RUNNING",
+                "",
+                "  ryeos is initialized but not running",
+                "",
+                "  next  run `ryeos start`",
+                "",
+                "  pid 4242",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_terminal_card_inks_the_level_the_label_and_the_detail() {
+        let lines = diagnostic_lines(
+            &not_running().with_context("pid 4242"),
+            card_capabilities(true),
+        );
+        assert_eq!(
+            lines[0],
+            "\x1b[1;31m✗\x1b[0m \x1b[1;31mNODE NOT RUNNING\x1b[0m"
+        );
+        assert_eq!(lines[4], "  \x1b[93mnext\x1b[0m  run `ryeos start`");
+        assert_eq!(lines[6], "  \x1b[90mpid 4242\x1b[0m");
     }
 }

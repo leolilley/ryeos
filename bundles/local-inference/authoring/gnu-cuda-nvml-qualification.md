@@ -22,9 +22,8 @@ runtime hashes are immutable references, not proof of destination-local bytes.
 The GNU output is not yet available as a retained product: the producer's
 `chain_root_id`, `thread_id`, output receipt, receive/bind result, and destination
 witness were absent at that preparation checkpoint. The input manifest is not
-the output manifest. The current unsigned Worker selects GNU and driver product
-slots through `config:ryeos-runtime/gnu-cuda-products-draft`; slot declarations
-are not destination receipts or admitted native providers. No destination-local
+the output manifest. The current unsigned Worker declares no product slots; slot declarations
+would not be destination receipts or admitted native providers. No destination-local
 NVML provider, process occurrence or assignment qualification is proved here.
 
 The cleanup owner has prepared

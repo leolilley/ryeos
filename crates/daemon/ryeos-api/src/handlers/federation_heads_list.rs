@@ -63,7 +63,15 @@ pub async fn handle(
             if thread.chain_root_id != chain_root_id {
                 return Err(internal("authoritative chain placement escaped its root"));
             }
-            ctx.require_owner(thread.requested_by.as_deref())?;
+            ctx.require_owner(
+                &state.engine.trust_store,
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &thread.chain_root_id,
+                    &thread.thread_id,
+                )?
+                .as_ref(),
+            )?;
             let head = state
                 .state_store
                 .with_state_db(|db| db.read_generic_head_ref("chains", chain_root_id))
@@ -158,8 +166,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:federation/heads/list",
     endpoint: "federation.heads.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.federation/heads/list"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()

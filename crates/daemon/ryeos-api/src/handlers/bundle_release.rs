@@ -218,6 +218,7 @@ struct AuthorityMeasureRequest {
 fn authority_measure_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -804,6 +805,7 @@ fn calibration_invocation_recipe_body(
 fn authority_calibrate_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -2637,6 +2639,7 @@ async fn run_release_graph(
             logical_project: ryeos_app::project_registry::live_logical_project(
                 &state,
                 &context.fingerprint,
+                context.caller_grant.as_ref(),
                 &context.scopes,
                 &project_path,
             ),
@@ -2660,6 +2663,7 @@ async fn run_release_graph(
         let exec_ctx = ryeos_executor::executor::ExecutionContext {
             principal_fingerprint: context.fingerprint.clone(),
             caller_scopes: context.scopes.clone(),
+            caller_grant: None,
             engine: Arc::clone(&state.engine),
             plan_ctx,
             requested_call: None,
@@ -2794,6 +2798,7 @@ fn qualification_thread_id(envelope: &Value) -> anyhow::Result<String> {
 fn substrate_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -2992,6 +2997,7 @@ fn substrate_build_handler(
 fn substrate_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3102,6 +3108,7 @@ fn substrate_qualify_handler(
 fn core_seed_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3237,6 +3244,7 @@ fn core_seed_build_handler(
 fn core_seed_capture_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3374,6 +3382,7 @@ fn core_seed_capture_handler(
 fn core_seed_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3449,6 +3458,7 @@ fn core_seed_qualify_handler(
 fn input_inspect_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3496,6 +3506,7 @@ fn input_inspect_handler(
 fn core_seed_inspect_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3546,6 +3557,7 @@ fn core_seed_inspect_handler(
 fn generation_build_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3728,6 +3740,7 @@ fn generation_build_handler(
 fn generation_capture_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -3911,6 +3924,7 @@ fn generation_capture_handler(
 fn generation_qualify_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4069,6 +4083,7 @@ fn contextual_proof<'a>(
 fn generation_finalize_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4106,6 +4121,7 @@ fn generation_finalize_handler(
 fn substrate_release_finalize_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4155,6 +4171,7 @@ fn substrate_release_finalize_handler(
 fn genesis_set_compose_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4211,6 +4228,7 @@ fn genesis_set_compose_handler(
 fn set_compose_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4365,6 +4383,7 @@ async fn dispatch_release_graph(
 fn submit_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4377,6 +4396,7 @@ fn submit_handler(
 fn bootstrap_handler(
     params: Value,
     context: HandlerContext,
+    _proof: ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Pin<Box<dyn Future<Output = anyhow::Result<Value>> + Send>> {
     Box::pin(async move {
@@ -4392,8 +4412,9 @@ macro_rules! descriptor {
             service_ref: $service,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            required_caps: &[$cap],
-            handler: |params, context, state| handler::<$request>(params, context, state, $variant),
+            handler: |params, context, _proof, state| {
+                handler::<$request>(params, context, state, $variant)
+            },
         };
     };
 }
@@ -4402,106 +4423,48 @@ pub const INPUT_INSPECT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/input-inspect",
     endpoint: "bundle-release.input-inspect",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/input-inspect"],
     handler: input_inspect_handler,
 };
 pub const AUTHORITY_MEASURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/authority-measure",
     endpoint: "bundle-release.authority-measure",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/authority-measure"],
     handler: authority_measure_handler,
 };
 pub const AUTHORITY_CALIBRATE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/authority-calibrate",
     endpoint: "bundle-release.authority-calibrate",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
-        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("native-build-products"),
-        "ryeos.execute.config.bundle-release/native-qualification",
-        ryeos_bundle::release_execution_capability!("portable-build-products"),
-        "ryeos.execute.config.bundle-release/portable-qualification",
-        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("substrate-build-products"),
-        "ryeos.execute.service.bundle-release/authority-calibrate",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/native-build",
-        "ryeos.execute.tool.ryeos/bundle-release/native-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-build",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-qualify",
-    ],
     handler: authority_calibrate_handler,
 };
 pub const GENERATION_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-build",
     endpoint: "bundle-release.generation-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("native-build-products"),
-        ryeos_bundle::release_execution_capability!("portable-build-products"),
-        "ryeos.execute.service.bundle-release/generation-build",
-        "ryeos.execute.tool.ryeos/bundle-release/native-build",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-build",
-    ],
     handler: generation_build_handler,
 };
 pub const CORE_SEED_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-build",
     endpoint: "bundle-release.core-seed-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-build-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/core-seed-build",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-build",
-    ],
     handler: core_seed_build_handler,
 };
 pub const CORE_SEED_INSPECT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-inspect",
     endpoint: "bundle-release.core-seed-inspect",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/core-seed-inspect"],
     handler: core_seed_inspect_handler,
 };
 pub const CORE_SEED_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-capture",
     endpoint: "bundle-release.core-seed-capture",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        ryeos_bundle::release_execution_capability!("core-seed-capture-products"),
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/core-seed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-capture",
-    ],
     handler: core_seed_capture_handler,
 };
 pub const CORE_SEED_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/core-seed-qualify",
     endpoint: "bundle-release.core-seed-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.service.bundle-release/core-seed-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/core-seed-qualify",
-    ],
     handler: core_seed_qualify_handler,
 };
 descriptor!(
@@ -4516,70 +4479,36 @@ pub const GENERATION_CAPTURE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-capture",
     endpoint: "bundle-release.generation-capture",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("portable-signed-capture-products"),
-        ryeos_bundle::release_execution_capability!("signed-capture-products"),
-        "ryeos.execute.service.bundle-release/generation-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-signed-capture",
-        "ryeos.execute.tool.ryeos/bundle-release/signed-capture",
-    ],
     handler: generation_capture_handler,
 };
 pub const GENERATION_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-qualify",
     endpoint: "bundle-release.generation-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/native-qualification",
-        "ryeos.execute.config.bundle-release/portable-qualification",
-        "ryeos.execute.service.bundle-release/generation-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/native-qualify",
-        "ryeos.execute.tool.ryeos/bundle-release/portable-qualify",
-    ],
     handler: generation_qualify_handler,
 };
 pub const GENERATION_FINALIZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/generation-finalize",
     endpoint: "bundle-release.generation-finalize",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/generation-finalize"],
     handler: generation_finalize_handler,
 };
 pub const SUBSTRATE_BUILD: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-build",
     endpoint: "bundle-release.substrate-build",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        ryeos_bundle::release_execution_capability!("substrate-build-products"),
-        "ryeos.execute.service.bundle-release/substrate-build",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-build",
-    ],
     handler: substrate_build_handler,
 };
 pub const SUBSTRATE_QUALIFY: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-qualify",
     endpoint: "bundle-release.substrate-qualify",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[
-        "ryeos.execute.config.bundle-release/execution-environment-products",
-        "ryeos.execute.config.bundle-release/execution-tool-products",
-        "ryeos.execute.service.bundle-release/substrate-qualify",
-        "ryeos.execute.service.external-content/launch-product-qualification",
-        "ryeos.execute.tool.ryeos/bundle-release/substrate-qualify",
-    ],
     handler: substrate_qualify_handler,
 };
 pub const SUBSTRATE_RELEASE_FINALIZE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/substrate-release-finalize",
     endpoint: "bundle-release.substrate-release-finalize",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/substrate-release-finalize"],
     handler: substrate_release_finalize_handler,
 };
 descriptor!(
@@ -4602,14 +4531,12 @@ pub const SET_COMPOSE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/set-compose",
     endpoint: "bundle-release.set-compose",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/set-compose"],
     handler: set_compose_handler,
 };
 pub const GENESIS_SET_COMPOSE: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/genesis-set-compose",
     endpoint: "bundle-release.genesis-set-compose",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/genesis-set-compose"],
     handler: genesis_set_compose_handler,
 };
 descriptor!(
@@ -4624,8 +4551,7 @@ pub const CATALOG_REMOTE_PUBLISH: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/catalog-remote-publish",
     endpoint: "bundle-release.catalog-remote-publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/catalog-remote-publish"],
-    handler: |params, context, state| {
+    handler: |params, context, _proof, state| {
         Box::pin(catalog_remote_publish_handler(params, context, state))
     },
 };
@@ -4633,14 +4559,12 @@ pub const SUBMIT: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/submit",
     endpoint: "bundle-release.submit",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/submit"],
     handler: submit_handler,
 };
 pub const BOOTSTRAP: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-release/bootstrap",
     endpoint: "bundle-release.bootstrap",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-release/bootstrap"],
     handler: bootstrap_handler,
 };
 descriptor!(
@@ -4746,9 +4670,14 @@ mod tests {
             // an operator refusal and not as a malformed request. This test
             // composition has no release authority adapter, so any attempt to
             // act would fail with a different error.
-            let refused = (descriptor.handler)(json!({}), intruder.clone(), Arc::clone(&state))
-                .await
-                .expect_err("a non-operator key must be refused");
+            let refused = ryeos_app::state::test_support::call_service(
+                &descriptor,
+                json!({}),
+                intruder.clone(),
+                Arc::clone(&state),
+            )
+            .await
+            .expect_err("a non-operator key must be refused");
             let text = format!("{refused:#}");
             assert!(
                 text.contains("operator_key_required"),
@@ -4843,9 +4772,14 @@ mod tests {
             "channel": "stable",
             "set_name": "first",
         });
-        let refused = (BOOTSTRAP.handler)(request, context, Arc::clone(&state))
-            .await
-            .expect_err("a second genesis must be refused");
+        let refused = ryeos_app::state::test_support::call_service(
+            &BOOTSTRAP,
+            request,
+            context,
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a second genesis must be refused");
         let text = format!("{refused:#}");
         assert!(
             text.contains(ryeos_app::bundle_publication::release_records::GENESIS_EXISTS_CODE),
@@ -4896,9 +4830,14 @@ mod tests {
             "channel": "stable",
             "set_name": "first",
         });
-        let refused = (BOOTSTRAP.handler)(request, member, Arc::clone(&state))
-            .await
-            .expect_err("a non-operator key must be refused");
+        let refused = ryeos_app::state::test_support::call_service(
+            &BOOTSTRAP,
+            request,
+            member,
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a non-operator key must be refused");
         let text = format!("{refused:#}");
         assert!(
             text.contains("operator_key_required"),
@@ -4966,9 +4905,14 @@ mod tests {
             .expect("an operator-launched graph's callback is the operator");
         // The service passes the operator check and goes on to act; this
         // composition has no release authority adapter, so it stops there.
-        let proceeded = (STATUS.handler)(json!({}), operator_callback, Arc::clone(&state))
-            .await
-            .expect_err("no release authority adapter in this composition");
+        let proceeded = ryeos_app::state::test_support::call_service(
+            &STATUS,
+            json!({}),
+            operator_callback,
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("no release authority adapter in this composition");
         assert!(
             !format!("{proceeded:#}").contains("configured local operator"),
             "{proceeded:#}"
@@ -4984,9 +4928,14 @@ mod tests {
                 None,
             ),
         );
-        let refused = (STATUS.handler)(json!({}), other_callback, Arc::clone(&state))
-            .await
-            .expect_err("a non-operator-launched graph's callback is refused");
+        let refused = ryeos_app::state::test_support::call_service(
+            &STATUS,
+            json!({}),
+            other_callback,
+            Arc::clone(&state),
+        )
+        .await
+        .expect_err("a non-operator-launched graph's callback is refused");
         assert!(
             format!("{refused:#}").contains("operator_key_required"),
             "{refused:#}"
@@ -5023,9 +4972,14 @@ mod tests {
         let mut missing = complete.clone();
         missing.as_object_mut().unwrap().remove("set_name");
         for params in [unknown, missing] {
-            let refused = (BOOTSTRAP.handler)(params, context.clone(), Arc::clone(&state))
-                .await
-                .expect_err("a malformed bootstrap request must be refused");
+            let refused = ryeos_app::state::test_support::call_service(
+                &BOOTSTRAP,
+                params,
+                context.clone(),
+                Arc::clone(&state),
+            )
+            .await
+            .expect_err("a malformed bootstrap request must be refused");
             assert!(
                 !format!("{refused:#}").contains("configured local operator"),
                 "the operator passed its check and the request was refused: {refused:#}"
@@ -5412,42 +5366,6 @@ mod tests {
         assert_eq!(dispatch_result(&value).unwrap()["schema"], "expected");
         let failed = json!({"result":{"outcome_code":"failed","result":null}});
         assert!(dispatch_result(&failed).is_err());
-    }
-
-    #[test]
-    fn compiled_release_capabilities_match_signed_services() {
-        let service_root = ryeos_engine::test_support::workspace_root()
-            .join("bundles/bundle-release/.ryeos/services/bundle-release");
-        for descriptor in [
-            AUTHORITY_CALIBRATE,
-            CORE_SEED_BUILD,
-            CORE_SEED_CAPTURE,
-            CORE_SEED_QUALIFY,
-            GENERATION_BUILD,
-            GENERATION_CAPTURE,
-            GENERATION_QUALIFY,
-            SUBSTRATE_BUILD,
-            SUBSTRATE_QUALIFY,
-        ] {
-            let service_name = descriptor
-                .service_ref
-                .strip_prefix("service:bundle-release/")
-                .expect("release service ref");
-            let source = std::fs::read_to_string(service_root.join(format!("{service_name}.yaml")))
-                .expect("read signed release service");
-            let service: serde_yaml::Value =
-                serde_yaml::from_str(&source).expect("parse signed release service");
-            let mut signed = service["required_caps"]
-                .as_sequence()
-                .expect("required_caps sequence")
-                .iter()
-                .map(|value| value.as_str().expect("capability string"))
-                .collect::<Vec<_>>();
-            let mut compiled = descriptor.required_caps.to_vec();
-            signed.sort_unstable();
-            compiled.sort_unstable();
-            assert_eq!(compiled, signed, "capability drift for {service_name}");
-        }
     }
 
     /// The probe evidence exactly as `development-platform.py` builds it

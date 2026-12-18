@@ -18,6 +18,7 @@ pub mod events;
 pub mod process_outcome;
 pub use ryeos_expression as expression;
 pub mod framing;
+pub mod grant_check;
 pub mod graph_result;
 pub mod hooks_eval;
 pub mod hooks_loader;
@@ -105,7 +106,7 @@ pub use ryeos_state::{
 /// omission cannot create an unwindowed cohort or divergent defaults.
 pub const DEFAULT_LIVE_FANOUT_WINDOW_WIDTH: u32 = 8;
 
-/// Canonical daemon callback method used to dispatch one ordinary RyeOS child
+/// Canonical daemon callback method used to dispatch one ordinary ryeos child
 /// action. Shared by clients and callback-capability admission so the method
 /// name cannot drift into separate string authorities.
 pub const RUNTIME_DISPATCH_ACTION_METHOD: &str = "runtime.dispatch_action";

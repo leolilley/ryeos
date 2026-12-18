@@ -237,6 +237,7 @@ pub async fn route_dispatcher_from_ingress(
         state: app_state.clone(),
         publication: publication.clone(),
         webhook_dedupe: webhook_dedupe.clone(),
+        arrival: crate::auth::RequestArrival::of(&parts.extensions),
     };
 
     // Invoke auth invoker through the central contract enforcement layer.

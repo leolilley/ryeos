@@ -18,6 +18,8 @@ pub use duplex_deadline::{DeadlineDuplexStream, DeadlinePipeStream, DuplexReadin
 
 #[cfg(target_os = "linux")]
 mod descriptor_transfer;
+#[cfg(all(test, target_os = "linux"))]
+mod post_pid_status_tests;
 #[cfg(target_os = "linux")]
 pub(crate) mod registered_pair;
 #[cfg(target_os = "linux")]
@@ -5177,7 +5179,7 @@ unsafe fn kill_occupancy_target_and_exit(kill_fd: i32, namespace_init: bool) -> 
 /// carry authority across `fork(2)` (notably advisory file locks).
 ///
 /// A direct attachment launch deliberately remains between fork and exec while
-/// RyeOS persists its exact identity. `FD_CLOEXEC` cannot help during that
+/// Ryeos persists its exact identity. `FD_CLOEXEC` cannot help during that
 /// interval: the child has not executed yet. Callers that hold fork-sensitive
 /// descriptor authority retain this shared lease for the same lexical scope.
 /// Lillux takes the exclusive side only across the direct fork/readiness
@@ -7003,6 +7005,9 @@ pub struct RunningProcess {
     /// The status reader's not-executed outcome, sent when it stops.
     target_not_executed_rx:
         Option<std::sync::mpsc::Receiver<Result<Option<TargetNotExecuted>, String>>>,
+    /// What the status reader saw after the target pid: a refusal document,
+    /// or a line the grammar refuses. Sent when it stops.
+    post_pid_rx: Option<std::sync::mpsc::Receiver<PostPidStatus>>,
     applied_receipt_rx:
         Option<std::sync::mpsc::Receiver<Result<crate::LinuxSandboxAppliedLaunchReceipt, String>>>,
     /// Exact selected-channel receive outcome retained before later PID or
@@ -7564,7 +7569,7 @@ impl ProcessAwaitingAttachment {
             Ok(()) => (String::new(), true),
             Err(error) => {
                 // A release error may escape only after exact cleanup proof;
-                // otherwise RyeOS could compare-clear the durable attachment
+                // otherwise ryeos could compare-clear the durable attachment
                 // while this process remained live.
                 complete_attachment_cleanup(self.pidfd.as_raw_fd(), self.pgid);
                 (
@@ -9177,6 +9182,17 @@ impl RunningProcess {
         }
     }
 
+    /// The status reader's post-pid outcome as the launcher-refusal diagnostic
+    /// text, after its thread was joined: the refusal document, or the
+    /// violation of the exact grammar as a refusal of its own.
+    fn take_post_pid_refusal(&mut self) -> Option<String> {
+        match self.post_pid_rx.take()?.try_recv() {
+            Ok(Ok(refusal)) => refusal,
+            Ok(Err(violation)) => Some(post_pid_violation_diagnostic(&violation)),
+            Err(_) => None,
+        }
+    }
+
     fn completed_result(&mut self, status: process::ExitStatus) -> SubprocessResult {
         let (out, err) = self.finish_drains();
         let native_terminal_failure = match self.poll_native_terminal_testimony() {
@@ -9191,6 +9207,7 @@ impl RunningProcess {
             Err(error) => Some(error),
         };
         let target_not_executed = self.take_target_not_executed();
+        let launcher_refusal = self.take_post_pid_refusal();
         let code = status.code().unwrap_or(-1);
         let signal = exit_signal(&status);
         if let Some(exceeded) = output_limit_exceeded(&out, &err) {
@@ -9210,7 +9227,8 @@ impl RunningProcess {
                 && self.scope_cleanup_error.is_none()
                 && !timed_out
                 && native_terminal_failure.is_none()
-                && target_not_executed.is_none(),
+                && target_not_executed.is_none()
+                && launcher_refusal.is_none(),
             stdout: String::from_utf8_lossy(&out.bytes).into_owned(),
             stderr: {
                 let diagnostic =
@@ -9226,7 +9244,7 @@ impl RunningProcess {
             duration_ms: self.start.elapsed().as_secs_f64() * 1000.0,
             pid: self.pid,
             timed_out,
-            launcher_refusal: None,
+            launcher_refusal,
             aborted_before_attachment: None,
             target_not_executed,
             output_limit_exceeded: None,
@@ -10943,6 +10961,7 @@ fn lib_spawn_with_stdio(
         stderr_thread: None,
         status_thread: None,
         target_not_executed_rx: None,
+        post_pid_rx: None,
         applied_receipt_rx: None,
         applied_receipt_observation: None,
         applied_receipt_failure: None,
@@ -11066,12 +11085,14 @@ fn lib_spawn_with_stdio(
             }
             None => (None, None),
         };
+        let (post_pid_tx, post_pid_rx) = std::sync::mpsc::channel();
         let status_thread = match spawn_supervised_launcher_status_reader(
             reader,
             status_tx,
             applied_tx,
             applied_receipt_schema,
             not_executed,
+            post_pid_tx,
             Arc::clone(&running.drain_stop),
         ) {
             Ok(handle) => handle,
@@ -11086,6 +11107,7 @@ fn lib_spawn_with_stdio(
         };
         running.status_thread = Some(status_thread);
         running.target_not_executed_rx = not_executed_rx;
+        running.post_pid_rx = Some(post_pid_rx);
         running.applied_receipt_rx = applied_rx;
         let (relative_setup, mut setup_bound) = supervised_pid_report_bound(start, timeout);
         let setup_deadline = absolute_deadline.map_or(relative_setup, |original| {
@@ -11334,6 +11356,7 @@ fn spawn_supervised_launcher_status_reader(
         TargetNotExecutedSchema,
         std::sync::mpsc::Sender<Result<Option<TargetNotExecuted>, String>>,
     )>,
+    post_pid_tx: std::sync::mpsc::Sender<PostPidStatus>,
     stop: Arc<DrainStop>,
 ) -> Result<thread::JoinHandle<()>, String> {
     if applied_tx.is_some() != applied_schema.is_some() {
@@ -11351,6 +11374,14 @@ fn spawn_supervised_launcher_status_reader(
         // `None` until a not-executed document, then its parse; any later
         // document is a protocol refusal.
         let mut not_executed_result: Option<Result<TargetNotExecuted, String>> = None;
+        // After the target pid the grammar is exact: a receipt or a refusal
+        // document, then the optional not-executed document, then EOF. A
+        // refusal is kept here; any other line is a violation that the
+        // launch result reports as a refusal of its own.
+        let mut post_pid_refusal: Option<String> = None;
+        let mut post_pid_receipt = false;
+        let mut post_pid_not_executed = false;
+        let mut post_pid_violation: Option<String> = None;
         let mut target_pid = None;
         let mut applied_result = None;
         let mut pending = Vec::new();
@@ -11386,6 +11417,10 @@ fn spawn_supervised_launcher_status_reader(
                         not_executed_result =
                             Some(Err("incomplete status document before EOF".into()));
                     }
+                    if !pending.is_empty() && initial_tx.is_none() && applied_tx.is_none() {
+                        post_pid_violation
+                            .get_or_insert_with(|| "incomplete status document before EOF".into());
+                    }
                     break;
                 }
                 Ok(read) => {
@@ -11400,6 +11435,12 @@ fn spawn_supervised_launcher_status_reader(
                             applied_result = Some(Err(format!(
                                 "applied-launch status exceeds {SUPERVISED_STATUS_MAX_LINE_BYTES} bytes"
                             )));
+                        } else if initial_tx.is_none() {
+                            post_pid_violation.get_or_insert_with(|| {
+                                format!(
+                                    "status document exceeds {SUPERVISED_STATUS_MAX_LINE_BYTES} bytes"
+                                )
+                            });
                         }
                         pending.clear();
                     }
@@ -11413,6 +11454,9 @@ fn spawn_supervised_launcher_status_reader(
                         } else if not_executed_result.is_some() {
                             not_executed_result =
                                 Some(Err("status document after not-executed document".into()));
+                            post_pid_violation.get_or_insert_with(|| {
+                                "status document after not-executed document".into()
+                            });
                         } else if let Some(schema) = not_executed_schema.as_ref().filter(|schema| {
                             status_line_schema(&remainder) == Some(schema.schema.as_str())
                         }) {
@@ -11434,6 +11478,36 @@ fn spawn_supervised_launcher_status_reader(
                                     target_pid,
                                     applied_schema.as_deref().unwrap(),
                                 ));
+                            }
+                        } else if initial_tx.is_none() {
+                            let seen_first = post_pid_refusal.is_some() || post_pid_receipt;
+                            match parse_post_pid_line(&remainder) {
+                                _ if post_pid_not_executed => {
+                                    post_pid_violation.get_or_insert_with(|| {
+                                        "status document after not-executed document".into()
+                                    });
+                                }
+                                Ok(PostPidLine::NotExecuted) if seen_first => {
+                                    post_pid_not_executed = true
+                                }
+                                Ok(PostPidLine::NotExecuted) => {
+                                    post_pid_violation.get_or_insert_with(|| {
+                                        "not-executed document before a receipt or refusal".into()
+                                    });
+                                }
+                                Ok(_) if seen_first => {
+                                    post_pid_violation.get_or_insert_with(|| {
+                                        "second receipt or refusal document after the target pid"
+                                            .into()
+                                    });
+                                }
+                                Ok(PostPidLine::Refusal(diagnostic)) => {
+                                    post_pid_refusal = Some(diagnostic)
+                                }
+                                Ok(PostPidLine::Receipt) => post_pid_receipt = true,
+                                Err(error) => {
+                                    post_pid_violation.get_or_insert(error);
+                                }
                             }
                         }
                     }
@@ -11464,7 +11538,93 @@ fn spawn_supervised_launcher_status_reader(
         if let Some(tx) = not_executed_tx.take() {
             let _ = tx.send(not_executed_result.transpose());
         }
+        let _ = post_pid_tx.send(match (post_pid_violation, post_pid_refusal) {
+            (Some(violation), _) => Err(violation),
+            (None, refusal) => Ok(refusal),
+        });
     }))
+}
+
+/// What the status channel said after the target pid on a launch with no
+/// receipt consumer: `Ok(Some(_))` is a refusal document's diagnostic text,
+/// `Ok(None)` is nothing, `Err(_)` is a line the exact grammar does not allow.
+type PostPidStatus = Result<Option<String>, String>;
+
+/// Where a refusal document sits in the launch, carried in its own details so
+/// a reader of the recorded reason sees the stage.
+const POST_PID_REFUSAL_STAGE: &str = "after_target_pid";
+
+/// A line after the target pid on a launch with no receipt consumer.
+enum PostPidLine {
+    /// The refusal document's diagnostic text, with its stage added.
+    Refusal(String),
+    /// The applied-launch receipt the adapter writes before every exec. With
+    /// no consumer its body is not read, only its envelope.
+    Receipt,
+    /// The not-executed document the adapter writes after a failed exec.
+    NotExecuted,
+}
+
+/// A line after the target pid, strictly parsed: a refusal document as the
+/// diagnostic text the pre-pid refusal already carries with its stage added
+/// to the details, or the receipt envelope. Only the document's exact bytes
+/// decide this; no exit status and no text of the target's own streams is read.
+fn parse_post_pid_line(line: &[u8]) -> Result<PostPidLine, String> {
+    reject_duplicate_status_keys(line)
+        .map_err(|error| format!("invalid JSON status document: {error}"))?;
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ReceiptEnvelope {
+        #[serde(rename = "schema")]
+        _schema: String,
+        #[serde(rename = "applied-launch")]
+        _receipt: serde_json::Value,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NotExecutedEnvelope {
+        #[serde(rename = "schema")]
+        _schema: String,
+        #[serde(rename = "not-executed")]
+        _not_executed: serde_json::Value,
+    }
+    if serde_json::from_slice::<ReceiptEnvelope>(line).is_ok() {
+        return Ok(PostPidLine::Receipt);
+    }
+    if serde_json::from_slice::<NotExecutedEnvelope>(line).is_ok() {
+        return Ok(PostPidLine::NotExecuted);
+    }
+    let document: LauncherRefusalDocument = serde_json::from_slice(line).map_err(|error| {
+        format!("status document after the target pid is neither a receipt nor a refusal: {error}")
+    })?;
+    let mut diagnostic: serde_json::Value = serde_json::from_str(document.refused.get())
+        .map_err(|error| format!("refusal document is not a diagnostic: {error}"))?;
+    let object = diagnostic
+        .as_object_mut()
+        .ok_or_else(|| "refusal document is not a diagnostic".to_string())?;
+    let details = object
+        .entry("details")
+        .or_insert_with(|| serde_json::Value::Object(Default::default()))
+        .as_object_mut()
+        .ok_or_else(|| "refusal details are not a mapping".to_string())?;
+    details.insert(
+        "stage".into(),
+        serde_json::Value::String(POST_PID_REFUSAL_STAGE.into()),
+    );
+    serde_json::to_string(&diagnostic)
+        .map(PostPidLine::Refusal)
+        .map_err(|error| error.to_string())
+}
+
+/// The diagnostic text for a status line the exact grammar refused, in the
+/// same canonical shape as a launcher refusal.
+fn post_pid_violation_diagnostic(reason: &str) -> String {
+    serde_json::json!({
+        "code": "launch_refused",
+        "message": format!("supervised launcher status protocol violation: {reason}"),
+        "details": {"stage": POST_PID_REFUSAL_STAGE},
+    })
+    .to_string()
 }
 
 /// The `schema` member of a status line, when it has one. Only used to route
@@ -11532,6 +11692,7 @@ fn spawn_supervised_launcher_status_reader(
         TargetNotExecutedSchema,
         std::sync::mpsc::Sender<Result<Option<TargetNotExecuted>, String>>,
     )>,
+    _post_pid_tx: std::sync::mpsc::Sender<PostPidStatus>,
     _stop: Arc<DrainStop>,
 ) -> Result<thread::JoinHandle<()>, String> {
     Err("supervised launcher status descriptors are unsupported on this platform".to_owned())
@@ -11696,6 +11857,7 @@ mod applied_status_tests {
             Some(applied_tx),
             Some(TEST_SCHEMA.to_owned()),
             None,
+            std::sync::mpsc::channel().0,
             Arc::new(DrainStop::new().unwrap()),
         )
         .unwrap();
@@ -11780,6 +11942,7 @@ mod applied_status_tests {
                 },
                 not_executed_tx,
             )),
+            std::sync::mpsc::channel().0,
             Arc::new(DrainStop::new().unwrap()),
         )
         .unwrap();

@@ -207,9 +207,10 @@ fn authorize_remote_node(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_node),
         &public_key,
-        &scope_strings(scopes),
-        "product-transport-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "product-transport-peer",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -222,7 +223,6 @@ fn authorize_remote_node(
 /// bound to `remote_site_id`.
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -234,11 +234,18 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &scope_strings(scopes),
-        "product-transport-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "product-transport-operator",
+            &scope_strings(scopes),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -495,13 +502,7 @@ async fn start_pair() -> Result<Pair> {
                 ORIGIN_NODE_SCOPES,
             )?;
             for operator in [&origin_operator, &second] {
-                authorize_remote_principal(
-                    state_path,
-                    fixture,
-                    operator,
-                    &origin_site,
-                    PUSH_SCOPES,
-                )?;
+                authorize_remote_principal(state_path, operator, &origin_site, PUSH_SCOPES)?;
                 register_hosted_operator(state_path, operator)?;
             }
             Ok(())
@@ -1426,7 +1427,7 @@ fn delegate_wiring(state_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 2,
+/// ORIGIN's descriptor, as `ryeos remote-descriptor` exports it: version 3,
 /// signed by the node key it pins.
 fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     let node = common::fast_fixture::node_signing_key();
@@ -1438,11 +1439,11 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
     )?
     .fingerprint();
     let descriptor = ryeos_api::remote::config::RemoteDescriptor {
-        version: 2,
+        version: 3,
         name: ORIGIN_REMOTE.to_owned(),
         url: Some(url.to_owned()),
         site_id: format!("site:{fingerprint}"),
-        vault_fingerprint: vault,
+        vault_fingerprint: ryeos_api::remote::descriptor::tagged_vault_fingerprint(&vault),
         node: ryeos_api::remote::config::RemoteDescriptorNode {
             public_key: format!(
                 "ed25519:{}",
@@ -1454,6 +1455,9 @@ fn origin_descriptor(origin_state: &Path, url: &str) -> Result<Vec<u8>> {
         capabilities: Vec::new(),
         admission: None,
         provider: None,
+        issued_at: 1,
+        protocol_versions: vec![2],
+        serves: vec![],
     };
     Ok(descriptor.render_signed(&node)?.into_bytes())
 }
@@ -1529,14 +1533,8 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
     let (mut hosted, hosted_fixture) = DaemonHarness::start_fast_with_node_and_user_keys(
         hosted_node_key(),
         hosted_operator_key(),
-        |state_path, _, fixture| {
-            authorize_remote_principal(
-                state_path,
-                fixture,
-                &origin_operator,
-                &origin_site,
-                WIRING_SCOPES,
-            )?;
+        |state_path, _, _| {
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, WIRING_SCOPES)?;
             register_hosted_operator(state_path, &origin_operator)
         },
         |_| {},

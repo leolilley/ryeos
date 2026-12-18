@@ -284,9 +284,12 @@ pub(crate) async fn dispatch_subprocess(
                         .subject_resolution_authority
                         .clone(),
                 })
-                .map_err(|error| DispatchError::SchemaMisconfigured {
-                    kind: current_ref.kind.clone(),
-                    detail: format!("resolve subprocess protocol selection: {error}"),
+                .map_err(|error| {
+                    crate::dispatch_error::schema_misconfigured(
+                        &current_ref.kind,
+                        "resolve subprocess protocol selection",
+                        &error,
+                    )
                 })?;
             if effective.source.content_hash != verified.resolved.content_hash {
                 return Err(DispatchError::SchemaMisconfigured {
@@ -336,9 +339,12 @@ pub(crate) async fn dispatch_subprocess(
         exec,
         &composed_value,
     )
-    .map_err(|error| DispatchError::SchemaMisconfigured {
-        kind: current_ref.kind.clone(),
-        detail: error.to_string(),
+    .map_err(|error| {
+        crate::dispatch_error::schema_misconfigured(
+            &current_ref.kind,
+            "subprocess protocol validation",
+            &error,
+        )
     })?;
     check_dispatch_capabilities(&protocol.descriptor, request, declares_pushed_head)?;
 
@@ -469,10 +475,12 @@ async fn dispatch_managed_subprocess(
 
     if request.original_root_kind == ROOT_KIND_RUNTIME {
         enforce_runtime_caps(
-            &state.authorizer,
+            state,
+            acting_principal,
+            handler_context.as_ref(),
+            &ctx.caller_scopes,
             &runtime_ref,
             &verified_runtime.yaml.required_caps,
-            &ctx.caller_scopes,
         )?;
     }
 
@@ -699,13 +707,19 @@ fn report_preview_secret_presence(
         error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
             DispatchError::LaunchPolicyForbidden {
                 code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
-                message: error.to_string(),
+                message: {
+                    tracing::warn!(error = %error, "principal vault unavailable");
+                    "the principal vault is unavailable".to_owned()
+                },
                 binding: None,
             }
         }
         error => DispatchError::LaunchPreparationFailed {
             code: "launch_secret_check_failed".to_owned(),
-            message: error.to_string(),
+            message: {
+                tracing::warn!(error = %error, "launch secret check failed");
+                "the launch secret check failed".to_owned()
+            },
             classification: "internal".to_owned(),
             binding: None,
             details: Box::new(std::collections::BTreeMap::new()),
@@ -836,9 +850,7 @@ fn validate_managed_effective_program(
     let resolution = admission.resolution_output().clone();
     let declared_caps = launch::derive_effective_caps(&resolution.composed);
     ryeos_bundle::runtime_authority::reject_disallowed_composed_grants(&declared_caps).map_err(
-        |error| DispatchError::CapabilityRejected {
-            reason: error.to_string(),
-        },
+        |error| crate::dispatch_error::capability_rejected("composed grant check", &error),
     )?;
     let runtime_caps = crate::dispatch::mint_runtime_capability_caps(
         resolution.composed.composed.get("requires"),
@@ -1021,10 +1033,11 @@ async fn dispatch_tool_subprocess(
     )
     .map_err(|e| {
         super::reserved_namespace_shadow_error(&e).unwrap_or_else(|| {
-            DispatchError::SchemaMisconfigured {
-                kind: current_ref.kind.clone(),
-                detail: format!("failed to resolve executor-chain terminal for '{item_ref}': {e}"),
-            }
+            crate::dispatch_error::schema_misconfigured(
+                &current_ref.kind,
+                "resolve the executor-chain terminal",
+                &e,
+            )
         })
     })?;
     // The launch root and every executor hop must be admitted for their kind
@@ -1156,9 +1169,13 @@ async fn dispatch_tool_subprocess(
             )
         })
         .await
-        .map_err(|e| DispatchError::SubprocessRunFailed {
-            item_ref: resolved.item_ref.clone(),
-            detail: format!("validate_only join failure: {e}"),
+        .map_err(|e| {
+            tracing::warn!(item_ref = %resolved.item_ref, error = %e, "validate_only join failure");
+            DispatchError::SubprocessRunFailed {
+                item_ref: resolved.item_ref.clone(),
+                step: "join".to_owned(),
+                detail: "the validate-only run failed at step `join`".to_owned(),
+            }
         })?
         .map_err(|error| {
             typed_interpreter_refusal(&error).unwrap_or(DispatchError::Internal(error))
@@ -1226,6 +1243,10 @@ async fn dispatch_tool_subprocess(
         .parent_execution_context
         .as_ref()
         .map(|parent| parent.parent_thread_id.clone());
+    let parent_hook_owned = request
+        .parent_execution_context
+        .as_ref()
+        .is_some_and(|parent| parent.hook_owned);
     let finalized_direct = crate::execution::runner::finalize_direct_effective_program(
         state,
         &resolved,
@@ -1244,10 +1265,12 @@ async fn dispatch_tool_subprocess(
         ryeos_app::service_registry::extract_required_caps(&resolved.resolved_item.metadata.extra);
     if !required_caps.is_empty() {
         enforce_runtime_caps(
-            &state.authorizer,
+            state,
+            request.acting_principal,
+            handler_context.as_ref(),
+            &ctx.caller_scopes,
             &item_ref_for_error,
             &required_caps,
-            &ctx.caller_scopes,
         )?;
     }
 
@@ -1255,6 +1278,7 @@ async fn dispatch_tool_subprocess(
         request.parent_execution_context.as_ref(),
         handler_context.as_ref(),
     );
+    let thread_id_for_error = request.pre_minted_thread_id.clone();
     let params = crate::execution::runner::ExecutionParams {
         resolved,
         acting_principal: request.acting_principal.to_string(),
@@ -1269,6 +1293,7 @@ async fn dispatch_tool_subprocess(
         // is captured in launch metadata; resume reads it back from there.
         runtime_ref: None,
         parent_thread_id,
+        parent_hook_owned,
         effect_authority: request.effect_authority.clone(),
         finalized_direct: Some(finalized_direct),
         host_access,
@@ -1293,7 +1318,14 @@ async fn dispatch_tool_subprocess(
             launch_handoff,
         ))
         .await
-        .map_err(|error| map_runner_error(item_ref_for_error.clone(), error))?;
+        .map_err(|error| {
+            settle_runner_error(
+                state,
+                thread_id_for_error.as_deref(),
+                item_ref_for_error.clone(),
+                error,
+            )
+        })?;
         Ok(json!({
             "thread": result.running_thread,
             "detached": true,
@@ -1305,7 +1337,14 @@ async fn dispatch_tool_subprocess(
             launch_handoff,
         ))
         .await
-        .map_err(|error| map_runner_error(item_ref_for_error, error))?;
+        .map_err(|error| {
+            settle_runner_error(
+                state,
+                thread_id_for_error.as_deref(),
+                item_ref_for_error,
+                error,
+            )
+        })?;
         match outcome {
             crate::execution::runner::WaitOutcome::Executed(result) => {
                 let mut envelope = json!({
@@ -1519,7 +1558,7 @@ fn typed_interpreter_refusal(error: &anyhow::Error) -> Option<DispatchError> {
         })
 }
 
-fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
+fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
     // The runner reads declared secrets only after admission verification;
     // their refusal keeps its public class rather than a subprocess failure.
     if let Some(vault_error) = error
@@ -1551,7 +1590,10 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             error @ ryeos_app::vault::VaultReadError::PrincipalVaultUnavailable { .. } => {
                 DispatchError::LaunchPolicyForbidden {
                     code: ryeos_app::vault::PRINCIPAL_VAULT_UNAVAILABLE.to_owned(),
-                    message: error.to_string(),
+                    message: {
+                        tracing::warn!(error = %error, "principal vault unavailable");
+                        "the principal vault is unavailable".to_owned()
+                    },
                     binding: None,
                 }
             }
@@ -1563,7 +1605,7 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             }
         };
     }
-    if let Some(refusal) = typed_interpreter_refusal(&error) {
+    if let Some(refusal) = typed_interpreter_refusal(error) {
         return refusal;
     }
     // A live project authority the tool could never see keeps its stable
@@ -1573,7 +1615,11 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             .chain()
             .find_map(|cause| match cause.downcast_ref::<DispatchError>() {
                 Some(DispatchError::LaunchPolicyForbidden { code, message, .. })
-                    if code == crate::execution::runner::LIVE_PROJECT_UNAVAILABLE_CODE =>
+                    if code == crate::execution::runner::LIVE_PROJECT_UNAVAILABLE_CODE
+                        || code
+                            == crate::execution::runner::discarded_writes::SOURCED_RUN_DISCARDED_WRITES
+                        || code
+                            == crate::execution::runner::discarded_writes::SOURCED_RUN_WRITE_CHECK_UNOBSERVED =>
                 {
                     Some((code.clone(), message.clone()))
                 }
@@ -1595,14 +1641,53 @@ fn map_runner_error(item_ref: String, error: anyhow::Error) -> DispatchError {
             remediation: eligibility.remediation.clone(),
         };
     }
-    // `anyhow::Error::to_string` renders only the outermost context. Spawn
-    // ownership deliberately wraps typed engine/Lillux failures (for example
-    // as `spawn item`), so using it here erased the only actionable refusal
-    // before the authenticated caller or retained terminal response could see
-    // it. Preserve the bounded cause chain while keeping the public dispatch
-    // envelope finite.
-    let detail = ryeos_runtime::workload_client::bounded_error_message(&format!("{error:#}"));
-    DispatchError::SubprocessRunFailed { item_ref, detail }
+    // The generic answer names the item and the step only. The cause chain
+    // (paths, OS messages, Lillux text) goes to the thread's diagnostics
+    // record through `settle_runner_error`, which a caller holding the
+    // diagnostics capability reads.
+    let step = runner_step(error);
+    DispatchError::SubprocessRunFailed {
+        item_ref,
+        step: step.to_owned(),
+        detail: format!(
+            "the run failed at step `{step}`; the reason is in the thread's diagnostics"
+        ),
+    }
+}
+
+/// The step a runner error names, or `run`.
+fn runner_step(error: &anyhow::Error) -> &'static str {
+    error
+        .downcast_ref::<crate::execution::runner::RunStep>()
+        .map_or("run", |step| step.0)
+}
+
+/// [`map_runner_error`], and for the generic fallback the redacted cause
+/// chain goes to the thread's diagnostics record (or the node log when the
+/// run failed before a thread id was fixed).
+fn settle_runner_error(
+    state: &ryeos_app::state::AppState,
+    thread_id: Option<&str>,
+    item_ref: String,
+    error: anyhow::Error,
+) -> DispatchError {
+    let mapped = map_runner_error(item_ref, &error);
+    if matches!(mapped, DispatchError::SubprocessRunFailed { .. }) {
+        let cause: &(dyn std::error::Error + 'static) = error.as_ref();
+        match thread_id {
+            Some(thread_id) => crate::execution::runner::record_engine_error_diagnostics(
+                state,
+                thread_id,
+                runner_step(&error),
+                cause,
+            ),
+            None => tracing::warn!(
+                error = %format!("{error:#}"),
+                "subprocess run failed before a thread was recorded"
+            ),
+        }
+    }
+    mapped
 }
 
 /// Static control: no production `DispatchRequest`/`DispatchLaunchOptions`
@@ -1715,7 +1800,7 @@ mod runner_error_tests {
         })
         .context("capture direct executable identity")
         .context("spawn item");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::LaunchPolicyForbidden { code, message, .. } = mapped else {
             panic!("an inadmissible interpreter must keep its policy code: {mapped:?}");
         };
@@ -1730,7 +1815,7 @@ mod runner_error_tests {
             binary: "python3".to_owned(),
         })
         .context("plan build failed");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::LaunchResourceNotFound { code, .. } = mapped else {
             panic!("a missing interpreter must keep its own code: {mapped:?}");
         };
@@ -1738,14 +1823,40 @@ mod runner_error_tests {
     }
 
     #[test]
-    fn ordinary_spawn_failure_preserves_its_bounded_cause_chain() {
+    fn ordinary_spawn_failure_answers_with_a_fixed_text_and_no_cause_chain() {
         let error = anyhow::anyhow!("lillux refused exact mount authority").context("spawn item");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
-        let DispatchError::SubprocessRunFailed { item_ref, detail } = mapped else {
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
+        let DispatchError::SubprocessRunFailed {
+            item_ref, detail, ..
+        } = mapped
+        else {
             panic!("ordinary spawn failure must retain the subprocess error class");
         };
         assert_eq!(item_ref, "tool:test/run");
-        assert_eq!(detail, "spawn item: lillux refused exact mount authority");
+        assert_eq!(
+            detail,
+            "the run failed at step `run`; the reason is in the thread's diagnostics"
+        );
+        assert!(!detail.contains("lillux"), "{detail}");
+    }
+
+    #[test]
+    fn a_failure_after_the_thread_exists_answers_with_its_step_and_no_cause() {
+        for step in ["settle", "observe"] {
+            let error = anyhow::anyhow!("/var/node/planted/path: Permission denied (os error 13)")
+                .context(crate::execution::runner::RunStep(match step {
+                    "settle" => "settle",
+                    _ => "observe",
+                }));
+            let mapped = map_runner_error("tool:test/run".to_owned(), &error);
+            let payload = crate::structured_error::dispatch_error_value(&mapped);
+            assert_eq!(payload["code"], "subprocess_run_failed", "{payload}");
+            assert_eq!(payload["details"]["step"], step, "{payload}");
+            let rendered = payload.to_string();
+            for planted in ["planted", "Permission denied", "os error"] {
+                assert!(!rendered.contains(planted), "{planted}: {rendered}");
+            }
+        }
     }
 
     #[test]
@@ -1803,7 +1914,7 @@ mod runner_error_tests {
             names: vec!["API_TOKEN".to_owned()],
         })
         .context("authorize declared secrets for the admitted waiting root");
-        let mapped = map_runner_error("tool:test/run".to_owned(), error);
+        let mapped = map_runner_error("tool:test/run".to_owned(), &error);
         let DispatchError::RequiredSecretMissing {
             item_ref, env_var, ..
         } = mapped
@@ -2032,7 +2143,7 @@ mod realization_member_refusal_codes {
             ),
         ] {
             let error = anyhow::Error::new(refusal).context("spawn item");
-            let mapped = map_runner_error("tool:fixture/member".to_owned(), error);
+            let mapped = map_runner_error("tool:fixture/member".to_owned(), &error);
             assert_eq!(mapped.code(), code);
         }
     }

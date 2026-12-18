@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T16:56:34Z:ce3d820f871eea2008e64fecfbcdc96cc1ce9cdbc19ce1522a4efe5221c17942:ID+R55XhhdjJRvFku0nrrH2QtwGsA3BbgQl4tkEhpyVr5aeN5vsD264M7MX9xZPVEPIOGz60pdE4Ic/lAYm+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T05:23:35Z:562ff33948c3ad7a997afc4e58377e85fd4ee7c9ce17cd2ff0b590ca6fbeface:wW/bjQFIuLcrbe8bcKUKYg9UjDs2CUlx9D4i8/BRaMFZoPVlMY1rc3Blz7RtiQHnXgWXUOQfHfJugRgFUgGIBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no ryeos authority.
@@ -158,7 +158,7 @@ fi
 # 3. A grant for another key exists: the admission ends.
 openssl genpkey -algorithm ed25519 -out "$tmp/other.pem" 2>/dev/null
 other_pub="$(openssl pkey -in "$tmp/other.pem" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
-op authorize-key --public-key "ed25519:$other_pub" --label d39-end \
+op authorize-key --custody file --public-key "ed25519:$other_pub" --label d39-end \
     --scopes ryeos.execute.service.threads/list >"$tmp/grant.json"
 note "authorize-key for another key: $(tr -d '\n' <"$tmp/grant.json" | cut -c1-300)"
 premise "another key granted"

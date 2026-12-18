@@ -12,24 +12,33 @@ pub mod registry;
 pub mod calibration_policy;
 
 pub mod admission_token;
+pub mod authority_log;
 pub mod bundle_bootstrap;
 pub mod node_config_source;
 pub mod node_document;
+pub mod node_genesis;
 
+pub mod condition;
 pub mod config;
 pub mod disclosure;
 
 pub mod engine_init;
 
+pub mod grant_body;
 pub mod grant_revocation;
 pub mod identity;
 pub mod in_place_roots;
+pub mod issuer_chain;
+pub mod issuer_chain_source;
 pub mod item_revision;
 pub mod launch_trust_admit;
 pub mod operator_identity;
 
 pub mod remote_delegation;
+pub mod role;
+pub mod role_gate;
 
 pub mod node_policy;
+pub mod offline_admission;
 
 pub mod state_lock;

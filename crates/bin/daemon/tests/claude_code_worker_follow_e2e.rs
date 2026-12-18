@@ -170,6 +170,10 @@ fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
         ])?,
         profile_id: CREDENTIAL_PROFILE_ID,
         owner_principal: &operator,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(operator.strip_prefix("fp:").unwrap_or(&operator))
+            .unwrap()
+            .principal,
         home_id: BUNDLE_NAME,
     })?;
     Ok(())
@@ -1858,19 +1862,19 @@ async fn a_changed_executable_is_refused_typed(sidecar: bool, continuation: bool
         result["status"] == json!("failed") && result["success"] == json!(false),
         "a substituted executable must fail the turn: {body:#}"
     );
-    // The follow node renders its refusal as `follow handoff failed: <code>:
-    // <detail>`; the code is the delimited segment, not a substring of prose.
-    let error = result["result"]["error"]
+    // The follow node ends the graph with a typed failure: the daemon's own
+    // code, marked as the platform's, read from the field and never from text.
+    let failure = &result["result"];
+    anyhow::ensure!(
+        failure["origin"] == json!("platform"),
+        "the refusal must be a platform failure: {body:#}"
+    );
+    let code = failure["code"]
         .as_str()
-        .with_context(|| format!("the failed graph carries no error: {body:#}"))?;
-    let code = error
-        .strip_prefix("follow handoff failed: ")
-        .and_then(|rest| rest.split_once(": "))
-        .map(|(code, _)| code)
-        .with_context(|| format!("the follow error has no code segment: {error}"))?;
+        .with_context(|| format!("the failed graph carries no typed failure code: {body:#}"))?;
     anyhow::ensure!(
         code == EXECUTOR_IDENTITY_CHANGED,
-        "expected `{EXECUTOR_IDENTITY_CHANGED}`, got `{code}`: {error}"
+        "expected `{EXECUTOR_IDENTITY_CHANGED}`, got `{code}`: {body:#}"
     );
     let events = daemon.principal_events().await;
     anyhow::ensure!(

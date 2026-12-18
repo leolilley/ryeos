@@ -140,28 +140,29 @@ fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let resume_state: Option<resume::ResumeState> =
-        match resume::decide_resume_source(resume_requested, local_checkpoint.is_some()) {
-            resume::ResumeSource::ColdStart => None,
-            resume::ResumeSource::LocalCheckpoint => {
-                tracing::info!("resuming from local checkpoint");
-                Some(resume::from_checkpoint_value(
-                    local_checkpoint
-                        .as_ref()
-                        .expect("LocalCheckpoint variant requires payload"),
-                    &graph,
-                )?)
-            }
-            resume::ResumeSource::NoSourceAvailable => {
-                anyhow::bail!(
-                    "{}: RYEOS_RESUME=1 but thread '{}' has no identity-bearing local \
-                 checkpoint; event replay cannot reconstruct rye-expr/1 state or \
-                 verify its signed definition; start a new graph run",
-                    resume::RESTART_REQUIRED,
-                    resolved.thread_id
-                );
-            }
-        };
+    let resume_state = match resume::resume_for_launch(
+        resume_requested,
+        local_checkpoint.as_ref(),
+        &graph,
+        &resolved.thread_id,
+    ) {
+        Ok(state) => state,
+        Err(error) => {
+            // A checkpoint of another era is settled typed, before any walker
+            // exists; every other refusal stays the process error it was.
+            return match rt.block_on(resume::settle_other_era_refusal(
+                &callback,
+                &resolved.thread_id,
+                &error,
+            ))? {
+                Some(runtime_result) => {
+                    println!("{}", serde_json::to_string(&runtime_result)?);
+                    Ok(())
+                }
+                None => Err(error),
+            };
+        }
+    };
 
     // If we got a resume state, inject it so the walker picks up where it left off.
     if let Some(ref rs) = resume_state {
@@ -519,10 +520,10 @@ mod tests {
 
     #[test]
     fn a_fail_node_reports_an_author_failure_the_follow_code_can_read() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "depth_limit_exceeded".to_string(),
-            message: "the goal was not met".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "depth_limit_exceeded".to_string(),
+            "the goal was not met".to_string(),
+        );
         let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
         let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
         assert!(parsed.validate().is_ok());
@@ -533,11 +534,24 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_handoff_reports_a_platform_failure_with_the_daemons_code() {
+        let failure = ryeos_runtime::graph_result::GraphFailure::platform(
+            "executor_identity_changed".to_string(),
+            "the executable changed".to_string(),
+            false,
+        );
+        let value = graph_failure_value(&failure, "T-graph").expect("a valid failure");
+        let parsed: ryeos_runtime::RuntimeFailure = serde_json::from_value(value).unwrap();
+        assert_eq!(parsed.code, "executor_identity_changed");
+        assert_eq!(parsed.origin, ryeos_runtime::FailureOrigin::Platform);
+    }
+
+    #[test]
     fn a_fail_node_failure_that_does_not_fit_the_contract_is_withheld_not_a_panic() {
-        let failure = ryeos_runtime::graph_result::GraphFailure {
-            code: "goal_not_met".to_string(),
-            message: "x".to_string(),
-        };
+        let failure = ryeos_runtime::graph_result::GraphFailure::author(
+            "goal_not_met".to_string(),
+            "x".to_string(),
+        );
         assert!(graph_failure_value(&failure, "not-a-thread-id").is_none());
     }
 

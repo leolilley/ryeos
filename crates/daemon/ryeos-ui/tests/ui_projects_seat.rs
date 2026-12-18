@@ -1,4 +1,4 @@
-//! Seat-auth gate coverage for the RyeOS UI project registry handlers.
+//! Seat-auth gate coverage for the ryeos UI project registry handlers.
 //!
 //! The project registry is node-global and its gates accept both browser
 //! sessions and verified operators through `seat_auth::require_seat_caller`.
@@ -97,9 +97,8 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     let ui = ryeos_ui::state::get_ui_state(&state).unwrap();
     let session = ui.browser_sessions.get_session(&session_id).unwrap();
     let second = tempfile::TempDir::new().expect("second project");
-    // The session's principal is not the node operator: its registry is the
-    // principal-owned one, and `projects/add` is a local-operator act, so the
-    // registry is seeded directly.
+    // The seat is the operator's, so it reads the operator's own registry;
+    // the fixture seeds it directly.
     let local_id = test_state::add_fixture_project(&state, second.path()).await;
     let local_id = local_id.as_str();
     let membership = &session.presentations[&producer.presentation_id];
@@ -176,7 +175,8 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     }
     .derive_identity()
     .unwrap();
-    (ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR,
         json!({
             "presentation_id": producer.presentation_id, "thread_id": producer.thread_id,
             "producer_incarnation": producer.producer_incarnation, "operation_id": operation_id,
@@ -188,7 +188,8 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
     )
     .await
     .expect("acknowledge real prepared operation before admission");
-    let opened = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let opened = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         request.clone(),
         ctx.clone(),
         state.clone(),
@@ -228,7 +229,8 @@ async fn opening_another_project_admits_an_independent_surface_without_replacing
             .status,
         "running"
     );
-    let retried = (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    let retried = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         request,
         ctx,
         state.clone(),

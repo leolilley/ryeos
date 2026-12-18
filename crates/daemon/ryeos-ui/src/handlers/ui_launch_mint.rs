@@ -95,11 +95,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         )
         .into());
     }
-    // A peer node's key never opens a browser session, whatever scopes its
-    // grant holds.
-    if ctx.authorized_key_class
-        == Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::RemoteNode)
-    {
+    // A peer node's key (a request from an origin site that no node
+    // forwarded) never opens a browser session, whatever scopes its grant
+    // holds.
+    if ctx.facts.origin_site.is_some() && ctx.facts.forwarded_by.is_none() {
         return Err(HandlerError::Forbidden(
             "a remote_node key cannot open a browser session".into(),
         )
@@ -171,21 +170,17 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     for surface_ref in minted_surfaces(&compiled_binding, &presentation) {
         crate::session_surface_policy::require_surface_admitted(&state, seat_key, &surface_ref)?;
     }
-    // A presentation root is not a Surface: its own ceiling is held to the
-    // union of the ceilings of the Surfaces the seat's class names.
-    if let Some(root_ceiling) = presentation.definition.capabilities()
-        && !compiled_binding
-            .binding
-            .surface
-            .canonical_ref
-            .starts_with("surface:")
+    // A presentation root opens under the same policy as a Surface.
+    if !compiled_binding
+        .binding
+        .surface
+        .canonical_ref
+        .starts_with("surface:")
     {
-        crate::session_root_policy::require_root_ceiling_covered(
+        crate::session_surface_policy::require_surface_admitted(
             &state,
-            &session_ctx,
             seat_key,
             &compiled_binding.binding.surface.canonical_ref,
-            root_ceiling,
         )?;
     }
     let _project_registry_gate = match (
@@ -371,6 +366,7 @@ pub(crate) fn compile_session_binding(
             )?;
             let project_authoring = load_project_authoring_config(generation)?;
             let seat_reads = state.node_policy.require::<ReadDisclosurePolicy>()?;
+            let forms = crate::compiled_binding::kind_forms(&prepared.exec_ctx.engine.kinds)?;
             let binding = SessionCompiledUiBinding::compile(
                 BindingCompileContext {
                     contract_revision: crate::UI_BINDING_CONTRACT_REVISION,
@@ -382,6 +378,7 @@ pub(crate) fn compile_session_binding(
                     identities: composition.identities.clone(),
                     project_source_ceiling: &project_authoring.sources,
                     seat_reads,
+                    forms: &forms,
                 },
                 &composition.compile_body,
                 |target_ref| compile_target(generation, &prepared, target_ref),
@@ -918,8 +915,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/launch/mint",
     endpoint: "ui.launch.mint",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[UI_LAUNCH_MINT_CAP],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = ryeos_app::handler_error::parse_request(params)?;
             handle(req, ctx, state).await
@@ -992,6 +988,7 @@ mod tests {
                 status: None,
                 content_type: None,
                 body_b64: None,
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {
@@ -1059,7 +1056,7 @@ mod tests {
             SeatPolicy, SharedPresentationPolicyLimits, UiBrowserSessionPolicy,
         };
         UiBrowserSessionPolicy {
-            schema: 6,
+            schema: 7,
             session_ttl_secs: 28800,
             session_idle_secs: 3600,
             launch_token_ttl_secs: 60,
@@ -1082,6 +1079,7 @@ mod tests {
                 max_replay_frame_bytes: 4194304,
             },
             public_origin: None,
+            frame_ancestors: Vec::new(),
         }
     }
 

@@ -1,4 +1,4 @@
-//! RyeOS UI local project registry and user RyeOS UI config handlers.
+//! Ryeos UI local project registry and user ryeos UI config handlers.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,9 +10,7 @@ use serde_json::{Value, json};
 use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::{HandlerError, parse_request};
-use ryeos_app::principal::{
-    HostedPrincipalResolver, LOCAL_PRINCIPAL_ID, LockedPrincipalStore, PrincipalStore,
-};
+use ryeos_app::principal::{LockedPrincipalStore, PrincipalStore};
 use ryeos_app::state::AppState;
 pub use ryeos_client_base::surface::saved_surfaces::{
     ParticularSurfaceRecord, ReusableSurfaceRecord, SavedSurfaceOrigin,
@@ -546,7 +544,7 @@ pub async fn handle_particular_surface_resume(
     let _transition = ui
         .lock_seat_transition()
         .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-    let checked = ingress.authorize(&state, &session, &producer)?;
+    let checked = ingress.admit_ingress(&state, &session, &producer)?;
     ui.browser_sessions
         .require_presentation_attachment(
             &session.session_id,
@@ -572,7 +570,7 @@ pub async fn handle_particular_surface_resume(
         }
         for ((saved,proof),candidate) in saved_sets.iter().zip(&mut proofs).zip(&candidates) {
             proof.receipt.resolved.resolved_selection_work=saved.context.work.as_ref().map(|work|
-                resolve_particular_work(&state,caller.principal_id(),candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
+                resolve_particular_work(&state,&caller,candidate.project_authority.as_ref().map(|authority|authority.path()),&work.chain_root_id)
                     .and_then(|value|serde_json::from_value(value).map_err(Into::into))).transpose()?;
         }
         let receipt=crate::browser_session::SavedSurfaceRequestIdentity {
@@ -937,7 +935,7 @@ pub async fn handle_projects_open(
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let checked = ingress.authorize(&state, &session, &producer)?;
+        let checked = ingress.admit_ingress(&state, &session, &producer)?;
         ui.browser_sessions
             .require_presentation_attachment(
                 &session.session_id,
@@ -1159,7 +1157,7 @@ pub async fn handle_particular_view_set_resume(
         .map(|work| {
             resolve_particular_work(
                 &state,
-                caller.principal_id(),
+                &caller,
                 canonical_project.as_deref(),
                 &work.chain_root_id,
             )
@@ -1363,7 +1361,7 @@ pub async fn handle_particular_view_set_resume(
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let checked = ingress.authorize(&state, &session, &producer)?;
+        let checked = ingress.admit_ingress(&state, &session, &producer)?;
         ui.browser_sessions
             .require_presentation_attachment(
                 &session.session_id,
@@ -1379,7 +1377,7 @@ pub async fn handle_particular_view_set_resume(
             .map(|work| {
                 resolve_particular_work(
                     &state,
-                    caller.principal_id(),
+                    &caller,
                     canonical_project.as_deref(),
                     &work.chain_root_id,
                 )
@@ -1467,10 +1465,11 @@ pub async fn handle_particular_view_set_resume(
 
 fn resolve_particular_work(
     state: &AppState,
-    principal_id: &str,
+    caller: &crate::seat_auth::SeatCaller,
     project_root: Option<&Path>,
     chain_root_id: &str,
 ) -> Result<Value> {
+    let identity = caller.require_identity(state)?;
     let lineage = state.threads.continuation_lineage(chain_root_id)?;
     let root = lineage.first().ok_or(HandlerError::NotFound)?;
     let head = lineage.last().ok_or(HandlerError::NotFound)?;
@@ -1481,8 +1480,16 @@ fn resolve_particular_work(
         return Err(HandlerError::NotFound.into());
     }
     for placement in &lineage {
+        // Particular work is the caller's when every placement of the chain
+        // is owned by the identity the caller acts for.
         if placement.thread.chain_root_id != chain_root_id
-            || placement.thread.requested_by.as_deref() != Some(principal_id)
+            || ryeos_app::record_owner::thread_owner(
+                state,
+                chain_root_id,
+                &placement.thread.thread_id,
+            )?
+            .as_ref()
+                != Some(&identity)
         {
             return Err(HandlerError::NotFound.into());
         }
@@ -1868,59 +1875,14 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
 }
 
 fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<PrincipalStore> {
-    if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        return PrincipalStore::resolve_with(&resolver, &user_principal_id);
-    }
-    require_local_store_principal(ctx, state)?;
-    PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
+    crate::seat_store::caller_store(ctx, state)
 }
 
-async fn locked_principal_store(
+pub(super) async fn locked_principal_store(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<LockedPrincipalStore> {
-    if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
-    }
-    require_local_store_principal(ctx, state)?;
-    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await
-}
-
-fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
-    let Some(attachment) = crate::seat_auth::compiled_ui_attachment() else {
-        return Ok(None);
-    };
-    let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-        &state.config.app_root,
-    )?;
-    let principal_id = &attachment.compiled_binding.binding.principal_id;
-    Ok((!operator.is_key(principal_id)).then(|| principal_id.clone()))
-}
-
-fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Result<()> {
-    if let Some(attachment) = crate::seat_auth::compiled_ui_attachment() {
-        let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-            &state.config.app_root,
-        )?;
-        if !operator.is_key(&attachment.compiled_binding.binding.principal_id) {
-            return Err(HandlerError::Forbidden(
-                "UI session has no retained local-operator store authority".into(),
-            )
-            .into());
-        }
-        return Ok(());
-    }
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
-    Ok(())
+    crate::seat_store::locked_caller_store(ctx, state).await
 }
 
 fn retained_principal_id(_state: &AppState) -> Result<String> {
@@ -2031,11 +1993,11 @@ pub(crate) fn authorize_launch_project(
     state: &AppState,
     requested_root: &str,
 ) -> Result<(lillux::PinnedDirectory, Option<String>)> {
-    // Only the node's operator names a project root for a seat. A path in a
-    // request is never project authority, and registering a project is the
-    // operator's act, so a non-operator key has no registered project to
-    // launch into: refuse, whatever path it names, before the path is touched.
-    if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_err() {
+    // Naming a host folder as a seat's project root is the host-folder act:
+    // only the node's configured local operator may do it. A path in a
+    // request is never project authority, so any other key is refused,
+    // whatever path it names, before the path is touched.
+    if ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_err() {
         return Err(HandlerError::Structured {
             code: "project_seat_operator_only".into(),
             status: 403,
@@ -2049,7 +2011,7 @@ pub(crate) fn authorize_launch_project(
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    let store = PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)?;
+    let store = crate::seat_store::store_for_key(state, &ctx.fingerprint)?;
     let registered_project_id = store
         .load_projects()?
         .projects
@@ -2069,15 +2031,7 @@ pub(crate) async fn lock_launch_project_registration(
     registered_project_id: &str,
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
-    let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await?
-    } else {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        PrincipalStore::locked_with(&resolver, &ctx.fingerprint).await?
-    };
+    let store = crate::seat_store::locked_store_for_key(state, &ctx.fingerprint).await?;
     let still_registered = store.load_projects()?.projects.into_iter().any(|project| {
         project.local_id == registered_project_id
             && same_existing_dir(&project.root, canonical_root.to_string_lossy().as_ref())
@@ -2100,26 +2054,13 @@ fn same_existing_dir(left: &str, right: &str) -> bool {
     left == right
 }
 
-/// Registering a project root writes the owner's project registry at a path
-/// the caller names, so every alias of projects/add declares live-project
-/// write beside its own execute capability (ruling 1.254 item 7). The signed
-/// items carry the same pair; a test pins them equal.
-const PROJECTS_ADD_CAPS: &[&str] = &[
-    "ryeos.execute.service.projects/add",
-    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-];
-
 macro_rules! descriptor {
     ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident) => {
-        descriptor!($name, $service_ref, $endpoint, $handler, &[]);
-    };
-    ($name:ident, $service_ref:literal, $endpoint:literal, $handler:ident, $caps:expr) => {
         pub const $name: ServiceDescriptor = ServiceDescriptor {
             service_ref: $service_ref,
             endpoint: $endpoint,
             availability: ServiceAvailability::DaemonOnly,
-            required_caps: $caps,
-            handler: |params, ctx, state| {
+            handler: |params, ctx, _proof, state| {
                 Box::pin(async move { $handler(params, ctx, state).await })
             },
         };
@@ -2136,8 +2077,7 @@ descriptor!(
     PROJECTS_ADD_DESCRIPTOR,
     "service:projects/add",
     "projects.add",
-    handle_projects_add,
-    PROJECTS_ADD_CAPS
+    handle_projects_add
 );
 descriptor!(
     PROJECTS_FORGET_DESCRIPTOR,
@@ -2155,8 +2095,7 @@ descriptor!(
     PROJECTS_OPEN_DESCRIPTOR,
     "service:projects/open",
     "projects.open",
-    handle_projects_open,
-    &["ryeos.execute.service.projects/open"]
+    handle_projects_open
 );
 descriptor!(
     UI_PROJECTS_LIST_DESCRIPTOR,
@@ -2168,8 +2107,7 @@ descriptor!(
     UI_PROJECTS_ADD_DESCRIPTOR,
     "service:ui/projects/add",
     "ui.projects.add",
-    handle_projects_add,
-    PROJECTS_ADD_CAPS
+    handle_projects_add
 );
 descriptor!(
     UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2193,8 +2131,7 @@ descriptor!(
     RYEOS_UI_PROJECTS_ADD_DESCRIPTOR,
     "service:ui/ryeos-ui/projects/add",
     "ui.ryeos.projects.add",
-    handle_projects_add,
-    PROJECTS_ADD_CAPS
+    handle_projects_add
 );
 descriptor!(
     RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
@@ -2230,22 +2167,19 @@ descriptor!(
     CONFIG_UPDATE_DESCRIPTOR,
     "service:ui/ryeos-ui/config/update",
     "ui.ryeos.config.update",
-    handle_config_update,
-    &["ryeos.execute.service.ui/ryeos-ui/config/update"]
+    handle_config_update
 );
 descriptor!(
     PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/view-sets/resume",
     "ui.ryeos.view-sets.resume",
-    handle_particular_view_set_resume,
-    &["ryeos.execute.service.ui/ryeos-ui/view-sets/resume"]
+    handle_particular_view_set_resume
 );
 descriptor!(
     PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
     "service:ui/ryeos-ui/surfaces/resume",
     "ui.ryeos.surfaces.resume",
-    handle_particular_surface_resume,
-    &["ryeos.execute.service.ui/ryeos-ui/surfaces/resume"]
+    handle_particular_surface_resume
 );
 
 /// The typed refusal for a project open the node could not journal. The cause
@@ -2292,47 +2226,7 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn shared_mutation_descriptors_require_exact_operation_caps() {
-        for (descriptor, operation) in [
-            (&PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&UI_PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&RYEOS_UI_PROJECTS_ADD_DESCRIPTOR, "projects/add"),
-            (&PROJECTS_OPEN_DESCRIPTOR, "projects/open"),
-            (&CONFIG_UPDATE_DESCRIPTOR, "ui/ryeos-ui/config/update"),
-            (
-                &PARTICULAR_VIEW_SET_RESUME_DESCRIPTOR,
-                "ui/ryeos-ui/view-sets/resume",
-            ),
-            (
-                &PARTICULAR_SURFACE_RESUME_DESCRIPTOR,
-                "ui/ryeos-ui/surfaces/resume",
-            ),
-            (
-                &super::super::ui_session_attachments::OPEN_SURFACE_DESCRIPTOR,
-                "ui/session/surfaces/open",
-            ),
-        ] {
-            let cap = format!("ryeos.execute.service.{operation}");
-            // Registering a project root also declares live-project write
-            // (ruling 1.254 item 7).
-            let expected: Vec<&str> = if operation == "projects/add" {
-                vec![
-                    cap.as_str(),
-                    ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
-                ]
-            } else {
-                vec![cap.as_str()]
-            };
-            assert_eq!(
-                descriptor.required_caps,
-                expected.as_slice(),
-                "{}",
-                descriptor.service_ref
-            );
-        }
-    }
+    use ryeos_app::principal::HostedPrincipalResolver;
 
     #[test]
     fn admission_size_charges_completion_and_full_append_envelope() {
@@ -2876,5 +2770,117 @@ mod tests {
         );
         assert_eq!(value["exists"], false);
         assert_eq!(value["root"], "/definitely/missing/ryeos/project");
+    }
+    fn work_thread(id: &str, key: &str) -> ryeos_app::state_store::NewThreadRecord {
+        let hash = "a".repeat(64);
+        ryeos_app::state_store::NewThreadRecord {
+            thread_id: id.to_owned(),
+            chain_root_id: id.to_owned(),
+            kind: "directive".to_owned(),
+            item_ref: "directive:test/work".to_owned(),
+            executor_ref: "native:test".to_owned(),
+            launch_mode: "wait".to_owned(),
+            current_site_id: "site:test".to_owned(),
+            origin_site_id: "site:test".to_owned(),
+            upstream_thread_id: None,
+            requested_by: Some(key.to_owned()),
+            backend_kind: None,
+            project_root: None,
+            project_authority: ryeos_state::objects::ExecutionProjectAuthority::PROJECTLESS,
+            base_project_snapshot_hash: None,
+            usage_subject: None,
+            usage_subject_asserted_by: None,
+            captured_history_policy: Some(ryeos_state::objects::CapturedThreadHistoryPolicy {
+                retention: ryeos_state::objects::ThreadHistoryRetention::Durable,
+                canonical_item_ref: "directive:test/work".to_owned(),
+                item_content_hash: hash.clone(),
+                item_signer_fingerprint: Some(hash.clone()),
+                item_trust_class: ryeos_state::objects::CapturedItemTrustClass::Trusted,
+                kind_schema_content_hash: hash,
+                resolved_from: ryeos_state::objects::CapturedPolicyProvenance::NodeDefault {
+                    node_policy:
+                        ryeos_state::objects::CapturedNodeHistoryPolicyProvenance::test_policy(),
+                },
+            }),
+            owner: ryeos_engine::trust::SuccessionGraph::default()
+                .ownership_of(key.trim_start_matches("fp:"))
+                .ok()
+                .map(|owner| owner.principal),
+        }
+    }
+
+    #[test]
+    fn particular_work_is_resolved_for_the_identity_that_owns_it_and_no_other() {
+        const ALPHA: &str = "fp:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+        const BETA: &str = "fp:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+        let (_dir, _owner, state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&work_thread("T-alpha-work", ALPHA))
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
+            principal_id: key.to_owned(),
+            every_owner: false,
+        };
+        let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
+            .expect("the owning identity resolves its work");
+        assert_eq!(own["chain_root"], "T-alpha-work");
+        // Another identity's work is NotFound.
+        let refused = resolve_particular_work(&state, &operator(BETA), None, "T-alpha-work")
+            .expect_err("not this caller's work");
+        assert!(
+            matches!(
+                refused.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{refused:#}"
+        );
+    }
+    /// Work is the identity's, not one key's: a second key of the person who
+    /// owns it resolves it, another person's key is NotFound, and a node that
+    /// cannot say which identity a key acts for answers the typed 503.
+    #[test]
+    fn particular_work_follows_the_person_across_keys_and_refuses_when_owner_lookup_is_unavailable()
+    {
+        let (trust, [key_a, key_b, key_c]) = person_registry();
+        let owner = trust.owner_for(&key_a).unwrap().principal;
+        let (_dir, _owner, mut state) = crate::test_support::build_test_state();
+        state
+            .state_store
+            .create_thread_for_test(&{
+                let mut record = work_thread("T-person-work", &key_a);
+                record.owner = Some(owner);
+                record
+            })
+            .unwrap();
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
+            principal_id: key.to_owned(),
+            every_owner: false,
+        };
+        std::sync::Arc::make_mut(&mut state.engine).trust_store = trust;
+        let by_c = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect("the person's second key resolves the work");
+        assert_eq!(by_c["chain_root"], "T-person-work");
+        let by_b = resolve_particular_work(&state, &operator(&key_b), None, "T-person-work")
+            .expect_err("another person's key");
+        assert!(
+            matches!(
+                by_b.downcast_ref::<HandlerError>(),
+                Some(HandlerError::NotFound)
+            ),
+            "{by_b:#}"
+        );
+        // A node with no succession graph cannot say who the key acts for.
+        std::sync::Arc::make_mut(&mut state.engine).trust_store =
+            ryeos_engine::trust::TrustStore::empty();
+        let unavailable = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
+            .expect_err("owner lookup unavailable");
+        match unavailable.downcast_ref::<HandlerError>() {
+            Some(HandlerError::Structured { status, code, .. }) => {
+                assert_eq!(*status, 503);
+                assert_eq!(code, "owner_resolution_unavailable");
+            }
+            other => panic!("expected the typed 503, got {other:?}"),
+        }
     }
 }

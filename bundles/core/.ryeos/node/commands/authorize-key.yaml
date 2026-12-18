@@ -1,7 +1,7 @@
-# ryeos:signed:2026-08-11T02:28:06Z:420d259ecd1230947bbe94eac307f8c86da51c5202bea17dbca5f000374c7646:Wq9osqX9hhmL8j2uxCKOwoRKRZ9ol0qH4jQCuhAnWG3OGe/99JLOt/0JNIWUpwUO/ych+wlcJ6j7EIQB9ajxDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-16T09:20:40Z:a8b3653ebce3b417976261b3514a739e5dbc4ac7542d6d2b301d2907ef90afd7:AL/S6lgWt/3/TlgcpPrtboKzBA2cd9Vk7NMH7MPJ7waVtYbwQ8KpK4nuJ2ueTP1zRXNA6Nw7sIQ70EmgdP+UDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - authorize-key
-description: Authorize a key with scoped capabilities
+description: "Authorize a key with scoped capabilities. The grant's holder can read the label through identity/grants/list, so put nothing in a label you would not show that person."
 dispatch:
   kind: execute_ref
   execute: service:identity/authorize-key

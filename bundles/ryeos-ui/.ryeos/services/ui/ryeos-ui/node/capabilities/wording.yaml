@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-01T23:40:13Z:21b627e4c9e1815f24fb452d4fbf2fb8b56575893d82839f5a94db3834b791cf:Bpt0ZwQ5GQpL3BnWIJoojp1bY8cC4QWjK5yr2tUdeTHU1p9Y3Ow3ag76ztaUe3f8z9LLwEStBROIxsRGiLsAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:cd076ea6b1fa0800e07d86420b03ea55df8338d4f51b9e982c4f997cd103881c:mSN7ac5U/IS6ZhdR89s2YyjZ27gUKtqmGN9iukyU/DbhPSHLhDq0lM0kOJe4Fv0rxwcMg0G0eg9jbndRH+xaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/capabilities/wording"]
 name: ryeos-ui/node/capabilities/wording
 version: "1.0.0"
 description: >-
   The signed sentence and tone for each fact the node capability service can
   report, read as a Surface source so every client words the node the same way.
 endpoint: ui.ryeos.node.capabilities.wording
-class: owner_filtered
+owner:
+  none: true
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

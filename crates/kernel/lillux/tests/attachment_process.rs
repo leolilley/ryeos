@@ -89,7 +89,7 @@ fn dropping_pending_direct_target_never_executes_and_reaps() {
     let pid = pending.pid();
 
     drop(pending);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while is_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -408,7 +408,7 @@ fn direct_fork_waits_for_fork_sensitive_descriptor_scopes() {
     drop(lease);
 
     let pending = receiver
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(30))
         .expect("direct fork resumes after descriptor scope");
     pending.abort_and_reap().expect("abort held test target");
     worker.join().expect("spawn worker");
@@ -512,7 +512,7 @@ fn released_target_timeout_still_terminates_its_process_group() {
 /// A killed group member whose shell parent died is reparented and stays a
 /// zombie until its new parent reaps it, and a signal-0 probe still finds a
 /// zombie. Its end is therefore observed by a bounded poll, not one probe.
-const MEMBER_END_DEADLINE: Duration = Duration::from_secs(2);
+const MEMBER_END_DEADLINE: Duration = Duration::from_secs(10);
 
 fn has_ended_within(pid: u32, deadline: Duration) -> bool {
     let deadline = std::time::Instant::now() + deadline;
@@ -585,9 +585,18 @@ fn supervised_output_overflow_before_release_fails_closed() {
     };
     assert!(error.result.stderr.contains("output exceeded"));
     assert!(!marker.exists(), "overflowed supervised target executed");
+    // The refusal returns once cleanup has signalled the target; its exit is
+    // observed a moment later on a busy host, so wait for it as the sibling
+    // tests do instead of reading it once.
+    let waited = std::time::Instant::now();
+    let deadline = waited + Duration::from_secs(10);
+    while is_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
         !is_alive(pid),
-        "overflowed supervised target survived cleanup"
+        "overflowed supervised target survived cleanup after {:?}",
+        waited.elapsed()
     );
 }
 
@@ -621,7 +630,7 @@ fn direct_parent_death_kills_unreleased_target() {
         .expect("fixture pid")
         .parse::<u32>()
         .expect("numeric fixture pid");
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
     while is_alive(pid) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }

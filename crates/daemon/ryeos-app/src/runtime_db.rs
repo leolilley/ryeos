@@ -2764,7 +2764,8 @@ CREATE TABLE IF NOT EXISTS credential_profile (
     updated_at_ms INTEGER NOT NULL,
     authority_revision INTEGER NOT NULL CHECK (authority_revision > 0),
     activation_json TEXT NOT NULL,
-    slot_value_digests_json TEXT
+    slot_value_digests_json TEXT,
+    owner_identity TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_credential_profile_owner_state
@@ -2804,229 +2805,27 @@ use ryeos_state::sqlite_schema;
 
 /// Monotonic operator-owned runtime store contract. The low 8 bits of the
 /// SQLite application ID carry this epoch; the high 24 bits reserve a
-/// runtime-only family that cannot overlap RyeOS's other `RY..` database IDs.
+/// runtime-only family that cannot overlap ryeos's other `RY..` database IDs.
 /// A future epoch therefore remains identifiable without decoding or rewriting
 /// any predecessor rows.
 const RUNTIME_OPERATOR_APP_ID_PREFIX: u32 = 0x5259_0000;
 const RUNTIME_OPERATOR_APP_ID_MASK: u32 = 0xffff_ff00;
 const RUNTIME_OPERATOR_SCHEMA_EPOCH_MASK: u32 = 0x0000_00ff;
-// The current operator schema epoch. Any other epoch is refused by ordinary
-// open and reset by the explicit execution-history reset; no stored row of an
-// earlier epoch gains authority through defaults or migration. Epoch 132: every
-// stored digest and canonical text is RyeOS canonical JSON (Lillux encoding);
-// rows written by the field-order encoder of epoch 131 do not re-verify.
-// Epoch 133: a content-addressed direct command closure carries its required,
-// nullable `host_origin`; epoch-132 capsules lack it and refuse.
-// Epoch 134: `thread_runtime.process_quarantine` records the attached identity
-// recovery cannot prove gone; an epoch-133 store lacks the column and refuses.
-// Epoch 135: `runtime_snapshot_qualification_authority` retains the signed
-// generation and lifecycle closure each qualification occurrence was created
-// under; an epoch-134 store lacks the table and refuses.
-// Epoch 136: `external_qualification_worker_process` retains the protocol the
-// node selected for the Q Worker and its holding's filesystem authority; an
-// epoch-135 store lacks the columns and refuses.
-// Epoch 137: `dedicated_session.worker_trusted_holding` records the host
-// lifetime a trusted-process-group Worker was launched under before it is
-// spawned; an epoch-136 store lacks the column and refuses.
-// Epoch 138: `credential_profile` records its activation source
-// (`activation_json`, required) and the keyed digests of slot values it was
-// last used with (`slot_value_digests_json`, nullable); an epoch-137 store
-// lacks both columns and refuses.
-// Epoch 139: `dedicated_session.continued_from_placement` records the
-// completed predecessor placement a worker continuation was admitted from,
-// with a unique partial index so a predecessor is continued at most once; an
-// epoch-138 store lacks the column and refuses.
-// Epoch 140: stored `launch_metadata` is launch-metadata schema 38 (it carries
-// the run deadline share) sealing admitted launch capsule schema 39; an
-// epoch-139 store holds rows of earlier schemas, which the strict launch
-// decode refuses, so it is a predecessor and is reset without decoding. Any
-// node that wrote such rows at epoch 139 needs `ryeos node reset
-// execution-history` on its next upgrade. A change to
-// `LAUNCH_METADATA_SCHEMA_VERSION` or `ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION`
-// is an epoch cut: they move together with this constant.
-// Epoch 141: every retained external execution binding generation embeds the
-// controller transport contract, which is now schema 3: each declared network
-// input carries `required`, so a binding written at epoch 140 (transport
-// schema 2) no longer decodes and the strict decode on open would refuse it.
-// An epoch-140 store is a predecessor and is reset without decoding; a node
-// that wrote such rows (a controller or origin holding retained bindings)
-// needs `ryeos node reset execution-history` on its next upgrade. A change to
-// `EXTERNAL_CONTROLLER_TRANSPORT_CONTRACT_SCHEMA` moves with this constant.
-// Epoch 142: the external placement binding document is schema 20 (http), 21
-// (relay qualification) or 22 (relay structured session), and a retained
-// generation embeds it, so a store holding retained bindings of schema 17-19
-// no longer validates on read. An epoch-141 store is a predecessor and is reset
-// without decoding; every node needs `ryeos node reset execution-history`
-// (`--schema-cut-from 141 --schema-cut-to 142`) on its next upgrade. An epoch
-// cut can also strand node-config items, which live outside the runtime
-// database and which the reset does not touch: installed external_execution,
-// runtime_snapshot_production and runtime_snapshot_qualification documents
-// signed under a retired schema are set aside as stale and reported by
-// `ryeos node doctor`; run `ryeos node external-execution retire
-// <section>/<id>` for each and compose it again after the reset. A change
-// to the binding schemas or to `RETIRED_BINDING_SCHEMAS` moves with this
-// constant. The same cut also carries the exact process identity: stored
-// `ExecutionProcessIdentity` and `ExactProcessIdentity` JSON (connector peer
-// identities, native capacity debit and recovery records, the lifecycle
-// marker) now require `pid_namespace`, the capturer's pid-namespace inode, so
-// an epoch-141 store holding identities without it no longer decodes; the
-// reset clears the runtime-database ones, and the same cut step re-records an
-// outstanding native-capacity debit or recovery record written before the cut
-// (the capacity files live outside the runtime database) in an unknown pid
-// namespace, so the next start settles that dead incarnation under the state
-// lock. A start that meets such a record before the cut refuses with the cure.
-// The same cut also changes what a retained execution realization's
-// `isolation_policy_digest` property means: it was the digest of the whole
-// node-policy generation and is now the digest of the isolation policy's own
-// signed section, so a recovered session survives edits to other sections. A
-// realization stored before the cut carries the old value and would contradict
-// its capsule on recovery; the reset clears the retained sessions it belongs to.
-// The same digest is the `policy_digest` of the isolation launch provenance kept in
-// thread launch metadata in this database; that row is compared with the live
-// admission class, so pre-cut rows would stop matching and the reset clears them.
-// Nothing outside this database stores it; scoped-child grants only carry it live.
-// Epoch 143 (one cut, several stored-shape changes; each appends its own
-// sentence here): the stored external terminal observation
-// (`ExternalTerminalObservation`) carries a required `basis` naming how the
-// adapter settled the termination, and its canonical form is checked with
-// `deny_unknown_fields`, so an epoch-142 store holding observations without it
-// no longer decodes. An epoch-142 store is a predecessor and is reset without
-// decoding; every node needs `ryeos node reset execution-history`
-// (`--schema-cut-from 142 --schema-cut-to 143`) on its next upgrade, heads-free.
-// The turn marker's required `purpose` field also moves in this epoch: a
-// marker without it is refused on resume (`resume_marker_without_purpose`), so
-// an epoch-142 chain holding such markers is reset, never read.
-// The compaction record's required `guard_carry` field (recent loop-guard digests, wrap-up flags and warned ages; null when loop guards are off); a record without the field is refused on resume.
-// The provider retry policy digest (`ryeos.directive.provider-retry-policy`) moved
-// from v2 to v3 inside the cut, adding `retry_after_max_ms`; the reset clears
-// every in-flight thread whose retry decisions sealed a v2 digest, and recovery
-// refuses one it still meets rather than re-deriving it.
-// Epoch 144: the owner+name project identity cut. Sealed project authority
-// carries the signer project (`pid:v1:<owner>/<name>`), head refs and
-// publication keys name the owner principal's storage component
-// (`pid-v1-<hex>`), and durable remote operations seal `remote_owner`. An
-// epoch-143 store is a predecessor and is reset without decoding, with the
-// project heads: `--schema-cut-from 143 --schema-cut-to 144
-// --include-project-heads --confirm-project-heads`.
-// Epoch 145: stored `launch_metadata` is launch-metadata schema 39 sealing
-// admitted launch capsule schema 40. Every resume identity and every
-// persisted parent context carries a required thread workload ceiling, and
-// the capsule commits it; an epoch-144 store holds launch rows without it,
-// which the strict launch decode refuses, so it is a predecessor and is reset
-// without decoding: `--schema-cut-from 144 --schema-cut-to 145`.
-// Epoch 146: stored `launch_metadata` is launch-metadata schema 40 sealing
-// admitted launch capsule schema 41. Every resume identity carries the
-// required-nullable `workspace_input` (the parent workspace generation a
-// detached child reads as data) and `evaluator_origin_chain` (the chain the
-// launch originated from), and the capsule commits both; an epoch-145 store
-// holds launch rows without them, which the strict launch decode refuses, so
-// it is a predecessor and is reset without decoding:
-// `--schema-cut-from 145 --schema-cut-to 146`. The same cut gives
-// `thread_child_link` the `cancel_on_parent_end` column, written with the
-// link by a detached spawn from a grant-bearing parent, and lets a detached
-// runtime action carry an immutable workspace operation (the
-// `runtime_action_intent` workspace CHECK admits `detached` beside `inline`).
-// The same cut gives the link the session spend draw: `spend_draw_usd_nanos`
-// (the slice of the session total reserved for the child, written with the
-// link before the child's account exists), `session_key` (the session chain
-// root the draw is summed under, so a successor session cannot reset its
-// total), `spend_released_usd_nanos` and `settled_at_ms` (written together,
-// only after the child's accounting settlement is durable). CHECKs: a draw
-// carries a session key, a release carries a draw and a settlement time, a
-// release never exceeds its draw, and a settled link that carries a draw
-// carries its release too (0 when nothing is released). A link with no draw
-// settles with `settled_at_ms` alone, written by the child's terminal path.
-// The same cut gives `thread_runtime` the `stop_origin` column beside
-// `stop_intent`: who wrote the stop (`explicit` or `parent_end`), written
-// with the intent by the first writer and kept. CHECKs: an origin is one of
-// the two values, and an origin carries an intent.
-// Epoch 147: stored `launch_metadata` is launch-metadata schema 41, which
-// adds the required-nullable `deadline_reserve_ms` (the reserve window a
-// thread seals once, at its first launch, from the limits that launch
-// computed, and every later launch and continuation reads unchanged). An
-// epoch-146 store holds launch rows without it, which the strict launch
-// decode refuses, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 146 --schema-cut-to 147`. The same cut moves the typed
-// runtime failure to version 2 with its `origin`; stored failures of version 1
-// are discarded with the execution history.
-// Epoch 148: failure_diagnostics. `thread_runtime` gains the nullable
-// `failure_diagnostics` column: the operator-side record of why a launch
-// ended in `engine_error` at spawn (the thread itself carries only the code
-// and step), a versioned typed JSON document written once, redacted and
-// bounded. A pre-148 store has no such column, so it is a predecessor and is
-// reset without decoding: `--schema-cut-from 147 --schema-cut-to 148`.
-//
-// Epoch 149: stored `launch_metadata` is launch-metadata schema 42, which adds
-// the required-nullable `live_root_identity` to the resume context (the
-// device, inode and boot of the live project directory as the launch admitted
-// it; present exactly for a live-project run) and the required admitted
-// policy generation (the node policy generation digest the launch was admitted
-// under), so an epoch-148 store holds launch rows without them, which the
-// strict launch decode refuses. The same
-// cut gives `runtime_action_intent` the `birth_refusal` column, written once
-// by startup reconcile when a detached child cannot be born. The same cut
-// carries directive delegation: a directive whose signed header declares
-// `delegates` records each settled delegate as the harness-input kind
-// `delegate_done_turn_<t>_seq_<n>` (origin `delegate`), which a resumed run
-// replays exactly once from the chain's record; no column changes for it. An
-// epoch-148 store is a predecessor and is reset without decoding:
-// `--schema-cut-from 148 --schema-cut-to 149`.
-//
-// Epoch 150: the project control directory is `.ryeos`. Stored
-// rows hold absolute paths under `<app_root>/.ryeos`, and the stored launch
-// authority (`ExecutionProjectAuthority`, embedded in the admitted launch
-// capsule, now schema 42, the thread snapshot, now schema 14, and the worker
-// session restore, now schema 2) denies `.ryeos` control paths only. An
-// epoch-149 store holds paths and authorities under the superseded control
-// directory, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 149 --schema-cut-to 150`.
-//
-// Epoch 151 takes the session spend draw off `thread_child_link`: the
-// `spend_draw_usd_nanos`, `spend_released_usd_nanos` and `session_key`
-// columns, their CHECKs and the session index go, and the link keeps
-// `settled_at_ms` alone, settled by the child's terminal path or reconcile. No
-// writer ever stored a draw on a link, so nothing is lost, and no session
-// spend is recorded per link. An epoch-150 store is a predecessor and is reset
-// without decoding: `--schema-cut-from 150 --schema-cut-to 151`.
-//
-// Epoch 152: approval replies. `dedicated_session_approval` gains the required
-// `replies_json` (the worker's three fixed replies to one approval request,
-// as a reply digest, the worker's own option label and the option's scope per
-// choice, fixed when the request arrived) and `option_set_digest` (the digest over them, which
-// the owner's decision must name). A pre-152 store holds approval rows
-// without them, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 151 --schema-cut-to 152`. The same cut changes the
-// worker event shape: every turn id is minted by the structured-session bridge
-// and the worker's own id, where it has one, rides beside it as
-// `upstream_turn_id`, so a stored turn keyed by a worker's id is not carried.
-//
-// Epoch 153: the admitted launch capsule is schema 43. A direct item's closure
-// retains the executor's own `recording_depths`, so recovery and restore can
-// judge the recording depth a protocol declares without any registry. An
-// epoch-152 store holds direct capsules without them, which the strict capsule
-// decode refuses, so it is a predecessor and is reset without decoding:
-// `--schema-cut-from 152 --schema-cut-to 153`.
-//
-// Epoch 154: the thread snapshot is schema 15. A terminal snapshot records the
-// run's `recording_depth`, the depth its protocol declared against what the
-// daemon counted among the stored events at settle. An epoch-153 store holds
-// snapshots without it, which the strict snapshot decode refuses, so it is a
-// predecessor and is reset without decoding:
-// `--schema-cut-from 153 --schema-cut-to 154`.
-//
-// Epoch 155: the thread snapshot is schema 16. A terminal snapshot records the
-// run's `turn_metrics`, the daemon's own elapsed time, paused time, step count
-// and compaction count. An epoch-154 store holds snapshots without it, which
-// the strict snapshot decode refuses, so it is a predecessor and is reset
-// without decoding: `--schema-cut-from 154 --schema-cut-to 155`.
-//
-// Epoch 156: the admitted launch capsule is schema 44. The
-// sealed financial authority inside it names the unit of its spend bound
-// (`unit` on the certificate and on the embedded tariff, in place of
-// `currency`), so a stored capsule of schema 43 no longer decodes. Any
-// earlier-epoch store is a predecessor and is reset without decoding:
-// `--schema-cut-from <stored epoch> --schema-cut-to 156`.
-const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = 156;
+// The current operator schema epoch, derived at build time from the change
+// fragments and freeze markers under `runtime-epoch/` (see its README and
+// `runtime_epoch::derive`). Any other epoch is refused by ordinary open and
+// reset by the explicit execution-history reset; no stored row of an earlier
+// epoch gains authority through defaults or migration. The history of each
+// epoch up to 158 is the fragment `history-to-158`.
+const RUNTIME_OPERATOR_SCHEMA_EPOCH: u32 = include!(concat!(
+    env!("OUT_DIR"),
+    "/runtime_operator_schema_epoch.in"
+));
+
+#[cfg(test)]
+pub(crate) fn runtime_operator_schema_epoch_for_tests() -> u32 {
+    RUNTIME_OPERATOR_SCHEMA_EPOCH
+}
 
 /// Most steps up the child links a launch-lineage walk takes before it refuses
 /// to answer. Real ancestry is a handful of chains deep; a longer walk is a
@@ -6945,6 +6744,12 @@ fn runtime_schema_spec() -> sqlite_schema::SchemaSpec {
                         pk: false,
                         not_null: false,
                     },
+                    sqlite_schema::ColumnSpec {
+                        name: "owner_identity",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
                 ],
             },
             sqlite_schema::TableSpec {
@@ -8490,6 +8295,9 @@ fn decode_slot_value_digests(raw: &str) -> Result<BTreeMap<String, String>> {
 pub struct NewCredentialProfile<'a> {
     pub profile_id: &'a str,
     pub owner_principal: &'a str,
+    /// The principal the creating key acts for: every key of it owns the
+    /// profile.
+    pub owner_identity: &'a ryeos_state::principal_id::PrincipalId,
     pub home_id: &'a str,
     pub activation: CredentialActivation,
 }
@@ -8514,6 +8322,9 @@ pub struct CredentialProfileRecord {
     /// Keyed digests of the slot values the profile was last used with, by
     /// slot name. `None` until the first use of a slot-backed profile.
     pub slot_value_digests: Option<BTreeMap<String, String>>,
+    /// The principal the creating key acted for. Every key of this principal
+    /// owns the profile; it never changes after creation.
+    pub owner_identity: ryeos_state::principal_id::PrincipalId,
 }
 
 pub const CREDENTIAL_PROFILE_LIST_MAX_LIMIT: usize = 200;
@@ -8649,6 +8460,13 @@ pub struct DedicatedSessionApprovalHistory {
     pub resolved_at_ms: Option<i64>,
     pub delivery_settled_at_ms: Option<i64>,
 }
+
+/// The refusal of a second or stale decision: the reservation's compare and
+/// set found the approval no longer pending for this request, epoch and
+/// expiry. Callers type it by downcasting.
+#[derive(Debug, thiserror::Error)]
+#[error("approval resolution lost its digest/epoch/single-use CAS")]
+pub struct ApprovalDecisionLostCas;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -10965,7 +10783,7 @@ impl RuntimeDb {
             let prior = tx
                 .query_row(
                     "SELECT owner_principal, home_id, credential_generation, state,
-                        authority_revision, activation_json
+                        authority_revision, activation_json, owner_identity
                    FROM credential_profile WHERE profile_id=?1",
                     [profile.profile_id],
                     |row| {
@@ -10976,17 +10794,30 @@ impl RuntimeDb {
                             row.get::<_, String>(3)?,
                             row.get::<_, i64>(4)?,
                             row.get::<_, String>(5)?,
+                            row.get::<_, String>(6)?,
                         ))
                     },
                 )
                 .optional()?;
-            if let Some((owner, home_id, generation, state, revision, prior_activation)) = prior {
+            if let Some((
+                owner,
+                home_id,
+                generation,
+                state,
+                revision,
+                prior_activation,
+                prior_identity,
+            )) = prior
+            {
                 // Deletion is a durable tombstone, not removal of the logical
                 // profile identity. Recreating that profile therefore advances
                 // the same owner/home authority. The new credential generation
                 // prevents any historical worker or session from aliasing this
                 // fresh, empty incarnation of the home.
-                if owner != profile.owner_principal || home_id != profile.home_id {
+                if owner != profile.owner_principal
+                    || prior_identity != profile.owner_identity.as_text()
+                    || home_id != profile.home_id
+                {
                     bail!("deleted credential profile identity changed during recreation");
                 }
                 if state != "deleted" {
@@ -11036,15 +10867,16 @@ impl RuntimeDb {
                     profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json, slot_value_digests_json
-                 ) VALUES (?1, ?2, ?3, 1, ?5, NULL, 0, NULL, NULL, NULL, ?4, ?4, 1, ?6, NULL)",
+                    activation_json, slot_value_digests_json, owner_identity
+                 ) VALUES (?1, ?2, ?3, 1, ?5, NULL, 0, NULL, NULL, NULL, ?4, ?4, 1, ?6, NULL, ?7)",
                     params![
                         profile.profile_id,
                         profile.owner_principal,
                         profile.home_id,
                         now,
                         initial_state,
-                        activation_json
+                        activation_json,
+                        profile.owner_identity.as_text(),
                     ],
                 )?;
                 if changed != 1 {
@@ -11062,14 +10894,16 @@ impl RuntimeDb {
             .filter(|profile| profile.state != "deleted"))
     }
 
+    /// The profiles owned by `owner_identity`, the same list for every key of
+    /// that principal.
     pub fn list_credential_profiles_for_owner(
         &self,
-        owner_principal: &str,
+        owner_identity: &ryeos_state::principal_id::PrincipalId,
         after: Option<&str>,
         limit: usize,
     ) -> Result<CredentialProfilePage> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("credential profile owner", owner_principal, 256)?;
+            let owner_identity = owner_identity.as_text();
             if let Some(after) = after {
                 validate_bounded_runtime_text("credential profile cursor", after, 256)?;
             }
@@ -11084,12 +10918,12 @@ impl RuntimeDb {
                 "SELECT profile_id, state, credential_generation, lock_owner IS NOT NULL,
                     created_at_ms, updated_at_ms
              FROM credential_profile
-             WHERE owner_principal = ?1 AND state != 'deleted'
+             WHERE owner_identity = ?1 AND state != 'deleted'
                AND (?2 IS NULL OR profile_id > ?2)
              ORDER BY profile_id LIMIT ?3",
             )?;
             let mut profiles = statement
-                .query_map(params![owner_principal, after, (limit + 1) as i64], |row| {
+                .query_map(params![owner_identity, after, (limit + 1) as i64], |row| {
                     Ok(CredentialProfileSummary {
                         profile_id: row.get(0)?,
                         state: row.get(1)?,
@@ -11124,7 +10958,7 @@ impl RuntimeDb {
                     "SELECT profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json, slot_value_digests_json
+                    activation_json, slot_value_digests_json, owner_identity
                FROM credential_profile WHERE profile_id=?1",
                     [profile_id],
                     |row| {
@@ -11144,6 +10978,7 @@ impl RuntimeDb {
                             row.get::<_, i64>(12)?,
                             row.get::<_, String>(13)?,
                             row.get::<_, Option<String>>(14)?,
+                            row.get::<_, String>(15)?,
                         ))
                     },
                 )
@@ -11176,6 +11011,10 @@ impl RuntimeDb {
                         .as_deref()
                         .map(decode_slot_value_digests)
                         .transpose()?,
+                    owner_identity: row
+                        .15
+                        .parse()
+                        .context("decode credential profile owner identity")?,
                 })
             })
             .transpose()
@@ -11210,6 +11049,7 @@ impl RuntimeDb {
             let existing = self.credential_profile_projection(&stable.profile_id)?;
             if let Some(existing) = existing.as_ref() {
                 if existing.owner_principal != stable.owner_principal
+                    || existing.owner_identity != stable.owner_identity
                     || existing.home_id != stable.home_id
                 {
                     bail!("credential profile projection identity changed");
@@ -11272,8 +11112,8 @@ impl RuntimeDb {
                 profile_id, owner_principal, home_id, credential_generation, state,
                 active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                 lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                activation_json, slot_value_digests_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                activation_json, slot_value_digests_json, owner_identity
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(profile_id) DO UPDATE SET
                 credential_generation=excluded.credential_generation,
                 state=excluded.state,
@@ -11301,6 +11141,7 @@ impl RuntimeDb {
                     i64::try_from(stable.authority_revision)?,
                     &stable.activation_json,
                     &stable.slot_value_digests_json,
+                    stable.owner_identity.as_text(),
                 ],
             )?;
             self.credential_profile_projection(&stable.profile_id)?
@@ -14019,12 +13860,10 @@ impl RuntimeDb {
 
     pub fn pending_dedicated_session_approval_attention(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<DedicatedSessionApprovalProjection>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("approval owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14044,42 +13883,38 @@ impl RuntimeDb {
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
-              WHERE s.owner_principal=?1
-                AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND s.state='awaiting_approval'
                 AND a.state='pending'
                 AND s.worker_instance_id=a.worker_instance_id
                 AND s.worker_boot_epoch=a.worker_boot_epoch
               ORDER BY a.created_at_ms, a.approval_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
-            let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                        row.get::<_, String>(8)?,
-                        row.get::<_, Option<String>>(9)?,
-                        row.get::<_, Option<String>>(10)?,
-                        row.get::<_, Option<String>>(11)?,
-                        row.get::<_, Option<String>>(12)?,
-                        row.get::<_, i64>(13)?,
-                        row.get::<_, i64>(14)?,
-                        row.get::<_, Option<i64>>(15)?,
-                        row.get::<_, Option<i64>>(16)?,
-                        row.get::<_, Option<i64>>(17)?,
-                        row.get::<_, String>(18)?,
-                        row.get::<_, String>(19)?,
-                    ))
-                },
-            )?;
+            let rows = statement.query_map(params![placement_thread_ids, limit], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                    row.get::<_, String>(8)?,
+                    row.get::<_, Option<String>>(9)?,
+                    row.get::<_, Option<String>>(10)?,
+                    row.get::<_, Option<String>>(11)?,
+                    row.get::<_, Option<String>>(12)?,
+                    row.get::<_, i64>(13)?,
+                    row.get::<_, i64>(14)?,
+                    row.get::<_, Option<i64>>(15)?,
+                    row.get::<_, Option<i64>>(16)?,
+                    row.get::<_, Option<i64>>(17)?,
+                    row.get::<_, String>(18)?,
+                    row.get::<_, String>(19)?,
+                ))
+            })?;
             rows.map(|row| {
                 let row = row?;
                 Ok(DedicatedSessionApprovalProjection {
@@ -14116,12 +13951,10 @@ impl RuntimeDb {
 
     pub fn dedicated_session_candidate_attention(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
     ) -> Result<Vec<DedicatedSessionCandidateAttention>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("candidate owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14134,29 +13967,25 @@ impl RuntimeDb {
                     candidate_snapshot_hash, candidate_validation_hash,
                     candidate_evaluation_hash, publication_result, updated_at_ms
                FROM dedicated_session
-              WHERE owner_principal=?1
-                AND (?2 IS NULL OR placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND candidate_snapshot_hash IS NOT NULL
                 AND candidate_disposition_root_id IS NULL
                 AND publication_result IN ('retained','retained_for_review')
               ORDER BY updated_at_ms DESC, placement_thread_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
-            let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
-                |row| {
-                    Ok(DedicatedSessionCandidateAttention {
-                        chain_root_id: row.get(0)?,
-                        placement_thread_id: row.get(1)?,
-                        state: row.get(2)?,
-                        candidate_snapshot_hash: row.get(3)?,
-                        candidate_validation_hash: row.get(4)?,
-                        candidate_evaluation_hash: row.get(5)?,
-                        publication_result: row.get(6)?,
-                        updated_at_ms: row.get(7)?,
-                    })
-                },
-            )?;
+            let rows = statement.query_map(params![placement_thread_ids, limit], |row| {
+                Ok(DedicatedSessionCandidateAttention {
+                    chain_root_id: row.get(0)?,
+                    placement_thread_id: row.get(1)?,
+                    state: row.get(2)?,
+                    candidate_snapshot_hash: row.get(3)?,
+                    candidate_validation_hash: row.get(4)?,
+                    candidate_evaluation_hash: row.get(5)?,
+                    publication_result: row.get(6)?,
+                    updated_at_ms: row.get(7)?,
+                })
+            })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(Into::into)
         })
@@ -14164,12 +13993,11 @@ impl RuntimeDb {
 
     pub fn dedicated_session_approval_history(
         &self,
-        owner_principal: &str,
         placement_thread_ids: Option<&BTreeSet<String>>,
         limit: usize,
+        after: Option<(i64, &str)>,
     ) -> Result<Vec<DedicatedSessionApprovalHistory>> {
         self.conn.with_sql(|conn| {
-            validate_bounded_runtime_text("approval owner principal", owner_principal, 512)?;
             if placement_thread_ids.is_some_and(BTreeSet::is_empty) {
                 return Ok(Vec::new());
             }
@@ -14177,6 +14005,10 @@ impl RuntimeDb {
                 .map(serde_json::to_string)
                 .transpose()?;
             let limit = i64::try_from(limit.clamp(1, 500))?;
+            let (after_ms, after_id) = match after {
+                Some((ms, id)) => (Some(ms), Some(id)),
+                None => (None, None),
+            };
             let mut statement = conn.prepare(
                 "SELECT s.chain_root_id,
                     a.placement_thread_id, a.approval_id, a.worker_boot_epoch,
@@ -14187,15 +14019,18 @@ impl RuntimeDb {
                FROM dedicated_session_approval a
                JOIN dedicated_session s
                  ON s.placement_thread_id = a.placement_thread_id
-              WHERE s.owner_principal=?1
-                AND (?2 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?2)))
+              WHERE (?1 IS NULL OR a.placement_thread_id IN (SELECT value FROM json_each(?1)))
                 AND a.state IN ('delivery_settled','expired','stale_epoch')
+                AND (?3 IS NULL
+                     OR COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) < ?3
+                     OR (COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) = ?3
+                         AND a.approval_id > ?4))
               ORDER BY COALESCE(a.resolved_at_ms, a.delivery_settled_at_ms, a.created_at_ms) DESC,
                        a.approval_id
-              LIMIT ?3",
+              LIMIT ?2",
             )?;
             let rows = statement.query_map(
-                params![owner_principal, placement_thread_ids, limit],
+                params![placement_thread_ids, limit, after_ms, after_id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -14683,7 +14518,7 @@ impl RuntimeDb {
                 ],
             )?;
             if changed != 1 {
-                bail!("approval resolution lost its digest/epoch/single-use CAS");
+                return Err(ApprovalDecisionLostCas.into());
             }
             Ok(())
         })
@@ -25923,6 +25758,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{profile_id}"),
         })
         .unwrap();
@@ -26203,6 +26042,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-atomic",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-atomic",
         })
         .unwrap();
@@ -26241,6 +26084,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-handoff-reserved",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-handoff-reserved",
         })
         .unwrap();
@@ -26333,6 +26180,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-handoff-retry",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-handoff-retry",
         })
         .unwrap();
@@ -27467,6 +27318,7 @@ mod tests {
             updated_at_ms: enrolling.updated_at_ms,
             activation_json: CredentialActivation::Ceremony.canonical_json().unwrap(),
             slot_value_digests_json: None,
+            owner_identity: enrolling.owner_identity.clone(),
         };
         db.settle_worker_process("worker-one", "T-one", 1, "reaped", "fixture restart")
             .unwrap();
@@ -29173,10 +29025,11 @@ mod tests {
                     profile_id, owner_principal, home_id, credential_generation, state,
                     active_login_id, login_epoch, login_expires_at_ms, sanitized_account_json,
                     lock_owner, created_at_ms, updated_at_ms, authority_revision,
-                    activation_json
+                    activation_json, owner_identity
                  ) VALUES ('P-observe', 'fp:operator', 'home-observe', 1, 'active',
                            NULL, 0, NULL, NULL, 'worker-observe', 1, 1, 1,
-                           '{\"kind\":\"ceremony\"}')",
+                           '{\"kind\":\"ceremony\"}',
+                           'pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e')",
                     [],
                 )?)
             })
@@ -29429,6 +29282,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-recreated",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-recreated",
         };
         db.create_credential_profile(profile.clone()).unwrap();
@@ -29461,6 +29318,10 @@ mod tests {
                 activation: crate::runtime_db::CredentialActivation::Ceremony,
                 profile_id: "P-recreated",
                 owner_principal: "fp:other",
+                owner_identity:
+                    &"pid:v1:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                        .parse()
+                        .unwrap(),
                 home_id: "home-P-recreated",
             })
             .is_err(),
@@ -29472,6 +29333,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: &format!("home-{profile_id}"),
             activation: CredentialActivation::delivered_secret(names.iter().copied()).unwrap(),
         })
@@ -29503,6 +29368,10 @@ mod tests {
         let same = db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-slot",
             activation: created.activation.clone(),
         });
@@ -29510,6 +29379,10 @@ mod tests {
         let mismatch = db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-slot",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-slot",
             activation: CredentialActivation::Ceremony,
         });
@@ -29521,6 +29394,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-ceremony",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-ceremony",
             activation: CredentialActivation::Ceremony,
         })
@@ -29574,6 +29451,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-switch",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-switch",
             activation: CredentialActivation::Ceremony,
         })
@@ -29709,6 +29590,7 @@ mod tests {
             updated_at_ms: source.updated_at_ms,
             activation_json: source.activation.canonical_json().unwrap(),
             slot_value_digests_json: Some(encode_slot_value_digests(&digests).unwrap()),
+            owner_identity: source.owner_identity.clone(),
         };
 
         let (_other_tmp, rebuilt_db) = fresh_db();
@@ -29722,7 +29604,32 @@ mod tests {
             }
         );
         assert_eq!(rebuilt.slot_value_digests.as_ref(), Some(&digests));
+        // A projection rebuilt after a crash keeps the profile's owner
+        // identity from the stable record.
+        assert_eq!(rebuilt.owner_identity, source.owner_identity);
         assert_eq!(rebuilt, source);
+
+        // A stable record naming another owner identity is refused and never
+        // overwrites the projection's owner.
+        let mut reowned = stable.clone();
+        reowned.authority_revision += 1;
+        reowned.owner_identity =
+            "pid:v1:0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                .parse()
+                .unwrap();
+        assert!(
+            rebuilt_db
+                .reconcile_credential_profile_projection(&reowned)
+                .is_err()
+        );
+        assert_eq!(
+            rebuilt_db
+                .credential_profile("P-rebuild")
+                .unwrap()
+                .unwrap()
+                .owner_identity,
+            source.owner_identity
+        );
     }
 
     #[test]
@@ -29754,6 +29661,10 @@ mod tests {
         db.create_credential_profile(NewCredentialProfile {
             profile_id: "P-ceremony",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-P-ceremony",
             activation: CredentialActivation::Ceremony,
         })
@@ -29771,6 +29682,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-one",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-one",
         })
         .unwrap();
@@ -37309,6 +37224,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id,
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-ceremony",
         })
         .unwrap();

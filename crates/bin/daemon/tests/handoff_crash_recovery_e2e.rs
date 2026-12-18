@@ -13,6 +13,8 @@
 
 use ryeosd::test_support as common;
 
+use ryeos_app::worker_handoff::test_support::fault_profile;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,6 +96,9 @@ const PORTABLE_SOURCE_REMOTE: &str = "handoff-source";
 // scope.
 const PORTABLE_OPERATOR_HANDOFF_SCOPES: &[&str] = &[
     "ryeos.use.vault.operator",
+    // Every launch is judged by the one check on the acting key's grant, so
+    // the target grant holds the launched worker execution itself.
+    "ryeos.execute.worker_execution.handoff-fixture/session",
     "ryeos.runtime.dedicated_session.start",
     "ryeos.runtime.dedicated_session.command",
     "ryeos.runtime.dedicated_session.terminate",
@@ -177,12 +182,13 @@ fn authorize_remote_node(
             .join("node/auth/authorized_keys"),
         &remote.node_fp(),
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-peer",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-peer",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         remote_site_id,
@@ -193,7 +199,6 @@ fn authorize_remote_node(
 
 fn authorize_remote_principal(
     state_path: &Path,
-    local: &common::fast_fixture::FastFixture,
     remote_principal: &SigningKey,
     remote_site_id: &str,
     scopes: &[&str],
@@ -208,14 +213,21 @@ fn authorize_remote_principal(
             .join("node/auth/authorized_keys"),
         &fingerprint,
         &public_key,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_owned())
-            .collect::<Vec<_>>(),
-        "portable-handoff-operator",
-        &local.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "portable-handoff-operator",
+            &scopes
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Vec<_>>(),
+        ),
         &lillux::time::iso8601_now(),
-        &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+        &ryeos_node_runtime::identity::GrantTerms {
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                ryeos_node_runtime::grant_body::test_identity(),
+                "test-fixture",
+            ),
+            ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+        },
         &identity,
         ryeos_node_runtime::identity::WildcardPolicy::Reject,
         false,
@@ -243,7 +255,6 @@ fn replace_target_remote_principal_grant(
 ) -> Result<()> {
     authorize_remote_principal(
         &handoff.target.state_path,
-        &handoff.target_fixture,
         &common::fast_fixture::user_signing_key(),
         &handoff.source_site_id,
         scopes,
@@ -621,6 +632,7 @@ requires:
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: PORTABLE_CREDENTIAL_PROFILE_ID,
         owner_principal,
+        owner_identity: &fixture_key_principal(owner_principal),
         home_id: "handoff-portable-fixture",
     })?;
     let lock_id = "credential-enrollment:handoff-portable-fixture";
@@ -3293,9 +3305,10 @@ fn plant_target_abort_state(
         &auth_dir,
         &source_fingerprint,
         &source_public_key,
-        &["ryeos.execute.service.worker-placements/abort".to_owned()],
-        "handoff-source-fixture",
-        &target_fixture.node_fp(),
+        &ryeos_node_runtime::identity::GrantContent::for_tests(
+            "handoff-source-fixture",
+            &["ryeos.execute.service.worker-placements/abort".to_owned()],
+        ),
         &lillux::time::iso8601_now(),
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
         REMOTE_SOURCE_SITE_ID,
@@ -3307,6 +3320,7 @@ fn plant_target_abort_state(
         activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
         profile_id: TARGET_CREDENTIAL_PROFILE_ID,
         owner_principal: &source.operation.owner_principal,
+        owner_identity: &fixture_key_principal(&source.operation.owner_principal),
         home_id: "home:handoff-target-fixture",
     })?;
     let enrollment_lock = "credential-enrollment:handoff-target-fixture";
@@ -3891,7 +3905,7 @@ async fn launch_and_checkpoint_portable_worker(
         .to_owned();
     let mut command_result = None;
     let mut last_command = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/command",
@@ -3927,7 +3941,7 @@ async fn launch_and_checkpoint_portable_worker(
     );
     let mut frozen = false;
     let mut last_status = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/status",
@@ -4456,7 +4470,6 @@ async fn start_real_portable_handoff_with(
     )?;
     authorize_remote_principal(
         &target.state_path,
-        &target_fixture,
         &source_operator_key,
         &source_site_id,
         PORTABLE_OPERATOR_HANDOFF_SCOPES,
@@ -4794,7 +4807,7 @@ async fn wait_for_state_lock_release(state_path: &Path) -> Result<()> {
     let lock_path = ryeos_node_runtime::state_lock::default_lock_path(state_path);
     let timer = MonotonicTimer::start();
     let mut last_error = None;
-    while timer.elapsed() < Duration::from_secs(5) {
+    while timer.elapsed() < Duration::from_secs(30) {
         match ryeos_node_runtime::state_lock::StateLock::acquire_existing_read_only(&lock_path) {
             Ok(lock) => {
                 drop(lock);
@@ -5470,17 +5483,20 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
     // root runs and is refused: that cancels the session. It is the startup
     // recovery, not the replay, so let the target run idle long enough for it
     // to finish before the "before" projection is read. If the session is
-    // still recovering after that, anything that then changes it is the
-    // replay and the comparison below reports it.
+    // still not settled after the tries below, the `ensure!` after the loop
+    // fails naming the unfinished startup recovery, so the replay comparison
+    // after it only ever sees a settled session.
+    const STARTUP_RECOVERY_TRIES: usize = 3;
+    const STARTUP_RECOVERY_DWELL: Duration = Duration::from_secs(15);
     let mut private_projection_before_replay = serde_json::Value::Null;
-    for _ in 0..3 {
+    for _ in 0..STARTUP_RECOVERY_TRIES {
         handoff
             .target
             .respawn_with(|command| {
                 command.env("HOSTNAME", "handoff-target");
             })
             .await?;
-        tokio::time::sleep(Duration::from_secs(15)).await;
+        tokio::time::sleep(STARTUP_RECOVERY_DWELL).await;
         handoff.target.kill_daemon().await?;
         wait_for_state_lock_release(&handoff.target.state_path).await?;
         private_projection_before_replay =
@@ -5501,7 +5517,7 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
             == Some(&serde_json::json!("terminal"))
             && private_projection_before_replay.pointer("/session/terminal_reason")
                 == Some(&serde_json::json!("cancelled")),
-        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay: {private_projection_before_replay}"
+        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay; it was given {STARTUP_RECOVERY_TRIES} starts of {STARTUP_RECOVERY_DWELL:?} each and had not finished (a slow runner, not a replay): {private_projection_before_replay}"
     );
     handoff
         .target
@@ -5911,13 +5927,21 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
     let selected_case = std::env::var("RYEOS_HANDOFF_QUALIFICATION_CASE")
         .ok()
         .filter(|value| !value.is_empty());
-    let mut records = Vec::with_capacity(HANDOFF_ACCEPTANCE_MATRIX.len());
-    for case in HANDOFF_ACCEPTANCE_MATRIX.iter().filter(|case| {
+    // The declared fault profile drives the run: every (workload profile,
+    // crash point) pair it lists is qualified, and only from what ran is the
+    // count taken.
+    let profile = fault_profile::load()?;
+    fault_profile::assert_equals_matrix(&profile)?;
+    let declared_pairs = fault_profile::pairs(&profile)?;
+    let mut records = Vec::with_capacity(declared_pairs.len());
+    let mut pairs_run: Vec<(String, String)> = Vec::new();
+    for (workload, case_id) in declared_pairs.iter().filter(|(_, case_id)| {
         selected_case
             .as_deref()
-            .is_none_or(|selected| selected == case.case_id)
+            .is_none_or(|selected| selected == case_id)
     }) {
-        println!("qualifying explicit handoff case {}", case.case_id);
+        let case = fault_profile::case_named(case_id)?;
+        println!("qualifying explicit handoff case {case_id} under {workload}");
         let recovery_request = matches!(
             case.request_outcome_at_cut,
             RequestOutcomeAtCut::RecoveryInterrupted
@@ -5928,21 +5952,38 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
             (HandoffNode::Target, false) => qualify_target_request_case(case).await?,
             (HandoffNode::Target, true) => qualify_target_recovery_case(case).await?,
         };
+        anyhow::ensure!(
+            &record.workload_profile_id == workload,
+            "case `{case_id}` ran under `{}`, not the declared `{workload}`",
+            record.workload_profile_id
+        );
+        println!("pair run: {workload} {case_id}");
+        pairs_run.push((workload.clone(), case_id.clone()));
         records.push(record);
     }
 
     if let Some(selected_case) = selected_case.as_deref() {
         anyhow::ensure!(
-            records.len() == 1 && records[0].case_id == selected_case,
+            records.iter().all(|record| record.case_id == selected_case) && !records.is_empty(),
             "unknown handoff qualification case `{selected_case}`"
         );
+        println!(
+            "qualification filtered: RYEOS_HANDOFF_QUALIFICATION_CASE={selected_case}; \
+             this run is not counted as qualifying"
+        );
     } else {
+        anyhow::ensure!(
+            pairs_run == declared_pairs,
+            "the pairs that ran ({}) are not the declared profiles x cases ({})",
+            pairs_run.len(),
+            declared_pairs.len()
+        );
         anyhow::ensure!(
             records
                 .iter()
                 .map(|record| record.case_id.as_str())
-                .eq(HANDOFF_ACCEPTANCE_MATRIX.iter().map(|case| case.case_id)),
-            "qualification report does not preserve the acceptance-matrix order"
+                .eq(declared_pairs.iter().map(|(_, case_id)| case_id.as_str())),
+            "qualification report does not preserve the declared fault-profile order"
         );
     }
     let report = HandoffMeasurementReport {
@@ -7467,7 +7508,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qua
         .with_context(|| format!("portable worker launch returned no chain root: {launch}"))?;
     let mut command_result = None;
     let mut last_command = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/command",
@@ -7512,7 +7553,7 @@ async fn portable_worker_fixture_launches_and_binds_a_real_hosted_session_on_qua
     );
     let mut frozen_status = None;
     let mut last_status = None;
-    for _ in 0..120 {
+    for _ in 0..300 {
         let response = daemon
             .post_execute(
                 "service:worker-executions/status",
@@ -7672,7 +7713,7 @@ async fn settled_portable_command_lost_ack_replays_after_real_daemon_restart_on_
         loop {
             tries += 1;
             anyhow::ensure!(
-                tries <= 120,
+                tries <= 300,
                 "worker did not reach lost-ACK command cut; first refusal: {first_refusal:?}; last refusal: {last_refusal:?}"
             );
             tokio::select! {

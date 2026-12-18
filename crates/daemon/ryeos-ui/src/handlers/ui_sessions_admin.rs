@@ -18,23 +18,18 @@ use ryeos_executor::executor::ServiceAvailability;
 
 use crate::state::get_ui_state;
 
-const LIST_CAP: &str = "ryeos.execute.service.ui/sessions/list";
-const REVOKE_CAP: &str = "ryeos.execute.service.ui/sessions/revoke";
-
 pub const LIST_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/sessions/list",
     endpoint: "ui.sessions.list",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[LIST_CAP],
-    handler: |params, ctx, state| Box::pin(async move { list(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { list(params, ctx, state).await }),
 };
 
 pub const REVOKE_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/sessions/revoke",
     endpoint: "ui.sessions.revoke",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[REVOKE_CAP],
-    handler: |params, ctx, state| Box::pin(async move { revoke(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| Box::pin(async move { revoke(params, ctx, state).await }),
 };
 
 #[derive(Debug, Deserialize)]

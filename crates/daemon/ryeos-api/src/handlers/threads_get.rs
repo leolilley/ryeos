@@ -33,7 +33,15 @@ pub async fn handle(
 
     match thread {
         Some(view) => {
-            ctx.require_owner(view.thread.requested_by.as_deref())?;
+            ctx.require_owner(
+                &state.engine.trust_store,
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &view.thread.chain_root_id,
+                    &view.thread.thread_id,
+                )?
+                .as_ref(),
+            )?;
 
             let facets = state
                 .state_store
@@ -112,8 +120,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/get",
     endpoint: "threads.get",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

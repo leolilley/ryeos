@@ -22,11 +22,14 @@ use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::state::AppState;
+use ryeos_client_base::signature_wording::{SIGNATURE_WORDING_CONTRACT, SignatureWording};
 use ryeos_executor::executor::ServiceAvailability;
 
 pub const WORDING_CONTRACT: &str = "ryeos.ui.node_capability_wording.v1";
 pub const CONFIG_REF: &str = "config:ryeos/ui/node-capability-wording";
 const CONFIG_PATH: &str = "ryeos/ui/node-capability-wording.yaml";
+pub const SIGNATURE_CONFIG_REF: &str = "config:ryeos/ui/signature-wording";
+const SIGNATURE_CONFIG_PATH: &str = "ryeos/ui/signature-wording.yaml";
 
 /// The tones a wording entry may name.
 pub const TONES: [&str; 5] = ["none", "good", "warn", "danger", "accent"];
@@ -127,10 +130,31 @@ pub fn wording_from_config(mut value: Value) -> Result<Wording, String> {
     Ok(wording)
 }
 
+/// Add the signed signature entry to the response under `signature`, checked
+/// and stamped with its own contract.
+pub fn attach_signature_wording(response: &mut Value, config: Value) -> Result<(), String> {
+    let wording = SignatureWording::from_config(config)?;
+    let mut signature = serde_json::to_value(&wording).map_err(|error| error.to_string())?;
+    if let Some(object) = signature.as_object_mut() {
+        object.insert("schema_version".into(), json!(SIGNATURE_WORDING_CONTRACT));
+    }
+    if let Some(object) = response.as_object_mut() {
+        object.insert("signature".into(), signature);
+    }
+    Ok(())
+}
+
 /// Resolve and verify the signed wording.
 pub fn load_wording(state: &AppState) -> Result<Value> {
     let value = super::ui_attention::load_signed_config(state, CONFIG_PATH, CONFIG_REF)?;
-    Ok(response_from_config(value).map_err(HandlerError::Internal)?)
+    let mut response = response_from_config(value).map_err(HandlerError::Internal)?;
+    let signature = super::ui_attention::load_signed_config(
+        state,
+        SIGNATURE_CONFIG_PATH,
+        SIGNATURE_CONFIG_REF,
+    )?;
+    attach_signature_wording(&mut response, signature).map_err(HandlerError::Internal)?;
+    Ok(response)
 }
 
 pub async fn handle_wording(
@@ -148,8 +172,9 @@ pub const WORDING_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:ui/ryeos-ui/node/capabilities/wording",
     endpoint: "ui.ryeos.node.capabilities.wording",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| Box::pin(async move { handle_wording(params, ctx, state).await }),
+    handler: |params, ctx, _proof, state| {
+        Box::pin(async move { handle_wording(params, ctx, state).await })
+    },
 };
 
 #[cfg(test)]
@@ -169,6 +194,31 @@ mod tests {
         assert_eq!(
             response["isolation_modes"]["disabled"]["label"],
             "Trusted, not contained"
+        );
+    }
+
+    #[test]
+    fn the_signature_entry_is_served_as_read_and_a_changed_entry_changes_it() {
+        let path = ryeos_engine::test_support::workspace_root()
+            .join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/signature-wording.yaml");
+        let config: Value = serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut response = response_from_config(shipped()).unwrap();
+        attach_signature_wording(&mut response, config.clone()).unwrap();
+        assert_eq!(
+            response["signature"]["schema_version"],
+            SIGNATURE_WORDING_CONTRACT
+        );
+        assert_eq!(
+            response["signature"]["signed_by_key"]["label"],
+            config["signed_by_key"]["label"]
+        );
+        let mut changed = config;
+        changed["signed_by_key"]["label"] = json!("signed with key {fingerprint}");
+        let mut again = response_from_config(shipped()).unwrap();
+        attach_signature_wording(&mut again, changed).unwrap();
+        assert_eq!(
+            again["signature"]["signed_by_key"]["label"],
+            "signed with key {fingerprint}"
         );
     }
 

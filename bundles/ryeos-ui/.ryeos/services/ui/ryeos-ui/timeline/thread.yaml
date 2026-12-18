@@ -1,10 +1,14 @@
-# ryeos:signed:2026-12-01T23:40:13Z:b4580c48eaa4b581137b1a9e656e348e9379a6e2a65967977fddb5a70b09e91e:sZZ8n7MOIbppJIvCIlqIh5iJywAFNl6pIDdYA9UiMAt6MpI6Y4Jz+/RIC57GbGvw2eWqgVVBuCkPACrCI8fiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:3b4b6f7e43c1bce83968c7b4b1a44caf460776aba78c28b5c39dc8487812f2e4:OhF3zBCHXeCnwDYkR8FdqfWBtY1w7Z5k6B3q3aZiaaCJF0uktqzdmCplF2kdJ1hpFEM3U5q+VZsIQVI0Bs6cDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/timeline/thread"]
 name: ryeos-ui/timeline/thread
 version: "1.0.0"
 description: A chain's events folded into timeline items by a signed definition, windowed to the most recent items for an authorized chain.
 endpoint: ui.ryeos.timeline.thread
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: chain_root_id
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:28Z:6776550aecba00ccf5a935f09e31fbd20887b2cc2ad6ceb33c02fb612c8b0f22:wymaUHOmDh5UhPnSqeN4EVPkvMnT1xToBI7lF+YS75AmUL/nEmJCw3AJm6hiHfCYeQhKGXtW4XtWVNJOB2rgDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-14T19:29:34Z:241dc86b63a57f8d7a6390f5c5f3730443cbe85e71f2fa62a142f81c0498c1e1:fd8Ip8ZnUxlMAVwowQ04KGW7O5lpacubfrheqI8Z2Jr+HwGU8C0kJbtGMWRiHG4pCXs0t8ZY4Gul42HSDIBqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Repository capture intent, composed with the target's signed node patterns.
 # Git ignores are not snapshot authority. Keep source and the public developer
 # signing fixture, but never send local artifacts or nested worktrees as source.
@@ -41,6 +41,9 @@ exclusions:
   - "/bundles/claude-code/.ryeos/bin/"
   - "/bundles/claude-code/.ryeos/objects/"
   - "/bundles/claude-code/.ryeos/refs/"
+  - "/bundles/clients/.ryeos/bin/"
+  - "/bundles/clients/.ryeos/objects/"
+  - "/bundles/clients/.ryeos/refs/"
   - "/bundles/codex/.ryeos/bin/"
   - "/bundles/codex/.ryeos/objects/"
   - "/bundles/codex/.ryeos/refs/"

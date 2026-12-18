@@ -177,7 +177,7 @@ pub(super) fn prepare_for_dedicated_boot(
     }
     for capability in &effective_caps {
         require_capability("calling operator", &ingress.scopes, capability, state)?;
-        require_capability(
+        require_listed_capability(
             "current target operator grant",
             &current_operator.scopes,
             capability,
@@ -189,7 +189,7 @@ pub(super) fn prepare_for_dedicated_boot(
             capability,
             state,
         )?;
-        require_capability(
+        require_listed_capability(
             "node workload-client policy",
             &node_policy.delegation_cap_ceiling,
             capability,
@@ -480,6 +480,24 @@ fn require_capability(
 ) -> Result<()> {
     state
         .authorizer
+        .check_thread(
+            &ryeos_runtime::grant_check::ThreadCaps::from_minted(grants),
+            &AuthorizationPolicy::require(required),
+        )
+        .map(|_| ())
+        .map_err(|error| anyhow!("{label} does not authorize `{required}`: {error}"))
+}
+
+/// A capability list that is not a thread's own sealed list: the current
+/// target operator's grant and the node's workload-client policy ceiling.
+fn require_listed_capability(
+    label: &str,
+    grants: &[String],
+    required: &str,
+    state: &AppState,
+) -> Result<()> {
+    state
+        .authorizer
         .authorize(grants, &AuthorizationPolicy::require(required))
         .map_err(|error| anyhow!("{label} does not authorize `{required}`: {error}"))
 }
@@ -511,6 +529,7 @@ fn present_admitted_executions(
     let context = ryeos_executor::executor::ExecutionContext {
         principal_fingerprint: owner.to_owned(),
         caller_scopes: scopes.to_vec(),
+        caller_grant: None,
         engine: provenance.request_engine().clone(),
         requested_call: None,
         // A validate-only presentation of what a worker may launch; no
@@ -1528,6 +1547,10 @@ mod tests {
             activation: ryeos_app::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-test",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-test",
         })
         .unwrap();

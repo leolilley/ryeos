@@ -397,7 +397,7 @@ fn resolve_compiled_ui_session(
     let caller_matches = if ctx.verified {
         ctx.fingerprint == session.principal_id
     } else {
-        ctx.fingerprint.strip_prefix("session:") == Some(session_id)
+        ctx.browser_session_id() == Some(session_id)
     };
     if !caller_matches
         || dispatch.attachment.compiled_binding.binding.principal_id != session.principal_id
@@ -419,7 +419,14 @@ fn resolve_compiled_ui_session(
 
 pub enum SeatCaller {
     Attachment(std::sync::Arc<AdmittedBindingAttachment>),
-    Operator { principal_id: String },
+    /// A signed direct caller. The service gate has judged its capability
+    /// and the owner of what it names before the handler runs.
+    Direct {
+        principal_id: String,
+        /// The gate admitted the call at scope any: its reads reach every
+        /// owner's records, not only the caller identity's.
+        every_owner: bool,
+    },
 }
 
 impl SeatCaller {
@@ -429,7 +436,36 @@ impl SeatCaller {
     pub fn principal_id(&self) -> &str {
         match self {
             Self::Attachment(attachment) => &attachment.compiled_binding.binding.principal_id,
-            Self::Operator { principal_id } => principal_id,
+            Self::Direct { principal_id, .. } => principal_id,
+        }
+    }
+
+    /// The identity the key this seat acts as acts for on this node now,
+    /// refused typed by cause as for any caller: a node that cannot resolve
+    /// owners answers 503, a key that acts for no identity 403.
+    pub fn require_identity(
+        &self,
+        state: &AppState,
+    ) -> Result<ryeos_state::principal_id::PrincipalId, HandlerError> {
+        ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            self.principal_id(),
+        )
+    }
+
+    /// The owner a list of the caller's records is filtered to: `None` when
+    /// the gate admitted the call at scope any (every owner's records),
+    /// else the caller's own identity. The one list filter of the seat
+    /// services; no handler filters by owner any other way.
+    pub fn list_owner(
+        &self,
+        state: &AppState,
+    ) -> Result<Option<ryeos_state::principal_id::PrincipalId>, HandlerError> {
+        match self {
+            Self::Direct {
+                every_owner: true, ..
+            } => Ok(None),
+            _ => self.require_identity(state).map(Some),
         }
     }
 
@@ -465,6 +501,8 @@ pub fn seat_thread_reader(
 
 /// Require the verified principal restored by signed execution or compiled
 /// binding dispatch. Raw browser-session principals are deliberately refused.
+/// A signed direct caller is not tested for being the operator: the service
+/// gate has already judged its capability and the owner of what it names.
 pub fn require_seat_caller(
     ctx: &HandlerContext,
     state: &AppState,
@@ -472,7 +510,7 @@ pub fn require_seat_caller(
     if let Some(attachment) = compiled_ui_attachment() {
         return Ok(SeatCaller::Attachment(attachment));
     }
-    if let Some(session_id) = ctx.fingerprint.strip_prefix("session:") {
+    if let Some(session_id) = ctx.browser_session_id() {
         let valid = get_ui_state(state)
             .ok_or_else(|| HandlerError::Internal("UiState not set".into()))?
             .browser_sessions
@@ -484,12 +522,10 @@ pub fn require_seat_caller(
             "session expired or invalid".into()
         }));
     }
-    let fingerprint = ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
-    // Admission answers with the bare key fingerprint; durable owners, thread
-    // subjects and compiled bindings all name principals in `fp:` form.
-    Ok(SeatCaller::Operator {
-        principal_id: format!("fp:{fingerprint}"),
+    ctx.require_verified()?;
+    Ok(SeatCaller::Direct {
+        principal_id: ctx.fingerprint.clone(),
+        every_owner: ctx.gate_reaches_every_owner(),
     })
 }
 
@@ -513,7 +549,7 @@ pub fn require_local_operator_seat(
         }),
     };
     match caller {
-        SeatCaller::Operator { .. } => {
+        SeatCaller::Direct { .. } => {
             ryeos_app::operator_authority::require_local_configured_operator(state, ctx)
                 .map(|_| ())
                 .map_err(|_| refusal())
@@ -579,6 +615,7 @@ mod tests {
                     attenuated: Vec::new(),
                     art: Default::default(),
                     project_source_ceiling_digest: String::new(),
+                    forms: Default::default(),
                 },
             }),
             presentation:
@@ -670,12 +707,14 @@ mod tests {
         // A signed caller that is not the configured local operator is refused.
         let stranger =
             HandlerContext::new("fp:".to_string() + &"ab".repeat(32), vec!["*".into()], true);
-        let signed = SeatCaller::Operator {
+        let signed = SeatCaller::Direct {
             principal_id: stranger.fingerprint.clone(),
+            every_owner: false,
         };
         assert!(require_local_operator_seat(&signed, &stranger, &state).is_err());
-        let signed_operator = SeatCaller::Operator {
+        let signed_operator = SeatCaller::Direct {
             principal_id: operator_principal,
+            every_owner: false,
         };
         require_local_operator_seat(&signed_operator, &operator_ctx, &state)
             .expect("the configured operator passes as a signed caller");
@@ -782,6 +821,12 @@ mod tests {
         assert!(resolve_compiled_ui_session(&ctx, &store).is_err());
     }
 
+    /// The context the session verifier hands a handler for a live cookie.
+    fn session_context(session_id: &str) -> HandlerContext {
+        crate::invokers::browser_session_invocation::session_route_principal(session_id, None, &[])
+            .handler_context()
+    }
+
     #[tokio::test]
     async fn browser_session_association_refuses_foreign_callers_and_attachments() {
         let store = crate::browser_session::BrowserSessionStore::new();
@@ -795,17 +840,18 @@ mod tests {
         with_compiled_ui_session(&session, retained.clone(), None, async {
             let foreign = HandlerContext::new("another-principal".into(), vec!["*".into()], true);
             assert!(resolve_compiled_ui_session(&foreign, &store).is_err());
-            let other_cookie = HandlerContext::new(
-                format!("session:{}", other.session_id),
-                vec!["*".into()],
-                false,
-            );
+            let other_cookie = session_context(&other.session_id);
             assert!(resolve_compiled_ui_session(&other_cookie, &store).is_err());
             let unsigned_principal =
                 HandlerContext::new(session.principal_id.clone(), vec!["*".into()], false);
             assert!(resolve_compiled_ui_session(&unsigned_principal, &store).is_err());
-            let exact_cookie =
+            let lookalike =
                 HandlerContext::new(format!("session:{}", session.session_id), vec![], false);
+            assert!(
+                resolve_compiled_ui_session(&lookalike, &store).is_err(),
+                "a principal string alone is not the session"
+            );
+            let exact_cookie = session_context(&session.session_id);
             assert!(resolve_compiled_ui_session(&exact_cookie, &store).is_ok());
         })
         .await;

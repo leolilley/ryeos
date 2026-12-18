@@ -494,6 +494,27 @@ mod tests {
             &operator,
         );
         std::fs::create_dir_all(runtime.state()).unwrap();
+        // The operator holds the grant genesis gives a first holder.
+        let directory = crate::offline_operation::envelope::authorized_keys_dir(root.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        crate::init::genesis::write_genesis_grant(
+            &directory,
+            &operator.verifying_key(),
+            &crate::init::genesis::first_holder_content(
+                &ryeos_node_runtime::operator_identity::test_support::holder_identity(
+                    root.path(),
+                    &operator.verifying_key(),
+                ),
+                "full",
+                None,
+            ),
+            Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
+            &ryeos_node_runtime::grant_body::test_identity(),
+            node.signing_key(),
+            "2026-01-01T00:00:00Z",
+            None,
+        )
+        .unwrap();
         Fixture {
             root,
             node,
@@ -566,9 +587,7 @@ mod tests {
                 &directory,
                 &fp,
                 &encoded,
-                &scopes,
-                "remote operator",
-                "test",
+                &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
                 "2026-01-01T00:00:00Z",
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &self.node,
@@ -724,9 +743,7 @@ mod tests {
                 &directory,
                 &fp,
                 &encoded,
-                &scopes,
-                "remote operator",
-                "test",
+                &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
                 "2026-01-01T00:00:00Z",
                 &ryeos_node_runtime::identity::GrantTerms::for_tests(),
                 &fx.node,

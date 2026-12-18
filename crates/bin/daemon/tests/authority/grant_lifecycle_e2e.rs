@@ -32,7 +32,7 @@ fn public_key_text(key: &SigningKey) -> String {
     )
 }
 
-/// Sign one request the way every RyeOS client does, naming `key_id`'s
+/// Sign one request the way every ryeos client does, naming `key_id`'s
 /// fingerprint and signing with `signer`.
 fn signed_post(
     harness: &DaemonHarness,
@@ -77,6 +77,15 @@ fn authorized_keys_dir(state_path: &Path) -> std::path::PathBuf {
     state_path.join(".ryeos/node/auth/authorized_keys")
 }
 
+/// The identity a fixture key acts for: its solo principal, as the node's
+/// resolver gives it for a key no record names.
+fn identity_of(fingerprint: &str) -> ryeos_node_runtime::identity::PrincipalId {
+    ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(fingerprint.strip_prefix("fp:").unwrap_or(fingerprint))
+        .expect("a fixture key resolves to its solo principal")
+        .principal
+}
+
 /// Write a grant for `subject` with explicit expiry, granted by `granted_by`.
 fn plant_grant(
     state_path: &Path,
@@ -91,13 +100,21 @@ fn plant_grant(
         &authorized_keys_dir(state_path),
         &fingerprint(subject),
         &public_key_text(subject)["ed25519:".len()..],
-        &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
-        "lifecycle-fixture",
-        &granter,
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            identity_of(&fingerprint(subject)),
+            "lifecycle-fixture",
+            &scopes.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(),
+        ),
         "2026-01-01T00:00:00Z",
         &GrantTerms {
             expires_at,
             authorized_by: AuthorizedBy::principal_request(&granter, None),
+            // Passed on by the granter's identity: it stands while the
+            // granter's own grant on the node holds what it gives.
+            issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                identity_of(&fingerprint(granted_by)),
+                &granter,
+            ),
         },
         &fixture.node,
     )?;

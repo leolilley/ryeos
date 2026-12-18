@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-01T23:40:13Z:369475f05437d262a454d4721745a893e1298083fc3e9bc84ce521c1f639f797:qj/T91EnN7ChXqHmtRE09UljD6nO5rg/4wAWBCo2ffjKyzkoFPvFELF9QAhFU+GzXU6vFAvkfPvImFTAhwvcCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:f3add211458e811c1f60ed316e8de1e6e1d717836dbf86d3b3e6807c737c43ea:HJl+Gkt8bEOETYPFZrMg54bKfyhS8xoidOc0bDt3rV9DesfolLwv9ILl1YCU4dYeHTPB2mQsp+JIrWKDv36GCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/activity"]
 name: ryeos-ui/node/activity
 version: "1.0.0"
 description: >-
@@ -7,7 +8,9 @@ description: >-
   authenticated recent events with explicit coverage. Counts are not node-wide
   totals; scoped signed usage accounting is reported unavailable.
 endpoint: ui.ryeos.node.activity
-class: owner_filtered
+owner:
+  record_kind: thread
+  of: caller
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T22:25:20Z:63e5501d6bc870fddb99d26b587212759bb0605f423fb577bd8207a223cf8553:yL4tuqVfDvCpX4I3/aHqUIZa96ar+/qRkkwE9BsKuwBvKHSdh6FZTaD/DlxwD7aWUiVbONlsqg/rshqBhB/9AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:11:11Z:12d2fac9a3dc8cd7547093e2b848911f332bcedce6ffcfa1972380d8e45f9ced:dZ3xpqI4uxpPvG1ObolcnJRiUja9c9SVLupLm40PNyHLuP2WlU6f84Dhbycm6Sx1GrU/GEXARHK1L27cuofnBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [remote, operations, trust, security, networking]
@@ -74,7 +74,7 @@ A principal that has no grant on the remote yet is admitted with a
    band.
 
    ```bash
-   ryeos admission-token --class remote_principal --membership-class guest \
+   ryeos admission-token --class remote_principal --role guest \
      --origin-site-id "site:home" --scopes "ryeos.execute.service.remote/run,ryeos.execute.service.vault/list"
    ```
 
@@ -233,7 +233,7 @@ principal's grant ends all of them, and `not_after` bounds the rest.
    ```bash
    ryeos admission-token \
      --class remote_node \
-     --membership-class guest \
+     --role guest \
      --label "dev-machine" \
      --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
      --ttl-secs 600
@@ -414,7 +414,7 @@ ryeos remote-descriptor \
   --capabilities "remote-execute,bundle-install"
 ```
 
-The exported descriptor (version 2) is signed with the node key it pins. The
+The exported descriptor (version 3) is signed with the node key it pins. The
 signature proves the producer held that key and makes the bound name, URL,
 site ID and vault fingerprint tamper-evident; it does not replace checking the
 fingerprint with the remote operator out of band. Version 1 descriptors are
@@ -429,9 +429,9 @@ authority model does not depend on that distribution channel. The caller
 still verifies the descriptor against the live node identity during
 `remote configure --descriptor`.
 
-A version 2 descriptor always carries the node's site (`site_id`) and vault
+A version 3 descriptor always carries the node's site (`site_id`) and vault
 fingerprint (`vault_fingerprint`), and may carry its signed ingest-ignore rules
-(`ingest_ignore`) and a `url`. All of them are covered by the node signature.
+(`ingest_ignore`) and a `url`, plus when it was issued (`issued_at`), the protocol versions the node speaks (`protocol_versions`) and the keyless lanes it serves (`serves`). All of them are covered by the node signature.
 With them a node can pin the remote without contacting it:
 
 ```bash
@@ -442,7 +442,8 @@ ryeos remote pin origin --descriptor ./origin.remote.yaml
 pin record under `.ryeos/node/remotes/` from the descriptor alone (`pin_source:
 descriptor_without_contact`). The descriptor is the trust anchor, so it must
 reach the pinning node through a channel its operator trusts. A version 1 or
-unsigned descriptor is refused with `remote_descriptor_unsigned`. One without
+unsigned descriptor is refused with `remote_descriptor_unsigned`, and a version 2
+one with `remote_descriptor_malformed`. One without
 ingest rules pins a remote this node never pushes to: push, execute and project
 sync to it refuse with `remote_ingest_rules_missing` until `remote
 configure` (or a pin with the rules) replaces the entry.
@@ -584,7 +585,7 @@ ryeos remote-descriptor \
 
 ryeos admission-token \
   --class remote_node \
-  --membership-class guest \
+  --role guest \
   --label "dev-machine" \
   --scopes "ryeos.execute.service.objects/has,ryeos.execute.service.objects/put,ryeos.execute.service.objects/get,ryeos.execute.service.system/push-head" \
   --ttl-secs 600

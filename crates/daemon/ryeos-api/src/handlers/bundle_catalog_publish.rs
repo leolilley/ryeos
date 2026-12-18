@@ -51,8 +51,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle-catalog/publish",
     endpoint: "bundle-catalog.publish",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &["ryeos.execute.service.bundle-catalog/publish"],
-    handler: |params, context, state| {
+    handler: |params, context, _proof, state| {
         Box::pin(async move {
             let request = crate::handler_error::parse_request(params)?;
             handle(request, context, state).await

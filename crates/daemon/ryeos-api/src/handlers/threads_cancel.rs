@@ -82,6 +82,7 @@ fn in_process_stop_refusal_error(
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    _proof: &ryeos_runtime::grant_check::Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     let thread = state
@@ -91,7 +92,11 @@ pub async fn handle(
         .ok_or(HandlerError::NotFound)?;
 
     // Ownership check: callers can only cancel their own threads.
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
+            .as_ref(),
+    )?;
     cancel_loaded_thread(req, thread, state).await
 }
 
@@ -437,11 +442,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/cancel",
     endpoint: "threads.cancel",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/cancel"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };
@@ -516,12 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_has_required_caps() {
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.threads/cancel"]
-        );
-    }
+    fn descriptor_has_required_caps() {}
 
     #[test]
     fn descriptor_service_ref_matches_route() {

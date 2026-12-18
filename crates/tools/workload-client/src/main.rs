@@ -1,4 +1,4 @@
-//! Restricted workload-local RyeOS client.
+//! Restricted workload-local ryeos client.
 //!
 //! This artifact is staged as `ryeos` only inside an admitted worker
 //! realization. It deliberately has no ordinary CLI dispatcher, app-root

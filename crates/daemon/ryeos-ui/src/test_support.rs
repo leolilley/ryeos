@@ -209,17 +209,21 @@ pub fn register_operator_checkout(
     identity
 }
 
-/// The host folders registered in the verified non-operator fixture
-/// principal's private registry.
-pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
-    let principal = test_member_principal();
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+/// The operator's own store: a seat bound to the operator key reads and
+/// writes the local registry, not a hosted principal's.
+async fn operator_seat_store(state: &AppState) -> ryeos_app::principal::LockedPrincipalStore {
+    ryeos_app::principal::PrincipalStore::locked_principal(
         &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+        ryeos_app::principal::LOCAL_PRINCIPAL_ID,
+    )
+    .await
+    .unwrap()
+}
+
+/// The host folders registered in the registry a
+/// [`live_shipped_presentation`] seat reads: the operator's own.
+pub async fn seat_registered_roots(state: &AppState) -> Vec<String> {
+    let store = operator_seat_store(state).await;
     let projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     projects
@@ -229,19 +233,11 @@ pub async fn non_operator_registered_roots(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-/// Append `project_root` to the verified non-operator fixture principal's
-/// private registry and return its local id. Seat registration through `projects/add` is a
-/// local-operator act, so a non-operator fixture seeds its registry here.
+/// Append `project_root` to the registry a [`live_shipped_presentation`]
+/// seat reads, the operator's own, and return its local id.
 pub async fn add_fixture_project(state: &AppState, project_root: &std::path::Path) -> String {
-    let principal = test_member_principal();
     let project_root = project_root.canonicalize().unwrap();
-    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
-        &state.config.app_root,
-        &state.engine.trust_store,
-    );
-    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, &principal)
-        .await
-        .unwrap();
+    let store = operator_seat_store(state).await;
     let mut projects: crate::handlers::ui_projects::ProjectsFile =
         store.load_yaml(&store.paths().projects_config()).unwrap();
     let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
@@ -320,9 +316,11 @@ pub async fn live_shipped_operator_seat_in_project(
     claim_minted_presentation(state, &minted).await
 }
 
-/// A projectless presentation under the shipped shared Config, for a verified
-/// non-operator principal. Its dialogs carry the real project registry
-/// affordances, and nothing in it names a project.
+/// A projectless presentation under the shipped shared Config, on a hosted-lane
+/// seat of the operator's key: only the operator opens a Surface, and a
+/// hosted-lane seat is not the operator's own, so operator-only acts are
+/// refused to it. Its dialogs carry the real project registry affordances,
+/// and nothing in it names a project.
 pub async fn live_shipped_presentation(
     state: &AppState,
 ) -> (
@@ -331,16 +329,17 @@ pub async fn live_shipped_presentation(
     ryeos_client_base::ui::UiPresentationProducer,
     crate::browser_session::BindingAttachmentCoordinate,
 ) {
-    let principal = test_member_principal();
+    let operator = operator_launch_context(state);
+    let principal = operator.fingerprint.clone();
     let minted = crate::handlers::ui_launch_mint::handle(
         crate::handlers::ui_launch_mint::Request {
             ui_binding_contract_revision: crate::UI_BINDING_CONTRACT_REVISION.into(),
             root_ref: "config:ryeos/ui/presentation".into(),
             project_path: None,
-            user_principal_id: Some(principal.clone()),
+            user_principal_id: Some(principal),
             scopes: None,
         },
-        ryeos_app::handler_context::HandlerContext::new(principal, vec!["*".into()], true),
+        operator,
         Arc::new(state.clone()),
     )
     .await
@@ -410,14 +409,16 @@ async fn claim_presentation_in_session(
     let mut request = serde_json::to_value(root).unwrap();
     request["action"] = serde_json::json!("prepare");
     request["creation_request_id"] = serde_json::json!(uuid::Uuid::new_v4().to_string());
-    let prepared = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let prepared = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         request,
         ctx.clone(),
         Arc::new(state.clone()),
     )
     .await
     .expect("prepare independently owned presentation");
-    let observed = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let observed = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         serde_json::json!({
             "action":"observe", "presentation_id":prepared["presentation_id"],
             "thread_id":prepared["thread_id"], "chain_root_id":prepared["chain_root_id"]
@@ -442,7 +443,8 @@ async fn claim_presentation_in_session(
     claim
         .assign_identity()
         .expect("derive exact control intent");
-    let claimed = (crate::handlers::ui_seat::OPEN_DESCRIPTOR.handler)(
+    let claimed = ryeos_app::state::test_support::call_service(
+        &crate::handlers::ui_seat::OPEN_DESCRIPTOR,
         serde_json::to_value(claim).unwrap(),
         ctx.clone(),
         Arc::new(state.clone()),
@@ -574,6 +576,7 @@ pub fn launch_context(
                 attenuated: Vec::new(),
                 art: BTreeMap::new(),
                 project_source_ceiling_digest: String::new(),
+                forms: Default::default(),
             },
         }),
         presentation:
@@ -680,7 +683,7 @@ fn test_node_policy(
                 ),
                 Arc::new(
                     ryeos_node_runtime::node_policy::sections::ui_browser_sessions::UiBrowserSessionPolicy {
-                        schema: 6,
+                        schema: 7,
                         session_ttl_secs: 28800,
                         session_idle_secs: 3600,
                         launch_token_ttl_secs: 60,
@@ -703,6 +706,7 @@ fn test_node_policy(
                             max_replay_frame_bytes: 4194304,
                         },
                         public_origin,
+                        frame_ancestors: Vec::new(),
                     },
                 ),
                 seat_reads,
@@ -769,7 +773,6 @@ pub fn set_seat_reads(state: &mut AppState, body: &serde_json::Value) {
         )
         .expect("test read_disclosure policy parses");
     state.node_policy = test_node_policy(None, record);
-    with_test_seat_class(state);
 }
 
 /// The default test state with the browser-session policy's public origin set.
@@ -779,7 +782,6 @@ pub fn build_test_state_with_public_origin(
     let (tmp, store, mut state) = build_test_state();
     state.node_policy =
         test_node_policy(Some(public_origin.to_owned()), shipped_seat_reads_record());
-    with_test_seat_class(&mut state);
     (tmp, store, state)
 }
 
@@ -852,10 +854,20 @@ pub fn build_test_state() -> (tempfile::TempDir, TestStateStore, AppState) {
     )
 }
 
-/// Build an AppState backed by the live workspace core + standard + RyeOS UI bundles.
+/// Build an AppState backed by the live workspace core + standard + ryeos UI bundles.
 /// Suitable for happy-path topology/session tests that need real kind schemas,
 /// verified item resolution, and effective-item composition.
 pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStore, AppState) {
+    build_test_state_with_live_bundles_and(|_| {})
+}
+
+/// [`build_test_state_with_live_bundles`] with `configure` applied to the
+/// engine before any service takes a handle to it, so a test that needs a
+/// different trust store (a second operator signer, say) gets one engine
+/// generation throughout.
+pub fn build_test_state_with_live_bundles_and(
+    configure: impl FnOnce(&mut ryeos_engine::engine::Engine),
+) -> (tempfile::TempDir, TestStateStore, AppState) {
     let tmpdir = tempfile::TempDir::new().unwrap();
     let native = NativeTestState::open(tmpdir.path()).expect("open native test state");
     let state_store = Arc::clone(native.store());
@@ -863,7 +875,9 @@ pub fn build_test_state_with_live_bundles() -> (tempfile::TempDir, TestStateStor
     let (config, identity, write_barrier) = node.into_parts();
     let fixture_bundle = tmpdir.path().join(FIXTURE_BUNDLE_DIR);
     std::fs::create_dir_all(fixture_bundle.join(".ryeos")).expect("create fixture bundle root");
-    let engine = Arc::new(build_live_bundle_engine(fixture_bundle));
+    let mut engine = build_live_bundle_engine(fixture_bundle);
+    configure(&mut engine);
+    let engine = Arc::new(engine);
     // The seat profile comes from the signed surface kind, exactly as on a
     // node: nothing is injected here.
     let kind_profiles = Arc::new(ryeos_app::kind_profiles::KindProfileRegistry::build(Some(
@@ -1042,6 +1056,7 @@ fn build_app_state(
         extensions: {
             let ext = ryeos_app::extension_state::ExtensionState::new();
             ext.insert(std::sync::Arc::new(crate::UiState::new()));
+            ext.insert(Arc::new(ryeos_api::owner_resolvers::registry()));
             Arc::new(ext)
         },
         write_barrier: Arc::new(write_barrier),
@@ -1087,39 +1102,9 @@ fn build_app_state(
         scoped_producer_processes: Arc::new(Default::default()),
         qualification_workspace_custody: Arc::new(Default::default()),
     };
-    let mut state = state;
-    with_test_seat_class(&mut state);
     admit_test_member(&state);
 
     (tmpdir, store_owner, state)
-}
-
-/// The membership class every test state declares: it names each shipped
-/// Surface, so a test seat for [`test_member_principal`] opens what an
-/// operator seat opens. A test about the session policy itself declares its
-/// own classes.
-pub const TEST_SEAT_CLASS: &str = "test-seat";
-
-const SHIPPED_SURFACES: &[&str] = &[
-    "surface:ryeos/ui/assistant",
-    "surface:ryeos/ui/assistant-observe",
-    "surface:ryeos/ui/base",
-    "surface:ryeos/ui/base-observe",
-    "surface:ryeos/ui/lens",
-    "surface:ryeos/ui/lens-observe",
-    "surface:ryeos/ui/member-home",
-    "surface:ryeos/ui/node",
-    "surface:ryeos/ui/project",
-    "surface:ryeos/ui/thread",
-    "surface:ryeos/ui/thread-crystal",
-    "surface:ryeos/ui/workbench",
-];
-
-fn with_test_seat_class(state: &mut AppState) {
-    ryeos_api::test_support::set_membership_classes_with_surfaces(
-        state,
-        &[(TEST_SEAT_CLASS, &["ryeos.fetch.item.*"], SHIPPED_SURFACES)],
-    );
 }
 
 /// The key of the test state's non-operator member.
@@ -1128,7 +1113,7 @@ pub fn test_member_key() -> lillux::crypto::SigningKey {
 }
 
 /// The principal id of the test state's non-operator member: a key admitted
-/// into [`TEST_SEAT_CLASS`] the way an admission-token claim admits one.
+/// the way an admission-token claim admits one, holding nothing.
 pub fn test_member_principal() -> String {
     format!(
         "fp:{}",
@@ -1136,19 +1121,8 @@ pub fn test_member_principal() -> String {
     )
 }
 
-/// A further non-operator key, from `seed`, admitted into
-/// [`TEST_SEAT_CLASS`]. Returns its principal id.
-pub fn admitted_member(state: &AppState, seed: u8) -> String {
-    ryeos_api::test_support::admit_key_into_class(
-        state,
-        &lillux::crypto::SigningKey::from_bytes(&[seed; 32]),
-        TEST_SEAT_CLASS,
-        &[],
-    )
-}
-
 fn admit_test_member(state: &AppState) {
-    ryeos_api::test_support::admit_key_into_class(state, &test_member_key(), TEST_SEAT_CLASS, &[]);
+    ryeos_api::test_support::admit_key(state, &test_member_key(), &[]);
 }
 
 fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
@@ -1172,6 +1146,7 @@ fn test_ui_routes() -> Vec<ryeos_engine::route_raw::RawRouteSpec> {
             status: None,
             content_type: None,
             body_b64: None,
+            frame_policy: false,
         },
         execute: None,
         request: RawRequest {
@@ -1218,4 +1193,74 @@ where
 {
     crate::seat_auth::with_compiled_ui_source_session(session, attachment, None, false, future)
         .await
+}
+
+/// The context the session verifier hands a handler for the live cookie of
+/// `session_id`, holding `scopes`. A `session:` principal string alone is not
+/// a browser session: the session id travels in the minted grant.
+pub fn session_handler_context(
+    session_id: &str,
+    scopes: Vec<String>,
+) -> ryeos_app::handler_context::HandlerContext {
+    let mut principal =
+        crate::invokers::browser_session_invocation::session_route_principal(session_id, None, &[]);
+    principal.scopes = scopes;
+    principal.handler_context()
+}
+
+/// Call a seat service as a compiled binding dispatches it: the binding
+/// holds `ryeos.execute.service.<ref>` for every service its sources and
+/// affordances name, so the seat's context carries the called service's
+/// capability before the gate judges it. A service whose owner is the
+/// project its request names has that field filled with the seat's bound
+/// project, as the dispatch fills it, when the call runs inside a compiled
+/// attachment.
+pub fn call_seat_service(
+    descriptor: &ryeos_app::service_registry::ServiceDescriptor,
+    params: serde_json::Value,
+    mut ctx: ryeos_app::handler_context::HandlerContext,
+    state: Arc<AppState>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>>
+{
+    let capability = format!(
+        "ryeos.execute.service.{}",
+        descriptor.service_ref.trim_start_matches("service:")
+    );
+    if !ctx.scopes.contains(&capability) {
+        ctx.scopes.push(capability);
+    }
+    let descriptor = *descriptor;
+    let reads_named_project = crate::seat_project_field::reads_named_project(
+        &shipped_service_metadata(descriptor.service_ref),
+    );
+    Box::pin(async move {
+        let mut params = params;
+        if reads_named_project && let Some(attachment) = crate::seat_auth::compiled_ui_attachment()
+        {
+            crate::seat_project_field::fill_seat_project(
+                &mut params,
+                crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+            )?;
+        }
+        ryeos_app::state::test_support::call_service(&descriptor, params, ctx, state).await
+    })
+}
+
+/// The top-level fields of a shipped service item, read from its own file
+/// in the workspace's bundles.
+fn shipped_service_metadata(
+    service_ref: &str,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let relative = format!(
+        ".ryeos/services/{}.yaml",
+        service_ref.trim_start_matches("service:")
+    );
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let path = std::fs::read_dir(&bundles)
+        .expect("the workspace's bundles")
+        .map(|entry| entry.expect("a bundle").path().join(&relative))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("no shipped service item for {service_ref}"));
+    serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read the item"))
+        .expect("parse the item")
 }

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T21:12:47Z:4dbb20e634390c9591a8e6ded4ca4f126fc1c94fe0034de45facefbe21d91dbc:rZuL4fFPtDFWFOUd3yDJa6f7HLGUbORd7d63tCe66RSLpZowhJuWd9QNGQqVh1gWKHMJhTa5IHpi98NEHsg1CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:d7e4a4a39cb78c1373a3b40530c8f9090a483eaa96030ddfbc9cb8548f7742a2:iKoUlbRbuL7+Lh+gsQSm5urZTIUcI348W4yNNk7T/mv46YFSscT5iUTOJjXvMhRGQVJcPhwq7iD08i9/e26fCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: externally-fenced-worker-runtime
@@ -111,7 +111,7 @@ source node's private authority.
 The adapter reconciles a durable mutation intent and returns an exact observed
 placement occurrence. The source first pushes the project to the target, which
 prepares and signs exact launch admission without starting a worker or
-contacting the model provider. The controller verifies the prepared capsule,
+contacting the model provider. The controller verifies the prepared admitted launch capsule,
 exact program, retained session protocol, target key, and authenticated boot,
 then composes and issues a one-use lifecycle admission grant from the protected
 adapter evidence. The grant binds the adapter and binding generation,

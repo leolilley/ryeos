@@ -1,7 +1,8 @@
-# ryeos:signed:2026-12-01T23:40:11Z:3b041bb47abe7df3763972b2fc6883a09bbf11482562c55d16cdcdf1a81f6cc2:hFhZraqtm6HVblM+I21B7zky8BFcHjti5jBV16P1Gd9aS39XiWIcKMts5yWZKzAJvS6En22q8qplAYsAu2qjBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-13T08:01:03Z:75dc40374333995e36eed6b8b5666979db9cf5ab5dad7c9b29a92c827d61db7a:vUPNuCiZJmDg69jjA3Atlnx3Uz3IKH1cCi0ailh9p2LYyHlB7QN6JOY4EOZoL7iRN9w171Kz197xJjvYKYnACw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.launch-product-qualification
-class: operator_only
+owner:
+  none: true
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/launch-product-qualification"]
 schema:

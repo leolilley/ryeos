@@ -1,6 +1,6 @@
 //! Node-owned subprocess isolation policy and its immutable runtime form.
 //!
-//! Production composition receives the already compiled policy from RyeOS's
+//! Production composition receives the already compiled policy from ryeos's
 //! atomic node-policy snapshot. Launch paths share the resolved runtime and
 //! never reopen a raw policy pathname at the process boundary.
 
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::canonical_ref::CanonicalRef;
-use crate::error::EngineError;
+use crate::error::{EngineError, ExecutableNotPinnedReason};
 use crate::trust::TrustStore;
 use ryeos_isolation_protocol::{
     AdapterLaunchLifecycle, AdapterLaunchRequest, AdapterWorkspaceRequest,
@@ -2589,10 +2589,13 @@ impl IsolationRuntime {
                     )
                 })
         {
-            return Err(refused(format!(
-                "admitted command source path must be absolute and normalized: {}",
-                identity.source_path.display()
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidSourcePath,
+                format!(
+                    "admitted command source path must be absolute and normalized: {}",
+                    identity.source_path.display()
+                ),
+            ));
         }
         if identity.content_hash.len() != 64
             || !identity
@@ -2600,10 +2603,13 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "admitted command has invalid SHA-256 digest `{}`",
-                identity.content_hash
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!(
+                    "admitted command has invalid SHA-256 digest `{}`",
+                    identity.content_hash
+                ),
+            ));
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -2640,11 +2646,14 @@ impl IsolationRuntime {
                     })?;
             let observed_hash = lillux::cas::sha256_hex(&content);
             if observed_hash != identity.content_hash {
-                return Err(refused(format!(
-                    "admitted command source {} failed its content check (expected {}, got {observed_hash})",
-                    identity.source_path.display(),
-                    identity.content_hash,
-                )));
+                return Err(not_pinned(
+                    ExecutableNotPinnedReason::ContentMismatch,
+                    format!(
+                        "admitted command source {} failed its content check (expected {}, got {observed_hash})",
+                        identity.source_path.display(),
+                        identity.content_hash,
+                    ),
+                ));
             }
             lillux::sealed_executable_memfd(c"ryeos-admitted-command", &content)
                 .map_err(|error| refused(format!("seal admitted command executable: {error}")))?
@@ -2697,9 +2706,10 @@ impl IsolationRuntime {
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         {
-            return Err(refused(format!(
-                "realization-member command has invalid SHA-256 digest `{expected_hash}`"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::InvalidDigest,
+                format!("realization-member command has invalid SHA-256 digest `{expected_hash}`"),
+            ));
         }
         let root = mount.source();
         let member = root
@@ -2733,9 +2743,12 @@ impl IsolationRuntime {
             .digest_regular_file_stable_exact(&observed)
             .map_err(|error| refused(format!("digest realization command member: {error}")))?;
         if observed_hash != expected_hash {
-            return Err(refused(format!(
-                "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
-            )));
+            return Err(not_pinned(
+                ExecutableNotPinnedReason::ContentMismatch,
+                format!(
+                    "realization command member failed its content check (expected {expected_hash}, got {observed_hash})"
+                ),
+            ));
         }
         let executable = member;
         let file_identity = descriptor_file_identity(&executable)?;
@@ -4276,12 +4289,7 @@ impl IsolationRuntime {
                             .ok()
                             .is_some_and(|root| canonical_command.starts_with(root))
                 });
-                if is_node_code || is_bundle_code {
-                    return Err(refused(format!(
-                        "node or bundle executable {} lacks a verified content identity",
-                        canonical_command.display()
-                    )));
-                }
+                refuse_unverified_node_code(is_node_code || is_bundle_code, &canonical_command)?;
                 // Operator/project executables such as a virtual-environment
                 // interpreter are not signed bundle material. Capture the
                 // exact opened bytes now and execute only the immutable copy.
@@ -7715,6 +7723,104 @@ fn withheld_endpoint_spellings(endpoint: &Path) -> Result<Vec<PathBuf>, EngineEr
     Ok(spellings)
 }
 
+/// The project mount a launch of this authority would carry, built by the
+/// same resolvers `apply` calls for the policy entry `{project}`: the proof's
+/// descriptor (re-verified now, as at launch) is the source handle, a read
+/// grant comes out of `resolve_readable_mounts` and is mounted read-only, and a
+/// write grant comes out of `resolve_writable_mount` and is mounted writable.
+/// A qualification probe runs a real process against it; the returned handle
+/// owns the descriptor the mount names.
+#[cfg(any(test, feature = "test-support"))]
+pub fn project_mount_for_probe(
+    proof: &ryeos_state::PinnedProjectMaterialization,
+    destination: &Path,
+    writable: bool,
+) -> Result<
+    (
+        lillux::LinuxSandboxMount,
+        lillux::InheritedDescriptorAuthority,
+    ),
+    EngineError,
+> {
+    let canonical_project = canonicalize_context_mount("project", proof.path())?;
+    if !proof.owns_path(&canonical_project).map_err(|error| {
+        refused(format!(
+            "immutable project binding cannot be checked: {error}"
+        ))
+    })? {
+        return Err(refused(
+            "immutable project proof does not own the execution input".to_string(),
+        ));
+    }
+    let handle = proof.verified_mount_descriptor().map_err(|error| {
+        refused(format!(
+            "immutable project content changed before launch: {error}"
+        ))
+    })?;
+    let namespace = MountNamespace {
+        project_destination: destination,
+        canonical_project: &canonical_project,
+        cwd_destination: destination,
+        canonical_cwd: &canonical_project,
+    };
+    let (source_handle, destination, access) = if writable {
+        let mount = resolve_writable_mount(
+            "{project}",
+            &WritableMountResolution {
+                namespace,
+                checkpoint_destination: None,
+                canonical_checkpoint_dir: None,
+                checkpoint_source_handle: None,
+                project_source_handle: Some(&handle),
+            },
+        )?
+        .ok_or_else(|| refused("a project write grant resolved to no mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            lillux::LinuxSandboxMountAccess::Writable,
+        )
+    } else {
+        let mut mounts = resolve_readable_mounts(
+            "{project}",
+            &ReadableMountResolution {
+                namespace,
+                project_source_handle: Some(&handle),
+                app_root: None,
+                app_root_authority: None,
+                app_root_destination: None,
+                daemon_socket: None,
+                requested_daemon_socket: None,
+                bundle_roots: &[],
+                verified_code_mounts: &[],
+            },
+        )?;
+        let mount = mounts
+            .pop()
+            .filter(|_| mounts.is_empty())
+            .ok_or_else(|| refused("a project read grant resolved to no one mount".to_string()))?;
+        (
+            mount.source_handle,
+            mount.destination,
+            lillux::LinuxSandboxMountAccess::ReadOnly,
+        )
+    };
+    let source_fd = source_handle
+        .inherited_descriptor()
+        .map_err(|error| refused(format!("project mount descriptor: {error}")))?;
+    // The handle owns the descriptor the mount names: the caller keeps it
+    // alive until the sandbox has been prepared.
+    Ok((
+        lillux::LinuxSandboxMount {
+            source_fd,
+            destination,
+            access,
+            layer: 20,
+        },
+        source_handle,
+    ))
+}
+
 /// Resolve one readable policy entry, refusing any mount that equals or
 /// contains a withheld daemon endpoint. A broad operator readable entry (a
 /// state directory, a runtime directory) therefore cannot hand a sandbox the
@@ -8319,6 +8425,27 @@ fn refused(reason: String) -> EngineError {
     EngineError::IsolationPolicyRefused { reason }
 }
 
+fn not_pinned(reason: ExecutableNotPinnedReason, detail: String) -> EngineError {
+    EngineError::ExecutableNotPinned { reason, detail }
+}
+
+/// Node and bundle executables run only with an admitted content identity.
+fn refuse_unverified_node_code(
+    is_node_or_bundle_code: bool,
+    canonical_command: &Path,
+) -> Result<(), EngineError> {
+    if is_node_or_bundle_code {
+        return Err(not_pinned(
+            ExecutableNotPinnedReason::NoVerifiedIdentity,
+            format!(
+                "node or bundle executable {} lacks a verified content identity",
+                canonical_command.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Open-file limit the target runs under: the caller's request, narrowed by
 /// the policy ceiling.
 fn target_open_files(policy: Option<u64>, requested: Option<u64>) -> Option<u64> {
@@ -8641,6 +8768,22 @@ mod tests {
             adapter_setup_open_files(5, Some(197), None, Some(4096)).unwrap(),
             Some(4096)
         );
+    }
+
+    #[test]
+    fn node_or_bundle_code_without_a_verified_identity_is_refused_with_its_typed_code() {
+        let path = Path::new("/node/bundles/tool");
+        match refuse_unverified_node_code(true, path).unwrap_err() {
+            EngineError::ExecutableNotPinned { reason, detail } => {
+                assert_eq!(reason.code(), "executable_not_pinned_no_verified_identity");
+                assert!(
+                    detail.contains("lacks a verified content identity"),
+                    "{detail}"
+                );
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+        assert!(refuse_unverified_node_code(false, path).is_ok());
     }
 
     #[test]
@@ -9576,6 +9719,42 @@ mod tests {
             )
             .unwrap_err();
         assert!(error.to_string().contains("failed its content check"));
+        match error {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_content_mismatch");
+            }
+            other => {
+                panic!("an unpinned executable must be refused with its typed code: {other:?}")
+            }
+        }
+
+        let malformed = IsolationVerifiedCode {
+            source_path: source_path.clone(),
+            content_hash: "not-a-digest".to_owned(),
+        };
+        match runtime
+            .bind_admitted_verified_command(malformed, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_digest");
+            }
+            other => panic!("a malformed digest must be refused with its typed code: {other:?}"),
+        }
+
+        let relative = IsolationVerifiedCode {
+            source_path: PathBuf::from("relative/cas-blob"),
+            content_hash: lillux::cas::sha256_hex(&bytes),
+        };
+        match runtime
+            .bind_admitted_verified_command(relative, std::fs::File::open(&source_path).unwrap())
+            .unwrap_err()
+        {
+            EngineError::ExecutableNotPinned { reason, .. } => {
+                assert_eq!(reason.code(), "executable_not_pinned_invalid_source_path");
+            }
+            other => panic!("a relative source must be refused with its typed code: {other:?}"),
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -10631,6 +10810,8 @@ mod tests {
                         },
                     )
                     .err()
+                    // The bare ceiling: no proof for a project under node
+                    // storage refuses, whatever kind of run asked.
                     .expect("unproved node-storage project must refuse");
                 assert!(
                     error.to_string().contains("protected app root")
@@ -14346,7 +14527,7 @@ mod tests {
         });
         assert!(
             serde_json::from_value::<IsolationPolicy>(value.clone()).is_err(),
-            "native Lillux configuration must not be accepted in signed RyeOS policy"
+            "native Lillux configuration must not be accepted in signed ryeos policy"
         );
         value["process_scopes"]
             .as_object_mut()

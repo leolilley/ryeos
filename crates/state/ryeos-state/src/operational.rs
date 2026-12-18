@@ -48,7 +48,11 @@ const OPERATIONAL_APP_ID: i32 = 0x5259_4f50; // "RYOP"
 // (`slot_value_digests_json`, nullable), so a runtime projection rebuilt from
 // this record reproduces the profile exactly. A schema-6 store lacks both
 // columns and is refused.
-const OPERATIONAL_SCHEMA_VERSION: i32 = 7;
+// Schema 8: `credential_profiles` carries `owner_identity`, the principal the
+// creating key acted for, so every key of that principal owns the profile and
+// no other principal does. A schema-7 store has no owner identity to recover
+// and is refused; the operator starts a fresh operational store.
+const OPERATIONAL_SCHEMA_VERSION: i32 = 8;
 pub(crate) const MAX_LIVE_OPERATIONAL_SCHEMA_REFERENCES: usize = 1;
 /// One main Operational source plus its current-schema reference source.
 pub const MAX_LIVE_OPERATIONAL_PACKET_SOURCES: usize = MAX_LIVE_OPERATIONAL_SCHEMA_REFERENCES + 1;
@@ -76,7 +80,7 @@ pub(crate) const SCHEMA_SQL: &str = concat!(
     r#"
 PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
-PRAGMA user_version=7;
+PRAGMA user_version=8;
 
 CREATE TABLE cas_entries (
     hash TEXT NOT NULL,
@@ -198,7 +202,8 @@ CREATE TABLE credential_profiles (
     created_at_ms INTEGER NOT NULL,
     updated_at_ms INTEGER NOT NULL,
     activation_json TEXT NOT NULL,
-    slot_value_digests_json TEXT
+    slot_value_digests_json TEXT,
+    owner_identity TEXT NOT NULL
 );
 
 CREATE INDEX idx_credential_profiles_owner_state
@@ -670,6 +675,12 @@ pub(crate) fn operational_schema_spec() -> sqlite_schema::SchemaSpec {
                         pk: false,
                         not_null: false,
                     },
+                    sqlite_schema::ColumnSpec {
+                        name: "owner_identity",
+                        col_type: "TEXT",
+                        pk: false,
+                        not_null: true,
+                    },
                 ],
             },
         ],
@@ -805,7 +816,7 @@ pub struct OperationalDb {
 /// Stable, provider-neutral credential-profile lifecycle authority.
 ///
 /// Opaque credential bytes stay in the daemon-owned private artifact home.
-/// This record carries only RyeOS ownership, fencing, and sanitized account
+/// This record carries only ryeos ownership, fencing, and sanitized account
 /// evidence. `authority_revision` orders the stable record against the live
 /// RuntimeDb projection after a crash between their commits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -827,6 +838,9 @@ pub struct OperationalCredentialProfileRecord {
     pub activation_json: String,
     /// The owner's canonical keyed slot-value digests, once recorded.
     pub slot_value_digests_json: Option<String>,
+    /// The principal the creating key acted for. Every key of this principal
+    /// owns the profile; it never changes after creation.
+    pub owner_identity: crate::principal_id::PrincipalId,
 }
 
 impl OperationalCredentialProfileRecord {
@@ -935,6 +949,16 @@ fn operational_credential_profile_from_row(
         updated_at_ms: row.get(11)?,
         activation_json: row.get(12)?,
         slot_value_digests_json: row.get(13)?,
+        owner_identity: row
+            .get::<_, String>(14)?
+            .parse()
+            .map_err(|error: anyhow::Error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    14,
+                    rusqlite::types::Type::Text,
+                    error.into(),
+                )
+            })?,
     })
 }
 
@@ -1235,7 +1259,8 @@ impl OperationalDb {
                     "SELECT profile_id, owner_principal, home_id, authority_revision,
                         credential_generation, state, active_login_id, login_epoch,
                         login_expires_at_ms, sanitized_account_json, created_at_ms,
-                        updated_at_ms, activation_json, slot_value_digests_json
+                        updated_at_ms, activation_json, slot_value_digests_json,
+                        owner_identity
                    FROM credential_profiles WHERE profile_id=?1",
                     [profile_id],
                     operational_credential_profile_from_row,
@@ -1255,7 +1280,8 @@ impl OperationalDb {
                 "SELECT profile_id, owner_principal, home_id, authority_revision,
                     credential_generation, state, active_login_id, login_epoch,
                     login_expires_at_ms, sanitized_account_json, created_at_ms,
-                    updated_at_ms, activation_json, slot_value_digests_json
+                    updated_at_ms, activation_json, slot_value_digests_json,
+                    owner_identity
                FROM credential_profiles ORDER BY profile_id",
             )?;
             let profiles = statement
@@ -1301,7 +1327,8 @@ impl OperationalDb {
                     "SELECT profile_id, owner_principal, home_id, authority_revision,
                         credential_generation, state, active_login_id, login_epoch,
                         login_expires_at_ms, sanitized_account_json, created_at_ms,
-                        updated_at_ms, activation_json, slot_value_digests_json
+                        updated_at_ms, activation_json, slot_value_digests_json,
+                        owner_identity
                    FROM credential_profiles WHERE profile_id=?1",
                     [&candidate.profile_id],
                     operational_credential_profile_from_row,
@@ -1309,6 +1336,7 @@ impl OperationalDb {
                 .optional()?;
             if let Some(existing) = existing.as_ref() {
                 if existing.owner_principal != candidate.owner_principal
+                    || existing.owner_identity != candidate.owner_identity
                     || existing.home_id != candidate.home_id
                 {
                     anyhow::bail!("credential profile stable identity changed");
@@ -1339,8 +1367,8 @@ impl OperationalDb {
                 profile_id, owner_principal, home_id, authority_revision,
                 credential_generation, state, active_login_id, login_epoch,
                 login_expires_at_ms, sanitized_account_json, created_at_ms, updated_at_ms,
-                activation_json, slot_value_digests_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                activation_json, slot_value_digests_json, owner_identity
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(profile_id) DO UPDATE SET
                 authority_revision=excluded.authority_revision,
                 credential_generation=excluded.credential_generation,
@@ -1367,6 +1395,7 @@ impl OperationalDb {
                     candidate.updated_at_ms,
                     &candidate.activation_json,
                     &candidate.slot_value_digests_json,
+                    candidate.owner_identity.as_text(),
                 ],
             )?;
             tx.commit()
@@ -3823,6 +3852,7 @@ mod tests {
             updated_at_ms: 1,
             activation_json: r#"{"kind":"ceremony"}"#.to_string(),
             slot_value_digests_json: None,
+            owner_identity: TEST_OWNER_IDENTITY.parse().unwrap(),
         };
         assert_eq!(db.merge_credential_profile(&profile).unwrap(), profile);
 
@@ -3855,7 +3885,26 @@ mod tests {
         let mut divergent = profile.clone();
         divergent.state = "revoked".to_string();
         assert!(db.merge_credential_profile(&divergent).is_err());
+
+        // A later revision that names another owner identity is refused and
+        // never overwrites the stored owner.
+        let mut reowned = profile.clone();
+        reowned.authority_revision = 3;
+        reowned.owner_identity = OTHER_OWNER_IDENTITY.parse().unwrap();
+        assert!(db.merge_credential_profile(&reowned).is_err());
+        assert_eq!(
+            db.credential_profile("profile-one")
+                .unwrap()
+                .unwrap()
+                .owner_identity,
+            profile.owner_identity
+        );
     }
+
+    const TEST_OWNER_IDENTITY: &str =
+        "pid:v1:0a7e000000000000000000000000000000000000000000000000000000000001";
+    const OTHER_OWNER_IDENTITY: &str =
+        "pid:v1:0a7e000000000000000000000000000000000000000000000000000000000002";
 
     #[test]
     fn provider_call_records_round_trip_and_prune_by_lanes() {
@@ -4197,7 +4246,7 @@ mod tests {
         let tempdir = tempfile::tempdir().unwrap();
         let db = TestOperational::at(tempdir.path()).unwrap();
         let path = db.path().to_path_buf();
-        db.with_sql(|connection| Ok(connection.execute_batch("PRAGMA user_version=6;")?))
+        db.with_sql(|connection| Ok(connection.execute_batch("PRAGMA user_version=7;")?))
             .unwrap();
         drop(db);
 

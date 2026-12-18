@@ -12058,6 +12058,10 @@ mod tests {
             activation: crate::runtime_db::CredentialActivation::Ceremony,
             profile_id: "P-one",
             owner_principal: "fp:operator",
+            owner_identity:
+                &"pid:v1:0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e0a7e"
+                    .parse()
+                    .unwrap(),
             home_id: "home-one",
         })
         .unwrap();
@@ -16675,6 +16679,8 @@ mod tests {
                 offline_reset: None,
                 offline_native,
                 remote_offline_operations: Vec::new(),
+                gc_park_wait_millis: 60_000,
+                gc_park_retries: 3,
             })])
         };
         let contract = InstalledExternalExecutionBinding::test_fixture().backend_contract();

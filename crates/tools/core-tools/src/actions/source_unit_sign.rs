@@ -491,6 +491,7 @@ mod tests {
             execution: Some(execution),
             thread_profile: None,
             composed_value_contract: ValueShape::any_mapping(),
+            source_value_contract: None,
             composer: "handler:test/identity".to_owned(),
             composer_config: serde_json::Value::Null,
             runtime: None,
@@ -504,6 +505,7 @@ mod tests {
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 

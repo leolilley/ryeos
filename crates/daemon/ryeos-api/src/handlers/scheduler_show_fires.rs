@@ -45,7 +45,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(Some(spec.execution.principal_id()))?;
+    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
 
     let limit = req.limit.clamp(1, 500);
     let (fires, total) = db
@@ -86,8 +86,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/show_fires",
     endpoint: "scheduler.show_fires",
     availability: ServiceAvailability::DaemonOnly,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

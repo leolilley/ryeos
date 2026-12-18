@@ -139,7 +139,7 @@ independent frames, stable identities or legitimate access to whole histories.
 Privacy and correction may intentionally limit retention.
 
 The toy model suggests hypotheses about incentives. It does not prove that
-RyeOS induces honesty or that other systems cannot supply the same controls.
+Ryeos induces honesty or that other systems cannot supply the same controls.
 No equations or reported numerical results were revalidated in this editorial
 alignment.
 

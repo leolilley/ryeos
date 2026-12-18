@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:39Z:2d4e15f42df34f39e4091ff3c140de165041975774e39044e156a4c5aba17cb0:DZ5w9xAuJCYUQOT3K9iy6Wm3xYLIG6gZweV3kKtjYYeYYE40Wzw0hce1nxkCs3Y8Fn2KazYnkRihrKwNh+gQAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T06:09:54Z:5dbb08dfe67b1b095a1bb82af568c1dfe6a0752de38a29dba41425ea3457d29c:8xVK2bOhGHhTnrMy7ZNi5heWM1TO1kYPvPjD7cfm76dozHn+yg2I7NKahJ6qkBQffQwkKkdLwN6gI7DgdPCiDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, knowledge, composition, context]
 version: "1.0.0"
@@ -28,11 +28,26 @@ Assemble knowledge entries into a single context block.
 | `exclude_refs`   | string[] | []      | Knowledge refs to exclude      |
 
 **Process:**
-1. Collect candidate knowledge entries from the context specification
-2. Exclude any refs in `exclude_refs`
-3. Sort by relevance (position order, then ref order)
-4. Accumulate entries until `token_budget` is reached
-5. Return the composed text block
+1. Walk the graph from the root ref: its `extends` ancestors, then the
+   root, then the items it `references`. An item the root does not reach
+   is never composed.
+2. Order the items: ancestors deepest first, then the root, then the
+   references in the order their edges are declared. Nothing is ranked by
+   relevance.
+3. Omit any ref in `exclude_refs` (reported as `excluded`; it costs no
+   budget).
+4. Render each remaining item and count its tokens. An item that does not
+   fit in the tokens left is omitted whole (reported as `over_budget`),
+   never truncated, and the walk goes on: a later, smaller item that fits
+   is still composed. An item whose tokens exactly fill what is left fits.
+5. Return the composed text block, the items composed and omitted with
+   their reasons, and the tokens used and left.
+
+An item signed by a pinned key renders with a plain header. An item that
+is not (admitted by node policy, or unsigned) carries a note in its
+header saying so. The runtime has no notion of a stale or superseded
+item: a reachable item is composed as written, so exclude one you know is
+out of date.
 
 ### `compose_positions`
 Compose knowledge at specific prompt positions with per-position
@@ -45,10 +60,14 @@ budgets.
 | `per_position_budget` | map<string, int>    | Token budget per position          |
 
 **Process:**
-1. For each position (e.g., `system`, `user`, `after_body`):
-   - Collect the refs at that position
-   - Compose within that position's budget
-2. Return a map of position → composed text
+1. Positions are composed in a fixed order: `system`, `before`, `after`,
+   then any other position in name order.
+2. For each position, compose each of its refs as above within that
+   position's budget (`per_position_budget`, else the default budget).
+3. An item composed in an earlier position is not composed again: a later
+   position that names it reports it as `excluded`.
+4. Return a map of position → composed text, with each position's items
+   composed and omitted.
 
 ## Context Injection in Directives
 
@@ -73,9 +92,9 @@ During directive launch:
 ## Token Budget
 
 Token budgets prevent context overflow. When composing:
-- Each knowledge entry's content is token-counted
-- Entries are added in order until the budget is exhausted
-- Partial entries are truncated with an ellipsis marker
+- Each rendered item (its header and body) is token-counted
+- Items are added in order while they fit
+- An item that does not fit is left out whole; nothing is truncated
 
 The directive's `limits.tokens` is the hard cap. Context blocks must
 fit within this budget alongside the prompt body and conversation

@@ -21,7 +21,7 @@ async fn invoke_seat_route(
         CompiledRouteInvocation, RouteInvocationContext, RouteInvocationResult,
     };
     let mut headers = axum::http::HeaderMap::new();
-    let session_id = context.fingerprint.strip_prefix("session:").unwrap();
+    let session_id = context.browser_session_id().unwrap();
     headers.insert("cookie", format!("ryeos_session={session_id}").parse()?);
     let mut invocation = RouteInvocationContext {
         route_id: descriptor.service_ref.into(),
@@ -37,6 +37,7 @@ async fn invoke_seat_route(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let verifier = ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
         ui: get_ui_state(&state).unwrap().clone(),
@@ -61,6 +62,7 @@ async fn invoke_seat_route(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let invoker = ryeos_api::routes::invokers::service_invocation::CompiledServiceInvocation {
         service_ref: descriptor.service_ref.into(),
@@ -1973,6 +1975,7 @@ async fn open_history_stream(
             publication: None,
             state: state.as_ref().clone(),
             webhook_dedupe: Arc::new(Default::default()),
+            arrival: Default::default(),
         })
     };
     let auth = ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
@@ -2262,7 +2265,8 @@ async fn transfer_route(
     session: &str,
     input: Value,
 ) -> anyhow::Result<Value> {
-    (ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR.handler)(
+    ryeos_ui::test_support::call_seat_service(
+        &ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR,
         input,
         handler_context(session),
         state.clone(),
@@ -2969,7 +2973,8 @@ async fn thread_inspection_facets_cross_a_fixed_anchor_page_boundary() {
     let inspected = test_state::with_session_dispatch(
         &session,
         attachment,
-        (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
+        ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": producer.thread_id, "event_limit": 1}),
             ctx,
             Arc::new(state),
@@ -3052,7 +3057,8 @@ async fn thread_inspection_does_not_publish_a_partial_facet_map_at_page_budget()
     let inspected = test_state::with_session_dispatch(
         &session,
         attachment,
-        (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
+        ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": producer.thread_id, "event_limit": 1}),
             ctx,
             Arc::new(state),
@@ -3166,7 +3172,8 @@ async fn a_seat_is_launched_by_its_sessions_key_and_held_by_that_session_alone()
     // Reading follows the key: the sibling session reads the seat thread.
     let inspected = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         sibling_session.attachments[&sibling_session.root_attachment_id].clone(),
-        (ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR.handler)(
+        ryeos_ui::test_support::call_seat_service(
+            &ryeos_ui::handlers::ui_threads::INSPECT_DESCRIPTOR,
             json!({"thread_id": thread, "event_limit": 1}),
             HandlerContext::new(
                 "fp:compiled-source".to_string(),

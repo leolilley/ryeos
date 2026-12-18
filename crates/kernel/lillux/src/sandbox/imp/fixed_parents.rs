@@ -264,7 +264,7 @@ fn populate(
         }
         let source = source.expect("entries came from this descriptor");
         if entry.entry_type == crate::PinnedEntryType::Symlink {
-            // PATH_MAX is the kernel's pathname bound, not a RyeOS path rule.
+            // PATH_MAX is the kernel's pathname bound, not a ryeos path rule.
             let target = source
                 .read_symlink_target(&entry.name, libc::PATH_MAX as usize)
                 .map_err(|error| format!("{error:#}"))?

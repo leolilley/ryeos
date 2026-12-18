@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T06:43:40Z:6a34b6248b70b8196d729651fc8c2ead1d80981d1eb97ee8be4ccc5f77512b58:Q4ZDTMKAogSYo2NTPXwTsBnUANulVPNYbzLnkpFti0veZiWzaff7zPT7KZ73NGTKoW1egcB34pzbtV2pHMhTDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-11T22:09:01Z:937426695d0ba02703e2161139598454eb8fa320754c63fe77c63e8821538ff1:TnKZZgkohgpi1RFenBQivUywVsbd0w2HES8yK4p17/nW+mj3qlg28kZwMksw0Cmm65kXL/Yjmu7GnOdnxYQGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: README
@@ -145,7 +145,7 @@ gates and are not blanket prerequisites for ordinary application development.
 | [Key lifecycle](key-lifecycle.md) | Deferred design gate | Rotation, recovery or cross-era authority is required → explicit succession/revocation and retained-history policy before continuity claims. |
 | [Scope profiles](data-driven-scope-profiles.md) | Deferred | Grant-list maintenance becomes a real problem → signed profiles materialize explicit scopes; new capabilities do not silently widen issued grants. |
 | [Non-local MCP authentication](mcp-server-auth.md) | Deferred exposure gate | MCP leaves local operator-owned stdio → authenticate audience, replay and exact grants before exposing it. |
-| [Portable execution evidence](portable-execution-graph-advanced-path.md) | Foundation + deferred | Another site needs independent verification → bounded disclosed capsule/evidence closure; verification does not grant continuation. |
+| [Portable execution evidence](portable-execution-graph-advanced-path.md) | Foundation + deferred | Another site needs independent verification → bounded disclosed admitted launch capsule/evidence closure; verification does not grant continuation. |
 | [Remote AI sync recovery](remote-ai-sync-advanced-recovery.md) | Foundation + deferred | Required crash/multiprocess guarantees exceed current sync → exact recoverable snapshot application with correct locks and history. |
 
 ## Application directions and experiments

@@ -615,6 +615,10 @@ pub fn list_threads_filtered(
 #[derive(Debug, Clone, Default)]
 pub struct ThreadListFilter {
     pub principal: Option<String>,
+    /// The owner scope: only threads the projection records as owned by
+    /// this identity, matched exactly. A thread owned by no identity is in
+    /// no owner's list.
+    pub owner: Option<crate::principal_id::PrincipalId>,
     pub status: Option<String>,
     pub kind: Option<String>,
     pub requested_by: Option<String>,
@@ -724,9 +728,14 @@ fn list_threads_query_after(
         // the owned Vec outlives the borrowed params slice.
         let facet_value_bytes: Option<Vec<u8>> =
             filter.facet.as_ref().map(|(_, v)| v.as_bytes().to_vec());
+        let owner_text: Option<String> = filter.owner.as_ref().map(ToString::to_string);
         if let Some(principal) = &filter.principal {
             conditions.push("requested_by = ?".into());
             params.push(principal);
+        }
+        if let Some(owner) = &owner_text {
+            conditions.push("owner = ?".into());
+            params.push(owner);
         }
         if let Some(status) = &filter.status {
             conditions.push("status LIKE '%' || ? || '%'".into());

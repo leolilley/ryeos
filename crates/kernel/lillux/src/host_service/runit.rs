@@ -649,7 +649,7 @@ fn build_staged_service(
     let logger = directory.open_or_create_child(OsStr::new(LOG_SERVICE), 0o755)?;
     logger.require_owner(0)?;
     ensure_root_regular(&logger, RUN_PROGRAM, &log_program(name, launch)?, 0o755)?;
-    // This is the native *boot* disposition, not RyeOS's desired lifecycle
+    // This is the native *boot* disposition, not ryeos's desired lifecycle
     // state. It leaves a newly associated service inert across a host reboot;
     // `sv up` may start the current supervisor instance without removing the
     // marker. The client-owned desired record remains the authority for

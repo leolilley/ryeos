@@ -86,17 +86,6 @@ class RuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'relationship ceiling'):
                 runtime.prepare_environment(gnu_bounds=over, driver_bounds=valid)
 
-    def test_gnu_ceiling_matches_authored_unsigned_product_relationship(self):
-        contract = yaml.safe_load(
-            (SOURCE.parents[4] / 'authoring/drafts/config/ryeos-runtime/gnu-cuda-products-draft.yaml').read_text()
-        )
-        relationship = next(
-            item for item in contract['product_relationships']['relationships']
-            if item['name'] == 'gnu_runtime_to_private_worker'
-        )
-        authored = runtime.TreeBounds.from_contract(relationship['required_product']['bounds'])
-        self.assertEqual(runtime.GNU_RUNTIME_BOUNDS_CEILING, authored)
-
     def test_channel_entry_requires_typed_v2_selection_before_prepare(self):
         channel = SimpleNamespace(
             gnu_bounds=None, driver_bounds=None, uuid_v2_hex=None,

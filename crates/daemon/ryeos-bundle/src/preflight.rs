@@ -14,8 +14,9 @@ use ryeos_engine::parsers::{ParseResultCache, ParserDispatcher, ParserRegistry};
 use ryeos_engine::trust::TrustStore;
 
 use crate::manifest::{
-    BundleManifestSource, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
-    yaml_signature_envelope,
+    BundleManifestSource, MAX_BUNDLE_ITEM_FILE_BYTES, MAX_BUNDLE_MANIFEST_BYTES,
+    bundle_file_refusal, derive_provides_kinds, materialize_manifest, parse_current_manifest_body,
+    read_bundle_file_bounded, read_bundle_text_bounded, yaml_signature_envelope,
 };
 
 mod structure;
@@ -41,6 +42,9 @@ pub enum PreflightIssueSeverity {
 pub enum PreflightIssueCode {
     /// An item value breaks its kind's composed-value contract.
     Contract(InstanceViolationCode),
+    /// An item's parsed source value breaks its kind's source-value
+    /// contract, before any composition.
+    SourceContract(InstanceViolationCode),
     /// The manifest or an item is signed by a retired signer. A retired
     /// signer verifies what the node already holds but admits nothing new:
     /// install entry points refuse it, report entry points surface it as a
@@ -55,7 +59,7 @@ pub enum PreflightIssueCode {
 impl std::fmt::Display for PreflightIssueCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Contract(code) => std::fmt::Display::fmt(code, f),
+            Self::Contract(code) | Self::SourceContract(code) => std::fmt::Display::fmt(code, f),
             Self::SignerRetired => f.write_str("trust_signer_retired"),
             Self::SignerRetiredUnheld => f.write_str("trust_signer_retired_unheld"),
         }
@@ -136,11 +140,51 @@ fn collect_identity_contract_issues(
     issues
 }
 
+/// Collect source-contract issues for any kind that declares a
+/// `source_value_contract`, whatever its composer: the parsed value is checked
+/// before composition, so an extends-chain kind is covered too.
+fn collect_source_contract_issues(
+    item_rel: &Path,
+    kind_schema: &ryeos_engine::kind_registry::KindSchema,
+    parsed: &serde_json::Value,
+) -> Vec<PreflightIssue> {
+    let Some(contract) = &kind_schema.source_value_contract else {
+        return Vec::new();
+    };
+    let item_path = item_rel.to_string_lossy().to_string();
+    let report = contract.validate_instance(parsed);
+    let issue = |severity, v: &ryeos_engine::contracts::InstanceViolation| PreflightIssue {
+        item_path: item_path.clone(),
+        severity,
+        code: PreflightIssueCode::SourceContract(v.code.clone()),
+        path: v.path.clone(),
+        expected: v.expected.clone(),
+        found: v.found.clone(),
+    };
+    report
+        .errors
+        .iter()
+        .map(|v| issue(PreflightIssueSeverity::Error, v))
+        .chain(
+            report
+                .warnings
+                .iter()
+                .map(|v| issue(PreflightIssueSeverity::Warning, v)),
+        )
+        .collect()
+}
+
 /// Format a preflight issue as a human-readable string.
 fn format_preflight_issue(issue: &PreflightIssue) -> String {
-    let label = match issue.severity {
-        PreflightIssueSeverity::Error => "contract violation",
-        PreflightIssueSeverity::Warning => "contract warning",
+    let label = match (&issue.code, &issue.severity) {
+        (PreflightIssueCode::SourceContract(_), PreflightIssueSeverity::Error) => {
+            "source contract violation"
+        }
+        (PreflightIssueCode::SourceContract(_), PreflightIssueSeverity::Warning) => {
+            "source contract warning"
+        }
+        (_, PreflightIssueSeverity::Error) => "contract violation",
+        (_, PreflightIssueSeverity::Warning) => "contract warning",
     };
     format!(
         "{}: {} [{}] {}: expected {}, found {}",
@@ -301,7 +345,7 @@ fn take_signed_file(
     fingerprint: &str,
     held: &mut BTreeSet<String>,
 ) -> Result<()> {
-    let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let bytes = read_bundle_file_bounded(path, MAX_BUNDLE_ITEM_FILE_BYTES)?;
     let Ok(content) = String::from_utf8(bytes) else {
         return Ok(());
     };
@@ -526,7 +570,9 @@ fn refuse_retired_manifest_signer(
     app_root: &Path,
     check: ManifestCheck,
 ) -> Result<()> {
-    let Ok(raw) = fs::read_to_string(ai_dir.join("manifest.yaml")) else {
+    let Ok(raw) =
+        read_bundle_text_bounded(&ai_dir.join("manifest.yaml"), MAX_BUNDLE_MANIFEST_BYTES)
+    else {
         return Ok(());
     };
     let envelope = SignatureEnvelope {
@@ -610,6 +656,7 @@ fn preflight_verify_bundle_in_context_inner(
         }
         .context("preflight: bundle manifest verification")?;
         refuse_overlapping_owned_namespaces(source_path, dependency_bundle_roots, &trust_store)?;
+        refuse_service_namespace_violations(source_path, dependency_bundle_roots, &trust_store)?;
         // No kind schema is in scope, so a `{kind}` declaration cannot resolve
         // and is refused as an unknown kind; explicit roots are still checked.
         refuse_invalid_sync_include(source_path, dependency_bundle_roots, &trust_store, &|_| {
@@ -732,10 +779,16 @@ fn preflight_verify_bundle_in_context_inner(
                 continue;
             }
 
-            let content = match fs::read_to_string(&file_path) {
+            let content = match read_bundle_text_bounded(&file_path, MAX_BUNDLE_ITEM_FILE_BYTES) {
                 Ok(c) => c,
                 Err(e) => {
-                    failures.push(format!("{}: read failed: {e}", rel.display()));
+                    // An oversized item is fatal: return the typed refusal so
+                    // its code, path and limit reach the caller as fields
+                    // instead of being flattened into the failure text.
+                    if bundle_file_refusal(&e).is_some() {
+                        return Err(e);
+                    }
+                    failures.push(format!("{}: read failed: {e:#}", rel.display()));
                     continue;
                 }
             };
@@ -772,6 +825,21 @@ fn preflight_verify_bundle_in_context_inner(
                 &file_path,
             ) {
                 failures.push(format!("{}: {e}", rel.display()));
+                continue;
+            }
+
+            if let (Some(runtime), Some(item)) = (kind_schema.runtime(), parsed.as_object())
+                && let Some(key) = runtime.unclaimed_key(item)
+            {
+                failures.push(format!(
+                    "{}: {}",
+                    rel.display(),
+                    ryeos_engine::error::EngineError::UnknownRuntimeBlock {
+                        key: key.to_owned(),
+                        kind: kind_name.to_owned(),
+                        source_path: file_path.clone(),
+                    }
+                ));
                 continue;
             }
 
@@ -838,7 +906,12 @@ fn preflight_verify_bundle_in_context_inner(
             // the kind's `composed_value_contract`. Extends-based kinds
             // are validated post-composition in the resolution pipeline
             // (Slice 2), so we skip them here.
-            for issue in collect_identity_contract_issues(rel, kind_schema, &parsed) {
+            // The source contract is checked first, on the parsed value, for
+            // every composer.
+            for issue in collect_source_contract_issues(rel, kind_schema, &parsed)
+                .into_iter()
+                .chain(collect_identity_contract_issues(rel, kind_schema, &parsed))
+            {
                 match issue.severity {
                     PreflightIssueSeverity::Error => {
                         failures.push(format_preflight_issue(&issue));
@@ -938,6 +1011,67 @@ fn refuse_overlapping_owned_namespaces(
     }
     ryeos_engine::item_resolution::check_owned_namespace_claims(&claims)
         .map_err(|error| anyhow::anyhow!("preflight: {error}"))
+}
+
+/// Refuse a candidate bundle that holds a service namespace an installed
+/// bundle already holds, or that carries a service item whose capabilities
+/// name nothing inside the candidate's own service namespaces.
+fn refuse_service_namespace_violations(
+    candidate_root: &Path,
+    dependency_bundle_roots: &[PathBuf],
+    trust_store: &TrustStore,
+) -> Result<()> {
+    use crate::service_namespaces::{
+        check_service_capabilities, refuse_taken_service_namespaces, service_item_files,
+        service_namespaces,
+    };
+    let (candidate, _) = crate::manifest::verified_owned_namespaces(candidate_root, trust_store)
+        .context("preflight: read candidate bundle name")?;
+    let held = service_namespaces(candidate_root)
+        .context("preflight: read candidate service namespaces")?;
+    for (item, file) in service_item_files(candidate_root)? {
+        let text = crate::manifest::read_bundle_text_bounded(
+            &file,
+            crate::manifest::MAX_BUNDLE_ITEM_FILE_BYTES,
+        )?;
+        let body = lillux::signature::strip_signature_lines(&text);
+        let value: serde_yaml::Value = serde_yaml::from_str(&body)
+            .with_context(|| format!("preflight: parse service item `{item}`"))?;
+        // Preflight only refuses early; the daemon's loader reads the list
+        // with `extract_required_caps` and is the authority.
+        let capabilities: Vec<String> = value
+            .get("required_caps")
+            .and_then(serde_yaml::Value::as_sequence)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| entry.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        check_service_capabilities(&format!("service:{item}"), &capabilities, &held)
+            .map_err(anyhow::Error::new)?;
+    }
+    let mut bundles = vec![(candidate.clone(), held)];
+    for root in dependency_bundle_roots {
+        if !root
+            .join(ryeos_engine::AI_DIR)
+            .join("manifest.yaml")
+            .is_file()
+        {
+            continue;
+        }
+        let (name, _) = crate::manifest::verified_owned_namespaces(root, trust_store)
+            .with_context(|| {
+                format!(
+                    "preflight: read the name of installed bundle at {}",
+                    root.display()
+                )
+            })?;
+        if name != candidate {
+            bundles.push((name, service_namespaces(root)?));
+        }
+    }
+    refuse_taken_service_namespaces(&bundles).map_err(anyhow::Error::new)
 }
 
 /// Refuse a candidate bundle whose signed `sync_include` declarations are not
@@ -1050,8 +1184,7 @@ fn verify_manifest_signature_inner(
         bail!("manifest.yaml must be a regular file, not a symlink or directory");
     }
 
-    let raw = fs::read_to_string(&manifest_path)
-        .with_context(|| format!("read manifest {}", manifest_path.display()))?;
+    let raw = read_bundle_text_bounded(&manifest_path, MAX_BUNDLE_MANIFEST_BYTES)?;
 
     let envelope = SignatureEnvelope {
         prefix: "#".to_string(),
@@ -1074,8 +1207,8 @@ fn verify_manifest_signature_inner(
     }
     let publisher_trust_path = source_path.join("PUBLISHER_TRUST.toml");
     if publisher_trust_path.is_file() {
-        let raw_trust_doc = fs::read_to_string(&publisher_trust_path)
-            .with_context(|| format!("read {}", publisher_trust_path.display()))?;
+        let raw_trust_doc =
+            read_bundle_text_bounded(&publisher_trust_path, MAX_BUNDLE_MANIFEST_BYTES)?;
         let trust_doc = ryeos_engine::trust::PublisherTrustDoc::parse(&raw_trust_doc)
             .map_err(|err| anyhow::anyhow!("invalid {}: {err}", publisher_trust_path.display()))?;
         if trust_doc.fingerprint == sig_header.signer_fingerprint
@@ -1165,8 +1298,8 @@ fn verify_manifest_signature_inner(
         // the manifest materialized from manifest.source.yaml. File mtimes
         // are never consulted (git checkout and copies make them arbitrary),
         // so install preflight and `node doctor` cannot disagree.
-        let source_raw = fs::read_to_string(&source_manifest_path)
-            .with_context(|| format!("read manifest source {}", source_manifest_path.display()))?;
+        let source_raw =
+            read_bundle_text_bounded(&source_manifest_path, MAX_BUNDLE_MANIFEST_BYTES)?;
         let source_body = lillux::signature::strip_signature_lines(&source_raw);
         let source_manifest: BundleManifestSource = serde_yaml::from_str(&source_body)
             .with_context(|| format!("parse manifest source {}", source_manifest_path.display()))?;
@@ -1463,9 +1596,9 @@ fn collect_node_config_failures(
             continue;
         };
 
-        if !matches!(section, "routes" | "commands") {
+        if !matches!(section, "routes" | "commands" | "roles") {
             failures.push(format!(
-                "{}: bundles may contribute only '.ryeos/node/engine/kinds', '.ryeos/node/routes', or '.ryeos/node/commands'; namespace '.ryeos/node/{}' is node-owned or unsupported",
+                "{}: bundles may contribute only '.ryeos/node/engine/kinds', '.ryeos/node/routes', '.ryeos/node/commands', or '.ryeos/node/roles'; namespace '.ryeos/node/{}' is node-owned or unsupported",
                 rel.display(),
                 section
             ));
@@ -1547,8 +1680,7 @@ fn validate_node_config_item(
         bail!("not a .yaml or .yml node config item");
     }
 
-    let content = fs::read_to_string(file_path)
-        .with_context(|| format!("failed to read {}", file_path.display()))?;
+    let content = read_bundle_text_bounded(file_path, MAX_BUNDLE_ITEM_FILE_BYTES)?;
     let envelope = SignatureEnvelope {
         prefix: "#".into(),
         suffix: None,
@@ -2058,6 +2190,10 @@ composed_value_contract:
         }
 
         fn add_test_item_kind_schema(&self, composer: &str, contract: &str) {
+            self.add_test_item_kind_schema_with(composer, contract, "");
+        }
+
+        fn add_test_item_kind_schema_with(&self, composer: &str, contract: &str, extra: &str) {
             self.add_signed_kind_schema(
                 "mykind",
                 &format!(
@@ -2074,6 +2210,7 @@ resolution: []
 composer: {composer}
 composed_value_contract:
 {contract}
+{extra}
 "##
                 ),
             );
@@ -2851,6 +2988,25 @@ dispatch:
     }
 
     #[test]
+    fn node_config_preflight_accepts_a_signed_bundle_role() {
+        let layout = BundleLayout::new("test-bundle");
+        layout.sign_and_write(
+            "node/roles/full.yaml",
+            "capabilities:\n  - name: \"*\"\n    scope: any\nexpiry_required: false\n",
+        );
+        let failures = collect_node_config_failures(
+            &layout.ai_dir,
+            &layout.trust_store(),
+            &|_| true,
+            &mut Vec::new(),
+        );
+        assert!(
+            failures.is_empty(),
+            "a signed role is a bundle item: {failures:?}"
+        );
+    }
+
+    #[test]
     fn node_config_preflight_rejects_unregistered_bundle_namespace() {
         let layout = BundleLayout::new("test-bundle");
         layout.sign_and_write(
@@ -2946,6 +3102,105 @@ allow_loopback_http: true
         assert!(error.to_string().contains("has no regular signed"));
     }
 
+    /// A body of `size` bytes that no YAML or TOML parser accepts, so a parse
+    /// would leave its own error text; the refusals below must carry only the
+    /// byte limit.
+    fn unparseable_body(size: u64) -> Vec<u8> {
+        let mut body = b"not: [valid\n".to_vec();
+        body.resize(usize::try_from(size).unwrap(), b'x');
+        body
+    }
+
+    #[test]
+    fn verify_manifest_refuses_an_oversized_manifest_before_any_parse() {
+        let layout = BundleLayout::new("test-bundle");
+        fs::write(
+            layout.ai_dir.join("manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("manifest.yaml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(!msg.contains("signature header"), "{msg}");
+        assert!(!msg.contains("did not find expected"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_reads_a_manifest_exactly_at_the_limit() {
+        let layout = BundleLayout::new("test-bundle");
+        fs::write(
+            layout.ai_dir.join("manifest.yaml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let msg = format!("{error:#}");
+        assert!(!msg.contains("-byte limit"), "{msg}");
+        assert!(msg.contains("signature header"), "{msg}");
+    }
+
+    #[test]
+    fn verify_manifest_refuses_an_oversized_publisher_trust_document() {
+        let layout = BundleLayout::new("test-bundle");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds: []\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+        fs::write(
+            layout.source.join("PUBLISHER_TRUST.toml"),
+            unparseable_body(MAX_BUNDLE_MANIFEST_BYTES + 1),
+        )
+        .unwrap();
+        let ts = layout.trust_store();
+        let error = verify_manifest_signature(&layout.ai_dir, &layout.source, &ts).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_MANIFEST_BYTES);
+        assert!(typed.path.ends_with("PUBLISHER_TRUST.toml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_MANIFEST_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(!msg.contains("invalid"), "{msg}");
+    }
+
+    #[test]
+    fn signed_file_scan_refuses_an_oversized_item_file_and_reads_one_at_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let envelope = SignatureEnvelope {
+            prefix: "#".to_string(),
+            suffix: None,
+            after_shebang: false,
+        };
+        let mut held = BTreeSet::new();
+        let at_limit = tmp.path().join("at-limit.yaml");
+        fs::write(&at_limit, unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES)).unwrap();
+        take_signed_file(&at_limit, &envelope, "fingerprint", &mut held).unwrap();
+        let over = tmp.path().join("over.yaml");
+        fs::write(&over, unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1)).unwrap();
+        let error = take_signed_file(&over, &envelope, "fingerprint", &mut held).unwrap_err();
+        let typed = crate::manifest::bundle_file_refusal(&error).expect("typed refusal");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("over.yaml"));
+        let msg = format!("{error:#}");
+        assert!(
+            msg.contains(&format!("{MAX_BUNDLE_ITEM_FILE_BYTES}-byte limit")),
+            "{msg}"
+        );
+        assert!(held.is_empty());
+    }
+
     fn add_real_preflight_fixture(
         layout: &BundleLayout,
         composer: &str,
@@ -2996,6 +3251,90 @@ optional: {}
         );
         assert!(msg.contains("items/demo.yaml"), "item path: {msg}");
         assert!(msg.contains("mode"), "field path: {msg}");
+    }
+
+    #[test]
+    fn preflight_returns_the_typed_refusal_for_an_oversized_item_file() {
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(
+            &layout,
+            IDENTITY_COMPOSER,
+            "root_type: mapping\nrequired: {}\noptional: {}\n",
+            serde_json::json!({}),
+        );
+        fs::write(
+            layout.ai_dir.join("items/demo.yaml"),
+            unparseable_body(MAX_BUNDLE_ITEM_FILE_BYTES + 1),
+        )
+        .unwrap();
+
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err();
+
+        let typed = bundle_file_refusal(&err).expect("typed refusal reaches the caller");
+        assert_eq!(typed.code, "bundle_file_too_large");
+        assert_eq!(typed.limit_bytes, MAX_BUNDLE_ITEM_FILE_BYTES);
+        assert!(typed.path.ends_with("items/demo.yaml"));
+    }
+
+    fn runtime_kind_fixture(layout: &BundleLayout, parsed_value: serde_json::Value) {
+        layout.add_test_parser_kind_schema();
+        layout.add_test_item_kind_schema_with(
+            IDENTITY_COMPOSER,
+            &indented_contract(
+                "root_type: mapping\nrequired: {}\noptional: {}\nstrict_fields: warn\n",
+            ),
+            "runtime:\n  handlers: []\n  ignored_keys: [name, config_schema]\n",
+        );
+        layout.add_fixed_parser_descriptor();
+        layout.add_fixed_parser_handler(parsed_value);
+        layout.write_signed_item("items/demo.yaml", "name: demo\n");
+        layout.write_signed_manifest(
+            "name: test-bundle\nversion: '1.0'\nprovides_kinds:\n  - mykind\n  - parser\nrequires_kinds: []\nuses_kinds: []\n",
+        );
+    }
+
+    #[test]
+    fn an_item_carrying_a_key_its_kind_does_not_name_is_refused_at_load() {
+        let layout = BundleLayout::new("test-bundle");
+        runtime_kind_fixture(
+            &layout,
+            serde_json::json!({ "name": "demo", "input_schema": { "type": "object" } }),
+        );
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("unknown runtime block `input_schema`"),
+            "{err}"
+        );
+        assert!(err.contains("items/demo.yaml"), "{err}");
+    }
+
+    #[test]
+    fn an_item_carrying_only_keys_its_kind_names_loads() {
+        let layout = BundleLayout::new("test-bundle");
+        runtime_kind_fixture(
+            &layout,
+            serde_json::json!({ "name": "demo", "config_schema": { "type": "object" } }),
+        );
+        preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect("an item whose keys the kind names loads");
     }
 
     #[test]
@@ -3082,6 +3421,7 @@ strict_fields: warn
             execution: None,
             thread_profile: None,
             composed_value_contract: shape_from_yaml(contract_yaml),
+            source_value_contract: None,
             composer: IDENTITY_COMPOSER.to_string(),
             composer_config: serde_json::Value::Null,
             runtime: None,
@@ -3095,6 +3435,7 @@ strict_fields: warn
             activation: Default::default(),
             version: None,
             display_name: None,
+            form: None,
         }
     }
 
@@ -3174,6 +3515,43 @@ optional: {}
             PreflightIssueCode::Contract(InstanceViolationCode::MissingRequiredField)
         );
         assert_eq!(issues[0].path, "launch.mode");
+    }
+
+    #[test]
+    fn a_source_contract_is_checked_for_an_extends_chain_kind_and_reported_under_its_own_code() {
+        let mut kind_schema = extends_kind_schema("root_type: mapping\nrequired: {}\n");
+        kind_schema.source_value_contract = Some(shape_from_yaml(
+            "root_type: mapping\nrequired:\n  owner:\n    type: single\n    prim: string\n",
+        ));
+        let path = PathBuf::from("items/child.yaml");
+
+        let issues = collect_source_contract_issues(&path, &kind_schema, &serde_json::json!({}));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, PreflightIssueSeverity::Error);
+        assert_eq!(
+            issues[0].code,
+            PreflightIssueCode::SourceContract(InstanceViolationCode::MissingRequiredField)
+        );
+        assert_eq!(issues[0].path, "owner");
+        assert!(
+            format_preflight_issue(&issues[0])
+                .starts_with("items/child.yaml: source contract violation"),
+            "{}",
+            format_preflight_issue(&issues[0])
+        );
+
+        let clean = collect_source_contract_issues(
+            &path,
+            &kind_schema,
+            &serde_json::json!({"owner": "me"}),
+        );
+        assert!(clean.is_empty());
+
+        kind_schema.source_value_contract = None;
+        assert!(
+            collect_source_contract_issues(&path, &kind_schema, &serde_json::json!({})).is_empty(),
+            "a kind without a source contract has no source check"
+        );
     }
 
     #[test]

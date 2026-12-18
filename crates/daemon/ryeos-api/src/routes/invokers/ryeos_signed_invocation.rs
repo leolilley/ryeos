@@ -30,8 +30,9 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
     ) -> Result<RouteInvocationResult, RouteDispatchError> {
         let method_str = ctx.method.as_str();
 
-        let principal = crate::auth::verify_request(
+        let principal = crate::auth::verify_request_arriving(
             &ctx.state,
+            ctx.arrival.get(),
             method_str,
             &ctx.uri,
             &ctx.headers,
@@ -66,17 +67,46 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                         thread_id: None,
                     }
                 }
-                crate::auth::RequestAuthError::Membership(refusal) => {
-                    RouteDispatchError::Structured {
-                        code: refusal.code().to_owned(),
-                        status: 403,
-                        body: serde_json::json!({
-                            "error": refusal.to_string(),
-                            "error_code": refusal.code(),
-                        }),
-                        thread_id: None,
-                    }
-                }
+                crate::auth::RequestAuthError::Role(refusal) => RouteDispatchError::Structured {
+                    code: refusal.code().to_owned(),
+                    status: 403,
+                    body: serde_json::json!({
+                        "error": refusal.to_string(),
+                        "error_code": refusal.code(),
+                        "role": refusal.role(),
+                    }),
+                    thread_id: None,
+                },
+                crate::auth::RequestAuthError::Owner(refusal) => RouteDispatchError::Structured {
+                    code: refusal.code().to_owned(),
+                    status: 403,
+                    body: serde_json::json!({
+                        "error": refusal.to_string(),
+                        "error_code": refusal.code(),
+                    }),
+                    thread_id: None,
+                },
+                crate::auth::RequestAuthError::Condition(unmet) => RouteDispatchError::Structured {
+                    code: unmet.code().to_owned(),
+                    status: 403,
+                    body: serde_json::json!({
+                        "error": unmet.to_string(),
+                        "error_code": unmet.code(),
+                        "fact": unmet.fact,
+                        "wanted": unmet.wanted,
+                        "found": unmet.found,
+                    }),
+                    thread_id: None,
+                },
+                crate::auth::RequestAuthError::Machine(cause) => RouteDispatchError::Structured {
+                    code: "authority_unavailable".to_owned(),
+                    status: 503,
+                    body: serde_json::json!({
+                        "error": format!("authority unavailable: {cause}"),
+                        "error_code": "authority_unavailable",
+                    }),
+                    thread_id: None,
+                },
                 crate::auth::RequestAuthError::Refused(_) => RouteDispatchError::Unauthorized,
             }
         })?;
@@ -91,10 +121,21 @@ impl CompiledRouteInvocation for CompiledRyeosSignedVerifier {
                 site,
             );
         }
-        if let Some(class) = principal.member_class {
+        if let Some(identity) = &principal.identity {
             metadata.insert(
-                crate::routes::invocation::MEMBER_CLASS_METADATA_KEY.to_owned(),
-                class,
+                crate::routes::invocation::IDENTITY_METADATA_KEY.to_owned(),
+                identity.to_string(),
+            );
+        }
+        metadata.insert(
+            crate::routes::invocation::REQUEST_FACTS_METADATA_KEY.to_owned(),
+            serde_json::to_string(&principal.facts)
+                .map_err(|_| RouteDispatchError::Unauthorized)?,
+        );
+        if let Some(grant) = &principal.caller_grant {
+            metadata.insert(
+                crate::routes::invocation::CALLER_GRANT_METADATA_KEY.to_owned(),
+                serde_json::to_string(grant).map_err(|_| RouteDispatchError::Unauthorized)?,
             );
         }
         if let Some(scopes) = &principal.forwarding_scopes {

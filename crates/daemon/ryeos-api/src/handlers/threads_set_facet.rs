@@ -40,7 +40,11 @@ pub async fn handle(
         .get_thread(&req.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(thread.requested_by.as_deref())?;
+    ctx.require_owner(
+        &state.engine.trust_store,
+        ryeos_app::record_owner::thread_owner(&state, &thread.chain_root_id, &thread.thread_id)?
+            .as_ref(),
+    )?;
 
     if req.key.trim().is_empty() {
         return Err(HandlerError::BadRequest(
@@ -82,8 +86,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/set_facet",
     endpoint: "threads.set_facet",
     availability: ServiceAvailability::Both,
-    required_caps: &["ryeos.execute.service.threads/set_facet"],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)
@@ -117,22 +120,31 @@ mod tests {
     #[test]
     fn descriptor_route_and_cap() {
         assert_eq!(DESCRIPTOR.endpoint, "threads.set_facet");
-        assert_eq!(
-            DESCRIPTOR.required_caps,
-            &["ryeos.execute.service.threads/set_facet"]
-        );
     }
 
     #[test]
     fn a_non_owner_cannot_set_the_title_facet() {
         // The ownership guard `handle` applies before appending: a verified
-        // caller who does not own the thread gets NotFound, whatever the key.
-        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true);
+        // caller whose identity does not own the thread gets NotFound,
+        // whatever the key.
+        let identity = |digit: char| -> ryeos_state::principal_id::PrincipalId {
+            format!("pid:v1:{}", digit.to_string().repeat(64))
+                .parse()
+                .unwrap()
+        };
+        let owner_id = identity('a');
+        let ctx = HandlerContext::new("fp:attacker".to_string(), Vec::new(), true)
+            .with_identity(Some(identity('b')));
         let error = ctx
-            .require_owner(Some("fp:owner"))
+            .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
             .expect_err("non-owner must be refused");
         assert!(matches!(error, HandlerError::NotFound), "got {error:?}");
-        let owner = HandlerContext::new("fp:owner".to_string(), Vec::new(), true);
-        assert!(owner.require_owner(Some("fp:owner")).is_ok());
+        let owner = HandlerContext::new("fp:owner".to_string(), Vec::new(), true)
+            .with_identity(Some(owner_id.clone()));
+        assert!(
+            owner
+                .require_owner(&ryeos_engine::trust::TrustStore::empty(), Some(&owner_id))
+                .is_ok()
+        );
     }
 }

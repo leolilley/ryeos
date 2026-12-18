@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:47:07Z:e4e7e6ed314c147a2f5f92d9de8ecb690af6091752296353cf59cfe4adfc6e76:MFcHWb/7lGxRVrsUPKxNvc6hm9aktKJt0ZvZig+gI+EKGHz012gpKLKjMuu0X7FRQBuTKBGdlocyip3wHRwNDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T07:45:53Z:59fcd4db210db720b7a886cdef6a6d8d0dda2e3213d5ca23fc401a0ce7561157:Tq0Y0QrC1AySjbJeQrkrvNcOHOsXt5qFhdmbnA/2UN0j9HYIHK1c4GPLkHPN2iSPvq/R1so6i75ftsRbK8x/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -30,6 +30,18 @@ lane:
   - {type: activity, state: retrying, label: Retrying}
   - {type: activity, state: running, label: Working}
   - {status: running, label: Working}
+
+# The words and tone of each status a thread read returns. A status not listed
+# here is drawn as its raw name, marked unworded.
+statuses:
+  - {status: created, label: Created, tone: neutral}
+  - {status: running, label: Running, tone: accent}
+  - {status: completed, label: Completed, tone: good}
+  - {status: failed, label: Failed, tone: danger}
+  - {status: cancelled, label: Cancelled, tone: warn}
+  - {status: killed, label: Killed, tone: danger}
+  - {status: timed_out, label: Timed out, tone: warn}
+  - {status: continued, label: Continued, tone: neutral}
 
 events:
   # Bookkeeping that contributes no entry, declared deliberately.
@@ -74,7 +86,7 @@ events:
   # An entry marked text_streamed has its text in the live event stream (the
   # event's text parts), so a consumer printing that stream does not print it
   # again. A chunked input's chunks are not text parts and so are not marked.
-  # Input the model is given. An operator or launch input opens an exchange with
+  # Input the model is given. An input or launch input opens an exchange with
   # its first text part; later text parts continue it and images draw a line.
   # Harness input is a notice, a compaction input a divider; context and the
   # turn marker add nothing to draw.
@@ -83,12 +95,12 @@ events:
     - when: {has: payload.content_chunk}
       emit:
         - type: message
-          when: {eq: [payload.chunk_index, 0], one_of: [payload.origin, [operator, launch]]}
+          when: {eq: [payload.chunk_index, 0], one_of: [payload.origin, [input, launch]]}
           starts_exchange: true
           project:
             body: payload.content_chunk
             detail: {join: [{path: payload.chunk_count, prefix: "chunks: "}]}
-    - when: {one_of: [payload.origin, [operator, launch]]}
+    - when: {one_of: [payload.origin, [input, launch]]}
       over: payload.parts
       emit:
         - type: message
@@ -191,7 +203,7 @@ events:
             target: payload.successor_thread_id
     - drop: true
 
-  # An operator continued the thread on different bindings. The successor
+  # A person continued the thread on different bindings. The successor
   # records each change: a changed model names the model it now runs, and
   # any other binding is named as changed.
   launch_binding_rebound:
@@ -227,12 +239,12 @@ events:
           project:
             headline: {first: [payload.outcome_code, payload.message]}
             reason: {first: [payload.message, payload.error.reason, payload.error.error, payload.error.summary, payload.error]}
-            # What a retry would resend: the text of this thread's latest operator or
+            # What a retry would resend: the text of this thread's latest input or
             # launch input.
             retry_input:
               lookup:
                 event: cognition_in
-                when: {one_of: [payload.origin, [operator, launch]]}
+                when: {one_of: [payload.origin, [input, launch]]}
                 array: payload.parts
                 find: {field: type, equals: text}
                 get: text
@@ -591,6 +603,15 @@ events:
   hosted_candidate.qualified:
     - emit:
         - {type: activity, key: [payload.candidate_evaluation.candidate_snapshot_hash], state: qualified, tone: [{default: good}]}
+  # The one sealed integration process exited successfully; the candidate it
+  # integrated is the entry's key, and the outcome code rides beside it.
+  hosted_candidate.integration_process_completed:
+    - emit:
+        - type: activity
+          key: [payload.source_candidate_snapshot_hash]
+          state: integrated
+          tone: [{default: good}]
+          project: {detail: payload.terminal_outcome_code}
   hosted_candidate.publication_reserved:
     - emit:
         - {type: activity, key: [payload.candidate_snapshot_hash], state: publishing}

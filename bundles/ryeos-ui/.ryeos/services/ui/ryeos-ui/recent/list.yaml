@@ -1,10 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:8422a76483872ccc82527964e2152b76a6397a8555839b5b9c00d827012d5f51:E/OanbRZ7ivhFxmYflqOHAaUK4jFb+fGXNVCGVObHApHt84qXiEvE5aPwNL9bJ9AMsNUfmw+5IDtOCwbpG+4CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:27cb35293add93717c25d097ab46bee888a73ecaba719f2236ec9b26ab3edb26:dH7jJLfQlNGaXvbeEg3OGQ/AGRdjx34Jo50914maVCh5dRTSn68opLDyeoEHhVyH9KNLbDqHyxvE0IYN8+pNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/recent/list"]
 name: ryeos-ui/recent/list
 version: "1.0.0"
 description: List rebuildable RyeOS UI recent project state from per-principal state.
 endpoint: ui.ryeos.recent.list
-class: owner_filtered
+owner:
+  record_kind: project
+  of: caller
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

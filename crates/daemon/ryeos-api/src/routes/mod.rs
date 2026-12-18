@@ -1,4 +1,5 @@
 pub mod abs_path;
+pub(crate) mod caller_check;
 pub mod compile;
 pub mod dispatcher;
 pub mod interpolation;
@@ -208,6 +209,16 @@ pub fn build_route_table_with_extensions(
             }
         };
 
+        if raw.response.frame_policy && !mode.carries_frame_policy() {
+            errors.push(RouteConfigError::InvalidResponseSpec {
+                id: raw.id.clone(),
+                mode: raw.response.mode.clone(),
+                reason: "`frame_policy` is only valid on a static or browser_launch response"
+                    .into(),
+            });
+            continue;
+        }
+
         let compiled_mode = match mode.compile(raw) {
             Ok(m) => m,
             Err(e) => {
@@ -290,6 +301,7 @@ mod tests {
                 status: Some(200),
                 content_type: Some("text/plain".to_string()),
                 body_b64: Some("aGVsbG8=".to_string()),
+                frame_policy: false,
             },
             execute: None,
             request: RawRequest {

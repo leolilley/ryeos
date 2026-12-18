@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T00:35:01Z:7661753f6abea2ec8c8e413238f3aa73fba2e71a65bc35ae074cc6261e2ba3ab:oHSZ/we5bJqNtYXkWr7itoTS+K/EcCs+w4Me8XIs97/+wBacanoEH8ju7g95en4xjnD6RJIGaJ+hiUhQ6tx0Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-17T05:11:13Z:c829bccb34de694d97641182e71e957550780fec44be72be67650b0ab0e59b89:4kPvL+tpudXBY6SPDR7LnRYkA0fCVcF4rLQZAcP0DYCgw1w66O3dqC9h5QuRIZJZVUOHRlht3IDnBuBzPZyHDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # RyeOS Codex
 
 First-class signed integration for hosting the pinned Codex App Server on a
@@ -110,7 +110,7 @@ forwarding-attestation scope:
 ```sh
 FORWARDING_SCOPE='ryeos.attest.request.forwarded-operator'
 # Hosted target, while its daemon is still locally maintainable:
-ryeos admission-token --class remote_node --membership-class '<class id>' \
+ryeos admission-token --class remote_node --role '<role name>' \
   --label 'hosted operator forwarding node' \
   --scopes "$FORWARDING_SCOPE" --ttl-secs 600
 # Source node, using the one-time token printed above:

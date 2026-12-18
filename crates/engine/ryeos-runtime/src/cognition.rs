@@ -226,7 +226,7 @@ pub fn reply_correction_of_kind(kind: &str) -> Option<(ReplyCorrection, u32, u32
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CognitionInput {
-    /// Where the input came from (`launch`, `operator`, `harness`, `context`,
+    /// Where the input came from (`launch`, `input`, `harness`, `context`,
     /// ...). An open token; readers that do not know a value treat it as
     /// any other input.
     pub origin: String,
@@ -1181,10 +1181,10 @@ mod tests {
             to_payload(&input).unwrap(),
             json!({"origin": "launch", "parts": [{"type": "text", "text": "hi"}], "pinned": true})
         );
-        let plain = CognitionInput::text("operator", "steer");
+        let plain = CognitionInput::text("input", "steer");
         assert_eq!(
             to_payload(&plain).unwrap(),
-            json!({"origin": "operator", "parts": [{"type": "text", "text": "steer"}]})
+            json!({"origin": "input", "parts": [{"type": "text", "text": "steer"}]})
         );
     }
 

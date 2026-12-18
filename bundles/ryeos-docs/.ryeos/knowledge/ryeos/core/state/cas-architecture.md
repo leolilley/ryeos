@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-26T01:04:20Z:6636bebf55625e5b62ebdc328d55c945777ccad1818f3a79ea674fc8c7f2a064:M0LD2+k6pVIAAPrO67TD9cGpkpLSFlGaYzpBqlAnGjnoJ/mTuSbC+4IIpNenQLX+CZwmlA16LD7GyGdSNNuqDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-12T08:28:31Z:de142446b2c8779c2427115d5cc16c8428e1ea34ec2faf651e9c44ecb660df74:E8Rxv06talJlo6NqAQbCjFlTLmeFKVgSb/lsjhNYaQLEGGyVFSiiExeVUbIW/pOSuVW+V9x9uF91/RIaSMj7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/state
@@ -369,6 +369,10 @@ CAS realizations through a bounded private descriptor root without claiming
 read-only namespace or hostile-worker containment.
 
 ### Recorded producer execution
+
+The covenants every recorded node keeps (its result is its entire effect, its
+action payload is stable across runs) and the checks RyeOS applies to them are
+in `knowledge:ryeos/standard/graphs/authoring`.
 
 Build reuse is an ordinary wrapper Graph's `effects: recorded` action targeting
 the product producer Graph. The wrapper has no output partition. The producer

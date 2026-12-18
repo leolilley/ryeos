@@ -92,6 +92,14 @@ pub const PROJECT_APPLY_TEST_CUT_ENV: &str = "RYEOS_PROJECT_APPLY_TEST_CUT";
 #[cfg(feature = "crash-qualification-test-support")]
 pub const SCHEDULER_RESET_TEST_CUT_ENV: &str = "RYEOS_SCHEDULER_RESET_TEST_CUT";
 
+/// Test-only fault selector for a run that fails after its thread exists. Its
+/// value names the site that fails (`observe`, `settle` or `spawn`); an unset
+/// or unknown value does nothing. Read in-process by the daemon only in a build
+/// with `test-support`, never forwarded into any spawned child environment and
+/// absent from production builds.
+#[cfg(feature = "test-support")]
+pub const CALLER_ERROR_FAULT_TEST_ENV: &str = "RYEOS_CALLER_ERROR_FAULT_TEST";
+
 /// Test-only crash-cut selector for the detached spawn: the boundary after the
 /// reservation is sealed and before the child's birth transaction. Read
 /// in-process by the daemon itself; never forwarded into any spawned child
@@ -106,6 +114,73 @@ pub const DETACHED_BIRTH_TEST_CUT_ENV: &str = "RYEOS_DETACHED_BIRTH_TEST_CUT";
 /// production builds.
 #[cfg(feature = "crash-qualification-test-support")]
 pub const LAUNCH_WINDOW_HALT_TEST_CUT_ENV: &str = "RYEOS_LAUNCH_WINDOW_HALT_TEST_CUT";
+
+/// Test-only crash-cut selector for child admission: the boundary after a
+/// child's row and its link to the parent are committed and before the
+/// parent's lineage event is appended. Read in-process by the daemon itself;
+/// never forwarded into any spawned child environment and absent from
+/// production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const CHILD_LINEAGE_TEST_CUT_ENV: &str = "RYEOS_CHILD_LINEAGE_TEST_CUT";
+
+/// Park the calling thread forever at the linked-but-unrecorded boundary of a
+/// child's admission when the qualification environment selects it, after
+/// announcing it on stderr. The harness SIGKILLs the daemon there, so the
+/// lineage event is never appended by the process that admitted the child.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn reach_child_lineage_crash_cut() {
+    const BOUNDARY: &str = "linked_unrecorded";
+    let selected = std::env::var_os(CHILD_LINEAGE_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!("{TEST_CRASH_CUT_REACHED_PREFIX}child_lineage:{BOUNDARY}");
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Test-only crash-cut selector for the removal of a pending-transition file:
+/// the boundary after the file is moved to its quarantine name and before the
+/// quarantine is unlinked. Read in-process by the daemon itself; never
+/// forwarded into any spawned child environment and absent from production
+/// builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const PENDING_REMOVAL_TEST_CUT_ENV: &str = "RYEOS_PENDING_REMOVAL_TEST_CUT";
+
+/// The one boundary [`PENDING_REMOVAL_TEST_CUT_ENV`] selects.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const PENDING_REMOVAL_CUT_BOUNDARY: &str = "moved_before_unlink";
+
+/// Register the conditional-removal hook that parks a pending-transition
+/// file's removal between its quarantine move and its unlink when the
+/// qualification environment selects that boundary, after announcing it on
+/// stderr. The harness SIGKILLs the daemon there. Only a file named like a
+/// chain's pending transition (`<thread id>.json`) is selected, once.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn install_pending_removal_cut() {
+    lillux::secure_fs::install_conditional_removal_hook(pending_removal_cut);
+}
+
+#[cfg(feature = "crash-qualification-test-support")]
+fn pending_removal_cut(source: &std::ffi::OsStr, _quarantine: &std::ffi::OsStr) {
+    let selected = std::env::var_os(PENDING_REMOVAL_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(PENDING_REMOVAL_CUT_BOUNDARY)) {
+        return;
+    }
+    let Some(name) = source.to_str() else {
+        return;
+    };
+    if !(name.starts_with("T-") && name.ends_with(".json")) {
+        return;
+    }
+    eprintln!(
+        "{TEST_CRASH_CUT_REACHED_PREFIX}pending_removal:{PENDING_REMOVAL_CUT_BOUNDARY}:{name}"
+    );
+    loop {
+        std::thread::park();
+    }
+}
 
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
@@ -456,7 +531,7 @@ fn validate_application_controlled_name(binding: &EnvBinding) -> Result<(), EnvC
     })?;
 
     if binding.key.starts_with("RYEOS_") || binding.key.starts_with("RYEOSD_") {
-        return invalid(&binding.key, &binding.source, "reserved RyeOS env prefix");
+        return invalid(&binding.key, &binding.source, "reserved ryeos env prefix");
     }
     if BASE_ALLOWLIST_NAMES.contains(&binding.key.as_str())
         || DAEMON_ROOT_NAMES.contains(&binding.key.as_str())
@@ -658,6 +733,17 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_caller_error_fault_selector_is_never_forwarded() {
+        let env = EnvContractBuilder::new()
+            .with_base_allowlist(host_env(&[(CALLER_ERROR_FAULT_TEST_ENV, "observe")]))
+            .unwrap()
+            .build();
+        let map: BTreeMap<_, _> = env.into_iter().collect();
+        assert!(!map.contains_key(CALLER_ERROR_FAULT_TEST_ENV));
+    }
+
     #[cfg(feature = "crash-qualification-test-support")]
     #[test]
     fn in_process_crash_cut_selectors_are_never_forwarded() {
@@ -667,6 +753,8 @@ mod tests {
                 (SCHEDULER_RESET_TEST_CUT_ENV, "purge_armed:main"),
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
+                (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
+                (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
             ]))
             .unwrap()
             .build();
@@ -675,6 +763,8 @@ mod tests {
         assert!(!map.contains_key(SCHEDULER_RESET_TEST_CUT_ENV));
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
+        assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
+        assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
     }
 
     #[test]

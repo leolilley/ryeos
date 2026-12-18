@@ -27,10 +27,29 @@ pub(crate) struct ProviderCatalog {
     pub warnings: Vec<String>,
 }
 
+/// Read one provider's resolved value as setup does: the typed schema, its
+/// validation, then its setup projection. A schema or validation failure drops
+/// the provider (`Err`); a failed projection keeps the provider's config but
+/// offers nothing from it (the inner `Err`). Both carry the warning text.
+type ReadProvider = (ProviderConfig, Result<ProviderSetupProjection, String>);
+
+fn read_provider(id: &str, value: serde_json::Value) -> Result<ReadProvider, String> {
+    let provider: ProviderConfig = serde_json::from_value(value)
+        .map_err(|error| format!("verified provider '{id}' has invalid schema: {error}"))?;
+    provider
+        .validate(&format!(" for '{id}'"))
+        .map_err(|error| format!("{error:#}"))?;
+    let projection = provider
+        .setup_projection(id)
+        .map_err(|error| format!("{error:#}"));
+    Ok((provider, projection))
+}
+
 pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCatalog, CliError> {
     let snapshot = crate::node_descriptors::load_verified_snapshot(app_root).map_err(|error| {
         CliError::Local {
             detail: format!("load verified provider registrations: {error:#}"),
+            fix: crate::error::fix::NODE.into(),
         }
     })?;
     let bundle_roots = crate::effective_metadata::snapshot_bundle_roots(&snapshot);
@@ -38,6 +57,7 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
         crate::effective_metadata::build_effective_item_engine(app_root, None, &bundle_roots)
             .map_err(|error| CliError::Local {
                 detail: format!("build verified provider projection: {error:#}"),
+                fix: crate::error::fix::NODE.into(),
             })?;
     let mut ids = BTreeSet::new();
     let mut warnings = Vec::new();
@@ -95,22 +115,16 @@ pub(crate) fn discover_verified_providers(app_root: &Path) -> Result<ProviderCat
                 continue;
             }
         };
-        let provider: ProviderConfig = match serde_json::from_value(value) {
-            Ok(provider) => provider,
-            Err(error) => {
-                warnings.push(format!(
-                    "verified provider '{id}' has invalid schema: {error}"
-                ));
+        let (provider, projection) = match read_provider(&id, value) {
+            Ok(read) => read,
+            Err(warning) => {
+                warnings.push(warning);
                 continue;
             }
         };
-        if let Err(error) = provider.validate(&format!(" for '{id}'")) {
-            warnings.push(format!("{error:#}"));
-            continue;
-        }
-        match provider.setup_projection(&id) {
+        match projection {
             Ok(projection) => providers.push(projection),
-            Err(error) => warnings.push(format!("{error:#}")),
+            Err(warning) => warnings.push(warning),
         }
         configs.insert(id, provider);
     }
@@ -393,6 +407,7 @@ impl LocalSetupClient {
                     "provider '{}' does not declare a validation operation",
                     projection.display_name
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             })?;
         let validation_ref = ryeos_engine::canonical_ref::CanonicalRef::parse(&validation.r#ref)
             .map_err(|error| CliError::Local {
@@ -400,6 +415,7 @@ impl LocalSetupClient {
                     "provider '{}' declares invalid validation ref '{}': {error}",
                     projection.display_name, validation.r#ref
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             })?;
         if validation_ref.to_string() != SUPPORTED_PROVIDER_VALIDATION_REF {
             return Err(CliError::Local {
@@ -407,6 +423,7 @@ impl LocalSetupClient {
                     "provider '{}' declares unsupported validation operation '{}'",
                     projection.display_name, validation.r#ref
                 ),
+                fix: crate::error::fix::BUNDLE.into(),
             });
         }
         self.post(
@@ -496,6 +513,7 @@ mod tests {
         let yaml = format!(
             r#"
 family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport: {{kind: remote_http, base_url: "https://example.invalid"}}
 schemas:
   streaming: {{mode: delta_merge}}
@@ -542,6 +560,27 @@ extra:
     const MODELS: &str = "      - {name: priced-small, context_window: 100000}
       - {name: priced-large, context_window: 200000}
       - {name: plain-1, context_window: 50000}";
+
+    #[test]
+    fn the_shipped_contract_fixture_routes_offer_no_setup_tier() {
+        for profile in ["qwen3-0.6b-cpu-2048", "qwen3-0.6b-cpu-4096"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../../../bundles/local-inference/.ryeos/config/ryeos-runtime/model-providers/{profile}.yaml"
+            ));
+            let text = fs::read_to_string(&path).expect("shipped provider file");
+            let value: Value =
+                serde_yaml::from_str(&lillux::signature::strip_signature_lines(&text))
+                    .expect("provider yaml");
+            let (_provider, projection) =
+                read_provider(profile, value).expect("the shipped provider reads");
+            let projection = projection.expect("the shipped provider projects for setup");
+            assert!(
+                projection.tiers.is_empty(),
+                "{profile} offers setup tiers: {:?}",
+                projection.tiers
+            );
+        }
+    }
 
     #[test]
     fn setup_writes_general_and_every_provider_tier_with_its_tariff() {

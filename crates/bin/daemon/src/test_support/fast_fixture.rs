@@ -652,7 +652,34 @@ pub fn seal_initialized_state(state_path: &Path) -> Result<()> {
     )
     .context("load the fixture operator key")?;
     ryeos_node::init::seal_test_fixture_init_completion(state_path, &operator)
-        .context("seal fast-fixture initialization transaction")
+        .context("seal fast-fixture initialization transaction")?;
+    // Daemon start writes no grant. The fixture plays a first
+    // initialization's grant for its operator key (every capability, and the
+    // offline operations as the direct entries a stopped node reads), unless
+    // the test already wrote one for it.
+    let operator_grant = state_path
+        .join(AI_DIR)
+        .join("node/auth/authorized_keys")
+        .join(format!(
+            "{}.toml",
+            lillux::signature::compute_fingerprint(&operator.verifying_key())
+        ));
+    if !operator_grant.exists() {
+        let node = lillux::crypto::load_signing_key(
+            &state_path
+                .join(AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .context("load the fixture node key")?;
+        write_authorized_key_with_capabilities(
+            state_path,
+            &operator,
+            &node,
+            &operator_first_holder_capabilities(),
+        )
+        .context("write the fixture operator's grant")?;
+    }
+    Ok(())
 }
 
 /// Write a `kind: node` bundle record registering the core
@@ -1027,7 +1054,7 @@ pub(super) fn register_bundle_record_at(
 
 /// Write a `kind: node` bundle record pointing at
 /// `bundles/ryeos-ui`, signed with the node key. Use this when
-/// a test needs the RyeOS UI bundle's UI routes and services.
+/// a test needs the ryeos UI bundle's UI routes and services.
 pub fn register_ryeos_ui_bundle(state_path: &Path, fixture: &FastFixture) -> Result<()> {
     let ryeos_ui = super::workspace_root().join("bundles/ryeos-ui");
     if !ryeos_ui.is_dir() {
@@ -1059,6 +1086,15 @@ pub fn write_authorized_key_signed_by(
     write_authorized_key_with_scopes(state_path, subject_sk, signer_sk, &["*"])
 }
 
+/// The capabilities the fixture's operator grant gives: `*`, and each offline
+/// operation as the exact direct entry a first holder's grant names.
+pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_body::GrantCapability>
+{
+    std::iter::once(ryeos_node_runtime::grant_body::GrantCapability::any("*"))
+        .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
+        .collect()
+}
+
 /// Like [`write_authorized_key_signed_by`] but with explicit `scopes`, for
 /// tests that need a capability-restricted principal (e.g. asserting a
 /// runtime-cap rejection). `signer_sk` MUST be the node identity.
@@ -1067,6 +1103,22 @@ pub fn write_authorized_key_with_scopes(
     subject_sk: &SigningKey,
     signer_sk: &SigningKey,
     scopes: &[&str],
+) -> Result<()> {
+    let capabilities = scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope))
+        .collect::<Vec<_>>();
+    write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
+}
+
+/// Like [`write_authorized_key_with_scopes`] with each capability's scope
+/// stated, for tests that judge scope own against another identity's record.
+/// `signer_sk` MUST be the node identity.
+pub fn write_authorized_key_with_capabilities(
+    state_path: &Path,
+    subject_sk: &SigningKey,
+    signer_sk: &SigningKey,
+    capabilities: &[ryeos_node_runtime::grant_body::GrantCapability],
 ) -> Result<()> {
     let vk = subject_sk.verifying_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
@@ -1080,12 +1132,13 @@ pub fn write_authorized_key_with_scopes(
         &auth_dir,
         &fp,
         &key_b64,
-        &scopes
-            .iter()
-            .map(|scope| (*scope).to_string())
-            .collect::<Vec<_>>(),
-        "fast-fixture-authorized-key",
-        &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
+        &ryeos_node_runtime::identity::GrantContent {
+            identity: solo_identity(&fp)?,
+            label: "fast-fixture-authorized-key".to_owned(),
+            roles: Vec::new(),
+            capabilities: capabilities.to_vec(),
+            conditions: Vec::new(),
+        },
         FAST_FIXTURE_TIME,
         // Fixture grants outlive any test run; they exercise nothing about
         // expiry.
@@ -1095,11 +1148,28 @@ pub fn write_authorized_key_with_scopes(
                 &lillux::signature::compute_fingerprint(&signer_sk.verifying_key()),
                 None,
             ),
+            // An admission by the node: a fixture key's grant stands on its
+            // own, so it holds what it names whoever else holds what.
+            issued: ryeos_node_runtime::identity::Issuance::admission(
+                solo_identity(&lillux::signature::compute_fingerprint(
+                    &signer_sk.verifying_key(),
+                ))?,
+                "fast-fixture",
+            ),
         },
         signer_sk,
         ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
     )?;
     Ok(())
+}
+
+/// The identity a key with no principal record acts for: the one its own
+/// fingerprint names.
+fn solo_identity(fingerprint: &str) -> Result<ryeos_node_runtime::identity::PrincipalId> {
+    Ok(ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(fingerprint)
+        .map_err(|error| anyhow::anyhow!("the identity of key {fingerprint}: {error}"))?
+        .principal)
 }
 
 // ── Internals ───────────────────────────────────────────────────────

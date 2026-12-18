@@ -1,10 +1,15 @@
-# ryeos:signed:2026-12-01T23:40:13Z:4702851d2fc0cd3276e90c8b6a335aedf6c060f5b6f4ef6cc10c9ecd605aeb4a:eEK7bupFBwJUMT4p/7u59iEGPrXkI7R7IAK1/s03ZmmKSEs8wSZF98ykQ/kySCj6kmdfb0SMeVMgrJqjbh64Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T06:01:08Z:bc9ff349dcf599c8409bd49a6f8c5f3f35d91db87dd4dd0351316a4c40d7c7c1:yhiF/u7+Bi++k3rAoPHUT2EjJemi7pXYXD+M7R+RbMY9Kq3Ljpde8h96CNSgrGD9KKRYRLPWg1dtn9GARL3tAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/comparison"]
 name: ryeos-ui/field/comparison
 version: "1.0.0"
 description: Returns bounded exact-definition, execution-realization, and run-cost comparison facts for two authorized threads.
 endpoint: ui.ryeos.field.comparison
-class: owner_filtered
+owner:
+  record_kind: thread
+  request_field: [left_thread_id, right_thread_id]
+  when_absent: refused
+non_owner_refusal: not_found
 issues_authority: false
 ui_read_only: true
 state_access: read_only_existing

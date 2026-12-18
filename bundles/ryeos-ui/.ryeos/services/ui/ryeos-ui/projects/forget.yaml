@@ -1,10 +1,13 @@
-# ryeos:signed:2026-12-01T23:40:13Z:08a45fccc02c16ab3b1a5dbb4ef7891addb9c82a7eb4b83e0a400ff0ef72c028:UYXCAfxclDCTgQHzDmPsoUvz3+k7TxwGxW6n4KPo0uJIv5tTbQJ+8rTOKfk1acASgWLSBNwA63KVonVV/2DvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:b24f4466f9cf318eeed31b898279a008abbaf948482a7dfb1e943dcfb654c97d:bQCFEdBUkYVNuJvHlSvsHyBuLFhrbgNd5AfFSd6j/jui0YU6UgZv7gHCcemtGRfqsnzoAtksUjXOL3o5VSpICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/projects/forget"]
 name: ryeos-ui/projects/forget
 version: "1.0.0"
 description: Forget a local project registry entry and prune corresponding recent state.
 endpoint: ui.ryeos.projects.forget
-class: owner_filtered
+owner:
+  record_kind: project
+  of: caller
 issues_authority: false
 availability: daemon_only
 disclosure:

@@ -8,11 +8,16 @@ use anyhow::{Result, bail};
 use lillux::crypto::VerifyingKey;
 
 use ryeos_app::state::AppState;
+use ryeos_node_runtime::condition::{
+    ConditionUnmet, CustodyProof, KeyCustody, RequestFacts, judge_all, names_custody,
+};
 use ryeos_node_runtime::identity::{
     AuthorizedKeyError, AuthorizedKeyPrincipalClass, GrantExpiry, NodeIdentity,
 };
 use ryeos_node_runtime::operator_identity::OperatorPublicIdentity;
 use ryeos_node_runtime::remote_delegation::DelegationError;
+use ryeos_node_runtime::role::Role;
+use ryeos_state::principal_id::PrincipalId;
 
 const TIMESTAMP_MAX_AGE_SECS: u64 = 300;
 
@@ -28,7 +33,6 @@ pub const REQUEST_PREDATES_NODE_START: &str = "request_predates_node_start";
 pub struct Principal {
     pub fingerprint: String,
     pub scopes: Vec<String>,
-    pub owner: String,
     pub principal_class: AuthorizedKeyPrincipalClass,
     pub authenticated_site_id: Option<String>,
     pub grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority,
@@ -38,13 +42,59 @@ pub struct Principal {
     /// Site of the node that forwarded this request under the principal's
     /// delegation, when it did. The principal is then the delegator.
     pub delegated_via: Option<String>,
-    /// Membership class of a key admitted through an admission token, when
-    /// the key is not the operator by key. `scopes` is then already narrowed
-    /// by the class ceiling.
-    pub member_class: Option<String>,
     /// Scopes the forwarding node's own grant holds, when it forwarded this
     /// request. `None` for a request that was not forwarded.
     pub forwarding_scopes: Option<Vec<String>>,
+    /// The identity the key speaks for on this node
+    /// (`TrustStore::owner_for`); `None` only where the node holds no key
+    /// registry to resolve against.
+    pub identity: Option<PrincipalId>,
+    /// The verified facts about how the request arrived and how its key is
+    /// held.
+    pub facts: RequestFacts,
+    /// The caller's grant as the one authority check reads it: every direct
+    /// and role capability with its scope and judged conditions. `None`
+    /// where a forwarding node narrows the request, which the gate then
+    /// judges by `scopes` alone.
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+}
+
+/// How a request reached admission. Only the node's operator socket
+/// transport sets [`Arrival::LocalSocket`]; every other caller, the HTTP
+/// listener and in-process calls included, is [`Arrival::Network`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Network,
+    LocalSocket,
+}
+
+/// The arrival a route carries to admission. It can be read from a request's
+/// extensions or defaulted to the network, never stated as the local socket
+/// by a caller outside this crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestArrival(Arrival);
+
+impl Default for RequestArrival {
+    fn default() -> Self {
+        Self(Arrival::Network)
+    }
+}
+
+impl RequestArrival {
+    /// The arrival a request's extensions record; none recorded is the
+    /// network.
+    pub fn of(extensions: &axum::http::Extensions) -> Self {
+        Self(
+            extensions
+                .get::<Arrival>()
+                .copied()
+                .unwrap_or(Arrival::Network),
+        )
+    }
+
+    pub(crate) fn get(self) -> Arrival {
+        self.0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -110,7 +160,6 @@ static REPLAY_GUARD: LazyLock<Mutex<ReplayGuard>> =
 pub(crate) struct AuthorizedKey {
     public_key: VerifyingKey,
     scopes: Vec<String>,
-    owner: String,
     principal_class: AuthorizedKeyPrincipalClass,
     configured_origin_site_id: Option<String>,
     source_file_hash: String,
@@ -131,18 +180,20 @@ pub(crate) enum RequestAuthError {
     /// presented is refused for a reason the node is entitled to be told, with
     /// its cure.
     Delegation(ryeos_node_runtime::remote_delegation::DelegationError),
-    /// The caller proved it holds the key, and the node's membership policy
-    /// refuses the grant; the holder is entitled to be told why, with its cure.
-    Membership(MembershipRefusal),
+    /// The caller proved it holds the key, and a role its grant names cannot
+    /// be read; the holder is entitled to be told which role and why.
+    Role(ryeos_node_runtime::role_gate::RoleRefusal),
+    /// The caller proved it holds the key, and its grant requires a fact the
+    /// request does not carry; the holder is told which.
+    Condition(ConditionUnmet),
+    /// The caller proved it holds the key, and the key no longer acts for an
+    /// identity on this node (retired, revoked, or its records conflict).
+    Owner(ryeos_engine::trust::OwnerRefusal),
+    /// The caller proved it holds the key, and the node could not read what
+    /// it needed to tell (an issuer's grants, a role): the node's cause, not
+    /// the grant's.
+    Machine(String),
 }
-
-// The membership judgement lives in `ryeos_app::membership_judgement`, shared
-// with every launch path.
-pub(crate) use ryeos_app::membership_judgement::MembershipRefusal;
-#[cfg(test)]
-use ryeos_app::membership_judgement::{
-    refuse_member_launch_capability, running_class_enforces_member_tools,
-};
 
 impl std::fmt::Display for RequestAuthError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -150,7 +201,10 @@ impl std::fmt::Display for RequestAuthError {
             Self::Refused(reason) => formatter.write_str(reason),
             Self::Grant(error) => write!(formatter, "{error}"),
             Self::Delegation(error) => write!(formatter, "{error}"),
-            Self::Membership(refusal) => write!(formatter, "{refusal}"),
+            Self::Role(refusal) => write!(formatter, "{refusal}"),
+            Self::Condition(unmet) => write!(formatter, "{unmet}"),
+            Self::Owner(refusal) => write!(formatter, "{}: {refusal}", refusal.code()),
+            Self::Machine(cause) => write!(formatter, "authority unavailable: {cause}"),
         }
     }
 }
@@ -182,8 +236,7 @@ fn load_authorized_key_unjudged(
     .ok_or_else(|| anyhow::anyhow!("unknown principal"))?;
     Ok(AuthorizedKey {
         public_key: grant.public_key,
-        scopes: grant.scopes.clone(),
-        owner: grant.owner.clone(),
+        scopes: grant.gate_scopes(),
         principal_class: grant.principal_class,
         configured_origin_site_id: grant.configured_origin_site_id.clone(),
         source_file_hash: grant.source_file_hash.clone(),
@@ -387,45 +440,6 @@ pub(crate) fn verify_source_node_cosignature(
     Ok((forwarding_fingerprint.to_owned(), forwarding_key))
 }
 
-/// Judge a grant against the node's membership policy at request
-/// authentication: the member class and the effective scopes (the grant
-/// narrowed by the class scope ceiling). Keys membership does not judge keep
-/// their scopes exactly.
-fn judge_membership(
-    state: &AppState,
-    grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
-    fingerprint: &str,
-    scopes: Vec<String>,
-) -> Result<(Option<String>, Vec<String>), RequestAuthError> {
-    ryeos_app::membership_judgement::judge_membership(state, grant, fingerprint, scopes).map_err(
-        |error| match error {
-            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
-                RequestAuthError::Membership(refusal)
-            }
-            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
-                RequestAuthError::Refused(reason)
-            }
-        },
-    )
-}
-
-/// The membership class of the key `key` (a fingerprint, with or without
-/// `fp:`), by the judgement request authentication applies to the same key:
-/// `None` for a key no class judges (the admitted operator, a peer node, a
-/// grant not admitted by token). An unknown or lapsed key, or a retained class
-/// the membership section no longer declares, refuses.
-pub fn membership_class_for_key(state: &AppState, key: &str) -> anyhow::Result<Option<String>> {
-    let fingerprint = key.strip_prefix("fp:").unwrap_or(key);
-    let auth_key = load_authorized_key(
-        fingerprint,
-        &state.config.authorized_keys_dir,
-        &state.identity,
-    )?;
-    let (class, _) = judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())
-        .map_err(|error| anyhow::anyhow!("{error}"))?;
-    Ok(class)
-}
-
 /// Refuse a request whose timestamp is outside the freshness window, or
 /// earlier than this daemon's start. Every signed-request verifier applies it.
 fn check_request_freshness(state: &AppState, timestamp: &str) -> Result<(), RequestAuthError> {
@@ -548,8 +562,22 @@ pub(crate) fn verify_self_certified_request(
     })
 }
 
+/// [`verify_request_arriving`] for a request from the network.
+#[cfg(test)]
 pub(crate) fn verify_request(
     state: &AppState,
+    method: &str,
+    uri: &axum::http::Uri,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<Principal, RequestAuthError> {
+    verify_request_arriving(state, Arrival::Network, method, uri, headers, body)
+}
+
+/// [`verify_request`] for a request that arrived as `arrival` says.
+pub(crate) fn verify_request_arriving(
+    state: &AppState,
+    arrival: Arrival,
     method: &str,
     uri: &axum::http::Uri,
     headers: &axum::http::HeaderMap,
@@ -633,12 +661,20 @@ pub(crate) fn verify_request(
     .map_err(|refusal| refusal.text("invalid signature encoding", "invalid signature"))?;
 
     // The caller holds the key. A lapsed grant is refused with its cure, and a
-    // grant without an end is honoured only for the configured operator.
+    // grant without an end is honoured only for the configured operator or a
+    // first holder the node admitted at genesis.
     auth_key
         .grant
         .ensure_unexpired(lillux::time::unix_secs_now())
         .map_err(RequestAuthError::Grant)?;
-    if auth_key.grant.expires_at == GrantExpiry::Never {
+    let admitted_at_genesis = || {
+        ryeos_node_runtime::identity::identity_of_key(
+            &state.engine.trust_store,
+            state.identity.fingerprint(),
+        )
+        .is_ok_and(|node| auth_key.grant.issued.is_genesis_by(&node))
+    };
+    if auth_key.grant.expires_at == GrantExpiry::None && !admitted_at_genesis() {
         let configured_operator = OperatorPublicIdentity::load(&state.config.app_root)
             .map_err(|error| format!("load configured operator identity: {error:#}"))?;
         if configured_operator.fingerprint() != fingerprint {
@@ -663,6 +699,7 @@ pub(crate) fn verify_request(
         AuthorizedKeyPrincipalClass::RemoteNode if delegation_header.is_some() => {
             return verify_delegated(
                 state,
+                arrival,
                 &DelegatedRequest {
                     method,
                     canonical_path: &canon,
@@ -745,8 +782,62 @@ pub(crate) fn verify_request(
         }
     };
 
-    let (member_class, scopes) =
-        judge_membership(state, &auth_key.grant, fingerprint, auth_key.scopes.clone())?;
+    // Conditions and named roles are judged after the signature, so only the
+    // key's holder learns why either refuses.
+    let identity = identity_of(state, fingerprint)?;
+    let content = &auth_key.grant.content;
+    ryeos_node_runtime::identity::refuse_moved_genesis_holder(
+        fingerprint,
+        content,
+        &auth_key.grant.issued,
+        identity.as_ref(),
+    )
+    .map_err(RequestAuthError::Grant)?;
+    let roles = content
+        .roles
+        .iter()
+        .map(|name| Role::read_live(&state.engine, name, state.identity.fingerprint()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(RequestAuthError::Role)?;
+    let facts = request_facts(
+        state,
+        arrival,
+        fingerprint,
+        authenticated_site_id.as_deref(),
+        forwarding_authority
+            .as_ref()
+            .map(|forwarding| forwarding.source_node_fingerprint.as_str()),
+        false,
+        names_custody(&content.conditions) || roles.iter().any(Role::names_custody),
+        auth_key.grant.issued.custody,
+    );
+    judge_all(&content.conditions, &facts).map_err(RequestAuthError::Condition)?;
+    let caller_grant = ryeos_node_runtime::role_gate::caller_grant_from(
+        content,
+        identity.clone(),
+        &facts,
+        |name| {
+            roles
+                .iter()
+                .find(|role| role.name == name)
+                .cloned()
+                .ok_or_else(|| {
+                    ryeos_node_runtime::role_gate::RoleRefusal::Source(
+                        ryeos_engine::role_source::RoleSourceRefusal::Unknown {
+                            name: name.to_owned(),
+                        },
+                    )
+                })
+        },
+    )
+    .map_err(RequestAuthError::Role)?;
+    let caller_grant = judge_issuer_chain(state, &auth_key.grant, caller_grant)?;
+    let scopes = caller_grant.unnarrowed_names();
+    // Only a key acting on this node in its own right carries its whole
+    // grant to the gate. A forwarding node's grant narrows `scopes`, and the
+    // gate then judges those names alone.
+    let caller_grant =
+        (facts.origin_site.is_none() && facts.forwarded_by.is_none()).then_some(caller_grant);
 
     record_request_nonce(fingerprint, nonce)?;
 
@@ -754,8 +845,6 @@ pub(crate) fn verify_request(
         request_digest: content_hash,
         fingerprint: fingerprint.to_string(),
         scopes,
-        member_class,
-        owner: auth_key.owner,
         principal_class: auth_key.principal_class,
         authenticated_site_id,
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -764,7 +853,144 @@ pub(crate) fn verify_request(
         },
         delegated_via: None,
         forwarding_scopes: None,
+        identity,
+        facts,
+        caller_grant,
     })
+}
+
+/// A grant passed on holds only what its issuer still holds: judge the
+/// presented grant's entries against the issuer chain now, and mark each
+/// entry whose link broke so the check refuses it naming the link. A grant
+/// that stands on its own is returned as it is.
+fn judge_issuer_chain(
+    state: &AppState,
+    grant: &ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant,
+    mut caller_grant: ryeos_runtime::grant_check::CallerGrant,
+) -> Result<ryeos_runtime::grant_check::CallerGrant, RequestAuthError> {
+    use ryeos_node_runtime::grant_body::IssueKind;
+    use ryeos_node_runtime::issuer_chain::{IssuerRefusal, judge_grant, mark_broken};
+    use ryeos_node_runtime::issuer_chain_source::{DirectoryIssuerGrants, held_grant};
+    if grant.issued.kind != IssueKind::PassedOn {
+        return Ok(caller_grant);
+    }
+    let node_fingerprint = state.identity.fingerprint().to_owned();
+    let read_role = |name: &str| {
+        ryeos_node_runtime::role::Role::read_live(&state.engine, name, &node_fingerprint)
+            .map_err(|refusal| refusal.to_string())
+    };
+    let presented = held_grant(grant, read_role).map_err(RequestAuthError::Machine)?;
+    let mut source = DirectoryIssuerGrants::new(
+        &state.config.authorized_keys_dir,
+        &state.identity,
+        lillux::time::unix_secs_now(),
+        |key| issuer_key_identity(state.engine.trust_store.owner_for(key)),
+        read_role,
+    )
+    .map_err(RequestAuthError::Machine)?;
+    match judge_grant(&presented, &mut source) {
+        Ok((_, dead)) => mark_broken(&mut caller_grant.entries, &dead),
+        Err(refusal @ IssuerRefusal::Store(_)) => {
+            return Err(RequestAuthError::Machine(format!(
+                "{}: {refusal:?}",
+                refusal.code()
+            )));
+        }
+        Err(refusal) => {
+            // The chain itself is broken or cyclic: every entry the grant
+            // passed on is marked with that cause.
+            let dead: Vec<_> = presented
+                .holdings
+                .iter()
+                .cloned()
+                .map(|holding| (holding, refusal.clone()))
+                .collect();
+            mark_broken(&mut caller_grant.entries, &dead);
+        }
+    }
+    Ok(caller_grant)
+}
+
+/// The identity a key in an issuer chain acts for, from the node's
+/// ownership resolver's answer. A key that no longer acts (retired, revoked,
+/// not a key, conflicting records) acts for no one, so its grants hold
+/// nothing. A node that cannot resolve owners (no succession records, or
+/// damaged ones) cannot tell: that is the node's cause, never the caller's,
+/// and is answered as a failure to read.
+pub(crate) fn issuer_key_identity(
+    answer: Result<ryeos_engine::trust::ResolvedOwner, ryeos_engine::trust::OwnerRefusal>,
+) -> Result<Option<PrincipalId>, String> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match answer {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            Err(format!("{}: {refusal}", refusal.code()))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// The identity the key `fingerprint` (bare hex) acts for, through the
+/// node's one ownership resolver. A key that no longer acts is refused,
+/// typed; a store with no key registry (built in memory) resolves none.
+fn identity_of(
+    state: &AppState,
+    fingerprint: &str,
+) -> Result<Option<PrincipalId>, RequestAuthError> {
+    match state.engine.trust_store.owner_for(fingerprint) {
+        Ok(owner) => Ok(Some(owner.principal)),
+        Err(ryeos_engine::trust::OwnerRefusal::Unavailable) => Ok(None),
+        Err(refusal) => Err(RequestAuthError::Owner(refusal)),
+    }
+}
+
+/// The facts of a request this admission verified: each is set only from
+/// what was checked above it, never from what the request says of itself.
+fn request_facts(
+    state: &AppState,
+    arrival: Arrival,
+    fingerprint: &str,
+    origin_site: Option<&str>,
+    forwarded_by: Option<&str>,
+    delegation: bool,
+    needs_custody: bool,
+    authorized: Option<KeyCustody>,
+) -> RequestFacts {
+    RequestFacts {
+        local_socket: arrival == Arrival::LocalSocket,
+        origin_site: origin_site.map(str::to_owned),
+        // A browser session is admitted by its own path, never here.
+        browser_session: false,
+        forwarded_by: forwarded_by.map(|node| node.strip_prefix("fp:").unwrap_or(node).to_owned()),
+        delegation,
+        // Worked out only when a condition will judge it.
+        custody: needs_custody
+            .then(|| key_custody(state, fingerprint, authorized))
+            .flatten(),
+        // Signed requests verify only Ed25519 keys today.
+        algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        host_enforces_tool_limits: state
+            .isolation
+            .inspection()
+            .member_tool_enforcement_gap()
+            .is_none(),
+    }
+}
+
+/// Where the key `fingerprint` (bare hex) is held, worked out by the one
+/// custody rule ([`ryeos_node_runtime::condition::key_custody`]).
+fn key_custody(
+    state: &AppState,
+    fingerprint: &str,
+    authorized: Option<KeyCustody>,
+) -> Option<(KeyCustody, CustodyProof)> {
+    ryeos_node_runtime::condition::key_custody(
+        &state.config.app_root,
+        state.identity.fingerprint(),
+        &state.engine.trust_store,
+        fingerprint,
+        authorized,
+    )
 }
 
 /// The facts of a request whose primary signer is a forwarding node acting
@@ -792,6 +1018,7 @@ struct DelegatedRequest<'a> {
 /// both its grant and its delegation allow.
 fn verify_delegated(
     state: &AppState,
+    arrival: Arrival,
     request: &DelegatedRequest<'_>,
     node_key: &AuthorizedKey,
 ) -> Result<Principal, RequestAuthError> {
@@ -893,9 +1120,21 @@ fn verify_delegated(
         return Err(refuse(DelegationError::Revoked { digest }));
     }
 
+    let node_fingerprint = request.key_id.strip_prefix("fp:").unwrap_or(request.key_id);
+    let identity = identity_of(state, delegator_fingerprint)?;
+    let facts = request_facts(
+        state,
+        arrival,
+        delegator_fingerprint,
+        Some(forwarding_site_id),
+        Some(node_fingerprint),
+        true,
+        names_custody(&principal_grant.grant.content.conditions),
+        principal_grant.grant.issued.custody,
+    );
+    judge_all(&principal_grant.grant.content.conditions, &facts)
+        .map_err(RequestAuthError::Condition)?;
     let scopes = delegation_lib::intersect_scopes(&principal_grant.scopes, &signed.body.scopes);
-    let (member_class, scopes) =
-        judge_membership(state, &principal_grant.grant, delegator_fingerprint, scopes)?;
 
     {
         let mut guard = match REPLAY_GUARD.lock() {
@@ -915,8 +1154,6 @@ fn verify_delegated(
         request_digest: request.request_digest.clone(),
         fingerprint: delegator_fingerprint.to_owned(),
         scopes,
-        member_class,
-        owner: principal_grant.owner,
         principal_class: AuthorizedKeyPrincipalClass::RemotePrincipal,
         authenticated_site_id: Some(forwarding_site_id.to_owned()),
         grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
@@ -936,6 +1173,9 @@ fn verify_delegated(
         },
         delegated_via: Some(forwarding_site_id.to_owned()),
         forwarding_scopes: Some(node_key.scopes.clone()),
+        identity,
+        facts,
+        caller_grant: None,
     })
 }
 
@@ -944,6 +1184,14 @@ fn verify_delegated(
 // All auth now happens per-route inside the dispatcher's auth_invoker chain.
 // verify_request() is still used by CompiledRyeosSignedVerifier.
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "auth_condition_tests.rs"]
+mod condition_tests;
+
+#[cfg(test)]
+#[path = "auth_issuer_tests.rs"]
+mod issuer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1013,7 +1261,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
 
         let toml_body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nscopes = [\"*\"]\nlabel = \"evil\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"evil\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"*\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
 
         let signed = lillux::signature::sign_content_at(
@@ -1090,9 +1338,7 @@ mod tests {
             &auth_dir,
             &client_fp,
             &client_key_b64,
-            &scopes,
-            "test-round-trip",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests("test-round-trip", &scopes),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &node_signer,
@@ -1111,7 +1357,7 @@ mod tests {
             "loaded public key fingerprint must match"
         );
         assert_eq!(loaded.scopes, scopes, "loaded scopes must match");
-        assert_eq!(loaded.owner, "test-round-trip");
+        assert_eq!(loaded.grant.label(), "test-round-trip");
 
         // Defense in depth: loaded scopes must actually satisfy a real
         // handler's required cap when fed to the authorizer.
@@ -1139,9 +1385,10 @@ mod tests {
             &auth_dir,
             &client_fp,
             &key_b64,
-            &["ryeos.execute.graph.arc/noop".to_string()],
-            "remote",
-            "admission:test",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "remote",
+                &["ryeos.execute.graph.arc/noop".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             "site:origin",
@@ -1175,7 +1422,7 @@ mod tests {
 
         for origin_line in ["", "origin_site_id = \"source\"\n"] {
             let body = format!(
-                "schema_version = 3\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.remote/run\"]\nlabel = \"remote operator\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+                "schema_version = 4\nprincipal_class = \"remote_principal\"\n{origin_line}fingerprint = \"{client_fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"remote operator\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.remote/run\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
             );
             let signed = lillux::signature::sign_content_at(
                 &body,
@@ -1245,7 +1492,7 @@ mod tests {
         // Hand-craft a TOML with short-form scopes that bypass the
         // canonical writer (which would reject them at write time).
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"bundle.install\", \"remote.admin\"]\nlabel = \"old-short-form\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"old-short-form\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"bundle.install\"\nscope = \"any\"\n[[capabilities]]\nname = \"remote.admin\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
@@ -1289,7 +1536,7 @@ mod tests {
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
         let body = format!(
-            "schema_version = 3\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"ok\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
+            "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"ok\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.vault/list\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
         );
         let signed = lillux::signature::sign_content_at(
             &body,
@@ -1331,9 +1578,10 @@ mod tests {
             &auth_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "victim",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "victim",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &node_signer,
@@ -1560,9 +1808,10 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "test-client",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-client",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             state.identity.signing_key(),
@@ -1598,9 +1847,7 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            scopes,
-            "test-remote-principal",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests("test-remote-principal", scopes),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &state.identity,
@@ -1625,11 +1872,20 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "test-forwarding-node",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "test-forwarding-node",
+                &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
+            ),
             "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            // An admission stands on its own; a grant passed on stands only
+            // while its issuer holds what it gives.
+            &ryeos_node_runtime::identity::GrantTerms {
+                issued: ryeos_node_runtime::identity::Issuance::admission(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    "remote-node-test",
+                ),
+                ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+            },
             site_id,
             state.identity.signing_key(),
         )
@@ -2196,15 +2452,20 @@ mod tests {
             &state.config.authorized_keys_dir,
             &fp,
             &key_b64,
-            &["ryeos.execute.service.vault/list".to_string()],
-            "lapsed-client",
-            "test-granter",
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "lapsed-client",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms {
                 expires_at: GrantExpiry::At(1_000),
                 authorized_by: ryeos_node_runtime::identity::AuthorizedBy::principal_request(
                     &"a".repeat(64),
                     None,
+                ),
+                issued: ryeos_node_runtime::identity::Issuance::passed_on(
+                    ryeos_node_runtime::grant_body::test_identity(),
+                    &"a".repeat(64),
                 ),
             },
             state.identity.signing_key(),
@@ -2458,6 +2719,100 @@ mod tests {
         );
     }
 
+    /// The acting principal of a signed request is the key that signed it:
+    /// a key id in a route invoker's form is refused before any grant is
+    /// read, and a key whose grant is labelled like a route, signing a body
+    /// that names a route as its requester, still acts as its fingerprint.
+    #[test]
+    fn a_signed_request_never_acts_for_a_route_invoker_principal() {
+        let (_tmp, _store_owner, state) = build_test_state();
+        let key = SigningKey::from_bytes(&[71u8; 32]);
+        let vk = key.verifying_key();
+        let fp = lillux::signature::compute_fingerprint(&vk);
+        ryeos_node_runtime::identity::write_authorized_key_toml(
+            &state.config.authorized_keys_dir,
+            &fp,
+            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "route:anonymous",
+                &["ryeos.execute.service.vault/list".to_string()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            state.identity.signing_key(),
+            ryeos_node_runtime::identity::WildcardPolicy::Reject,
+        )
+        .unwrap();
+        let audience = state.identity.principal_id();
+        let uri: axum::http::Uri = "/execute".parse().unwrap();
+        let body = br#"{"item_ref":"test","requested_by":"route:anonymous"}"#;
+
+        let mut headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            body,
+            unix_now(),
+            "nonce-route-key-id",
+            &audience,
+        );
+        headers.insert("x-ryeos-key-id", "route:anonymous".parse().unwrap());
+        let error = verify_request(&state, "POST", &uri, &headers, body)
+            .expect_err("a key id in a route form is refused");
+        assert!(
+            error.to_string().contains("invalid key ID format"),
+            "{error}"
+        );
+
+        let headers = signed_headers(
+            &key,
+            &fp,
+            "POST",
+            &uri,
+            body,
+            unix_now(),
+            "nonce-route-label",
+            &audience,
+        );
+        let principal = verify_request(&state, "POST", &uri, &headers, body)
+            .expect("the key's own signed request verifies");
+        assert_eq!(principal.fingerprint, fp);
+        assert!(lillux::crypto::Fingerprint::parse(&principal.fingerprint).is_ok());
+    }
+
+    /// A forwarded request acts for the delegator the delegation names, and
+    /// only for a key: a delegation naming a route invoker's principal as
+    /// its delegator is refused, never acted for.
+    #[test]
+    fn a_delegation_naming_a_route_invoker_principal_is_refused() {
+        use ryeos_node_runtime::remote_delegation::{
+            DelegationBody, DelegationParties, SignedDelegation,
+        };
+        let node = Delegated::new(46);
+        let scopes = vec!["ryeos.execute.service.remote/run".to_owned()];
+        let body = DelegationBody::new(
+            "route:anonymous",
+            DelegationParties {
+                delegate_site: SITE_A,
+                delegate_node: &format!("fp:{}", node.node_fp),
+                audience_site: node.state.threads.site_id(),
+                audience_node: &node.state.identity.principal_id(),
+            },
+            &scopes,
+            unix_now() + 600,
+        );
+        let delegation = SignedDelegation::sign(body, &node.user_key).unwrap();
+        let error = node
+            .verify("nonce-route-delegator", Some(&delegation), true)
+            .expect_err("a route-form delegator is refused");
+        assert_eq!(
+            refusal_code(&error),
+            Some("remote_delegation_malformed"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn delegated_request_scopes_are_grant_and_delegation_intersection() {
         let node = Delegated::new(44);
@@ -2663,7 +3018,7 @@ mod tests {
                 ),
                 signing_key: format!("ed25519:{public}"),
                 site_id: SITE_A.to_owned(),
-                vault_fingerprint: "vault".to_owned(),
+                vault_fingerprint: "sha256:vault".to_owned(),
                 ingest_ignore: None,
                 project_bindings: Default::default(),
             },
@@ -2676,655 +3031,5 @@ mod tests {
             .verify("nonce-delegated-inbound-only", Some(&delegation), true)
             .expect("an inbound-only pin of the origin does not stop inbound verification");
         assert_eq!(principal.fingerprint, node.user_fp);
-    }
-
-    // -----------------------------------------------------------------------
-    // Membership
-    // -----------------------------------------------------------------------
-
-    const MEMBER_SCOPES: [&str; 2] = ["ryeos.execute.service.vault/list", "ryeos.fetch.item.read"];
-
-    /// Write a grant for `key` whose issuer is `granted_by`, through the
-    /// canonical writer. Returns the key's fingerprint.
-    fn grant_issued_by(
-        state: &ryeos_app::state::AppState,
-        key: &SigningKey,
-        scopes: &[&str],
-        granted_by: &str,
-    ) -> String {
-        let vk = key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        ryeos_node_runtime::identity::create_authorized_key_toml(
-            &state.config.authorized_keys_dir,
-            &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &scopes
-                .iter()
-                .map(|scope| (*scope).to_owned())
-                .collect::<Vec<_>>(),
-            "member-test",
-            granted_by,
-            "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
-            state.identity.signing_key(),
-        )
-        .unwrap();
-        fp
-    }
-
-    use ryeos_app::membership_test_support::retain_claimed_token;
-
-    fn token_format_version() -> u32 {
-        ryeos_core_tools::actions::authorize::ADMISSION_TOKEN_FORMAT_VERSION
-    }
-
-    fn verify_as(
-        state: &ryeos_app::state::AppState,
-        key: &SigningKey,
-        fp: &str,
-        nonce: &str,
-    ) -> Result<Principal, RequestAuthError> {
-        let uri: axum::http::Uri = "/execute".parse().unwrap();
-        let headers = signed_headers(
-            key,
-            fp,
-            "POST",
-            &uri,
-            b"{}",
-            unix_now(),
-            nonce,
-            &state.identity.principal_id(),
-        );
-        verify_request(state, "POST", &uri, &headers, b"{}")
-    }
-
-    fn membership_code(error: &RequestAuthError) -> Option<&'static str> {
-        match error {
-            RequestAuthError::Membership(refusal) => Some(refusal.code()),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn with_no_class_an_operator_issued_grant_and_a_remote_node_keep_their_scopes() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
-            &state.config.app_root,
-        )
-        .unwrap();
-
-        // A worker-style grant authorize-key writes: issued by the operator.
-        let worker = SigningKey::from_bytes(&[101u8; 32]);
-        let worker_fp = grant_issued_by(&state, &worker, &MEMBER_SCOPES, &operator.principal_id());
-        let principal = verify_as(&state, &worker, &worker_fp, "nonce-member-worker")
-            .expect("an operator-issued grant is never judged by membership");
-        assert_eq!(principal.member_class, None);
-        assert_eq!(principal.scopes, MEMBER_SCOPES);
-
-        // The operator's own bootstrap grant form: the bare fingerprint.
-        let bare = SigningKey::from_bytes(&[102u8; 32]);
-        let bare_fp = grant_issued_by(&state, &bare, &MEMBER_SCOPES, operator.fingerprint());
-        let principal = verify_as(&state, &bare, &bare_fp, "nonce-member-bare")
-            .expect("a bootstrap-issued grant is never judged by membership");
-        assert_eq!(principal.member_class, None);
-        assert_eq!(principal.scopes, MEMBER_SCOPES);
-
-        // A remote node's grant, written by the node's own authorize path.
-        let node_key = SigningKey::from_bytes(&[103u8; 32]);
-        let node_fp = register_remote_node_key(&state, &node_key, "site:peer");
-        let principal = verify_as(&state, &node_key, &node_fp, "nonce-member-node")
-            .expect("a remote node's grant is never judged by membership");
-        assert_eq!(principal.member_class, None);
-        assert_eq!(
-            principal.scopes,
-            [ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE]
-        );
-    }
-
-    #[test]
-    fn a_token_grant_whose_retained_record_has_no_class_is_refused() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let key = SigningKey::from_bytes(&[104u8; 32]);
-        // A token minted before a class existed: its record has no class and
-        // an older format.
-        let granted_by = retain_claimed_token(&state, "token-classless", 2, None, "");
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        let error = verify_as(&state, &key, &fp, "nonce-member-classless")
-            .expect_err("a token grant with no class is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-
-        // The same record in the current format but with no class line.
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-classless-current",
-            token_format_version(),
-            None,
-            "",
-        );
-        let other = SigningKey::from_bytes(&[105u8; 32]);
-        let fp = grant_issued_by(&state, &other, &MEMBER_SCOPES, &granted_by);
-        let error = verify_as(&state, &other, &fp, "nonce-member-classless-current")
-            .expect_err("a record that keeps no class is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-    }
-
-    #[test]
-    fn a_token_grant_with_a_class_is_admitted_with_scopes_cut_by_the_ceiling() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let key = SigningKey::from_bytes(&[106u8; 32]);
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-guest",
-            token_format_version(),
-            None,
-            "membership_class = \"guest\"\n",
-        );
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        let principal = verify_as(&state, &key, &fp, "nonce-member-guest")
-            .expect("a token grant with a class the policy holds is admitted");
-        assert_eq!(principal.member_class.as_deref(), Some("guest"));
-        assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
-    }
-
-    #[test]
-    fn a_key_the_operators_record_adds_is_judged_by_membership() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let signer = SigningKey::from_bytes(&[116u8; 32]);
-        let retired = SigningKey::from_bytes(&[117u8; 32]);
-        let signer_fp = crate::test_support::add_operator_role_signer(
-            &mut state,
-            &signer,
-            ryeos_engine::trust::SignerStatus::Active,
-        );
-        let retired_fp = crate::test_support::add_operator_role_signer(
-            &mut state,
-            &retired,
-            ryeos_engine::trust::SignerStatus::Retired,
-        );
-        // Two keys the operator's principal record adds, in turn: one granted
-        // with no class, then one granted into a class (one grant per key).
-        let added = SigningKey::from_bytes(&[107u8; 32]);
-        crate::test_support::add_key_to_operator_record(&mut state, &added);
-
-        // A token whose record has no class, with the policy naming a class
-        // only for other tokens.
-        let classless = retain_claimed_token(&state, "token-added", 2, None, "");
-        let guest = retain_claimed_token(
-            &state,
-            "token-added-guest",
-            token_format_version(),
-            None,
-            "membership_class = \"guest\"\n",
-        );
-
-        // The added key keeps only its own grant: with no class it is
-        // refused, and with a class its scopes are cut by the class ceiling.
-        let fp = grant_issued_by(&state, &added, &MEMBER_SCOPES, &classless);
-        let error = verify_as(&state, &added, &fp, "nonce-member-added")
-            .expect_err("a key the record adds is judged by membership");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-        let added_member = SigningKey::from_bytes(&[109u8; 32]);
-        crate::test_support::add_key_to_operator_record(&mut state, &added_member);
-        let fp = grant_issued_by(&state, &added_member, &MEMBER_SCOPES, &guest);
-        let principal = verify_as(&state, &added_member, &fp, "nonce-member-added-guest")
-            .expect("a key the record adds, with a class, is admitted at its class");
-        assert_eq!(principal.member_class.as_deref(), Some("guest"));
-        assert_eq!(principal.scopes, ["ryeos.fetch.item.read"]);
-
-        // The configured operator key and an active operator signer are not
-        // judged by membership.
-        let fp = grant_issued_by(&state, &signer, &MEMBER_SCOPES, &classless);
-        assert_eq!(fp, signer_fp.trim_start_matches("fp:"));
-        let principal = verify_as(&state, &signer, &fp, "nonce-member-signer")
-            .expect("an active operator signer is never judged by membership");
-        assert_eq!(principal.member_class, None);
-        assert_eq!(principal.scopes, MEMBER_SCOPES);
-
-        // A retired operator signer is judged by membership.
-        let fp = grant_issued_by(&state, &retired, &MEMBER_SCOPES, &classless);
-        assert_eq!(fp, retired_fp.trim_start_matches("fp:"));
-        let error = verify_as(&state, &retired, &fp, "nonce-member-retired")
-            .expect_err("a retired operator signer is judged by membership");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-
-        // A key with its own owner, admitted the same way, is judged too.
-        let stranger = SigningKey::from_bytes(&[108u8; 32]);
-        let fp = grant_issued_by(&state, &stranger, &MEMBER_SCOPES, &classless);
-        let error = verify_as(&state, &stranger, &fp, "nonce-member-stranger")
-            .expect_err("a key outside the operator owner is judged by membership");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-    }
-
-    #[test]
-    fn an_altered_removed_or_missing_record_is_refused() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let version = token_format_version();
-        let altered_hash = "ab".repeat(32);
-        let cases: [(&str, Option<&str>, &str, &str); 3] = [
-            // The class was altered to one the policy does not hold.
-            (
-                "token-altered-class",
-                None,
-                "membership_class = \"admin\"\n",
-                "altered class",
-            ),
-            // The class line was removed.
-            ("token-removed-class", None, "", "removed class"),
-            // The stored hash no longer matches the record's file name.
-            (
-                "token-altered-hash",
-                Some(altered_hash.as_str()),
-                "membership_class = \"guest\"\n",
-                "altered hash",
-            ),
-        ];
-        for (index, (token, stored_hash, extra, label)) in cases.into_iter().enumerate() {
-            let key = SigningKey::from_bytes(&[110 + index as u8; 32]);
-            let granted_by = retain_claimed_token(&state, token, version, stored_hash, extra);
-            let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-            let error = verify_as(&state, &key, &fp, &format!("nonce-member-record-{index}"))
-                .expect_err(label);
-            assert_eq!(
-                membership_code(&error),
-                Some("membership_class_unknown"),
-                "{label}"
-            );
-        }
-
-        // No claimed record at all.
-        let key = SigningKey::from_bytes(&[120u8; 32]);
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, "admission:0123456789ab");
-        let error = verify_as(&state, &key, &fp, "nonce-member-no-record")
-            .expect_err("a grant whose token record is gone is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-
-        // The class existed when the token was claimed and was later removed
-        // from the policy.
-        let key = SigningKey::from_bytes(&[121u8; 32]);
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-class-withdrawn",
-            version,
-            None,
-            "membership_class = \"guest\"\n",
-        );
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        verify_as(&state, &key, &fp, "nonce-member-before-withdrawal").expect("the class is held");
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let error = verify_as(&state, &key, &fp, "nonce-member-after-withdrawal")
-            .expect_err("a withdrawn class refuses its members");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-    }
-
-    #[test]
-    fn a_record_the_node_did_not_sign_or_that_was_altered_is_refused() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[
-                ("guest", &["ryeos.fetch.item.*"]),
-                ("admin", &["ryeos.fetch.item.*"]),
-            ],
-        );
-        let version = token_format_version();
-        let record_path = |token: &str| {
-            state.config.app_root.join(format!(
-                ".ryeos/node/admission/tokens/{}.claimed",
-                lillux::cas::sha256_hex(token.as_bytes())
-            ))
-        };
-        let body_of = |token: &str| {
-            let raw = std::fs::read_to_string(record_path(token)).unwrap();
-            lillux::signature::strip_signature_lines(&raw)
-        };
-
-        // The same record, signed by a key that is not the node's.
-        let other = SigningKey::from_bytes(&[130u8; 32]);
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-wrong-signer",
-            version,
-            None,
-            "membership_class = \"guest\"\n",
-        );
-        let body = body_of("token-wrong-signer");
-        std::fs::write(
-            record_path("token-wrong-signer"),
-            lillux::signature::sign_content(&body, &other, "#", None),
-        )
-        .unwrap();
-        let key = SigningKey::from_bytes(&[131u8; 32]);
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        let error = verify_as(&state, &key, &fp, "nonce-member-wrong-signer")
-            .expect_err("a record signed by another key is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-
-        // No signature at all.
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-unsigned",
-            version,
-            None,
-            "membership_class = \"guest\"\n",
-        );
-        std::fs::write(record_path("token-unsigned"), body_of("token-unsigned")).unwrap();
-        let key = SigningKey::from_bytes(&[132u8; 32]);
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        let error = verify_as(&state, &key, &fp, "nonce-member-unsigned")
-            .expect_err("an unsigned record is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-
-        // The class edited after signing, to another class the policy holds:
-        // the signature no longer matches.
-        let granted_by = retain_claimed_token(
-            &state,
-            "token-edited-class",
-            version,
-            None,
-            "membership_class = \"guest\"\n",
-        );
-        let edited = std::fs::read_to_string(record_path("token-edited-class"))
-            .unwrap()
-            .replace(
-                "membership_class = \"guest\"",
-                "membership_class = \"admin\"",
-            );
-        std::fs::write(record_path("token-edited-class"), edited).unwrap();
-        let key = SigningKey::from_bytes(&[133u8; 32]);
-        let fp = grant_issued_by(&state, &key, &MEMBER_SCOPES, &granted_by);
-        let error = verify_as(&state, &key, &fp, "nonce-member-edited")
-            .expect_err("an edited record is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-    }
-
-    #[test]
-    fn a_remote_node_token_grant_is_never_a_member() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        // The record keeps no class at all; the grant still keeps its scopes
-        // and gets no member class.
-        let granted_by = retain_claimed_token(&state, "token-peer", 2, None, "");
-        let key = SigningKey::from_bytes(&[134u8; 32]);
-        let vk = key.verifying_key();
-        let fp = lillux::signature::compute_fingerprint(&vk);
-        ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
-            &state.config.authorized_keys_dir,
-            &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
-            &[ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE.to_string()],
-            "token-admitted-peer",
-            &granted_by,
-            "2026-01-01T00:00:00Z",
-            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
-            "site:peer",
-            state.identity.signing_key(),
-        )
-        .unwrap();
-        let principal = verify_as(&state, &key, &fp, "nonce-member-token-peer")
-            .expect("a token-admitted remote node is not judged by membership");
-        assert_eq!(principal.member_class, None);
-        assert_eq!(
-            principal.scopes,
-            [ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE]
-        );
-    }
-
-    #[test]
-    fn a_classless_remote_principal_token_grant_is_refused() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(&mut state, &[]);
-        let key = SigningKey::from_bytes(&[135u8; 32]);
-        let fp = register_remote_principal_key(&state, &key, "site:peer");
-        let mut grant =
-            load_authorized_key_unjudged(&fp, &state.config.authorized_keys_dir, &state.identity)
-                .unwrap()
-                .grant;
-        assert_eq!(
-            grant.principal_class,
-            AuthorizedKeyPrincipalClass::RemotePrincipal
-        );
-        grant.granted_by = retain_claimed_token(&state, "token-principal", 2, None, "");
-        let scopes = grant.scopes.clone();
-        let error = judge_membership(&state, &grant, &fp, scopes)
-            .expect_err("a classless remote_principal token grant is refused");
-        assert_eq!(membership_code(&error), Some("membership_class_unknown"));
-    }
-
-    #[test]
-    fn a_member_holds_a_launch_capability_only_on_an_enforcing_running_class() {
-        let launch = [
-            "ryeos.execute.directive.ryeos/core/hello".to_owned(),
-            "ryeos.execute.graph.*".to_owned(),
-            "ryeos.execute.tool.x".to_owned(),
-            "ryeos.execute.*".to_owned(),
-        ];
-        for scope in &launch {
-            let refusal = refuse_member_launch_capability(
-                false,
-                "guest",
-                &["ryeos.fetch.item.read".to_owned(), scope.clone()],
-            )
-            .expect_err(scope);
-            assert_eq!(refusal.code(), "membership_launch_capability_refused");
-            assert!(refusal.to_string().contains(scope.as_str()), "{refusal}");
-        }
-        // On a running class that enforces what a member's tool needs, the
-        // compiled class ceiling is the only bound.
-        assert!(refuse_member_launch_capability(true, "guest", &launch).is_ok());
-        assert!(
-            refuse_member_launch_capability(
-                false,
-                "guest",
-                &[
-                    "ryeos.fetch.item.read".to_owned(),
-                    "ryeos.execute.service.ui/*".to_owned()
-                ],
-            )
-            .is_ok()
-        );
-    }
-
-    use ryeos_app::membership_test_support::register_member_key as member_key;
-
-    fn gate_code(
-        result: Result<
-            Option<ryeos_app::membership_judgement::MemberLaunch>,
-            ryeos_app::membership_judgement::MembershipJudgementError,
-        >,
-    ) -> Option<&'static str> {
-        match result {
-            Err(ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal)) => {
-                Some(refusal.code())
-            }
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn the_launch_gate_admits_a_member_whose_sealed_caps_the_class_still_covers() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*", "ryeos.read.thread.*"])],
-        );
-        let scopes = [
-            "ryeos.fetch.item.*".to_owned(),
-            "ryeos.read.thread.*".to_owned(),
-        ];
-        let fp = member_key(&state, 41, "guest", &scopes);
-        let launch = ryeos_app::membership_judgement::admit_member_launch(
-            &state,
-            &fp,
-            Some("guest"),
-            &["ryeos.fetch.item.read".to_owned()],
-        )
-        .unwrap()
-        .expect("a member launch");
-        assert_eq!(launch.class, "guest");
-    }
-
-    #[test]
-    fn the_launch_gate_refuses_a_sealed_cap_outside_a_narrowed_ceiling() {
-        // The class keeps one capability and loses the one the launch was
-        // sealed with: having some capability left is not enough.
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let scopes = [
-            "ryeos.fetch.item.*".to_owned(),
-            "ryeos.read.thread.*".to_owned(),
-        ];
-        let fp = member_key(&state, 42, "guest", &scopes);
-        let refused = ryeos_app::membership_judgement::admit_member_launch(
-            &state,
-            &fp,
-            Some("guest"),
-            &[
-                "ryeos.fetch.item.read".to_owned(),
-                "ryeos.read.thread.get".to_owned(),
-            ],
-        );
-        assert_eq!(
-            gate_code(refused),
-            Some("member_sealed_capability_not_covered")
-        );
-    }
-
-    #[test]
-    fn the_launch_gate_refuses_a_member_whose_grant_is_gone_or_revoked() {
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let scopes = ["ryeos.fetch.item.*".to_owned()];
-        // Revoked: a node-signed tombstone names the grant's digest.
-        let revoked = member_key(&state, 43, "guest", &scopes);
-        let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
-            &revoked,
-            &state.config.authorized_keys_dir,
-            &state.identity,
-        )
-        .unwrap()
-        .unwrap();
-        ryeos_node_runtime::grant_revocation::write_tombstone(
-            &ryeos_node_runtime::grant_revocation::revocations_dir(
-                &state.config.authorized_keys_dir,
-            ),
-            &revoked,
-            &grant.source_file_hash,
-            "fp:operator",
-            "test",
-            &state.identity,
-        )
-        .unwrap();
-        for sealed in [Some("guest"), None] {
-            assert_eq!(
-                gate_code(ryeos_app::membership_judgement::admit_member_launch(
-                    &state,
-                    &revoked,
-                    sealed,
-                    &[]
-                )),
-                Some("member_grant_not_live"),
-                "{sealed:?}"
-            );
-        }
-        // Gone: a launch sealed for a member whose grant file was removed.
-        let gone = member_key(&state, 44, "guest", &scopes);
-        for entry in std::fs::read_dir(&state.config.authorized_keys_dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.contains(&gone))
-            {
-                std::fs::remove_file(path).unwrap();
-            }
-        }
-        assert_eq!(
-            gate_code(ryeos_app::membership_judgement::admit_member_launch(
-                &state,
-                &gone,
-                Some("guest"),
-                &[]
-            )),
-            Some("member_grant_not_live")
-        );
-    }
-
-    #[test]
-    fn the_launch_gate_refuses_a_sealed_launch_capability_no_class_can_hold() {
-        // A class's ceiling cannot name a launch capability, so a launch
-        // sealed with one for a member (a grant that once held it, or a
-        // narrowed class) is refused as not covered by the member's scopes.
-        let (_tmp, _store_owner, mut state) = crate::test_support::build_test_state();
-        crate::test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let scopes = [
-            "ryeos.fetch.item.*".to_owned(),
-            "ryeos.execute.tool.*".to_owned(),
-        ];
-        let fp = member_key(&state, 45, "guest", &scopes);
-        assert_eq!(
-            gate_code(ryeos_app::membership_judgement::admit_member_launch(
-                &state,
-                &fp,
-                Some("guest"),
-                &["ryeos.execute.tool.x".to_owned()],
-            )),
-            Some("member_sealed_capability_not_covered")
-        );
-    }
-
-    #[test]
-    fn the_launch_gate_leaves_a_key_membership_does_not_judge() {
-        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
-        let key = SigningKey::from_bytes(&[46; 32]);
-        let fp = register_remote_principal_key(&state, &key, "site:peer");
-        assert_eq!(
-            ryeos_app::membership_judgement::admit_member_launch(&state, &fp, None, &[]).unwrap(),
-            None
-        );
-        // A sealed member class can demand the judgement but not stand in for
-        // it: a key whose grant is no longer a member's is refused.
-        assert_eq!(
-            gate_code(ryeos_app::membership_judgement::admit_member_launch(
-                &state,
-                &fp,
-                Some("guest"),
-                &[]
-            )),
-            Some("member_grant_not_live")
-        );
-    }
-
-    #[test]
-    fn the_test_runtime_does_not_enforce_member_tools() {
-        // The daemon test state runs without an enforcing backend, so the
-        // request-time judgement refuses a member's launch capability there
-        // whatever its host class is named.
-        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
-        assert!(!running_class_enforces_member_tools(
-            state.isolation.inspection()
-        ));
     }
 }

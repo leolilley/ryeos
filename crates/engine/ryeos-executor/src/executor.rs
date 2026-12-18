@@ -7,8 +7,8 @@
 //! 3. Extract endpoint + required_caps from verified metadata.
 //! 4. Check availability for this mode (DaemonOnly + Standalone → error,
 //!    StoppedNodeOnly + Live → error).
-//! 5. **Live mode only:** enforce caps (AND semantics — all required caps
-//!    must be in caller scopes).
+//! 5. Enforce caps in every mode through the service gate's one check
+//!    (all required caps must be held by the caller's grant).
 //! 6. Dispatch to handler in the registry.
 //! 7. Emit audit record. Create record BEFORE dispatch, finalize on success
 //!    or failure so failures are captured.
@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use ryeos_engine::canonical_ref::CanonicalRef;
-use ryeos_runtime::authorizer::AuthorizationPolicy;
 use serde_json::Value;
 
 pub use ryeos_app::service_registry::ServiceAvailability;
@@ -95,6 +94,12 @@ pub struct ExecutionContext {
     /// In live mode: the caller's capability scopes.
     /// In standalone mode: empty (operator authority from filesystem).
     pub caller_scopes: Vec<String>,
+    /// The caller's grant as the one authority check reads it, when the
+    /// request's key acts on this node in its own right and `caller_scopes`
+    /// are its unnarrowed names. `None` for every other context (node work,
+    /// schedules, nested and narrowed work), which the gate judges by
+    /// `caller_scopes` alone.
+    pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Engine instance for resolve + verify.
     pub engine: Arc<ryeos_engine::engine::Engine>,
     /// Plan context for engine operations.
@@ -139,7 +144,7 @@ pub struct ServiceExecutionResult {
     pub endpoint: String,
     /// The trust class of the verified service YAML.
     pub trust_class: ryeos_engine::contracts::TrustClass,
-    /// Effective caps after enforcement (live mode only; empty in standalone).
+    /// Effective caps after enforcement, in every mode.
     pub effective_caps: Vec<String>,
     /// Correlation ID for this invocation. It is retrievable as a durable
     /// thread only when `recorded` is true.
@@ -893,7 +898,7 @@ pub fn resolve_and_verify(
 /// 2. Verify trust chain (signature + content hash).
 /// 3. Extract endpoint + required_caps from verified metadata.
 /// 4. Check availability for this mode.
-/// 5. **Live mode only:** enforce caps (AND semantics).
+/// 5. Enforce caps in every mode through the service gate (AND semantics).
 /// 6. Create audit record BEFORE dispatch.
 /// 7. Dispatch to handler.
 /// 8. Finalize audit with success or failure.
@@ -1084,25 +1089,12 @@ pub async fn execute_service_verified(
         _ => {}
     }
 
-    // 5. Cap enforcement (live mode only)
-    let effective_caps = if mode == ExecutionMode::Live {
-        let policy = AuthorizationPolicy::require_all(
-            &required_caps.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-        );
-        match state.authorizer.authorize(&ctx.caller_scopes, &policy) {
-            Ok(()) => required_caps.clone(),
-            Err(_) => {
-                return Err(crate::dispatch_error::DispatchError::ServiceCapDenied {
-                    service_ref: service_ref.to_string(),
-                    required: required_caps.join(", "),
-                    caller_scopes: ctx.caller_scopes.clone(),
-                }
-                .into());
-            }
-        }
-    } else {
-        Vec::new()
-    };
+    // 5. Cap enforcement, in every mode: a stopped-node call is judged by
+    // the same check as a live one, from the caller's stored grant.
+    let acts = crate::service_gate::target_of(&verified, &params, ctx, state, service_ref)?;
+    let proof =
+        crate::service_gate::judge(&state.authorizer, ctx, service_ref, &required_caps, &acts)?;
+    let effective_caps = required_caps.clone();
 
     // 5b. Disclosure: a caller other than the operator receives only the
     // tiers the service item declares. Parsed here so a malformed block
@@ -1393,6 +1385,7 @@ pub async fn execute_service_verified(
         let task_metadata = verified.resolved.metadata.extra.clone();
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
+        let task_proof = proof.clone();
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
@@ -1414,7 +1407,12 @@ pub async fn execute_service_verified(
                     })?
                     .clone();
                 let scope = hctx.task_scope().cloned();
-                let call = handler(task_params.clone(), hctx, Arc::new(task_state.clone()));
+                let call = handler(
+                    task_params.clone(),
+                    hctx.with_gate_proof(task_proof.clone()),
+                    task_proof,
+                    Arc::new(task_state.clone()),
+                );
                 let result = match scope {
                     Some(scope) => scope.enter(call).await,
                     None => call.await,
@@ -1515,7 +1513,13 @@ pub async fn execute_service_verified(
             .get(&endpoint)
             .ok_or_else(|| anyhow::anyhow!("service handler '{}' not registered", endpoint))?
             .clone();
-        let result = handler(params, hctx, Arc::new(state.clone())).await;
+        let result = handler(
+            params,
+            hctx.with_gate_proof(proof.clone()),
+            proof,
+            Arc::new(state.clone()),
+        )
+        .await;
         drop(handler);
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };

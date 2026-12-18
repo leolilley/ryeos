@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::runtime_db::RuntimeActionIntent;
 
 pub const DETACHED_BIRTH_REFUSAL_REPORT_FILE: &str = "detached-birth-refusals.json";
-const MAX_DETACHED_BIRTH_REFUSAL_REPORT_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_DETACHED_BIRTH_REFUSAL_REPORT_BYTES: u64 = 1024 * 1024;
 
 /// One kept reservation and why its child was not born.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

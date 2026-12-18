@@ -1,0 +1,352 @@
+//! End to end: a schedule is owned by the identity that registered it, not by
+//! the key that signed the registration.
+//!
+//! The node runs four keys: P1 (the operator), P2 (a second key that P1's
+//! pinned principal record adds, so it acts for the same identity), Q (a key
+//! of another identity) and R (a key of a third identity whose grant reaches
+//! only its own records). P1 registers a schedule. On a real daemon:
+//!
+//! 1. P2 lists it, reads its fires, pauses and resumes it and finally
+//!    deregisters it;
+//! 2. Q does not see it in its list, and its calls for the schedule's fires,
+//!    to deregister it, and to register under the same id answer exactly as
+//!    for a schedule id that does not exist.
+//!
+//! Pausing and resuming are judged by the gate alone. A node-owned schedule is
+//! owned by the node's identity: R, whose grant reaches only its own records,
+//! is refused on it exactly as on a schedule id that does not exist; P1, at
+//! scope any, pauses and resumes it.
+
+use ryeosd::test_support as common;
+
+use std::path::Path;
+use std::time::Duration;
+
+use common::DaemonHarness;
+use common::fast_fixture::{
+    FastFixture, write_authorized_key_with_capabilities, write_authorized_key_with_scopes,
+};
+use lillux::crypto::SigningKey;
+use reqwest::StatusCode;
+use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
+use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
+use serde_json::{Value, json};
+
+const SCHEDULE_ID: &str = "owner-identity";
+const ABSENT_ID: &str = "owner-identity-absent";
+
+/// P2: a second key of the operator's identity, added by its pinned record.
+fn second_key_of_p() -> SigningKey {
+    SigningKey::from_bytes(&[0x71_u8; 32])
+}
+
+/// Q: a key of another identity.
+fn other_identity() -> SigningKey {
+    SigningKey::from_bytes(&[0x72_u8; 32])
+}
+
+/// R: a key of a third identity whose grant reaches only its own records.
+fn own_only() -> SigningKey {
+    SigningKey::from_bytes(&[0x73_u8; 32])
+}
+
+struct World {
+    h: DaemonHarness,
+    p1: SigningKey,
+    p2: SigningKey,
+    q: SigningKey,
+    r: SigningKey,
+}
+
+async fn start() -> World {
+    let (p2, q, r) = (second_key_of_p(), other_identity(), own_only());
+    let (p2_plant, q_plant, r_plant) = (p2.clone(), q.clone(), r.clone());
+    let plant = move |state_path: &Path,
+                      _user: &Path,
+                      fixture: &FastFixture|
+          -> anyhow::Result<()> {
+        for key in [&p2_plant, &q_plant] {
+            write_authorized_key_with_scopes(state_path, key, &fixture.node, &["ryeos.execute.*"])?;
+        }
+        write_authorized_key_with_capabilities(
+            state_path,
+            &r_plant,
+            &fixture.node,
+            &[GrantCapability {
+                scope: GrantScope::Own,
+                ..GrantCapability::any("ryeos.execute.*")
+            }],
+        )?;
+        ryeos_engine::trust::pin_principal_record_for_tests(
+            state_path,
+            &fixture.node,
+            &fixture.user,
+            &[&p2_plant],
+        )
+        .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+        Ok(())
+    };
+    let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
+        .await
+        .expect("start a daemon with a second key of the operator's record and another identity");
+    let p1 = h.user_key.clone().expect("fast fixture operator key");
+    World { h, p1, p2, q, r }
+}
+
+/// Call `service` with `params` through a signed `/execute` as `key`.
+async fn call(w: &World, key: &SigningKey, service: &str, params: Value) -> (StatusCode, Value) {
+    let body = json!({
+        "item_ref": service,
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": params,
+        "execution_policy": ExecutionPolicy::projectless(ExecutionResponse::Wait),
+    });
+    let bytes = serde_json::to_vec(&body).expect("encode the request");
+    let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", w.h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(key, node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = tokio::time::timeout(Duration::from_secs(60), request.send())
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(Value::Null);
+    (status, value)
+}
+
+/// A projectless interval schedule that does not fire during the test.
+fn registration(schedule_id: &str) -> Value {
+    json!({
+        "schedule_id": schedule_id,
+        "item_ref": "directive:test/hello",
+        "ref_bindings": {"model": "directive:test/hello"},
+        "schedule_type": "interval",
+        "expression": "86400",
+        "params": {},
+        "timezone": "UTC",
+        "misfire_policy": "skip",
+        "overlap_policy": "skip",
+        "lateness_grace_secs": 60,
+        "enabled": true,
+        "capabilities": ["ryeos.execute.directive.test/*"],
+        "execution_policy": {
+            "schema_version": 2,
+            "ownership": "daemon_owned",
+            "recovery": "restart_recoverable",
+            "response": "accepted",
+            "target": {"kind": "here"},
+            "environment": {"kind": "none"},
+            "project": {"kind": "projectless"}
+        },
+    })
+}
+
+fn result(status: StatusCode, body: &Value, what: &str) -> Value {
+    assert_eq!(status, StatusCode::OK, "{what}: {body:#}");
+    body.get("result")
+        .cloned()
+        .unwrap_or_else(|| panic!("{what}: the answer has no result: {body:#}"))
+}
+
+async fn listed(w: &World, key: &SigningKey) -> Vec<String> {
+    let (status, body) = call(w, key, "service:scheduler/list", json!({})).await;
+    result(status, &body, "scheduler.list")["schedules"]
+        .as_array()
+        .unwrap_or_else(|| panic!("scheduler.list names no schedules: {body:#}"))
+        .iter()
+        .filter_map(|schedule| schedule["schedule_id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Q's call on the registered schedule answers exactly as the same call on a
+/// schedule id that does not exist.
+async fn assert_hidden_from_q(w: &World, service: &str) {
+    let (status, body) = call(w, &w.q, service, json!({"schedule_id": SCHEDULE_ID})).await;
+    let (absent_status, absent_body) =
+        call(w, &w.q, service, json!({"schedule_id": ABSENT_ID})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{service} as Q: {body:#}");
+    assert_eq!(
+        (status, body.to_string().replace(SCHEDULE_ID, ABSENT_ID)),
+        (absent_status, absent_body.to_string()),
+        "{service} as Q answers on another identity's schedule as on one that does not exist"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_is_managed_by_every_key_of_its_owner_and_by_no_other_identity() {
+    let w = start().await;
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    assert_eq!(
+        result(status, &body, "scheduler.register as P1")["created"],
+        true
+    );
+
+    // Another identity sees nothing of it and cannot act on it.
+    assert!(
+        !listed(&w, &w.q).await.contains(&SCHEDULE_ID.to_owned()),
+        "Q's list leaves out P's schedule"
+    );
+    for service in [
+        "service:scheduler/show_fires",
+        "service:scheduler/deregister",
+    ] {
+        assert_hidden_from_q(&w, service).await;
+    }
+    let (status, body) = call(
+        &w,
+        &w.q,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "Q may not register over P's schedule: {body:#}"
+    );
+
+    // The second key of the registering identity manages it.
+    assert!(
+        listed(&w, &w.p2).await.contains(&SCHEDULE_ID.to_owned()),
+        "P2's list holds the schedule P1 registered"
+    );
+    let (status, body) = call(
+        &w,
+        &w.p2,
+        "service:scheduler/show_fires",
+        json!({"schedule_id": SCHEDULE_ID}),
+    )
+    .await;
+    result(status, &body, "scheduler.show_fires as P2");
+    let (status, body) = call(
+        &w,
+        &w.p2,
+        "service:scheduler/pause",
+        json!({"schedule_id": SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(status, &body, "scheduler.pause as P2")["enabled"],
+        false
+    );
+    let (status, body) = call(
+        &w,
+        &w.p2,
+        "service:scheduler/resume",
+        json!({"schedule_id": SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(status, &body, "scheduler.resume as P2")["enabled"],
+        true
+    );
+    let (status, body) = call(
+        &w,
+        &w.p2,
+        "service:scheduler/deregister",
+        json!({"schedule_id": SCHEDULE_ID}),
+    )
+    .await;
+    result(status, &body, "scheduler.deregister as P2");
+    assert!(
+        !listed(&w, &w.p1).await.contains(&SCHEDULE_ID.to_owned()),
+        "the schedule P2 deregistered is gone for P1 too"
+    );
+}
+
+/// The node's maintenance schedule, as the daemon wrote it on start.
+const NODE_SCHEDULE_ID: &str = "maintenance-gc";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node() {
+    let w = start().await;
+    let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
+    let node_identity = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&lillux::signature::compute_fingerprint(
+            &node_key.verifying_key(),
+        ))
+        .expect("the node key's identity")
+        .principal;
+    let spec_path =
+        w.h.state_path
+            .join(ryeos_engine::AI_DIR)
+            .join("node/schedules")
+            .join(format!("{NODE_SCHEDULE_ID}.yaml"));
+    let raw = std::fs::read_to_string(&spec_path).unwrap_or_else(|error| {
+        panic!(
+            "the node's maintenance schedule at {}: {error}",
+            spec_path.display()
+        )
+    });
+    let spec: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(&raw))
+        .expect("the maintenance schedule parses");
+    assert_eq!(
+        spec["execution"]["owner"].as_str(),
+        Some(node_identity.to_string().as_str()),
+        "the maintenance schedule is owned by the node's identity: {spec:#}"
+    );
+
+    for service in ["service:scheduler/pause", "service:scheduler/resume"] {
+        // R's grant reaches only its own records; until a caller at scope own
+        // reaches the service at all, the refusal is the route's, and it is the
+        // same for the node's schedule as for an id that does not exist.
+        let (status, body) =
+            call(&w, &w.r, service, json!({"schedule_id": NODE_SCHEDULE_ID})).await;
+        let (absent_status, absent_body) =
+            call(&w, &w.r, service, json!({"schedule_id": ABSENT_ID})).await;
+        assert!(status.is_client_error(), "{service} as R: {body:#}");
+        assert_eq!(
+            (
+                status,
+                body.to_string().replace(NODE_SCHEDULE_ID, ABSENT_ID)
+            ),
+            (absent_status, absent_body.to_string()),
+            "{service} as R answers on the node's schedule as on one that does not exist"
+        );
+    }
+
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/pause",
+        json!({"schedule_id": NODE_SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(
+            status,
+            &body,
+            "scheduler.pause of the node's schedule as P1"
+        )["enabled"],
+        false
+    );
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/resume",
+        json!({"schedule_id": NODE_SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(
+            status,
+            &body,
+            "scheduler.resume of the node's schedule as P1"
+        )["enabled"],
+        true
+    );
+}

@@ -81,6 +81,7 @@ pub(super) fn plant_mock_provider(
     std::fs::create_dir_all(&dir)?;
     let body = format!(
         r#"family: chat_completions
+capabilities: {{seed: true, temperature: true}}
 transport:
   kind: remote_http
   base_url: "{mock_base_url}"
@@ -156,7 +157,7 @@ category: "{dir_relative}"
 }
 
 /// Plant a directive with a `context:` block referencing knowledge items.
-fn plant_directive_with_context(
+pub(super) fn plant_directive_with_context(
     user_space: &Path,
     rel_path: &str,
     body_text: &str,

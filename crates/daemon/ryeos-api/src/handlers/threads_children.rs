@@ -33,7 +33,15 @@ pub async fn handle(
 
     match parent {
         Some(detail) => {
-            ctx.require_owner(detail.requested_by.as_deref())?;
+            ctx.require_owner(
+                &state.engine.trust_store,
+                ryeos_app::record_owner::thread_owner(
+                    &state,
+                    &detail.chain_root_id,
+                    &detail.thread_id,
+                )?
+                .as_ref(),
+            )?;
         }
         None => return Err(HandlerError::NotFound),
     }
@@ -49,8 +57,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/children",
     endpoint: "threads.children",
     availability: ServiceAvailability::Both,
-    required_caps: &[],
-    handler: |params, ctx, state| {
+    handler: |params, ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
             handle(req, ctx, state).await.map_err(Into::into)

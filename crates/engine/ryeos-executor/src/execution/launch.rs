@@ -328,6 +328,15 @@ impl From<ryeos_engine::error::EngineError> for BuildAndLaunchError {
                 details: Box::new(std::collections::BTreeMap::new()),
             }));
         }
+        if let ryeos_engine::error::EngineError::ConfigUntrusted { path, reason } = &error {
+            return Self::LaunchPreparation(Box::new(DispatchError::LaunchPreparationFailed {
+                code: "config_untrusted".to_owned(),
+                message: format!("config `{path}` is not trusted: {reason}"),
+                classification: "configuration".to_owned(),
+                binding: None,
+                details: Box::new(std::collections::BTreeMap::new()),
+            }));
+        }
         Self::Internal(anyhow::anyhow!(error))
     }
 }
@@ -3568,34 +3577,79 @@ fn caller_capability_not_covered_error(
     }
 }
 
-/// The membership launch gate shared by both spawn families and method
-/// threads, over the inputs the path built with
-/// [`ryeos_app::membership_judgement::MemberLaunchInputs::for_launch`] (the
-/// launch's delegated capabilities, without the runtime authority a signed
-/// manifest mints, and the launched item's own execute capability). A refusal
-/// is a typed launch-policy refusal, so the thread ends with the gate's code
-/// before any process contact.
-pub(crate) fn admit_member_launch_gate(
-    state: &AppState,
-    inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
-    item_ref: &str,
-) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs).map_err(|error| {
-        match error {
-            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+/// Judge each ref binding's execute capability by the one check of the
+/// acting key's live grant, at the owner the launch runs as. A refusal names
+/// the binding under `ref_binding_unauthorized`.
+fn admit_ref_binding_capabilities(
+    params: &BuildAndLaunchParams<'_>,
+    thread_id: &str,
+    principal_capabilities: &[String],
+    prepared: &super::launch_preparation::PreparedRuntimeLaunch,
+) -> Result<(), BuildAndLaunchError> {
+    for (name, record) in &prepared.binding_records {
+        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.canonical_ref)
+            .map_err(|error| {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "ref binding `{name}` records a ref that does not parse: {error}"
+                ))
+            })?;
+        let required = ryeos_runtime::authorizer::canonical_cap(
+            &canonical.kind,
+            &canonical.bare_id,
+            "execute",
+        );
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            &[thread_id],
+            std::slice::from_ref(&required),
+            principal_capabilities,
+        )
+        .map_err(|refusal| match refusal {
+            ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
                 BuildAndLaunchError::LaunchPreparation(Box::new(
                     DispatchError::LaunchPolicyForbidden {
-                        code: refusal.code().to_owned(),
-                        message: format!("launch of `{item_ref}` refused: {refusal}"),
-                        binding: None,
+                        code: "ref_binding_unauthorized".to_owned(),
+                        message: format!(
+                            "ref binding `{name}` is not authorized: {code}: {message}"
+                        ),
+                        binding: Some(name.clone()),
                     },
                 ))
             }
-            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+            ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
                 BuildAndLaunchError::Internal(anyhow::anyhow!(
-                    "membership launch judgement unavailable: {reason}"
+                    "judge ref binding `{name}`: {reason}"
                 ))
             }
+        })?;
+    }
+    Ok(())
+}
+
+/// The launch gate shared by both spawn families and method threads: the one
+/// check of the acting key's live grant over the inputs the path built with
+/// [`ryeos_app::launch_authority::LaunchInputs::for_launch`] (the launch's
+/// delegated capabilities, without the runtime authority a signed manifest
+/// mints, and the launched item's own execute capability), for every key. A
+/// refusal is a typed launch-policy refusal, so the thread ends with the
+/// check's code before any process contact.
+pub(crate) fn admit_launch_gate(
+    state: &AppState,
+    launch: &ryeos_app::launch_authority::LaunchInputs,
+    item_ref: &str,
+) -> Result<(), BuildAndLaunchError> {
+    ryeos_app::launch_authority::admit_launch(state, launch).map_err(|refusal| match refusal {
+        ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
+            BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
+                code: code.to_owned(),
+                message: format!("launch of `{item_ref}` refused: {message}"),
+                binding: None,
+            }))
+        }
+        ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
+            BuildAndLaunchError::Internal(anyhow::anyhow!("launch authority unavailable: {reason}"))
         }
     })
 }
@@ -4663,17 +4717,19 @@ async fn prepare_managed_launch_authority_in_mode(
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
 ) -> Result<PreparedManagedLaunchAuthority, BuildAndLaunchError> {
-    // A member's key, live class and the launched item are judged before
+    // The acting key's live grant and the launched item are judged before
     // anything below writes, materializes, stages or spawns (launch
     // augmentations start helper processes). The launch's delegated
     // capabilities are judged again once they are composed.
-    admit_member_launch_gate(
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
             params.acting_principal,
             params.handler_context,
             Some(&params.resolved.resolved_item.canonical_ref),
             &[],
+            &[thread_id],
         ),
         &params.resolved.item_ref,
     )?;
@@ -4766,9 +4822,9 @@ async fn prepare_managed_launch_authority_in_mode(
         )
         .map_err(BuildAndLaunchError::Internal)?;
         ryeos_app::state_store::require_operator_rebindable(source, names).map_err(|error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         })?;
@@ -5508,6 +5564,12 @@ async fn prepare_managed_launch_authority_in_mode(
     .map_err(BuildAndLaunchError::from)?;
     super::launch_preparation::require_prepared_project_result(&prepared_launch, params.provenance)
         .map_err(BuildAndLaunchError::from)?;
+    // Every ref binding's execute capability is judged by the one check of
+    // the acting key's live grant, on every path that reaches a managed
+    // launch, a recovered or continued one included.
+    let principal_capabilities =
+        super::launch_preparation::principal_scopes(&params.resolved.plan_context.requested_by);
+    admit_ref_binding_capabilities(params, thread_id, &principal_capabilities, &prepared_launch)?;
     // The launch's own sealed external-effect authority (its provider calls)
     // must fit under the ceiling it will run under, judged here, before
     // anything is sealed or spawned.
@@ -5540,7 +5602,12 @@ async fn prepare_managed_launch_authority_in_mode(
     let evidence_publication = super::persistent_session::prepare_or_verify_evidence_attachments(
         params.state,
         &selected_runtime.yaml.launch_contract.evidence_attachments,
-        &params.resolved.plan_context.requested_by,
+        &super::persistent_session::LaunchAuthority {
+            acting_principal: params.acting_principal,
+            handler_context: params.handler_context,
+            threads: &[thread_id],
+            route_capabilities: &principal_capabilities,
+        },
         params.parameters,
         &mut prepared_launch,
         admitted_capsule.is_some(),
@@ -5705,17 +5772,18 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
-    // A member's launch is judged again here, on every path that reaches a
-    // managed launch (a request, a schedule fire, a resume, a continuation, a
-    // callback child), against the current grant, membership policy and
-    // running isolation class.
-    admit_member_launch_gate(
+    // The launch is judged again here, on every path that reaches a managed
+    // launch (a request, a schedule fire, a resume, a continuation, a callback
+    // child), against the acting key's live grant.
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
+        &ryeos_app::launch_authority::LaunchInputs::for_launch(
+            params.state,
             params.acting_principal,
             params.handler_context,
             Some(&params.resolved.resolved_item.canonical_ref),
             &effective_caps,
+            &[thread_id],
         ),
         &params.resolved.item_ref,
     )?;
@@ -6626,9 +6694,9 @@ fn seal_rebound_launch_metadata(
         })?;
     ryeos_app::state_store::require_operator_rebindable(source_capsule, names).map_err(
         |error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 super::launch_rebind::REBIND_NOT_PERMITTED,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         },
@@ -6935,6 +7003,7 @@ async fn condition_workspace_output_authority(
     let context = crate::executor::ExecutionContext {
         principal_fingerprint: params.acting_principal.to_owned(),
         caller_scopes: principal_caller_scopes(&params.resolved.plan_context.requested_by).to_vec(),
+        caller_grant: None,
         engine: engine.clone(),
         plan_ctx: params.resolved.plan_context.clone(),
         requested_call: None,
@@ -7201,32 +7270,107 @@ async fn build_and_launch_inner(
                     "authoritative thread publication",
                 )
             })?,
-        None => params
-            .state
-            .threads
-            .create_root_thread_with_events_and_launch_metadata(
-                &thread_id,
-                params.resolved,
-                authority
-                    .launch_metadata
-                    .as_ref()
-                    .and_then(|metadata| metadata.resume_context.as_ref())
-                    .map(|resume| resume.project_authority.clone())
-                    .ok_or_else(|| {
-                        BuildAndLaunchError::Internal(anyhow::anyhow!(
-                            "managed root launch has no sealed project authority"
-                        ))
+        None => {
+            let project_authority = authority
+                .launch_metadata
+                .as_ref()
+                .and_then(|metadata| metadata.resume_context.as_ref())
+                .map(|resume| resume.project_authority.clone())
+                .ok_or_else(|| {
+                    BuildAndLaunchError::Internal(anyhow::anyhow!(
+                        "managed root launch has no sealed project authority"
+                    ))
+                })?;
+            match params.parent_execution_context {
+                // A child of a running parent is born with its link and the
+                // parent's lineage event in one step; a parent that cannot
+                // admit a child leaves nothing written.
+                Some(parent_ctx) => {
+                    let birth = ryeos_app::thread_lifecycle::ManagedChildBirth {
+                        request: params.resolved,
+                        project_authority,
+                        initial_events,
+                        launch_metadata: authority.launch_metadata.as_ref(),
+                    };
+                    // A hook's own dispatch, declared by its callback, is born
+                    // with its link and no lineage event; every other child of
+                    // a parent holds a retained action intent and is refused
+                    // without one.
+                    let admission = if parent_ctx.hook_owned {
+                        params.state.threads.admit_hook_child(
+                            &parent_ctx.parent_thread_id,
+                            &thread_id,
+                            birth,
+                            false,
+                        )
+                    } else {
+                        params
+                            .state
+                            .threads
+                            .admit_dispatch_child(&thread_id, birth, false)
+                    };
+                    let admitted = admission
+                        .inspect_err(|error| {
+                            crate::dispatch::settle_child_after_failed_admission(
+                                params.state,
+                                &thread_id,
+                                error,
+                            )
+                        })
+                        .map_err(|error| {
+                            map_launch_planning_check_error(
+                                error,
+                                &thread_id,
+                                "authoritative thread publication",
+                            )
+                        })?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "parent {} could not admit a child before launch",
+                                parent_ctx.parent_thread_id
+                            ))
+                        })?;
+                    if admitted.inherited_stop.is_some() {
+                        super::process_attachment::finalize_requested_stop_if_present(
+                            params.state,
+                            &thread_id,
+                        )
+                        .map_err(BuildAndLaunchError::Internal)?;
+                        return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
+                            "parent {} was stop-requested before child launch",
+                            parent_ctx.parent_thread_id
+                        )));
+                    }
+                    params
+                        .state
+                        .threads
+                        .get_thread(&thread_id)
+                        .map_err(BuildAndLaunchError::Internal)?
+                        .ok_or_else(|| {
+                            BuildAndLaunchError::Internal(anyhow::anyhow!(
+                                "admitted child {thread_id} is missing after its birth"
+                            ))
+                        })?
+                }
+                None => params
+                    .state
+                    .threads
+                    .create_root_thread_with_events_and_launch_metadata(
+                        &thread_id,
+                        params.resolved,
+                        project_authority,
+                        initial_events,
+                        authority.launch_metadata.as_ref(),
+                    )
+                    .map_err(|error| {
+                        map_launch_planning_check_error(
+                            error,
+                            &thread_id,
+                            "authoritative thread publication",
+                        )
                     })?,
-                initial_events,
-                authority.launch_metadata.as_ref(),
-            )
-            .map_err(|error| {
-                map_launch_planning_check_error(
-                    error,
-                    &thread_id,
-                    "authoritative thread publication",
-                )
-            })?,
+            }
+        }
     };
     drop(row_publication_timer);
     Ok::<_, BuildAndLaunchError>((Some((thread, authority, _launch_claim)), None))
@@ -7541,43 +7685,9 @@ async fn run_claimed_thread_row_inner(
             "managed recovery requires reconciliation to retire the prior process attachment"
         )));
     }
-    // Lineage and borrower admission precede all workspace input contact.
-    // Record operational lineage the instant we commit to launching a child, so a
-    // cancel/kill of the parent can cascade to it. Only a launch carrying a parent
-    // execution context is a child — inline-dispatched and follow children both
-    // flow through here; a fresh root launch and a continuation successor carry no
-    // parent context and are (correctly) not linked. This is fail-closed: the
-    // store atomically inherits an already-durable parent stop onto the child.
-    if let Some(parent_ctx) = parent_execution_context {
-        let inherited_stop = state.state_store.record_child_link(
-            &parent_ctx.parent_thread_id,
-            &thread_id,
-            "dispatch",
-        )?;
-        if inherited_stop.is_some() {
-            super::process_attachment::finalize_requested_stop_if_present(state, &thread_id)?;
-            return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-                "parent {} was stop-requested before child launch",
-                parent_ctx.parent_thread_id
-            )));
-        }
-        // This path also relaunches a child after a restart, when its parent
-        // has normally settled; a settled parent only means there is no
-        // event left to author, so it is logged and the launch proceeds.
-        if let ryeos_app::thread_lifecycle::DispatchChildLineage::Recorded(
-            ryeos_app::state_store::ChildLineageAppendOutcome::ParentSettled,
-        ) = state
-            .threads
-            .record_dispatch_child_lineage(&thread_id)
-            .map_err(BuildAndLaunchError::Internal)?
-        {
-            tracing::warn!(
-                parent_thread_id = %parent_ctx.parent_thread_id,
-                thread_id = %thread_id,
-                "parent settled before the child's lineage event was recorded"
-            );
-        }
-    }
+    // Lineage and borrower admission precede all workspace input contact. A
+    // child of a parent was born with its link and the parent's lineage
+    // event, so a launch or relaunch writes neither.
 
     // A local machine-continuation successor continues its predecessor's work
     // under a fresh thread id and carries no parent execution context, so the
@@ -8880,22 +8990,20 @@ async fn run_claimed_thread_row_inner(
                 .downcast_ref::<DispatchError>()
                 .map(DispatchError::code)
                 .unwrap_or("pre_runtime_failure");
-            // Pre-runtime failure (launch preparation, secret resolution, materialization,
-            // builder): record the real cause into `error` — the ONLY field the
-            // terminal `thread_failed` braid event persists — not `result`,
-            // which is dropped. Without this the operator only ever sees a bare
-            // "failed" and is locked out of why the thread died. `{err:#}` keeps
-            // the full cause chain (e.g. "missing required secret …").
+            // Pre-runtime failure (launch preparation, secret resolution,
+            // materialization, builder): the stored error names a code and a
+            // step only. The redacted cause chain goes to the thread's
+            // diagnostics record, which a caller holding the diagnostics
+            // capability reads.
+            let cause: &(dyn std::error::Error + 'static) = err.as_ref();
+            super::runner::record_engine_error_diagnostics(state, &thread_id, "pre_runtime", cause);
             let _ = state.threads.finalize_thread_owned(
                 &ThreadFinalizeParams {
                     thread_id: thread_id.clone(),
                     status: "failed".to_string(),
                     outcome_code: Some(terminal_code.to_string()),
                     result: None,
-                    error: Some(json!({
-                        "code": terminal_code,
-                        "message": format!("{err:#}"),
-                    })),
+                    error: Some(super::runner::typed_failure(terminal_code, "pre_runtime")),
                     metadata: None,
                     artifacts: Vec::new(),
                     final_cost: None,
@@ -9058,10 +9166,14 @@ async fn run_claimed_thread_row_inner(
                     }
                     .await;
                     if let Err(error) = &resumed {
-                        next_failure.error = Some(json!({
-                            "code": "launch_failure",
-                            "message": format!("{error:#}"),
-                        }));
+                        super::runner::record_reason_text(
+                            state,
+                            &thread_id,
+                            "resume",
+                            &format!("{error:#}"),
+                        );
+                        next_failure.error =
+                            Some(super::runner::typed_failure("launch_failure", "resume"));
                     }
                     if resumed.is_ok() {
                         next_lifecycle.disarm();
@@ -9247,7 +9359,7 @@ async fn run_claimed_thread_row_inner(
             .as_ref()
             .map(|generation| generation.snapshot_hash.as_str());
         // A retained worker-hosted candidate is a pre-terminal disposition
-        // saga. Its worker and managed controller have stopped, but the RyeOS
+        // saga. Its worker and managed controller have stopped, but the ryeos
         // root remains running until its admitted retained-for-review policy
         // or the owner's publish/discard decision settles durably.
         if let Some(candidate_snapshot_hash) = result_project_snapshot_hash
@@ -10100,6 +10212,7 @@ async fn prepare_follow_child_launch_inner(
         lifecycle_authority: operational_resume.lifecycle_authority,
         runtime_ref: operational_resume.runtime_ref.clone(),
         parent_thread_id: None,
+        parent_hook_owned: false,
         effect_authority: None,
         finalized_direct: None,
         host_access: None,
@@ -10660,9 +10773,9 @@ pub async fn prepare_operator_rebind_successor_launch(
 ) -> Result<PreparedOperatorSuccessorLaunch, BuildAndLaunchError> {
     let rebind_refused = |code: &'static str| {
         move |error: anyhow::Error| {
-            BuildAndLaunchError::from(super::launch_rebind::rebind_refusal(
+            BuildAndLaunchError::from(super::launch_rebind::rebind_refused_by(
                 code,
-                format!("{error:#}"),
+                &format!("{error:#}"),
                 names,
             ))
         }
@@ -12628,6 +12741,7 @@ async fn launch_claimed_follow_child(
                 accounting_scope: p.accounting_scope,
                 thread_ceiling: p.thread_ceiling,
                 evaluator_origin_chain: sealed_origin_chain,
+                hook_owned: false,
             });
     let sealed_root_request = metadata.sealed_root_request.ok_or_else(|| {
         anyhow::anyhow!("follow child: {thread_id} has no sealed root execution request")
@@ -16308,6 +16422,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let parent_limits = parent_limits_from_context(Some(&ctx))
@@ -16398,6 +16513,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling,
             evaluator_origin_chain: None,
+            hook_owned: false,
         }
     }
 
@@ -16595,6 +16711,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         assert!(parent_limits_from_context(Some(&ctx)).unwrap().is_none());
@@ -16610,6 +16727,7 @@ mod tests {
             accounting_scope: None,
             thread_ceiling: ryeos_state::objects::ThreadWorkloadCeiling::node_root(),
             evaluator_origin_chain: None,
+            hook_owned: false,
         };
 
         let err = parent_limits_from_context(Some(&ctx)).unwrap_err();
@@ -16711,30 +16829,27 @@ mod reserve_binding_tests {
 }
 
 #[cfg(test)]
-mod member_gate_tests {
+mod launch_gate_tests {
     use super::*;
 
     #[test]
-    fn a_member_gate_refusal_is_a_typed_launch_policy_refusal() {
+    fn a_launch_gate_refusal_is_a_typed_launch_policy_refusal() {
         let root = tempfile::tempdir().unwrap();
-        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        ryeos_app::membership_test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let member = ryeos_app::membership_test_support::register_member_key(
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let key = ryeos_app::test_support_grants::register_granted_key(
             &state,
             71,
-            "guest",
             &["ryeos.fetch.item.*".to_owned()],
         );
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:test/job").unwrap();
-        let refused = admit_member_launch_gate(
+        let refused = admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-                &member,
+            &ryeos_app::launch_authority::LaunchInputs::for_launch(
+                &state,
+                &key,
                 None,
                 Some(&launched),
+                &[],
                 &[],
             ),
             "tool:test/job",
@@ -16742,12 +16857,33 @@ mod member_gate_tests {
         match refused {
             Err(BuildAndLaunchError::LaunchPreparation(dispatch)) => match *dispatch {
                 DispatchError::LaunchPolicyForbidden { code, .. } => {
-                    assert_eq!(code, "member_sealed_capability_not_covered")
+                    assert_eq!(code, "capability_missing")
                 }
                 other => panic!("not a launch-policy refusal: {other}"),
             },
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
-            Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
+            Ok(()) => panic!("a launch of an item the grant does not hold was admitted"),
         }
+    }
+}
+
+#[cfg(test)]
+mod config_untrusted_tests {
+    use super::*;
+
+    #[test]
+    fn an_untrusted_config_layer_is_a_coded_configuration_refusal_naming_the_file() {
+        let error = BuildAndLaunchError::from(ryeos_engine::error::EngineError::ConfigUntrusted {
+            path: "/node/.ryeos/config/web/fetch.yaml".to_owned(),
+            reason: "signature missing".to_owned(),
+        })
+        .into_dispatch_error("tool:rye/web/fetch");
+        assert_eq!(error.code(), "config_untrusted");
+        assert!(
+            error
+                .to_string()
+                .contains("/node/.ryeos/config/web/fetch.yaml"),
+            "{error}"
+        );
     }
 }

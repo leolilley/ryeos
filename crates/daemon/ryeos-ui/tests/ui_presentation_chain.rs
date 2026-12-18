@@ -97,7 +97,8 @@ async fn try_append(
     }
     .derive_identity()
     .unwrap();
-    let receipt = (ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR.handler)(
+    let receipt = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::APPEND_DESCRIPTOR,
         json!({
             "presentation_id": seat.producer.presentation_id,
             "thread_id": seat.producer.thread_id,
@@ -195,7 +196,8 @@ async fn dispatch_prepared(
     seat: &Seat,
     prepared: &UiPreparedPresentationOperation,
 ) -> anyhow::Result<Value> {
-    (ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
         json!({
             "presentation_operation_id": prepared.operation_id,
             "producer": seat.producer,
@@ -239,7 +241,8 @@ async fn admit(chain: &Chain, seat: &mut Seat, admission: Admission<'_>) -> Valu
 }
 
 async fn current_session(chain: &Chain) -> (Value, BrowserSession) {
-    let value = (ryeos_ui::handlers::ui_session_current::DESCRIPTOR.handler)(
+    let value = ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
         json!(null),
         chain.ctx.clone(),
         chain.state.clone(),
@@ -307,6 +310,7 @@ async fn history(
         publication: None,
         state: state.as_ref().clone(),
         webhook_dedupe: Arc::new(Default::default()),
+        arrival: Default::default(),
     };
     let RouteInvocationResult::Principal(principal) =
         ryeos_ui::invokers::browser_session_invocation::CompiledBrowserSessionVerifier {
@@ -497,7 +501,8 @@ fn surface_view_sets_export(
 }
 
 async fn transfer(chain: &Chain, request: Value) -> Value {
-    (ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR.handler)(
+    ryeos_app::state::test_support::call_service(
+        &ryeos_ui::handlers::ui_seat::TRANSFER_DESCRIPTOR,
         request,
         chain.ctx.clone(),
         chain.state.clone(),
@@ -698,8 +703,8 @@ async fn one_session_drives_every_presentation_step_through_the_real_handlers() 
 
     // projects/open: a registered project opens its own Surface in seat A.
     let second_project = tempfile::TempDir::new().expect("second project");
-    // Registering a host folder through `projects/add` is a local-operator
-    // act, so the non-operator session principal's registry is seeded directly.
+    // The seat is the operator's, so it reads the operator's own registry;
+    // the fixture seeds it directly.
     let local_id = test_state::add_fixture_project(&state, second_project.path()).await;
     let project_opened = admit(
         &chain,
