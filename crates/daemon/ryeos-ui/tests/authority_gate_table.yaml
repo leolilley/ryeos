@@ -1168,6 +1168,12 @@ sites:
   calls: 1
   callee: HandlerContext::is_owner
   changes_with: ''
+- file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
+  function: ProjectScheduleCallerAdapter::require_owner
+  term: caller.is_owner(
+  calls: 1
+  callee: HandlerContext::is_owner
+  changes_with: ''
 - file: crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs
   function: admit_execution_with_publication
   term: require_admitted_operator(
