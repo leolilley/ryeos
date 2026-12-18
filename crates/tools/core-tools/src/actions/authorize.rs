@@ -992,7 +992,7 @@ admission_enabled: {admission_enabled}
         let first = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client,
+                public_key: client.clone(),
                 scopes: vec!["ryeos.attest.request.forwarded-operator".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
@@ -1010,7 +1010,7 @@ admission_enabled: {admission_enabled}
         let maintained = run_authorize_client(
             AuthorizeClientParams {
                 app_root: tmp.path().to_path_buf(),
-                public_key: client.clone(),
+                public_key: client,
                 scopes: vec!["ryeos.execute.service.objects/has".to_owned()],
                 label: "remote node".to_owned(),
                 allow_wildcard: false,
