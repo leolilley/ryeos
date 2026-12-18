@@ -9,4 +9,5 @@ mod atomic_fs;
 mod cas_materialize_executable;
 mod cas_store;
 mod item_framed_content_refusal;
+mod key_byte_equality;
 mod secure_stream;
