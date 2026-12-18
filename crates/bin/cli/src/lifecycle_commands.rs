@@ -119,6 +119,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "authority-log", "check"],
+        summary: "Check the node's authority log against this client's pinned head, and pin the new head",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "offline-operation", "facts"],
         summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
         category: "lifecycle",
@@ -489,6 +494,12 @@ pub async fn try_dispatch(
             run_node_doctor_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err_with(APP_ROOT_FIX))?;
+            Ok(true)
+        }
+        ("node", Some("authority-log")) if argv.get(2).map(String::as_str) == Some("check") => {
+            crate::authority_log_check::run(&argv[3..], console)
+                .await
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
