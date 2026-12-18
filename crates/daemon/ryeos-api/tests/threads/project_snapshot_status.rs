@@ -25,15 +25,15 @@ fn local_operator(state: &ryeos_app::state::AppState) -> HandlerContext {
 #[test]
 fn command_and_service_keep_offline_read_only_ownership_and_authored_scan_default() {
     let command: ryeos_runtime::CommandDef = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ryeos/node/commands/snapshot-status.yaml"
+        "../../../../../bundles/core/.ryeos/node/commands/snapshot-status.yaml"
     ))
     .unwrap();
     let service: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ryeos/services/project/snapshot-status.yaml"
+        "../../../../../bundles/core/.ryeos/services/project/snapshot-status.yaml"
     ))
     .unwrap();
     let callback_tool: Value = serde_yaml::from_str(include_str!(
-        "../../../../bundles/core/.ryeos/tools/core/snapshot-status.yaml"
+        "../../../../../bundles/core/.ryeos/tools/core/snapshot-status.yaml"
     ))
     .unwrap();
     let ryeos_runtime::CommandDispatch::ExecuteRef {
