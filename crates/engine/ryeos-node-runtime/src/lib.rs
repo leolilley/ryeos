@@ -12,6 +12,7 @@ pub mod registry;
 pub mod calibration_policy;
 
 pub mod admission_token;
+pub mod authority_log;
 pub mod bundle_bootstrap;
 pub mod node_config_source;
 pub mod node_document;

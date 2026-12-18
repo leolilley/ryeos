@@ -1409,7 +1409,7 @@ pub async fn execute_service_verified(
                 let scope = hctx.task_scope().cloned();
                 let call = handler(
                     task_params.clone(),
-                    hctx,
+                    hctx.with_gate_proof(task_proof.clone()),
                     task_proof,
                     Arc::new(task_state.clone()),
                 );
@@ -1513,7 +1513,13 @@ pub async fn execute_service_verified(
             .get(&endpoint)
             .ok_or_else(|| anyhow::anyhow!("service handler '{}' not registered", endpoint))?
             .clone();
-        let result = handler(params, hctx, proof, Arc::new(state.clone())).await;
+        let result = handler(
+            params,
+            hctx.with_gate_proof(proof.clone()),
+            proof,
+            Arc::new(state.clone()),
+        )
+        .await;
         drop(handler);
         disclose_node_service_result(state, disclosure_class, disclosure.as_ref(), result)
     };
