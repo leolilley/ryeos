@@ -6264,9 +6264,19 @@ fn capability_section(
             crate::tty::Row::text(format!("  cannot prove {name}: {reason}"))
                 .with_tone(crate::tty::Tone::Muted),
         );
+        if name == ryeos_node::capability_report::PROCESS_DAEMON_DUMPABLE {
+            section.rows.push(
+                crate::tty::Row::text(DAEMON_DUMPABLE_CURE).with_tone(crate::tty::Tone::Warn),
+            );
+        }
     }
     section
 }
+
+/// What to do when the daemon could not show it cleared its own dumpable flag:
+/// the daemon clears it at start, so a daemon that did not is an older or
+/// different build, or one started before it ran as this release.
+const DAEMON_DUMPABLE_CURE: &str = "    cure: restart the node (`ryeos stop`, then `ryeos start`) so the daemon clears its own dumpable flag at start; if it still reports dumpable, the installed daemon is not a build that clears it, so reinstall the daemon binary shown as `daemon binary` above";
 
 /// One floor entry as the doctor shows it: its label, then the grades and
 /// providers it accepts when it names any.
@@ -10265,6 +10275,117 @@ mod tests {
             "durable (measured): ext4 at /data, durable by mount"
         );
         assert_eq!(row(&section, "listeners"), "none");
+    }
+
+    /// The doctor shows what the daemon proved about its dumpable flag: the
+    /// proof line when it cleared it, the refusal and a cure when it did not.
+    #[test]
+    fn doctor_shows_the_daemon_dumpable_guarantee_and_a_cure_when_it_is_missing() {
+        use lillux::process_control::{CapabilityEvidence, HostFacts, ProofSource};
+        use ryeos_node::capability_report::{
+            FloorAdmission, NodeCapabilityReport, NodeComposition, NodeExposure,
+            PROCESS_DAEMON_DUMPABLE, ReportGeneration, SignedNodeCapabilityReport,
+        };
+        let report_with =
+            |provided: std::collections::BTreeMap<String, CapabilityEvidence>,
+             missing: std::collections::BTreeMap<String, String>| {
+                SignedNodeCapabilityReport {
+                    report: NodeCapabilityReport {
+                        schema: ryeos_node::capability_report::CAPABILITY_REPORT_SCHEMA.to_owned(),
+                        node_fingerprint: "fixture".to_owned(),
+                        daemon_digest: "sha256:abc".to_owned(),
+                        generated_at: "fixture".to_owned(),
+                        generation: ReportGeneration {
+                            boot_id: "fixture".to_owned(),
+                            cgroup_enclosure: None,
+                        },
+                        subject: "node".to_owned(),
+                        composition: NodeComposition {
+                            profile: None,
+                            host_class: "local".to_owned(),
+                            bundles: vec!["core".to_owned()],
+                            compiled_features: Vec::new(),
+                            policy_generation: "fixture".to_owned(),
+                        },
+                        exposure: NodeExposure::unattested(Vec::new()),
+                        host: HostFacts::observe(0, std::path::Path::new("/")),
+                        credential_home: lillux::process_control::PrivateDirectoryFacts::observe(
+                            std::path::Path::new("/"),
+                            std::path::Path::new("/"),
+                        ),
+                        durable_identity: ryeos_node::capability_report::DurableIdentityFacts {
+                            app_root: lillux::IdentityStability::ReattachStable,
+                            resume_root_identity:
+                                ryeos_node::capability_report::ResumeRootIdentityGuarantee::SameBoot,
+                        },
+                        in_place_roots: std::collections::BTreeMap::new(),
+                        provided,
+                        missing,
+                        capacity: std::collections::BTreeMap::new(),
+                        floor: FloorAdmission {
+                            requires: Vec::new(),
+                            admitted: true,
+                            met_by: std::collections::BTreeMap::new(),
+                            unmet: std::collections::BTreeMap::new(),
+                        },
+                        established_residency: None,
+                        publications: ryeos_node::capability_report::PublicationsReport::empty(
+                            1 << 30,
+                        ),
+                        secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
+                    },
+                    digest: "sha256:fixture".to_owned(),
+                    signer: "fp:fixture".to_owned(),
+                    signature: String::new(),
+                }
+            };
+        let texts = |signed: &SignedNodeCapabilityReport| -> Vec<String> {
+            capability_section(Some(signed), None)
+                .rows
+                .iter()
+                .map(|row| row.value.clone())
+                .collect()
+        };
+
+        let mut provided = std::collections::BTreeMap::new();
+        provided.insert(
+            PROCESS_DAEMON_DUMPABLE.to_owned(),
+            CapabilityEvidence {
+                source: ProofSource::Measured,
+                provider: lillux::process_control::HOST_PROVIDER.to_owned(),
+                basis: "daemon_dumpable: false: the daemon cleared dumpability at start".to_owned(),
+            },
+        );
+        let proven = texts(&report_with(provided, std::collections::BTreeMap::new()));
+        assert!(
+            proven
+                .iter()
+                .any(|line| line.contains("proves process:daemon_dumpable")),
+            "{proven:?}"
+        );
+        assert!(
+            proven.iter().all(|line| !line.contains("cure:")),
+            "{proven:?}"
+        );
+
+        let mut missing = std::collections::BTreeMap::new();
+        missing.insert(
+            PROCESS_DAEMON_DUMPABLE.to_owned(),
+            "daemon_dumpable: true: the daemon is dumpable".to_owned(),
+        );
+        let refused = texts(&report_with(std::collections::BTreeMap::new(), missing));
+        assert!(
+            refused
+                .iter()
+                .any(|line| line.contains("cannot prove process:daemon_dumpable")),
+            "{refused:?}"
+        );
+        assert!(
+            refused
+                .iter()
+                .any(|line| line.contains("cure:") && line.contains("ryeos stop")),
+            "{refused:?}"
+        );
     }
 
     #[test]
