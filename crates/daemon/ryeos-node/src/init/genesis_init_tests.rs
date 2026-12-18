@@ -309,11 +309,11 @@ fn a_first_init_writes_one_log_entry_per_genesis_grant() {
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
     let node = node_key(&state);
-    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
         .expect("a genesis");
     let log =
-        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.verifying_key())
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
             .unwrap();
     let subjects: Vec<_> = log
         .entries()
