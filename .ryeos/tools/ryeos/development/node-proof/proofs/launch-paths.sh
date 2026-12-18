@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T00:55:47Z:ac3d1dea3f8e38e1bea407c24e1ec51b7647e3892786430b6d01f855c36b02d6:zPvYBNXqjh0g+2fb+XiECOCQ4rbGOKRMTf9kdVnktrvx72TB28bofYVgx9IVgo0XzzXVBIPqE6w8eBFurEJeAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T00:57:30Z:e74b12e8e5a6d75e2c644267f7df9a8bb44ad49cd3c568d3dd793b87e766f16d:Bj2mb6AtE7Rq36jphZ0NgFbspcEKsmV8xdB1isvsYCQ3xYPI0TmHxqgcXSBRJrTRsbrU3Ub2S8lx2zNJEBW/BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -20,7 +20,13 @@
 #   recovery      launcher starts a project tool that sleeps; the node is
 #                 stopped and started under it; the thread ends with a
 #                 terminal status (never left running or claimed), and a new
-#                 launch by launcher still runs.
+#                 launch by launcher still runs;
+#   route         an `auth: none` launch route (route principal, no grant) of
+#                 an installed bundle launches the directive with its `model`
+#                 bound to a second directive; with the bound directive outside
+#                 the route's sealed capability list the launch is refused
+#                 ref_binding_unauthorized naming the binding, and a route
+#                 whose list carries it launches to completion.
 # Last, launcher's own thread list shows each of those threads recorded as
 # requested by launcher's key.
 #
@@ -42,6 +48,8 @@ stub="$bin_dir/ryeos-chat-stub"
 [[ -x "$stub" ]] || { printf 'no ryeos-chat-stub at %s: dispatch with extra_packages=ryeos-chat-stub\n' "$stub" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
+sign_dev="$repo/.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh"
+[[ -x "$sign_dev" ]] || { printf 'no signing helper at %s\n' "$sign_dev" >&2; exit 2; }
 transcript="$logs/launch-paths.txt"
 record="$logs/launch-paths-stub-requests.jsonl"
 : >"$transcript"
@@ -122,22 +130,35 @@ requires:
 ---
 Call the tool the model names, then report completion.
 MD
+cat >"$project/.ryeos/directives/launchpaths/model.md" <<'MD'
+---
+name: model
+category: "launchpaths"
+description: "launch paths proof model binding"
+model:
+  tier: general
+---
+Answer briefly.
+MD
 printf 'name: launch-paths-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
 rc=0
 (cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
     tool:launchpaths/sleep tool:launchpaths/echo config:ryeos-runtime/model_routing \
-    directive:launchpaths/run --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
+    directive:launchpaths/run directive:launchpaths/model --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
 note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-300) $(tail -c 300 "$work/sign.err")"
 ((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
 
 # The model: the first reply calls the project's echo tool, the second
-# closes the directive thread, the third answers its continuation.
+# closes the directive thread, the third answers its continuation, the rest
+# answer the route's launch.
 cat >"$work/script.yaml" <<'YAML'
 steps:
   - tool_calls:
       - { id: "call_echo", name: launchpaths_echo, arguments: {} }
   - text: "done"
   - text: "continued"
+  - repeat: 8
+    text: "route done"
 YAML
 "$stub" "$work/script.yaml" --port 8000 --record "$record" >"$work/stub.log" 2>&1 &
 stub_pid=$!
@@ -331,6 +352,99 @@ if [[ -n "$sleep_thread" ]]; then
         || fail_check "recovery: launcher refused after the restart: $(tail -c 400 "$work/after.err")"
 else
     fail_check "recovery: the sleep launch gave no thread id"
+fi
+
+# 6. route
+routes_bundle="launchpaths-routes"
+bundle_dir="$work/bundles/$routes_bundle"
+mkdir -p "$bundle_dir/.ryeos/node/routes"
+cat >"$bundle_dir/.ryeos/manifest.yaml" <<YAML
+name: $routes_bundle
+version: 1.0.0
+description: launch paths proof routes
+provides_kinds: []
+requires_kinds:
+  - handler
+  - parser
+  - runtime
+uses_kinds: []
+runtime_authority:
+  operator_vault: true
+  route_capabilities:
+    - ryeos.read.project.live
+    - ryeos.write.project.live
+    - ryeos.execute.directive.*
+    - ryeos.execute.tool.*
+YAML
+route_file() { # NAME CAPABILITY...: an auth none launch route lending CAPABILITY...
+    local name="$1"
+    shift
+    {
+        printf 'id: %s/%s\npath: /%s/%s\nmethods:\n  - POST\nauth: none\n' "$routes_bundle" "$name" "$routes_bundle" "$name"
+        printf 'request:\n  body: json\nlimits:\n  body_bytes_max: 4096\n  timeout_ms: 30000\n  concurrent_max: 4\n'
+        printf 'response:\n  mode: launch\n  source_config:\n    item_ref: directive:launchpaths/run\n'
+        printf '    ref_bindings:\n      model: directive:launchpaths/model\n    project_path: %s\n' "$project"
+        printf 'authority:\n  capabilities:\n'
+        printf '    - "%s"\n' "$@"
+    } >"$bundle_dir/.ryeos/node/routes/$name.yaml"
+}
+route_profile=(ryeos.read.project.live ryeos.write.project.live ryeos.use.vault.operator ryeos.execute.directive.launchpaths/run 'ryeos.execute.tool.launchpaths/*')
+route_file narrow "${route_profile[@]}"
+route_file covered "${route_profile[@]}" ryeos.execute.directive.launchpaths/model
+chmod 0644 "$bundle_dir/.ryeos/manifest.yaml" "$bundle_dir/.ryeos/node/routes/"*.yaml
+for name in narrow covered; do
+    note "route $routes_bundle/$name lends: $(sed -n '/^authority:/,$p' "$bundle_dir/.ryeos/node/routes/$name.yaml" | grep -- '- ' | tr -d ' ' | tr '\n' ' ')"
+done
+(cd "$repo" && "$sign_dev" "$bundle_dir/.ryeos/manifest.yaml" "$bundle_dir/.ryeos/node/routes/"*.yaml) >>"$transcript" 2>&1 \
+    || { note "FAIL signing the route bundle"; exit 1; }
+install_routes() {
+    RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" bundle install "$routes_bundle" "$bundle_dir" \
+        >"$work/install.out" 2>"$work/install.err" </dev/null
+}
+if stopped install_routes; then
+    note "route bundle installed: $(tr -d '\n' <"$work/install.out" | cut -c1-200)"
+    post_route() { # NAME: POST {} to the route; prints "<status> <body>"
+        local code
+        code="$(timeout 60 curl -sS -o "$work/route.out" -w '%{http_code}' -X POST \
+            -H 'content-type: application/json' --data '{}' "http://$bind/$routes_bundle/$1" 2>"$work/route.err" || true)"
+        printf '%s %s' "${code:-000}" "$(tr -d '\n' <"$work/route.out" 2>/dev/null | cut -c1-600)"
+    }
+    route_thread_text() { # THREAD: the operator's read of the thread, as text
+        as_key operator threads/get "$(json_of thread_id "$1")"
+    }
+    # narrow: refused, either at the route or by the launched thread's end.
+    got="$(post_route narrow)"
+    note "route narrow (principal route:$routes_bundle/narrow): $got"
+    refused_text="$got"
+    if [[ "$got" == 202\ * ]]; then
+        printf '%s' "${got#* }" >"$work/narrow.json"
+        thread="$(thread_id_in "$work/narrow.json")"
+        if [[ -n "$thread" ]]; then
+            wait_terminal operator "$thread" 120 >/dev/null || true
+            refused_text="$(route_thread_text "$thread")"
+            note "route narrow thread $thread: ${refused_text:0:600}"
+        fi
+    fi
+    if [[ "$refused_text" == *ref_binding_unauthorized* && "$refused_text" == *model* ]]; then
+        pass "route: the binding outside route:$routes_bundle/narrow's sealed list is refused ref_binding_unauthorized naming model"
+    else
+        fail_check "route: narrow launch not refused ref_binding_unauthorized: ${refused_text:0:600}"
+    fi
+    # covered: launches to completion.
+    got="$(post_route covered)"
+    note "route covered (principal route:$routes_bundle/covered): $got"
+    printf '%s' "${got#* }" >"$work/covered.json"
+    thread="$(thread_id_in "$work/covered.json")"
+    if [[ "$got" == 202\ * && -n "$thread" ]]; then
+        status="$(wait_terminal operator "$thread" 240)"
+        [[ "$status" == completed ]] \
+            && pass "route: route:$routes_bundle/covered, whose sealed list carries the binding, launched thread $thread to completion; $(route_thread_text "$thread" | grep -o '"requested_by":"[^"]*"' | head -1)" \
+            || fail_check "route: covered thread $thread status $status: $(route_thread_text "$thread" | cut -c1-600)"
+    else
+        fail_check "route: covered launch not accepted: $got"
+    fi
+else
+    fail_check "route: installing the route bundle: $(tail -c 400 "$work/install.err")"
 fi
 
 # Each path's thread, as launcher's own list records it: requested by
