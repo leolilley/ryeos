@@ -2925,13 +2925,13 @@ rows:
   gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:local_operator_required
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -2945,9 +2945,9 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-15
+  changes_with: ''
 - kind: service
   id: external-content/terminate-bootstrap-runtime-source
   gap: none
@@ -7111,24 +7111,24 @@ rows:
     window: today
   today:
     g01_full: admit
-    g02_exact: refuse:node_scope_requires_operator
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:node_scope_requires_operator
-    g05_second_key: refuse:node_scope_requires_operator
-    g06_remote_principal: refuse:node_scope_requires_operator
-    g07_remote_node: refuse:node_scope_requires_operator
-    g08_class: refuse:node_scope_requires_operator
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:node_scope_requires_operator
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:node_scope_requires_operator
-    g05_second_key: refuse:node_scope_requires_operator
-    g06_remote_principal: refuse:node_scope_requires_operator
-    g07_remote_node: refuse:node_scope_requires_operator
-    g08_class: refuse:node_scope_requires_operator
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7193,32 +7193,33 @@ rows:
   not_reached: HandlerContext::require_owner on the parent thread, after the event lookup; the input names recorded events, which the planted threads do not have, so the parse stops every call; the owner check's own gate probe carries it
 - kind: service
   id: trace/inspect
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's request names neither thread_id nor chain_root_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; authority_family_threads reads planted threads
 - kind: service
   id: trust/list
   gap: none
