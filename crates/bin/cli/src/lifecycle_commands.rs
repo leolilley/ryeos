@@ -6264,19 +6264,9 @@ fn capability_section(
             crate::tty::Row::text(format!("  cannot prove {name}: {reason}"))
                 .with_tone(crate::tty::Tone::Muted),
         );
-        if name == ryeos_node::capability_report::PROCESS_DAEMON_DUMPABLE {
-            section.rows.push(
-                crate::tty::Row::text(DAEMON_DUMPABLE_CURE).with_tone(crate::tty::Tone::Warn),
-            );
-        }
     }
     section
 }
-
-/// What to do when the daemon could not show it cleared its own dumpable flag:
-/// the daemon clears it at start, so a daemon that did not is an older or
-/// different build, or one started before it ran as this release.
-const DAEMON_DUMPABLE_CURE: &str = "    cure: restart the node (`ryeos stop`, then `ryeos start`) so the daemon clears its own dumpable flag at start; if it still reports dumpable, the installed daemon is not a build that clears it, so reinstall the daemon binary shown as `daemon binary` above";
 
 /// One floor entry as the doctor shows it: its label, then the grades and
 /// providers it accepts when it names any.
@@ -10278,9 +10268,10 @@ mod tests {
     }
 
     /// The doctor shows what the daemon proved about its dumpable flag: the
-    /// proof line when it cleared it, the refusal and a cure when it did not.
+    /// proof line when it cleared it, and the refusal with the reason (and
+    /// cure) the report carries when it did not.
     #[test]
-    fn doctor_shows_the_daemon_dumpable_guarantee_and_a_cure_when_it_is_missing() {
+    fn doctor_shows_the_daemon_dumpable_guarantee_and_the_refusal_reason() {
         use lillux::process_control::{CapabilityEvidence, HostFacts, ProofSource};
         use ryeos_node::capability_report::{
             FloorAdmission, NodeCapabilityReport, NodeComposition, NodeExposure,
@@ -10371,7 +10362,7 @@ mod tests {
         let mut missing = std::collections::BTreeMap::new();
         missing.insert(
             PROCESS_DAEMON_DUMPABLE.to_owned(),
-            "daemon_dumpable: true: the daemon is dumpable".to_owned(),
+            "daemon_dumpable: true: the daemon is dumpable; cure: restart the node".to_owned(),
         );
         let refused = texts(&report_with(std::collections::BTreeMap::new(), missing));
         assert!(
@@ -10381,9 +10372,9 @@ mod tests {
             "{refused:?}"
         );
         assert!(
-            refused
-                .iter()
-                .any(|line| line.contains("cure:") && line.contains("ryeos stop")),
+            refused.iter().any(
+                |line| line.contains("cannot prove") && line.contains("cure: restart the node")
+            ),
             "{refused:?}"
         );
     }

@@ -1195,7 +1195,9 @@ fn add_daemon_dumpability(view: &mut HostCapabilities, dumpable: Result<bool, St
         Ok(true) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
             "daemon_dumpable: true: the daemon is dumpable, so a same-uid process can read \
-             its memory or attach",
+             its memory or attach; cure: restart the node (`ryeos stop`, then `ryeos start`) \
+             so the daemon clears its own dumpable flag at start, and if it still reports \
+             dumpable, reinstall the daemon binary",
         ),
         Err(reason) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
@@ -1558,7 +1560,9 @@ mod tests {
         let mut dumpable = HostCapabilities::default();
         add_daemon_dumpability(&mut dumpable, Ok(true));
         assert!(!dumpable.provided.contains_key(PROCESS_DAEMON_DUMPABLE));
-        assert!(dumpable.missing[PROCESS_DAEMON_DUMPABLE].starts_with("daemon_dumpable: true:"));
+        let refusal = &dumpable.missing[PROCESS_DAEMON_DUMPABLE];
+        assert!(refusal.starts_with("daemon_dumpable: true:"));
+        assert!(refusal.contains("cure: restart the node"), "{refusal}");
 
         let mut unread = HostCapabilities::default();
         add_daemon_dumpability(&mut unread, Err("no prctl".to_owned()));
