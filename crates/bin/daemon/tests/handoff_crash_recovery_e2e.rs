@@ -695,6 +695,8 @@ fn opt_in_trusted_portable_session(state_path: &Path, node: &SigningKey) -> Resu
     let fingerprint = lillux::signature::compute_fingerprint(&node.verifying_key());
     anyhow::ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

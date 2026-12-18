@@ -33,8 +33,11 @@ def raw_public(key):
 
 def envelope(body, signer_key, fingerprint):
     digest = hashlib.sha256(body).hexdigest()
-    signature = base64.b64encode(signer_key.sign(digest.encode("ascii"))).decode("ascii")
-    return f"# ryeos:signed:2026-01-01T00:00:00Z:{digest}:{signature}:{fingerprint}\n".encode("ascii")
+    at = "2026-01-01T00:00:00Z"
+    payload = f"ryeos-item-line-v1\n{at}\n{digest}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
+    signature = "ed25519." + base64.b64encode(signer_key.sign(message.encode("ascii"))).decode("ascii")
+    return f"# ryeos:signed:{at}:{digest}:{signature}:{fingerprint}\n".encode("ascii")
 
 
 class Planted(unittest.TestCase):
