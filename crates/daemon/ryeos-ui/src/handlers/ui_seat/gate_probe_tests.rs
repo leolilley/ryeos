@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use super::*;
 
 const GATE_TABLE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.yaml";
-const CALLEE: &str = "CompletedSeatIngressRead::authorize";
+const CALLEE: &str = "CompletedSeatIngressRead::admit_ingress";
 
 fn recorded() -> BTreeMap<String, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -63,19 +63,19 @@ async fn the_seat_ingress_check_answers_as_the_gate_table_records() {
     let live = BTreeMap::from([
         (
             "own_session_current_producer".to_owned(),
-            cell(read.authorize(&state, &session, &producer)),
+            cell(read.admit_ingress(&state, &session, &producer)),
         ),
         (
             "other_session_presents_the_read".to_owned(),
-            cell(read.authorize(&state, &other, &producer)),
+            cell(read.admit_ingress(&state, &other, &producer)),
         ),
         (
             "other_seats_producer".to_owned(),
-            cell(read.authorize(&state, &session, &other_producer)),
+            cell(read.admit_ingress(&state, &session, &other_producer)),
         ),
         (
             "stale_producer_incarnation".to_owned(),
-            cell(read.authorize(&state, &session, &stale)),
+            cell(read.admit_ingress(&state, &session, &stale)),
         ),
         (
             "other_session_reads_this_seat".to_owned(),
