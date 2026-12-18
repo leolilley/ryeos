@@ -135,7 +135,10 @@ fn generated_profile_yaml() -> String {
 #[test]
 fn the_fault_profile_equals_the_acceptance_matrix_both_ways() {
     if std::env::var_os("RYEOS_PRINT_FAULT_PROFILE").is_some() {
-        println!("FAULT_PROFILE_BEGIN\n{}FAULT_PROFILE_END", generated_profile_yaml());
+        println!(
+            "FAULT_PROFILE_BEGIN\n{}FAULT_PROFILE_END",
+            generated_profile_yaml()
+        );
     }
     let profile = load().expect("the fault profile loads");
     assert_equals_matrix(&profile).expect("the profile and the matrix agree");
