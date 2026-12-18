@@ -65,15 +65,32 @@ pub struct HostServiceProbe {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostServiceManagerRefusal {
     Unsupported,
+    /// The host runs more processes than the scan will read, so a runsvdir
+    /// beyond the bound could not be seen; the scan refuses, never guesses.
+    ProcessScanLimit {
+        limit: usize,
+    },
+    /// A process file is longer than the scan will read.
+    ProcessFileLimit {
+        limit: u64,
+    },
 }
 
 impl std::fmt::Display for HostServiceManagerRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::Unsupported => {
-                "host_service_manager_unsupported: no root runsvdir supervises /etc/runit/runsvdir/default and systemd is not PID 1"
-            }
-        })
+        match self {
+            Self::Unsupported => formatter.write_str(
+                "host_service_manager_unsupported: no root runsvdir supervises /etc/runit/runsvdir/default and systemd is not PID 1",
+            ),
+            Self::ProcessScanLimit { limit } => write!(
+                formatter,
+                "host_service_manager_process_scan_limit: more than {limit} processes; cannot tell whether runit supervises this host"
+            ),
+            Self::ProcessFileLimit { limit } => write!(
+                formatter,
+                "host_service_manager_process_file_limit: a process file is longer than {limit} bytes; cannot tell whether runit supervises this host"
+            ),
+        }
     }
 }
 
@@ -81,8 +98,8 @@ impl std::error::Error for HostServiceManagerRefusal {}
 
 const RUNIT_SERVICES: &str = "etc/runit/sv";
 const RUNIT_ACTIVATION: &str = "etc/runit/runsvdir/default";
-/// Bounds for the process scan: a host with more processes than this is
-/// scanned only this far, and a runsvdir beyond it is not seen.
+/// Bounds for the process scan: a host with more processes than this, or a
+/// process file longer than this, is refused with a typed reason.
 const MAX_SCANNED_PROCESSES: usize = 65_536;
 const MAX_PROC_FILE_BYTES: u64 = 16 * 1024;
 
@@ -100,7 +117,7 @@ pub fn probe_host_service_manager(
     let runit_directories = is_real_directory(&root.join(RUNIT_SERVICES))
         && root.join(RUNIT_ACTIVATION).symlink_metadata().is_ok();
     let scan = if runit_directories {
-        supervising_runsvdir(root)
+        supervising_runsvdir(root)?
     } else {
         RunsvdirScan::NotFound
     };
@@ -138,14 +155,24 @@ enum RunsvdirScan {
 /// Find a uid-0 runsvdir whose directory argument resolves to runit's
 /// activation directory below `root`. An argument that does not resolve
 /// never counts; there is no literal-string fallback.
-fn supervising_runsvdir(root: &Path) -> RunsvdirScan {
+fn supervising_runsvdir(
+    root: &Path,
+) -> std::result::Result<RunsvdirScan, HostServiceManagerRefusal> {
+    supervising_runsvdir_within(root, MAX_SCANNED_PROCESSES)
+}
+
+fn supervising_runsvdir_within(
+    root: &Path,
+    max_processes: usize,
+) -> std::result::Result<RunsvdirScan, HostServiceManagerRefusal> {
     let Ok(activation) = std::fs::canonicalize(root.join(RUNIT_ACTIVATION)) else {
-        return RunsvdirScan::ActivationUnresolved;
+        return Ok(RunsvdirScan::ActivationUnresolved);
     };
     let Ok(entries) = std::fs::read_dir(root.join("proc")) else {
-        return RunsvdirScan::NotFound;
+        return Ok(RunsvdirScan::NotFound);
     };
-    for entry in entries.take(MAX_SCANNED_PROCESSES).flatten() {
+    let mut scanned = 0usize;
+    for entry in entries.flatten() {
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -153,14 +180,27 @@ fn supervising_runsvdir(root: &Path) -> RunsvdirScan {
         else {
             continue;
         };
+        scanned += 1;
+        if scanned > max_processes {
+            return Err(HostServiceManagerRefusal::ProcessScanLimit {
+                limit: max_processes,
+            });
+        }
         // Both files are read through one descriptor of this process's
         // directory, so they describe one process even if the pid is reused.
         let Some(process) = crate::procfs::ProcessDirectory::open(&entry.path()) else {
             continue;
         };
+        let too_large = HostServiceManagerRefusal::ProcessFileLimit {
+            limit: MAX_PROC_FILE_BYTES,
+        };
         let (Some(status), Some(cmdline)) = (
-            process.read_bounded("status", MAX_PROC_FILE_BYTES),
-            process.read_bounded("cmdline", MAX_PROC_FILE_BYTES),
+            process
+                .read_within("status", MAX_PROC_FILE_BYTES)
+                .map_err(|_| too_large)?,
+            process
+                .read_within("cmdline", MAX_PROC_FILE_BYTES)
+                .map_err(|_| too_large)?,
         ) else {
             continue;
         };
@@ -175,10 +215,10 @@ fn supervising_runsvdir(root: &Path) -> RunsvdirScan {
         };
         if std::fs::canonicalize(root.join(relative)).ok().as_deref() == Some(activation.as_path())
         {
-            return RunsvdirScan::Supervising(pid);
+            return Ok(RunsvdirScan::Supervising(pid));
         }
     }
-    RunsvdirScan::NotFound
+    Ok(RunsvdirScan::NotFound)
 }
 
 /// The real uid on a `/proc/<pid>/status` `Uid:` line.
@@ -1360,6 +1400,49 @@ mod tests {
             probe.reason.contains("does not resolve"),
             "{}",
             probe.reason
+        );
+    }
+
+    #[test]
+    fn a_host_with_more_processes_than_the_scan_reads_is_refused_typed() {
+        let runit = planted(&RUNIT_TREE);
+        for pid in 1..=3 {
+            plant_process(runit.path(), pid, 1000, &["sleep", "1"]);
+        }
+        let refusal = supervising_runsvdir_within(runit.path(), 2).err().unwrap();
+        assert_eq!(
+            refusal,
+            HostServiceManagerRefusal::ProcessScanLimit { limit: 2 }
+        );
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("host_service_manager_process_scan_limit")
+        );
+        // At the bound the scan still completes.
+        assert!(matches!(
+            supervising_runsvdir_within(runit.path(), 3),
+            Ok(RunsvdirScan::NotFound)
+        ));
+    }
+
+    #[test]
+    fn a_process_file_longer_than_the_scan_reads_is_refused_typed() {
+        let runit = planted(&RUNIT_TREE);
+        plant_process(runit.path(), 7, 1000, &["sleep", "1"]);
+        let long = "x".repeat(MAX_PROC_FILE_BYTES as usize + 1);
+        std::fs::write(runit.path().join("proc/7/cmdline"), long).unwrap();
+        let refusal = probe_host_service_manager(runit.path()).unwrap_err();
+        assert_eq!(
+            refusal,
+            HostServiceManagerRefusal::ProcessFileLimit {
+                limit: MAX_PROC_FILE_BYTES
+            }
+        );
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("host_service_manager_process_file_limit")
         );
     }
 

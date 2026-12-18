@@ -81,6 +81,27 @@ impl ProcessDirectory {
     }
 }
 
+/// A process file that holds more than the caller allows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProcFileTooLarge;
+
+impl ProcessDirectory {
+    /// Like `read_bounded`, but a file longer than `maximum` is reported as
+    /// too large instead of being cut short: `Ok(None)` is a gone process or
+    /// an unreadable file, `Err` is a file over the bound.
+    pub(crate) fn read_within(
+        &self,
+        name: &str,
+        maximum: u64,
+    ) -> Result<Option<String>, ProcFileTooLarge> {
+        // One byte past the bound shows whether the file ends inside it.
+        match self.read_bounded(name, maximum.saturating_add(1)) {
+            Some(text) if text.len() as u64 > maximum => Err(ProcFileTooLarge),
+            other => Ok(other),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +113,9 @@ mod tests {
         assert!(status.contains("Uid:"));
         assert!(current.read_bounded("../self/status", 16 * 1024).is_none());
         assert!(current.read_bounded("no-such-file", 16).is_none());
+        assert_eq!(current.read_within("status", 4), Err(ProcFileTooLarge));
+        assert!(current.read_within("status", 16 * 1024).unwrap().is_some());
+        assert_eq!(current.read_within("no-such-file", 16), Ok(None));
         assert!(ProcessDirectory::open(Path::new("/proc/no-such-process")).is_none());
     }
 }
