@@ -55,6 +55,10 @@ pub async fn handle(
         })?;
     super::grant_terms::require_caller_holds_role(&state, &context, &role)
         .map_err(anyhow::Error::new)?;
+    // The token's direct scopes are passed on by the minter too: one it could
+    // not pass on is refused here, typed, rather than claimed dead.
+    super::grant_terms::require_caller_holds(&state, &context, &params.scopes)
+        .map_err(anyhow::Error::new)?;
     let policy = state
         .node_policy
         .require::<HostedNodePolicy>()
@@ -71,11 +75,21 @@ pub async fn handle(
         &state.engine.trust_store,
         &context.fingerprint,
     )?;
+    // The minting key: the grant a claim of this token writes is passed on
+    // through it, so it holds only what this key still holds.
+    let minted_key = format!(
+        "fp:{}",
+        context
+            .fingerprint
+            .strip_prefix("fp:")
+            .unwrap_or(&context.fingerprint)
+    );
     let identity = state.identity.clone();
     tokio::task::spawn_blocking(move || {
         let result = ryeos_core_tools::actions::authorize::mint_admission_token_with_policy(
             params,
             &minted_by,
+            Some(&minted_key),
             &policy,
             &policy_source,
             &identity,

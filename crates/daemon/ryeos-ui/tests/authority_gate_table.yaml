@@ -235,7 +235,7 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: CallbackRuntimeMethodSurface::authorize
+- callee: CallbackRuntimeMethodSurface::permits_runtime_method
   probe: crates/daemon/ryeos-ui/tests/authority_gate_table.rs
   setup: 'cases: a token''s method surface and the runtime method asked for'
   today:
@@ -309,7 +309,7 @@ probes:
   differs: true
   why: 'no check names a kind of caller (decisions 202, 215, 231): registering a host folder needs a capability the caller holds, so every shape takes the one capability check''s answer for it'
   changes_with: AR-19
-- callee: CompletedSeatIngressRead::authorize
+- callee: CompletedSeatIngressRead::admit_ingress
   probe: crates/daemon/ryeos-ui/src/handlers/ui_seat/gate_probe_tests.rs
   setup: 'cases: a browser session and producer presented to one completed read of a live seat'
   today:
@@ -327,7 +327,7 @@ probes:
   differs: false
   why: ''
   changes_with: ''
-- callee: SelectedMutationPermit::authorize
+- callee: SelectedMutationPermit::permit_mutation
   probe: none
   none: judges a selected mutation permit's own target (the thread, claim or chain it was selected for), not a caller; the caller was judged when the permit was selected
   today: {}
@@ -480,9 +480,9 @@ sites:
   changes_with: ''
 - file: crates/bin/daemon/src/uds/server.rs
   function: dispatch_runtime_method_with_publication
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/bin/daemon/src/uds/server/workload_client.rs
   function: require_listed_capability
@@ -729,12 +729,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
-  function: publish
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs
   function: publish
@@ -1566,9 +1560,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/execution_evidence.rs
   function: authenticate_consumer_callback_root
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/execution_evidence.rs
   function: authenticate_consumer_root
@@ -1830,45 +1824,45 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_claim
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_delete_chain
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_delete_thread
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_discard_birth
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_release
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_rotate
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/state_store.rs
   function: SelectedMutationPermit::authorize_sweep
-  term: .authorize(
+  term: .permit_mutation(
   calls: 1
-  callee: SelectedMutationPermit::authorize
+  callee: SelectedMutationPermit::permit_mutation
   changes_with: ''
 - file: crates/daemon/ryeos-node/src/offline_operation/envelope.rs
   function: Envelope::check
@@ -1932,9 +1926,9 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
   function: handle
-  term: .authorize(
+  term: .admit_ingress(
   calls: 2
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_invocations_dispatch.rs
   function: handle
@@ -1962,33 +1956,33 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_surface_resume
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_view_set_resume
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_projects_open
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_seat.rs
   function: CompletedSeatIngressRead::require_prepared
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
   function: handle_open_surface
-  term: .authorize(
+  term: .admit_ingress(
   calls: 2
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
   function: handle_open_surface
@@ -1998,9 +1992,9 @@ sites:
   changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_session_attachments.rs
   function: open_reusable_surface
-  term: .authorize(
+  term: .admit_ingress(
   calls: 1
-  callee: CompletedSeatIngressRead::authorize
+  callee: CompletedSeatIngressRead::admit_ingress
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_sessions_admin.rs
   function: require_operator
@@ -2064,9 +2058,9 @@ sites:
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/runtime_dispatch.rs
   function: handle
-  term: .authorize(
+  term: .permits_runtime_method(
   calls: 1
-  callee: CallbackRuntimeMethodSurface::authorize
+  callee: CallbackRuntimeMethodSurface::permits_runtime_method
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/executor.rs
   function: execute_service_verified

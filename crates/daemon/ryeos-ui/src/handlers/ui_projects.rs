@@ -544,7 +544,7 @@ pub async fn handle_particular_surface_resume(
     let _transition = ui
         .lock_seat_transition()
         .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-    let checked = ingress.authorize(&state, &session, &producer)?;
+    let checked = ingress.admit_ingress(&state, &session, &producer)?;
     ui.browser_sessions
         .require_presentation_attachment(
             &session.session_id,
@@ -935,7 +935,7 @@ pub async fn handle_projects_open(
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let checked = ingress.authorize(&state, &session, &producer)?;
+        let checked = ingress.admit_ingress(&state, &session, &producer)?;
         ui.browser_sessions
             .require_presentation_attachment(
                 &session.session_id,
@@ -1361,7 +1361,7 @@ pub async fn handle_particular_view_set_resume(
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        let checked = ingress.authorize(&state, &session, &producer)?;
+        let checked = ingress.admit_ingress(&state, &session, &producer)?;
         ui.browser_sessions
             .require_presentation_attachment(
                 &session.session_id,
