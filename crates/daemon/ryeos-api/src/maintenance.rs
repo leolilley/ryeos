@@ -834,6 +834,13 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         .as_ref()
         .map(|parked| parked.ids().to_vec())
         .unwrap_or_default();
+    if !params.dry_run {
+        crate::authority_log_trim::trim_authority_log(
+            state,
+            lillux::time::unix_secs_now(),
+            &mut gc_result,
+        )?;
+    }
 
     Ok(gc_result)
 }
