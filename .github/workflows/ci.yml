@@ -69,11 +69,11 @@ on:
         type: choice
         options: [none, green, red]
       systemd_host_service:
-        description: "Run the installed restart/resume smoke with the node under systemd's host service on its own (green), or its red twin (red)"
+        description: "Run the installed restart/resume smoke with the node under systemd's host service on its own (green), its red twin that refuses a restart (red), or its red twin that plants an extra variable in the daemon's environment (red-environment)"
         required: true
         default: none
         type: choice
-        options: [none, green, red]
+        options: [none, green, red, red-environment]
       bundle_bin_cache_branch:
         description: "Bundle refresh reuses and saves payload binaries from this branch's own runs instead of next's (the cache's staleness proof); never next's entries"
         required: true
@@ -3973,14 +3973,14 @@ jobs:
           RYEOS_SMOKE_SERVICE_MANAGER: systemd
           # red inverts one control assertion (restart must be refused), so
           # the check is seen failing for its own reason.
-          RYEOS_SMOKE_RED: ${{ inputs.systemd_host_service == 'red' && '1' || '0' }}
+          RYEOS_SMOKE_RED: ${{ inputs.systemd_host_service == 'red' && '1' || inputs.systemd_host_service == 'red-environment' && 'environment' || '0' }}
           # The manual smoke job populates bundles with the repository's dev
           # publisher. Trust that exact document explicitly; release artifacts
           # use the hardcoded official publisher and need no override.
           RYEOS_SMOKE_TRUST_FILE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos/.ryeos/PUBLISHER_TRUST.toml
           RYEOS_SMOKE_BUNDLE_SOURCE: ${{ env.RYEOS_SMOKE_PREFIX }}/share/ryeos
         run: |
-          if [[ "$RYEOS_SMOKE_RED" != 1 ]]; then
+          if [[ "$RYEOS_SMOKE_RED" == 0 ]]; then
             PATH="$RYEOS_SMOKE_PREFIX/bin:$PATH" ./tests/e2e/installed-resume/smoke.sh
             exit 0
           fi
@@ -3994,7 +3994,12 @@ jobs:
             echo "::error::the red twin passed: restart was not refused"
             exit 1
           fi
-          grep -qx 'SYSTEMD-CONTROL FAILED: red twin: restart is refused' "$RUNNER_TEMP/systemd-red.log" || {
+          if [[ "$RYEOS_SMOKE_RED" == environment ]]; then
+            expected='SYSTEMD-ENVIRONMENT FAILED: red twin: planted variable is refused: SMOKE_PLANTED_EXTRA'
+          else
+            expected='SYSTEMD-CONTROL FAILED: red twin: restart is refused'
+          fi
+          grep -qxF "$expected" "$RUNNER_TEMP/systemd-red.log" || {
             echo "::error::the red twin failed before its assertion, or on another one: it proves nothing"
             exit 1
           }
