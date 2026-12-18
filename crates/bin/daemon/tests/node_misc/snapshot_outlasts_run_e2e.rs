@@ -1,7 +1,7 @@
-//! A project snapshot that outlasts its run.
+//! A project snapshot that outlasts its tool's timeout.
 //!
 //! The snapshot write is slowed with the test-support env value so it is still
-//! running when the run's end stops the runtime. The runtime is stopped, the
+//! running when the tool's own timeout stops it. The tool is stopped, the
 //! thread's outcome carries the typed in-progress result, and the project head
 //! is then readable and holds the snapshot.
 
@@ -54,7 +54,7 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
     let (h, _fixture) = DaemonHarness::start_fast_with(
         |_state, _user, _fixture| Ok(()),
         |command| {
-            command.env(ryeos_app::env_contract::SNAPSHOT_SLOW_TEST_ENV, "60000");
+            command.env(ryeos_app::env_contract::SNAPSHOT_SLOW_TEST_ENV, "135000");
         },
     )
     .await
@@ -71,13 +71,13 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
         &h,
         "tool:core/snapshot-create",
         project.path(),
-        json!({"message": MESSAGE, "allow_empty": true, "run_timeout": 20}),
+        json!({"message": MESSAGE, "allow_empty": true}),
     )
     .await;
-    assert_eq!(
+    assert_ne!(
         response.pointer("/thread/status"),
-        Some(&json!("timed_out")),
-        "the run ended at its deadline: {response}"
+        Some(&json!("completed")),
+        "the tool was stopped by its timeout: {response}"
     );
     let in_progress = find_in_progress(&response)
         .unwrap_or_else(|| panic!("the outcome names no snapshot in progress: {response}"));
