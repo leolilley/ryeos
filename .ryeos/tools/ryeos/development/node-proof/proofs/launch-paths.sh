@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T06:02:24Z:4fa1b981813eb9ef84cd71e32c12df2dcd08ae94ee090e04015e1981ae696e5b:mOxZZRhclVajVp8b7O4G5yYYw4d9bjLE9auAIri7l9Eg5Eiq/jA6KBoLHC0YnmB7kD07YWi7DLI6d+Jf2GHUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:04:20Z:18194115437f701b555fbe641e656fb09160e0c128c86132c269b1fe2185eab0:7jsGVCNMOj3/IY5D+h0HlxXY0ipYbqgosV8r91g0xOTyVkXZLijGUYKrteuOWHwAZoQQQwwvzPul0pula+L7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -18,7 +18,7 @@
 #   schedule      launcher registers an interval schedule for a tool; a fire
 #                 dispatches it and the fire's thread completes;
 #   recovery      launcher starts a restart-recoverable directive launch
-#                 whose model holds its reply; the node is stopped and
+#                 whose model calls a sleeping tool; the node is stopped and
 #                 started under it; the node recovers the thread under
 #                 launcher's grant and it completes, and a new launch by
 #                 launcher still runs;
@@ -149,18 +149,32 @@ description: "launch paths proof behaviour, modelled by its binding"
 ---
 Behave for the route.
 MD
+cat >"$project/.ryeos/directives/launchpaths/recover.md" <<'MD'
+---
+name: recover
+category: "launchpaths"
+description: "launch paths proof recovery directive"
+model:
+  tier: general
+requires:
+  capabilities:
+    declared:
+      - "ryeos.execute.tool.launchpaths/sleep"
+---
+Call the tool the model names, then report completion.
+MD
 printf 'name: launch-paths-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
 rc=0
 (cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
     tool:launchpaths/sleep tool:launchpaths/echo config:ryeos-runtime/model_routing \
-    directive:launchpaths/run directive:launchpaths/model directive:launchpaths/behave --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
+    directive:launchpaths/run directive:launchpaths/model directive:launchpaths/behave directive:launchpaths/recover --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
 note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-300) $(tail -c 300 "$work/sign.err")"
 ((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
 [[ -f "$project/.ryeos/manifest.yaml" ]] || printf 'name: launch-paths-proof\n' >"$project/.ryeos/manifest.yaml"
 
 # The model: the first reply calls the project's echo tool, the second
 # closes the directive thread, the third answers its continuation, the rest
-# hold the recovery launch's first reply, answer its resumed turn, and
+# call the sleeping tool for the recovery launch, answer its resumed turn, and
 # answer the route's launch.
 cat >"$work/script.yaml" <<'YAML'
 steps:
@@ -168,8 +182,8 @@ steps:
       - { id: "call_echo", name: launchpaths_echo, arguments: {} }
   - text: "done"
   - text: "continued"
-  - delay_ms: 25000
-    text: "slow"
+  - tool_calls:
+      - { id: "call_sleep", name: launchpaths_sleep, arguments: {} }
   - text: "recovered"
   - repeat: 8
     text: "route done"
@@ -185,8 +199,8 @@ note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
 
 tool="ryeos/core/identity/public_key"
 reads="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list"
-services="$reads,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
-launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.execute.directive.launchpaths/model,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
+services="$reads,ryeos.execute.service.events/replay,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
+launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.execute.directive.launchpaths/model,ryeos.execute.directive.launchpaths/recover,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 make_key launcher
 make_key bare
 member_role "$launches,$services"
@@ -371,18 +385,20 @@ fi
 
 # 5. recovery: a restart-recoverable launch by launcher of a directive (a
 # directive thread resumes natively; a plain subprocess tool is settled
-# interrupted_by_restart instead). The model holds its first reply, so the
-# thread is running when the node is stopped; after the start the node
-# recovers it under launcher's grant and it completes.
+# interrupted_by_restart instead). The model calls the sleeping tool, so the
+# directive is waiting on it when the node is stopped; after the start the
+# node recovers the directive under launcher's grant and it completes.
 rc=0
-as_cli launcher execute directive:launchpaths/model --project "$project" --async --no-stream \
+as_cli launcher execute directive:launchpaths/recover --project "$project" --async --no-stream \
     >"$work/recover.out" 2>"$work/recover.err" || rc=$?
 sleep_thread="$(thread_id_in "$work/recover.out")"
 note "launcher directive launch (restart_recoverable, the CLI's default): exit $rc; $(head -c 300 "$work/recover.out" | tr -d '\n') $(tail -c 200 "$work/recover.err" | tr -d '\n')"
 if [[ -n "$sleep_thread" ]]; then
     deadline=$((SECONDS + 30))
     while ((SECONDS < deadline)) && [[ "$(status_of launcher "$sleep_thread")" != running ]]; do sleep 1; done
-    sleep 3
+    deadline=$((SECONDS + 30))
+    while ((SECONDS < deadline)) && ! grep -q 'call_sleep' "$record"; do sleep 1; done
+    sleep 4
     note "before restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
     stopped sleep 2 || fail_check "recovery: the node did not stop and start"
     note "after restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
@@ -392,6 +408,18 @@ if [[ -n "$sleep_thread" ]]; then
         launched+=("recovery:$sleep_thread")
     else
         fail_check "recovery: thread $sleep_thread status $status after the restart: $(as_key launcher threads/get "$(json_of thread_id "$sleep_thread")" | cut -c1-600)"
+        as_key launcher events/replay "$(python3 -I -c 'import json,sys; print(json.dumps({"thread_id": sys.argv[1], "limit": 500}))' "$sleep_thread")" \
+            | python3 -I -c '
+import json, sys
+status, _, body = sys.stdin.read().partition(" ")
+try:
+    doc = json.loads(body)
+except Exception:
+    print("events: " + status + " " + body[:400]); sys.exit()
+events = doc.get("events") or doc.get("result", {}).get("events", [])
+for event in events[-20:]:
+    print("event", event.get("event_type") or event.get("kind"), json.dumps(event.get("payload"))[:300])
+' | tee -a "$transcript"
     fi
     rc=0
     as_cli launcher execute "tool:$tool" --no-project --no-stream >"$work/after.out" 2>"$work/after.err" || rc=$?
