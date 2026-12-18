@@ -5,7 +5,7 @@
 //! keeps taking appends.
 
 use anyhow::Result;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 
 use super::{AuthorityLog, Body, CHECKPOINT_KIND, Checkpoint};
@@ -38,7 +38,7 @@ impl AuthorityLog {
     pub fn trim(
         &mut self,
         held: &StateLock,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         node: &PrincipalId,
         retention: Retention,
         now: u64,

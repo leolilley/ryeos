@@ -9,7 +9,7 @@ struct Node {
     _dir: tempfile::TempDir,
     root: PathBuf,
     lock: StateLock,
-    key: lillux::crypto::SigningKey,
+    key: lillux::crypto::Ed25519SigningKey,
 }
 
 fn node() -> Node {
@@ -65,7 +65,7 @@ impl Node {
         authority_log_dir(&self.root).join("log.jsonl")
     }
 
-    fn vk(&self) -> lillux::crypto::VerifyingKey {
+    fn vk(&self) -> lillux::crypto::PublicKey {
         self.key.verifying_key()
     }
 }
@@ -126,7 +126,11 @@ fn a_truncated_log_is_a_rollback_to_a_client_that_pinned_later() {
     assert_eq!(answer.code(), "authority_log_rollback");
 }
 
-fn other_with_key(other: &Node, key: &lillux::crypto::SigningKey, times: &[u64]) -> AuthorityLog {
+fn other_with_key(
+    other: &Node,
+    key: &lillux::crypto::Ed25519SigningKey,
+    times: &[u64],
+) -> AuthorityLog {
     let mut log = AuthorityLog::open(&other.root, &other.lock, key, WINDOW, 0).unwrap();
     for (index, time) in times.iter().enumerate() {
         log.append(

@@ -163,8 +163,7 @@ pub struct SignedHead {
 }
 
 impl SignedHead {
-    pub fn sign(body: HeadBody, key: &lillux::crypto::SigningKey) -> Result<Self> {
-        use lillux::crypto::Signer as _;
+    pub fn sign(body: HeadBody, key: &lillux::crypto::Ed25519SigningKey) -> Result<Self> {
         let signature = key.sign(&head_message(&body)?);
         Ok(Self {
             body,
@@ -173,7 +172,7 @@ impl SignedHead {
     }
 
     /// Verify the head under the node key.
-    pub fn verify(&self, node_key: &lillux::crypto::VerifyingKey) -> Result<(), LogError> {
+    pub fn verify(&self, node_key: &lillux::crypto::PublicKey) -> Result<(), LogError> {
         let signature = decode_signature(&self.signature).ok_or(LogError::HeadUnsigned)?;
         let message = head_message(&self.body).map_err(|_| LogError::HeadUnsigned)?;
         lillux::crypto::verify_ed25519(node_key, &message, &signature)

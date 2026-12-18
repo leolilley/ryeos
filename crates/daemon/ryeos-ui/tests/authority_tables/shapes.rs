@@ -145,7 +145,7 @@ pub fn operator_grant(state: &AppState, key: &Ed25519SigningKey) {
 /// that identity.
 pub fn scoped_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     caps: &[String],
     scope: ryeos_node_runtime::identity::GrantScope,
 ) {
@@ -156,7 +156,7 @@ pub fn scoped_grant(
 /// only for the operator reads this one.
 pub fn scoped_grant_until(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     caps: &[String],
     scope: ryeos_node_runtime::identity::GrantScope,
     expiry: GrantExpiry,
