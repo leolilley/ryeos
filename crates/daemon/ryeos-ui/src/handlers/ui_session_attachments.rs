@@ -41,7 +41,7 @@ pub async fn handle_open_surface(
         let _transition = ui
             .lock_seat_transition()
             .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-        initial_ingress.authorize(&state, &session, &producer)?;
+        initial_ingress.admit_ingress(&state, &session, &producer)?;
         let membership = ui
             .browser_sessions
             .require_presentation(
@@ -127,7 +127,7 @@ pub async fn handle_open_surface(
     let _transition = ui
         .lock_seat_transition()
         .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-    let admission = ingress.authorize(&state, &session, &producer)?;
+    let admission = ingress.admit_ingress(&state, &session, &producer)?;
     ui.browser_sessions
         .require_presentation_attachment(
             &session_id,
@@ -326,7 +326,7 @@ async fn open_reusable_surface(
     let _transition = ui
         .lock_seat_transition()
         .map_err(|_| HandlerError::Internal("seat transition lock poisoned".into()))?;
-    let checked = ingress.authorize(state, session, producer)?;
+    let checked = ingress.admit_ingress(state, session, producer)?;
     ui.browser_sessions
         .require_presentation_attachment(
             &session.session_id,
