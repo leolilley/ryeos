@@ -202,8 +202,9 @@ fn eligibility(
     let key_bytes: [u8; 32] = key_bytes
         .try_into()
         .map_err(|_| HandlerError::BadRequest("an ed25519 public key is 32 bytes".into()))?;
-    let public_key = lillux::crypto::PublicKey::from_bytes(&key_bytes)
-        .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
+    let public_key =
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &key_bytes)
+            .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
     let fingerprint = lillux::signature::compute_fingerprint(&public_key);
     // The signer must be the key being enrolled: one key cannot enrol another.
     if ctx

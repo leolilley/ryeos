@@ -15,7 +15,11 @@ fn unix_now() -> u64 {
 }
 
 /// A grant for `key` issued by the operator, requiring `conditions`.
-fn grant_requiring(state: &AppState, key: &Ed25519SigningKey, conditions: Vec<Condition>) -> String {
+fn grant_requiring(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    conditions: Vec<Condition>,
+) -> String {
     grant_shaped(state, key, |content| content.conditions = conditions)
 }
 
