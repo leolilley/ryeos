@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T05:02:07Z:5f90051d0be961f07a6f3fd6916dcf45e59ccd265f2ebe05ac1c6b5c093995e1:9U/Jpa963Z0jOpXubstOZ1X0kE5bTf/qShnny5uWxCHbPFFjgCbUu6m2HB84IBJEcxm2Ch1vF/uXteThxFJ4AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T06:02:24Z:4fa1b981813eb9ef84cd71e32c12df2dcd08ae94ee090e04015e1981ae696e5b:mOxZZRhclVajVp8b7O4G5yYYw4d9bjLE9auAIri7l9Eg5Eiq/jA6KBoLHC0YnmB7kD07YWi7DLI6d+Jf2GHUAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -17,9 +17,9 @@
 #                 thread is launched and completes;
 #   schedule      launcher registers an interval schedule for a tool; a fire
 #                 dispatches it and the fire's thread completes;
-#   recovery      launcher's one-shot schedule starts a restart-recoverable
-#                 launch of a project tool that sleeps; the node is stopped
-#                 and started under it; the node recovers the thread under
+#   recovery      launcher starts a restart-recoverable directive launch
+#                 whose model holds its reply; the node is stopped and
+#                 started under it; the node recovers the thread under
 #                 launcher's grant and it completes, and a new launch by
 #                 launcher still runs;
 #   route         an `auth: none` launch route (route principal, no grant) of
@@ -160,6 +160,7 @@ note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut 
 
 # The model: the first reply calls the project's echo tool, the second
 # closes the directive thread, the third answers its continuation, the rest
+# hold the recovery launch's first reply, answer its resumed turn, and
 # answer the route's launch.
 cat >"$work/script.yaml" <<'YAML'
 steps:
@@ -167,6 +168,9 @@ steps:
       - { id: "call_echo", name: launchpaths_echo, arguments: {} }
   - text: "done"
   - text: "continued"
+  - delay_ms: 25000
+    text: "slow"
+  - text: "recovered"
   - repeat: 8
     text: "route done"
 YAML
@@ -182,7 +186,7 @@ note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
 tool="ryeos/core/identity/public_key"
 reads="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list"
 services="$reads,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
-launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
+launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/sleep,ryeos.execute.tool.launchpaths/echo,ryeos.execute.directive.launchpaths/run,ryeos.execute.directive.launchpaths/model,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 make_key launcher
 make_key bare
 member_role "$launches,$services"
@@ -365,69 +369,36 @@ else
     fail_check "schedule: register refused: $(tail -c 400 "$work/register.err")"
 fi
 
-# 5. recovery: a restart-recoverable launch by launcher (a one-shot
-# schedule of the sleeping tool, recovery restart_recoverable), running when
-# the node is stopped; after the start the node recovers it under launcher's
-# grant and it completes.
-at="$(date -u -d '+15 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-cat >"$work/recover.json" <<JSON
-{
-  "schedule_id": "launch-paths-recover",
-  "project_root": "$project",
-  "item_ref": "tool:launchpaths/sleep",
-  "ref_bindings": {},
-  "schedule_type": "at",
-  "expression": "$at",
-  "params": {},
-  "timezone": "UTC",
-  "misfire_policy": "skip",
-  "overlap_policy": "skip",
-  "lateness_grace_secs": 30,
-  "enabled": true,
-  "capabilities": ["ryeos.execute.tool.launchpaths/sleep", "ryeos.read.project.live"],
-  "execution_policy": {
-    "schema_version": 2,
-    "ownership": "daemon_owned",
-    "recovery": "restart_recoverable",
-    "response": "accepted",
-    "target": {"kind": "here"},
-    "environment": {"kind": "none"},
-    "project": {"kind": "live_direct", "access": "read_only", "child_policy": {"kind": "inherit"}}
-  }
-}
-JSON
-if as_cli launcher scheduler register --input "$work/recover.json" >"$work/recover-register.out" 2>"$work/recover-register.err"; then
-    note "launcher registered a restart-recoverable launch of tool:launchpaths/sleep at $at"
-    sleep_thread=""
-    deadline=$((SECONDS + 120))
-    while ((SECONDS < deadline)); do
-        as_cli launcher scheduler show fires launch-paths-recover >"$work/recover-fires.out" 2>/dev/null || true
-        sleep_thread="$(thread_id_in "$work/recover-fires.out")"
-        [[ -n "$sleep_thread" ]] && break
-        sleep 2
-    done
-    if [[ -n "$sleep_thread" ]]; then
-        deadline=$((SECONDS + 30))
-        while ((SECONDS < deadline)) && [[ "$(status_of launcher "$sleep_thread")" != running ]]; do sleep 1; done
-        note "before restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
-        stopped sleep 2 || fail_check "recovery: the node did not stop and start"
-        note "after restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
-        status="$(wait_terminal launcher "$sleep_thread" 240)"
-        if [[ "$status" == completed ]]; then
-            pass "recovery: restart-recoverable thread $sleep_thread was recovered under launcher's grant and completed"
-            launched+=("recovery:$sleep_thread")
-        else
-            fail_check "recovery: thread $sleep_thread status $status after the restart: $(as_key launcher threads/get "$(json_of thread_id "$sleep_thread")" | cut -c1-600)"
-        fi
+# 5. recovery: a restart-recoverable launch by launcher of a directive (a
+# directive thread resumes natively; a plain subprocess tool is settled
+# interrupted_by_restart instead). The model holds its first reply, so the
+# thread is running when the node is stopped; after the start the node
+# recovers it under launcher's grant and it completes.
+rc=0
+as_cli launcher execute directive:launchpaths/model --project "$project" --async --no-stream \
+    >"$work/recover.out" 2>"$work/recover.err" || rc=$?
+sleep_thread="$(thread_id_in "$work/recover.out")"
+note "launcher directive launch (restart_recoverable, the CLI's default): exit $rc; $(head -c 300 "$work/recover.out" | tr -d '\n') $(tail -c 200 "$work/recover.err" | tr -d '\n')"
+if [[ -n "$sleep_thread" ]]; then
+    deadline=$((SECONDS + 30))
+    while ((SECONDS < deadline)) && [[ "$(status_of launcher "$sleep_thread")" != running ]]; do sleep 1; done
+    sleep 3
+    note "before restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
+    stopped sleep 2 || fail_check "recovery: the node did not stop and start"
+    note "after restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
+    status="$(wait_terminal launcher "$sleep_thread" 240)"
+    if [[ "$status" == completed ]]; then
+        pass "recovery: restart-recoverable thread $sleep_thread was recovered under launcher's grant and completed"
+        launched+=("recovery:$sleep_thread")
     else
-        fail_check "recovery: the one-shot fire gave no thread within 120 s: $(tr -d '\n' <"$work/recover-fires.out" | cut -c1-400)"
+        fail_check "recovery: thread $sleep_thread status $status after the restart: $(as_key launcher threads/get "$(json_of thread_id "$sleep_thread")" | cut -c1-600)"
     fi
     rc=0
     as_cli launcher execute "tool:$tool" --no-project --no-stream >"$work/after.out" 2>"$work/after.err" || rc=$?
     ((rc == 0)) && pass "recovery: launcher still launches under its grant after the restart" \
         || fail_check "recovery: launcher refused after the restart: $(tail -c 400 "$work/after.err")"
 else
-    fail_check "recovery: register refused: $(tail -c 400 "$work/recover-register.err")"
+    fail_check "recovery: the directive launch gave no thread id"
 fi
 
 # 6. route
