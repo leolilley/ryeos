@@ -18,10 +18,10 @@ const EMPTY_SIGNATURE_HEX: &str = "e5564300c360ac729086e2cc806e828a84877f1eb8e5d
 const MESSAGE: &[u8] = b"ryeos byte equality vector";
 const MESSAGE_SIGNATURE_HEX: &str = "85cd5e5a95c27f9fe4c2c32345bf88cde858ff6d3fa370dc972683c324c7c0bb99866a73853ff4264cb3d1100153a72a61cb456041619e3382ea47f558c80f03";
 /// Written by OpenSSL (PKCS#8 version 1, the seed only).
-const OPENSSL_PEM: &str = include_str!("fixtures/ed25519-rfc8032-test1.v1.pem");
+const OPENSSL_PEM: &str = include_str!("../fixtures/ed25519-rfc8032-test1.v1.pem");
 /// Written by this crate today (PKCS#8 version 2, seed and public key).
-const WRITTEN_PEM: &str = include_str!("fixtures/ed25519-rfc8032-test1.v2.pem");
-const PUBLIC_PEM: &str = include_str!("fixtures/ed25519-rfc8032-test1.pub.pem");
+const WRITTEN_PEM: &str = include_str!("../fixtures/ed25519-rfc8032-test1.v2.pem");
+const PUBLIC_PEM: &str = include_str!("../fixtures/ed25519-rfc8032-test1.pub.pem");
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
