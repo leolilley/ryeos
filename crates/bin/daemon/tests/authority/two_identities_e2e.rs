@@ -10,7 +10,7 @@
 //! launch one thread each, so one thread belongs to identity P and one to
 //! identity Q. P2 (a second key of P's pinned record) and Q (the key Q's
 //! record is rooted at) hold the cancel capability at scope own; C (a third
-//! key of P) holds it at scope any. On a real daemon:
+//! key of P) and R hold it at scope any. On a real daemon:
 //!
 //! 1. P2 acts on P's thread and Q acts on Q's thread: each is admitted (a
 //!    finished thread is not cancellable, answered 400 `method_invalid_arg`,
@@ -18,11 +18,10 @@
 //! 2. P2 is refused Q's thread and Q is refused P's, each exactly as for a
 //!    thread id that does not exist, with the refusal the authority answer
 //!    table records for another identity (the item's own record agrees);
-//! 3. C, at scope any of P, gets the answer P2 got on P's thread.
-//!
-//! A scope-any key of another identity is not tried: the cancel handler
-//! still carries its own owner check, which answers such a caller before the
-//! gate's scope-any answer can be told apart.
+//! 3. C, at scope any of P, gets the answer P2 got on P's thread;
+//! 4. R, a key of identity Q at scope any, is admitted on P's thread too: the
+//!    gate alone judges the call, so a scope-any holder reaches a thread of
+//!    another identity.
 
 use ryeosd::test_support as common;
 
@@ -93,7 +92,7 @@ async fn start() -> World {
         (p2.clone(), GrantScope::Own, vec![CANCEL_CAP]),
         (c.clone(), GrantScope::Any, vec![CANCEL_CAP]),
         (q.clone(), GrantScope::Own, vec![CANCEL_CAP]),
-        (r.clone(), GrantScope::Any, vec![launch_cap]),
+        (r.clone(), GrantScope::Any, vec![launch_cap, CANCEL_CAP]),
     ];
     let (p2_pin, c_pin, q_root, r_pin) = (p2.clone(), c.clone(), q.clone(), r.clone());
     let plant = move |state_path: &Path,
@@ -262,6 +261,10 @@ async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_other
     // A key at scope any of P is admitted on P's thread and gets P2's answer.
     let any = assert_admitted(&w, &w.c, &p_thread, "C on P's thread").await;
     assert_eq!(any, own, "C at scope any gets the answer P2 got");
+
+    // A key of identity Q at scope any is admitted on P's thread as well.
+    let other_any = assert_admitted(&w, &w.r, &p_thread, "R on P's thread").await;
+    assert_eq!(other_any, own, "R at scope any gets the answer P2 got");
 }
 
 /// `service:threads/cancel` through `/execute` as `key`.
@@ -296,6 +299,7 @@ async fn two_scope_own_identities_get_the_gate_answers_over_execute_too() {
         (&w.p2, &q_thread, "P2 on Q's thread"),
         (&w.q, &p_thread, "Q on P's thread"),
         (&w.c, &p_thread, "C on P's thread"),
+        (&w.r, &p_thread, "R on P's thread"),
     ] {
         let (route_status, _) = cancel(&w, key, thread).await;
         let (status, body) = execute_cancel(&w, key, thread).await;
