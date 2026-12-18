@@ -1122,15 +1122,15 @@ sites:
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
   function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
-  function: handle
   term: ctx.require_owner(
   calls: 1
   callee: HandlerContext::require_owner
+  changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
+  function: handle
+  term: delegated_capabilities(
+  calls: 1
+  callee: launch_authority::delegated_capabilities
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
   function: handle
@@ -1805,12 +1805,6 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
-  function: check_authenticated_grants
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: check_live_grant
   term: delegated_capabilities(
   calls: 1
@@ -1950,9 +1944,9 @@ sites:
   changes_with: AR-19
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: authorize_launch_project
-  term: require_admitted_operator(
+  term: require_local_configured_operator(
   calls: 1
-  callee: operator_authority::require_admitted_operator
+  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
   function: handle_particular_surface_resume
@@ -1971,18 +1965,6 @@ sites:
   term: .admit_ingress(
   calls: 1
   callee: CompletedSeatIngressRead::admit_ingress
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: lock_launch_project_registration
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-ui/src/handlers/ui_projects.rs
-  function: require_local_store_principal
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-ui/src/handlers/ui_seat.rs
   function: CompletedSeatIngressRead::require_prepared
@@ -2026,23 +2008,11 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-ui/src/seat_auth.rs
-  function: require_seat_caller
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/engine/ryeos-engine/src/authority/trust/endorsement.rs
   function: record_endorsement
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/dispatch/subprocess_policy.rs
-  function: enforce_runtime_caps
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
   changes_with: ''
 - file: crates/engine/ryeos-executor/src/execution/external_guest_runtime_product.rs
   function: stage_current_guest_owner_runtime_product
@@ -2050,18 +2020,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/launch_preparation.rs
-  function: prepare_runtime_launch_inputs
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/engine/ryeos-executor/src/execution/persistent_session.rs
-  function: prepare_or_verify_evidence_attachments
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: AR-4c
 - file: crates/engine/ryeos-executor/src/execution/project_source.rs
   function: prepare_external_product_consumer
   term: require_admitted_operator(

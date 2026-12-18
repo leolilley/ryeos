@@ -1,5 +1,6 @@
-# ryeos:signed:2026-12-13T08:01:12Z:1675cffac556d0ee7ebf237822447a32b49b5e89da89bb21901bec8743c1a2a1:9pYiyh6CCh7UvyMgT1pyNR/2nLRsycmjkKdV5JugncEPSwXs/BHr/09mZpY/81+3o1UcsoPPDlLMBihnlSzJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T00:01:12Z:cd076ea6b1fa0800e07d86420b03ea55df8338d4f51b9e982c4f997cd103881c:mSN7ac5U/IS6ZhdR89s2YyjZ27gUKtqmGN9iukyU/DbhPSHLhDq0lM0kOJe4Fv0rxwcMg0G0eg9jbndRH+xaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
+required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/capabilities/wording"]
 name: ryeos-ui/node/capabilities/wording
 version: "1.0.0"
 description: >-

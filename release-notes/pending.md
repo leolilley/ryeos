@@ -397,6 +397,14 @@ A caller without the diagnostics capability no longer receives node text in an e
 How long a published index stays valid is now `index_validity_secs` in the node's signed `publication` policy (schema 2, required; the shipped profiles set 259200, three days). The node refuses a policy that lacks the field or sets it outside its bounds. A node whose signed policy is still schema 1 does not load: re-run init, or add the field and re-sign the policy.
 
 
+## A launch's binding, runtime and evidence capabilities are judged by the caller's live grant
+
+What a launch needs beyond its item (each ref binding's execute capability, the capabilities a runtime declares in `required_caps`, a method target's execute capability, each evidence attachment's bundle-event scan capability) is now judged by the one check of the acting key's live grant, at the owner the launch runs as, on every path including recovery and continuation. Before, these were matched against the request's scope list, so a withdrawn grant, an expired one or an entry whose condition is unmet could still pass them. A refused runtime capability still answers `insufficient_caps` (403); its message now names the check's refusal code instead of listing the caller's scopes. A refused binding still answers `ref_binding_unauthorized` with the binding's name. A forwarded schedule's forwarding node is judged the same way at each fire for the forwarded-operator attestation capability (`forwarding_attestation_not_covered` when it no longer holds it). A route invoker holds no grant: these capabilities are judged against the capability list its signed route seals, so a route can no longer launch with a binding, runtime or evidence capability it does not list. `scheduler.reauthorize` judges each capability a schedule carries by the one check of the registrant key's live grant at the schedule's owner, as a fire does, and still answers `schedule_reauthorize_not_covered` with the uncovered capabilities.
+
+## Seat services refuse a project path that is not canonical
+
+A signed direct call to a UI seat service that names a project by path (such as `ui/ryeos-ui/files/list` and `ui/ryeos-ui/files/tree`) must name the checkout's canonical path. A path that resolves elsewhere, such as one through a symlink, is now refused with code `project_path_not_canonical` (400) instead of being followed. Callers that pass the path `ryeos` registered, or the path `realpath` prints, are unaffected.
+
 ## Cuts
 
 ### clean-cut
@@ -1461,3 +1469,21 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+### node-policy section authority_log.rs
+
+New policy section `authority_log` (schema 1), required in every node policy generation. It declares the node's authority log retention: `body_retention_days` (how long an entry's body, its actor, subject and act, is kept), `envelope_retention_days` (how long the chain of envelopes every identity on the node may read and pin is kept, at least the body window) and `max_bytes`. Envelopes past their window are dropped behind a signed checkpoint entry that names the last dropped envelope, so the kept chain still verifies; nothing inside either window is dropped to meet `max_bytes`, and a log over it is reported instead. The shipped profiles keep bodies 90 days, envelopes 400 days and set 256 MiB. A first initialization writes the log's first entries, one per genesis grant.
+
+Detector: D4, D4b
+
+Operator steps:
+- On a node initialised on this release's profiles there is nothing to do: the section is already in its policy generation.
+- A node whose policy generation lacks `authority_log` refuses to start naming the missing section. Take the shipped value by resetting the policy generation from this release's profile (`ryeos node upgrade` adopts it with `--reset-section authority_log`; by hand, `ryeos node reset policy-generation`). The reset replaces the whole generation, so re-apply any section you had applied yourself afterwards. An existing node's log starts empty; its genesis grants are not written back into it.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authority_log.rs::CURRENT_SCHEMA
+
+The schema number (1) of the new `authority_log` policy section; see the entry for that section.
+
+Detector: none: the first schema of a section no earlier release wrote to a node
+Operator steps:
+- None: this is the number the new section is read at; the section's own entry carries the steps.
