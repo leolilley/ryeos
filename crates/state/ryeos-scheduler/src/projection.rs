@@ -675,7 +675,7 @@ mod tests {
     fn test_trust_store(key: [u8; 32]) -> ryeos_engine::trust::TrustStore {
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&key);
         let verifying_key = signing_key.public_key();
-        let fingerprint = lillux::cas::sha256_hex(verifying_key.raw_bytes().as_ref());
+        let fingerprint = lillux::cas::sha256_hex(verifying_key.raw_bytes());
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint,
             verifying_key,
