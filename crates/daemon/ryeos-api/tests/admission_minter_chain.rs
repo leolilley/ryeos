@@ -81,7 +81,7 @@ async fn mint_and_claim() -> Admitted {
         "ed25519:{}",
         base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            claimant.verifying_key().as_bytes()
+            claimant.public_key().raw_bytes()
         )
     );
     let request = admission_claim::signed_local_claim(
@@ -91,7 +91,7 @@ async fn mint_and_claim() -> Admitted {
         |bytes| {
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                claimant.sign(bytes).to_bytes(),
+                claimant.sign(bytes).as_bytes(),
             )
         },
         lillux::time::unix_secs_now(),
@@ -272,7 +272,7 @@ async fn claim_planted(
         "ed25519:{}",
         base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            claimant.verifying_key().as_bytes()
+            claimant.public_key().raw_bytes()
         )
     );
     let request = admission_claim::signed_local_claim(
@@ -287,7 +287,7 @@ async fn claim_planted(
         |bytes| {
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                claimant.sign(bytes).to_bytes(),
+                claimant.sign(bytes).as_bytes(),
             )
         },
         lillux::time::unix_secs_now(),
@@ -359,7 +359,7 @@ async fn a_token_whose_minting_key_does_not_act_for_its_minter_is_refused() {
     let stranger = lillux::crypto::Ed25519SigningKey::generate();
     let key = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&stranger.verifying_key())
+        lillux::signature::compute_fingerprint(&stranger.public_key())
     );
     plant_token(&state, "moved", &operator_identity, Some(&key));
     let state = Arc::new(state);

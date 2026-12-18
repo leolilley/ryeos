@@ -478,7 +478,7 @@ fn refused_before_any_write(answer: &str) -> bool {
 fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
     let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x6e; 32]);
     let mut record = ryeos_engine::trust::SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "second-operator",
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope {
@@ -491,7 +491,7 @@ fn second_operator() -> (String, ryeos_engine::trust::SignerRecord) {
     record.event = "e".repeat(64);
     let principal = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     );
     (principal, record)
 }

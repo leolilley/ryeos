@@ -887,7 +887,7 @@ mod tests {
                 ),
             ];
             engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 records,
             )
             .unwrap()

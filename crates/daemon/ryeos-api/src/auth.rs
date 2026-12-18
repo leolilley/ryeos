@@ -1217,7 +1217,7 @@ mod tests {
             assert_eq!(hash, s("content_hash"), "{}", s("name"));
             let sig = &key.sign(hash.as_bytes());
             assert_eq!(
-                base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()),
+                base64::engine::general_purpose::STANDARD.encode(sig.as_bytes()),
                 s("signature"),
                 "{}",
                 s("name")
@@ -1253,7 +1253,7 @@ mod tests {
         let real_fp = lillux::signature::compute_fingerprint(&real_subject.public_key());
         let attacker_vk = attacker_subject.public_key();
         let attacker_key_b64 =
-            base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(attacker_vk.raw_bytes());
 
         let toml_body = format!(
             "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{real_fp}\"\npublic_key = \"ed25519:{attacker_key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"evil\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"*\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
@@ -1289,7 +1289,7 @@ mod tests {
         std::fs::create_dir_all(&auth_dir).unwrap();
         let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         let body = format!(
             "fingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"old\"\n"
         );
@@ -1319,7 +1319,8 @@ mod tests {
 
         let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let client_key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let client_key_b64 =
+            base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
 
         // Write via canonical writer using REAL handler-required caps
         // (long-form `ryeos.execute.service.<subject>`). Short-form
@@ -1374,7 +1375,7 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
 
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &auth_dir,
@@ -1412,7 +1413,7 @@ mod tests {
         std::fs::create_dir_all(&auth_dir).unwrap();
         let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.raw_bytes());
         let path = auth_dir.join(format!("{client_fp}.toml"));
 
         for origin_line in ["", "origin_site_id = \"source\"\n"] {
@@ -1482,7 +1483,7 @@ mod tests {
 
         let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         // Hand-craft a TOML with short-form scopes that bypass the
         // canonical writer (which would reject them at write time).
@@ -1528,7 +1529,7 @@ mod tests {
 
         let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         let body = format!(
             "schema_version = 4\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{key_b64}\"\nidentity = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nroles = []\nconditions = []\nlabel = \"ok\"\ncreated_at = \"2026-01-01T00:00:00Z\"\nexpires_at = \"2100-01-01T00:00:00Z\"\n[[capabilities]]\nname = \"ryeos.execute.service.vault/list\"\nscope = \"any\"\n[issued]\nkind = \"passed_on\"\nissuer = \"pid:v1:7777777777777777777777777777777777777777777777777777777777777777\"\nkey = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[authorized_by]\nprincipal = \"fp:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n"
@@ -1566,7 +1567,7 @@ mod tests {
 
         let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
 
         // Write a valid node-signed key file via the canonical writer.
         let file_path = ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -1801,7 +1802,7 @@ mod tests {
     ) -> String {
         let vk = client_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1840,7 +1841,7 @@ mod tests {
     ) -> String {
         let vk = operator_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1865,7 +1866,7 @@ mod tests {
     ) -> String {
         let vk = node_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -1916,7 +1917,7 @@ mod tests {
             audience,
         );
         let sig = client_key.sign(content_hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(
@@ -2108,7 +2109,7 @@ mod tests {
         headers.insert(
             "x-ryeos-forwarding-signature",
             base64::engine::general_purpose::STANDARD
-                .encode(signature.to_bytes())
+                .encode(signature.as_bytes())
                 .parse()
                 .unwrap(),
         );
@@ -2446,7 +2447,7 @@ mod tests {
     ) -> String {
         let vk = client_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
-        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
+        let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes());
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
@@ -2534,7 +2535,7 @@ mod tests {
         let fp = lillux::signature::compute_fingerprint(&vk);
         let body = format!(
             "schema_version = 2\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"old\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\n",
-            base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
         );
         std::fs::write(
             state.config.authorized_keys_dir.join(format!("{fp}.toml")),
@@ -2731,7 +2732,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fp,
-            &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "route:anonymous",
                 &["ryeos.execute.service.vault/list".to_string()],
