@@ -1991,7 +1991,7 @@ fn run_init_under_lock_on_storage(
             holder_custody,
             extra_holders: &extra_holders,
             state_lock,
-            envelope_window_secs: genesis::profile_envelope_window_secs(&profile.policies)?,
+            log_retention: genesis::profile_log_retention(&profile.policies)?,
         })?;
     }
 

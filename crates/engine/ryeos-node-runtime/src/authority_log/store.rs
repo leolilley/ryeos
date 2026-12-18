@@ -37,7 +37,7 @@ impl AuthorityLog {
         app_root: &Path,
         held: &StateLock,
         node_key: &Ed25519SigningKey,
-        envelope_window_secs: u64,
+        retention: &super::trim::Retention,
         now: u64,
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
@@ -45,7 +45,7 @@ impl AuthorityLog {
         let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         if log.last_seq() > head_seq {
-            log.write_head(node_key, envelope_window_secs, now)?;
+            log.write_head(node_key, retention.envelope_retention_secs, now)?;
         }
         Ok(log)
     }
@@ -146,7 +146,7 @@ impl AuthorityLog {
         &mut self,
         held: &StateLock,
         node_key: &Ed25519SigningKey,
-        envelope_window_secs: u64,
+        retention: &super::trim::Retention,
         now: u64,
         kind: &str,
         body: Body,
@@ -167,7 +167,7 @@ impl AuthorityLog {
         file.sync_all()?;
         let envelope = entry.envelope.clone();
         self.entries.push(entry);
-        self.write_head(node_key, envelope_window_secs, now)?;
+        self.write_head(node_key, retention.envelope_retention_secs, now)?;
         Ok(envelope)
     }
 
