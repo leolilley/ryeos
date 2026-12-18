@@ -157,7 +157,7 @@ pub fn answer_identity_proof(
     let signature = signer.signing_key().sign(text.as_bytes());
     Ok(IdentityProofResponse::Proven {
         proof,
-        signature: base64_encode(&signature.as_bytes()),
+        signature: base64_encode(signature.as_bytes()),
     })
 }
 
