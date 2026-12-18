@@ -116,8 +116,27 @@ pub fn assert_equals_matrix(profile: &FaultProfile) -> Result<()> {
     Ok(())
 }
 
+/// The data file the matrix implies, as YAML. With
+/// `RYEOS_PRINT_FAULT_PROFILE=1 cargo test -p ryeos-app --lib fault_profile -- --nocapture`
+/// the equality test prints it first, to regenerate the file after a matrix change.
+fn generated_profile_yaml() -> String {
+    let points: Vec<Value> = HANDOFF_ACCEPTANCE_MATRIX
+        .iter()
+        .map(|case| serde_json::to_value(case).expect("the case serializes"))
+        .collect();
+    let document = serde_json::json!({
+        "schema": SCHEMA,
+        "workload_profiles": ["worker:handoff-fixture/portable"],
+        "points": points,
+    });
+    serde_yaml::to_string(&document).expect("the profile serializes")
+}
+
 #[test]
 fn the_fault_profile_equals_the_acceptance_matrix_both_ways() {
+    if std::env::var_os("RYEOS_PRINT_FAULT_PROFILE").is_some() {
+        println!("FAULT_PROFILE_BEGIN\n{}FAULT_PROFILE_END", generated_profile_yaml());
+    }
     let profile = load().expect("the fault profile loads");
     assert_equals_matrix(&profile).expect("the profile and the matrix agree");
 }
@@ -148,24 +167,4 @@ fn a_drifted_profile_is_refused_in_each_direction() {
         points: extra,
     };
     assert!(assert_equals_matrix(&extra).is_err());
-}
-
-/// Prints the profile the matrix implies, to regenerate the data file:
-/// `cargo test -p ryeos-app --lib fault_profile::print_fault_profile -- --ignored --nocapture`.
-#[test]
-#[ignore = "prints the data file; run by hand"]
-fn print_fault_profile() {
-    let points: Vec<Value> = HANDOFF_ACCEPTANCE_MATRIX
-        .iter()
-        .map(|case| serde_json::to_value(case).expect("the case serializes"))
-        .collect();
-    let document = serde_json::json!({
-        "schema": SCHEMA,
-        "workload_profiles": ["worker:handoff-fixture/portable"],
-        "points": points,
-    });
-    println!(
-        "FAULT_PROFILE_BEGIN\n{}FAULT_PROFILE_END",
-        serde_yaml::to_string(&document).expect("the profile serializes")
-    );
 }
