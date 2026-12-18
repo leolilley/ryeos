@@ -11,7 +11,7 @@ mod launch_backend_kind_guard;
 mod node_secret_readers_guard;
 mod recording_depth_writer_guard;
 mod registered_project_outcome_guard;
-mod seat_reader_guard;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
+mod seat_reader_guard;
 mod serde_depth_guard;
