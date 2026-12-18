@@ -29,7 +29,10 @@ fn expected_runtime_manifest() -> Result<String> {
 /// Author the one explicit trusted-hosted opt-in for this disposable fixture.
 /// This permits a trusted process group, NOT qualified process-scope isolation.
 /// Preserve every other policy value and verify the original node signature.
-fn trusted_enrollment_policy(raw: &str, node: &lillux::crypto::Ed25519SigningKey) -> Result<String> {
+fn trusted_enrollment_policy(
+    raw: &str,
+    node: &lillux::crypto::Ed25519SigningKey,
+) -> Result<String> {
     let header = raw
         .lines()
         .next()

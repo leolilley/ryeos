@@ -170,7 +170,7 @@ impl SecondPrincipal {
     }
 
     fn fingerprint(&self) -> String {
-        lillux::signature::compute_fingerprint(&self.key.verifying_key())
+        lillux::signature::compute_fingerprint(&self.key.public_key())
     }
 
     fn grant_path(&self, h: &DaemonHarness) -> PathBuf {
@@ -183,7 +183,7 @@ impl SecondPrincipal {
     /// time, because the grant records its creation instant.
     async fn grant(&self, h: &DaemonHarness, scopes: &[&str]) {
         let public_key =
-            base64::engine::general_purpose::STANDARD.encode(self.key.verifying_key().to_bytes());
+            base64::engine::general_purpose::STANDARD.encode(self.key.public_key().raw_bytes());
         let (status, body) = exec(
             h,
             "service:identity/authorize-key",
@@ -515,7 +515,7 @@ impl SecondPrincipal {
     /// As [`Self::grant`], with an explicit lifetime in seconds.
     async fn grant_for(&self, h: &DaemonHarness, scopes: &[&str], lifetime_secs: u64) {
         let public_key =
-            base64::engine::general_purpose::STANDARD.encode(self.key.verifying_key().to_bytes());
+            base64::engine::general_purpose::STANDARD.encode(self.key.public_key().raw_bytes());
         let (status, body) = exec(
             h,
             "service:identity/authorize-key",

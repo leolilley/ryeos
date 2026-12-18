@@ -3491,7 +3491,11 @@ mod tests {
     use lillux::crypto::Ed25519SigningKey;
     use lillux_sqlite::test_host::TestNativeHost;
 
-    fn binding() -> (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    fn binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let owner = lillux::crypto::generate_signing_key();
         let supervisor = lillux::crypto::generate_signing_key();
         let now = lillux::time::timestamp_millis();
@@ -3572,7 +3576,11 @@ mod tests {
         host: &TestNativeHost,
         root: &tempfile::TempDir,
         authority: &PinnedStateAuthority,
-        (binding, owner, supervisor): (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey),
+        (binding, owner, supervisor): (
+            ExecutionChannelBinding,
+            Ed25519SigningKey,
+            Ed25519SigningKey,
+        ),
     ) -> (
         LiveGuestJournal,
         ExecutionChannelBinding,

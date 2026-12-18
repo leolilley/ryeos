@@ -316,7 +316,8 @@ mod tests {
 
     #[test]
     fn enrollment_authored_sources_include_current_kind_required_fields() {
-        let files = signed_sources(&"a".repeat(64), &Ed25519SigningKey::from_seed(&[42; 32])).unwrap();
+        let files =
+            signed_sources(&"a".repeat(64), &Ed25519SigningKey::from_seed(&[42; 32])).unwrap();
         for (path, schema) in [
             (
                 ".ryeos/workers/fixture/enrollment.yaml",

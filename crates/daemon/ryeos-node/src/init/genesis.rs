@@ -337,7 +337,10 @@ pub(super) fn write_first_genesis(first: FirstGenesis<'_>) -> Result<()> {
             .join(ryeos_engine::AI_DIR)
             .join("node/auth/authorized_keys"),
         &genesis,
-        &holders.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+        &holders
+            .iter()
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>(),
         holder_rule.as_ref(),
         first.node_key,
     )

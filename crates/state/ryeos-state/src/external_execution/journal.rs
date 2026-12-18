@@ -2789,7 +2789,11 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let owner = lillux::crypto::generate_signing_key();
         let supervisor = lillux::crypto::generate_signing_key();
         let binding = ExecutionChannelBinding {
@@ -2818,7 +2822,12 @@ mod tests {
         (binding, owner, supervisor)
     }
 
-    fn setup() -> (TestJournal, ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    fn setup() -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let now = lillux::time::timestamp_millis();
         setup_with_window(now - 1_000, now + 60_000, now + 120_000)
     }
@@ -2827,7 +2836,12 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (TestJournal, ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         setup_with_journal(
             TestJournal::transient(),
             issued_at_ms,
@@ -2841,7 +2855,12 @@ mod tests {
         issued_at_ms: i64,
         execution_deadline_ms: i64,
         expires_at_ms: i64,
-    ) -> (TestJournal, ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (binding, owner, supervisor) =
             channel_binding(issued_at_ms, execution_deadline_ms, expires_at_ms);
         journal.sql(|conn| {
@@ -3013,7 +3032,12 @@ mod tests {
     /// A direct-command channel installed in `journal`.
     fn direct_setup(
         journal: TestJournal,
-    ) -> (TestJournal, ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    ) -> (
+        TestJournal,
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let now = lillux::time::timestamp_millis();
         let (mut binding, owner, supervisor) =
             channel_binding(now - 1_000, now + 60_000, now + 120_000);

@@ -1274,8 +1274,7 @@ fn load_content(
         })?);
     let supervisor_signing_key = lillux::crypto::signing_key_from_seed(&signing_seed);
     ensure!(
-        encode_channel_public_key(&supervisor_signing_key.public_key())?
-            == supervisor_public_key,
+        encode_channel_public_key(&supervisor_signing_key.public_key())? == supervisor_public_key,
         "external supervisor signing key changed its public identity"
     );
     let attachment_request: ExternalChannelAttachRequest =

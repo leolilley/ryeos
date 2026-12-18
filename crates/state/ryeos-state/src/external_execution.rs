@@ -1338,7 +1338,11 @@ mod tests {
         .unwrap();
     }
 
-    pub(super) fn binding() -> (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    pub(super) fn binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let owner = lillux::crypto::generate_signing_key();
         let supervisor = lillux::crypto::generate_signing_key();
         (
@@ -1532,7 +1536,11 @@ mod tests {
         }
     }
 
-    fn direct_binding() -> (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    fn direct_binding() -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (mut binding, owner, supervisor) = binding();
         binding.execution_mode = ExternalExecutionMode::DirectCommand {
             stdout_max_bytes: 4,
@@ -2074,7 +2082,13 @@ mod tests {
 
     /// A binding as the controller issued it at `issued_at_ms` on its own
     /// clock, with the usual execution and cleanup window lengths.
-    fn binding_issued_at(issued_at_ms: i64) -> (ExecutionChannelBinding, Ed25519SigningKey, Ed25519SigningKey) {
+    fn binding_issued_at(
+        issued_at_ms: i64,
+    ) -> (
+        ExecutionChannelBinding,
+        Ed25519SigningKey,
+        Ed25519SigningKey,
+    ) {
         let (mut binding, owner, supervisor) = binding();
         binding.issued_at_ms = issued_at_ms;
         binding.execution_deadline_ms = issued_at_ms + 100_000;
