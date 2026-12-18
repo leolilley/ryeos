@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# ryeos:signed:2026-12-18T00:55:47Z:ac3d1dea3f8e38e1bea407c24e1ec51b7647e3892786430b6d01f855c36b02d6:zPvYBNXqjh0g+2fb+XiECOCQ4rbGOKRMTf9kdVnktrvx72TB28bofYVgx9IVgo0XzzXVBIPqE6w8eBFurEJeAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked CI proof in the development bundle; proofs/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority.
+#
+# Launches under a grant on a node whose policy has no membership section.
+# `launcher` is admitted by token under role `member`, so every capability it
+# launches with is held through a role; `bare` is authorized only to read.
+# Each launch path runs once by launcher, on node 1:
+#   request       launcher runs a tool to completion; bare is refused
+#                 capability_missing by the one check of its live grant;
+#   callback      launcher opens a directive thread whose model (the chat
+#                 stub) calls a project tool, which the directive runtime
+#                 starts as a callback child; the thread completes;
+#   continuation  launcher sends input to that settled thread; a successor
+#                 thread is launched and completes;
+#   schedule      launcher registers an interval schedule for a tool; a fire
+#                 dispatches it and the fire's thread completes;
+#   recovery      launcher starts a project tool that sleeps; the node is
+#                 stopped and started under it; the thread ends with a
+#                 terminal status (never left running or claimed), and a new
+#                 launch by launcher still runs.
+# Last, launcher's own thread list shows each of those threads recorded as
+# requested by launcher's key.
+#
+# Dispatch with extra_packages=ryeos-chat-stub. Reads NODE_PROOF_1_BIND,
+# NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS, NODE_PROOF_BIN_DIR and
+# NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/launch-paths.txt
+# and keeps the stub's request record beside it.
+
+set -euo pipefail
+export LC_ALL=C
+
+bind="${NODE_PROOF_1_BIND:?NODE_PROOF_1_BIND is not set}"
+app_root="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
+ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
+bin_dir="${NODE_PROOF_BIN_DIR:?NODE_PROOF_BIN_DIR is not set: dispatch with extra_packages=ryeos-chat-stub}"
+[[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
+stub="$bin_dir/ryeos-chat-stub"
+[[ -x "$stub" ]] || { printf 'no ryeos-chat-stub at %s: dispatch with extra_packages=ryeos-chat-stub\n' "$stub" >&2; exit 2; }
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+transcript="$logs/launch-paths.txt"
+record="$logs/launch-paths-stub-requests.jsonl"
+: >"$transcript"
+: >"$record"
+
+note() { printf '%s\n' "$*" | tee -a "$transcript"; }
+failed=0
+pass() { note "PASS $*"; }
+fail_check() { note "FAIL $*"; failed=1; }
+op() { RYEOS_APP_ROOT="$app_root" timeout 300 "$ryeos" "$@" </dev/null; }
+
+work="$(mktemp -d)"
+stub_pid=
+cleanup() {
+    [[ -z "$stub_pid" ]] || kill "$stub_pid" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
+
+json_of() { python3 -I -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"; }
+
+note "launch paths: launches run under a grant on a node with no membership section"
+note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
+note "node: $bind ($app_root)"
+
+# The node's policy carries no membership section, and the node is up.
+policy_hits="$(grep -rlE '^membership:' "$app_root/.ryeos/node" 2>/dev/null || true)"
+[[ -z "$policy_hits" ]] \
+    && pass "no file under the node's policy carries a membership section" \
+    || fail_check "membership section found in: $policy_hits"
+op node status --json --app-root "$app_root" >"$work/status.json" 2>"$work/status.err" \
+    && pass "the node is up: $(tr -d '\n' <"$work/status.json" | cut -c1-200)" \
+    || fail_check "node status: $(tail -c 400 "$work/status.err")"
+
+# The project and its sleeping tool, signed by the operator.
+project="$work/project"
+install -d "$project/.ryeos/tools/launchpaths"
+cat >"$project/.ryeos/tools/launchpaths/sleep.yaml" <<'YAML'
+category: launchpaths
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/opaque"
+effects: live
+config:
+  command: /bin/sh
+  args: ['-c', 'sleep 20; echo launch-paths-slept']
+YAML
+cat >"$project/.ryeos/tools/launchpaths/echo.yaml" <<'YAML'
+category: launchpaths
+executor_id: "@subprocess"
+execution_protocol: "protocol:ryeos/core/opaque"
+effects: live
+config:
+  command: /bin/sh
+  args: ['-c', 'echo launch-paths-callback']
+YAML
+install -d "$project/.ryeos/config/ryeos-runtime" "$project/.ryeos/directives/launchpaths"
+cat >"$project/.ryeos/config/ryeos-runtime/model_routing.yaml" <<'YAML'
+category: "ryeos-runtime"
+tiers:
+  general:
+    provider: local-openai
+    model: stub-model
+    context_window: 32000
+YAML
+cat >"$project/.ryeos/directives/launchpaths/run.md" <<'MD'
+---
+name: run
+category: "launchpaths"
+description: "launch paths proof directive"
+model:
+  tier: general
+requires:
+  capabilities:
+    declared:
+      - "ryeos.execute.tool.launchpaths/*"
+---
+Call the tool the model names, then report completion.
+MD
+printf 'name: launch-paths-proof\nversion: "0.1.0"\n' >"$project/.ryeos/manifest.source.yaml"
+rc=0
+(cd "$project" && RYEOS_APP_ROOT="$app_root" timeout 180 "$ryeos" sign \
+    tool:launchpaths/sleep tool:launchpaths/echo config:ryeos-runtime/model_routing \
+    directive:launchpaths/run --project "$project" >"$work/sign.out" 2>"$work/sign.err" </dev/null) || rc=$?
+note "ryeos sign (operator key): exit $rc: $(tr -d '\n' <"$work/sign.out" | cut -c1-300) $(tail -c 300 "$work/sign.err")"
+((rc == 0)) || { note "FAIL the operator could not sign the project's items"; exit 1; }
+
+# The model: the first reply calls the project's echo tool, the second
+# closes the directive thread, the third answers its continuation.
+cat >"$work/script.yaml" <<'YAML'
+steps:
+  - tool_calls:
+      - { id: "call_echo", name: launchpaths_echo, arguments: {} }
+  - text: "done"
+  - text: "continued"
+YAML
+"$stub" "$work/script.yaml" --port 8000 --record "$record" >"$work/stub.log" 2>&1 &
+stub_pid=$!
+for _ in $(seq 1 50); do
+    python3 -I -c 'import socket,sys; s=socket.socket(); s.settimeout(0.2); sys.exit(0 if s.connect_ex(("127.0.0.1", 8000)) == 0 else 1)' && break
+    sleep 0.1
+done
+kill -0 "$stub_pid" 2>/dev/null || { note "FAIL the stub did not stay up: $(tail -n 3 "$work/stub.log")"; exit 1; }
+note "stub listening on 127.0.0.1:8000 (pid $stub_pid)"
+
+tool="ryeos/core/identity/public_key"
+reads="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list"
+services="$reads,ryeos.execute.service.threads/input,ryeos.execute.service.scheduler/register,ryeos.execute.service.scheduler/show_fires,ryeos.execute.service.scheduler/deregister"
+launches="ryeos.execute.tool.$tool,ryeos.execute.tool.launchpaths/*,ryeos.execute.directive.launchpaths/run,ryeos.read.project.live"
+make_key launcher
+make_key bare
+member_role "$launches,$services"
+admit_member launcher "$launches,$services"
+launcher_fp="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("fingerprint",""))' <"$work/launcher.claim.json")"
+note "launcher holds its launch capabilities through role member: $(tr -d '\n' <"$work/launcher.claim.json" | cut -c1-300)"
+op authorize-client --custody file --public-key "$(public_key_b64 bare)" \
+    --scopes "$reads" --label launch-paths-bare >"$work/bare.grant.json" 2>"$work/bare.grant.err" \
+    || { note "FAIL grant for bare: $(tail -c 400 "$work/bare.grant.err")"; exit 1; }
+note "bare granted: $(tr -d '\n' <"$work/bare.grant.json" | cut -c1-300)"
+launched=()
+
+as_cli() { # NAME ARGS...: the CLI as NAME's key
+    local name="$1"
+    shift
+    RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/$name.pem" timeout 300 "$ryeos" "$@" </dev/null
+}
+
+thread_id_in() { # FILE: the first thread_id in a JSON answer
+    python3 -I - "$1" <<'PY'
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("thread_id"), str):
+            return value["thread_id"]
+        value = list(value.values())
+    if isinstance(value, list):
+        for inner in value:
+            found = find(inner)
+            if found:
+                return found
+    return None
+try:
+    print(find(json.load(open(sys.argv[1]))) or "")
+except Exception:
+    print("")
+PY
+}
+
+status_of() { # NAME THREAD: the thread's status as NAME reads it
+    python3 -I -c 'import json,sys; s,_,b=sys.argv[1].partition(" "); d=json.loads(b) if s=="200" else {}; t=d.get("thread", d); print(t.get("status",""))' \
+        "$(as_key "$1" threads/get "$(json_of thread_id "$2")")" 2>/dev/null || true
+}
+
+wait_terminal() { # NAME THREAD SECONDS: the terminal status, or the last seen
+    local deadline=$((SECONDS + $3)) status=""
+    while ((SECONDS < deadline)); do
+        status="$(status_of "$1" "$2")"
+        case "$status" in completed | failed | killed | cancelled | canceled) break ;; esac
+        sleep 2
+    done
+    printf '%s' "${status:-unknown}"
+}
+
+# 1. request
+rc=0
+as_cli launcher execute "tool:$tool" --no-project --no-stream >"$work/req.out" 2>"$work/req.err" || rc=$?
+note "launcher request: exit $rc; $(head -c 300 "$work/req.out" | tr -d '\n')"
+req_thread="$(thread_id_in "$work/req.out")"
+((rc == 0)) && pass "request: launcher ($launcher_fp) runs tool:$tool under its grant, thread ${req_thread:-unnamed}" \
+    || fail_check "request: launcher refused: $(tail -c 400 "$work/req.err")"
+[[ -z "$req_thread" ]] || launched+=("request:$req_thread")
+
+# 2. callback child, 3. continuation
+input_call() { # JSON: launcher calls threads/input; the answer in $work/input.out
+    local rc=0
+    as_cli launcher execute service:threads/input --no-project --no-stream --input "$1" \
+        >"$work/input.out" 2>"$work/input.err" || rc=$?
+    note "threads/input: exit $rc: $(tr -d '\n' <"$work/input.out" | cut -c1-300) $(tail -c 300 "$work/input.err")"
+}
+open_input="$(python3 -I -c 'import json,sys; print(json.dumps({"input": "Begin.", "target": {"kind": "fresh", "item_ref": "directive:launchpaths/run", "project_path": sys.argv[1], "ref_bindings": {}}}))' "$project")"
+input_call "$open_input"
+directive_thread="$(thread_id_in "$work/input.out")"
+if [[ -n "$directive_thread" ]]; then
+    status="$(wait_terminal launcher "$directive_thread" 240)"
+    calls="$(grep -c 'launch-paths-callback\|call_echo' "$record" || true)"
+    if [[ "$status" == completed ]] && grep -q 'launch-paths-callback' "$record"; then
+        pass "callback: directive thread $directive_thread completed, and the echo tool's output reached the model (callback child ran)"
+    else
+        fail_check "callback: directive thread $directive_thread status $status; tool output in the model's requests: $calls"
+    fi
+    launched+=("callback-parent:$directive_thread")
+    more_input="$(python3 -I -c 'import json,sys; print(json.dumps({"input": "Once more.", "target": {"kind": "thread", "thread_id": sys.argv[1]}}))' "$directive_thread")"
+    input_call "$more_input"
+    successor="$(thread_id_in "$work/input.out")"
+    if [[ -n "$successor" && "$successor" != "$directive_thread" ]]; then
+        status="$(wait_terminal launcher "$successor" 240)"
+        [[ "$status" == completed ]] \
+            && pass "continuation: successor $successor of $directive_thread completed" \
+            || fail_check "continuation: successor $successor status $status"
+        launched+=("continuation:$successor")
+    else
+        fail_check "continuation: no successor thread launched (answer names ${successor:-none})"
+    fi
+else
+    fail_check "callback: the directive launch gave no thread id"
+fi
+rc=0
+as_cli bare execute "tool:$tool" --no-project --no-stream >"$work/bare.out" 2>"$work/bare.err" || rc=$?
+if ((rc != 0)) && grep -q 'capability_missing' "$work/bare.out" "$work/bare.err"; then
+    pass "request: bare refused capability_missing ($(tail -c 240 "$work/bare.err" | tr -d '\n'))"
+else
+    fail_check "request: bare exit $rc, want capability_missing: $(tail -c 400 "$work/bare.err")"
+fi
+
+# 4. schedule fire
+cat >"$work/spec.json" <<JSON
+{
+  "schedule_id": "launch-paths-fire",
+  "project_root": "$project",
+  "item_ref": "tool:$tool",
+  "ref_bindings": {},
+  "schedule_type": "interval",
+  "expression": "10",
+  "params": {},
+  "timezone": "UTC",
+  "misfire_policy": "skip",
+  "overlap_policy": "skip",
+  "lateness_grace_secs": 5,
+  "enabled": true,
+  "capabilities": ["ryeos.execute.tool.$tool", "ryeos.read.project.live"],
+  "execution_policy": {
+    "schema_version": 2,
+    "ownership": "daemon_owned",
+    "recovery": "restart_recoverable",
+    "response": "accepted",
+    "target": {"kind": "here"},
+    "environment": {"kind": "none"},
+    "project": {"kind": "live_direct", "access": "read_only", "child_policy": {"kind": "inherit"}}
+  }
+}
+JSON
+if as_cli launcher scheduler register --input "$work/spec.json" >"$work/register.out" 2>"$work/register.err"; then
+    note "launcher registered: $(tr -d '\n' <"$work/register.out" | cut -c1-300)"
+    fire_thread=""
+    deadline=$((SECONDS + 120))
+    while ((SECONDS < deadline)); do
+        as_cli launcher scheduler show fires launch-paths-fire >"$work/fires.out" 2>/dev/null || true
+        fire_thread="$(thread_id_in "$work/fires.out")"
+        [[ -n "$fire_thread" ]] && break
+        sleep 3
+    done
+    note "fires: $(tr -d '\n' <"$work/fires.out" | cut -c1-400)"
+    if [[ -n "$fire_thread" ]]; then
+        status="$(wait_terminal launcher "$fire_thread" 120)"
+        [[ "$status" == completed ]] \
+            && pass "schedule: a fire dispatched under launcher's grant and thread $fire_thread completed" \
+            || fail_check "schedule: fire thread $fire_thread status $status"
+        launched+=("schedule:$fire_thread")
+    else
+        fail_check "schedule: no fire dispatched a thread within 120 s"
+    fi
+    as_cli launcher scheduler deregister launch-paths-fire >>"$transcript" 2>&1 || true
+else
+    fail_check "schedule: register refused: $(tail -c 400 "$work/register.err")"
+fi
+
+# 5. recovery
+as_cli launcher execute tool:launchpaths/sleep --project "$project" --async --no-stream \
+    >"$work/sleep.out" 2>"$work/sleep.err" || true
+sleep_thread="$(thread_id_in "$work/sleep.out")"
+note "launcher sleep launch: $(head -c 300 "$work/sleep.out" | tr -d '\n') $(tail -c 200 "$work/sleep.err" | tr -d '\n')"
+if [[ -n "$sleep_thread" ]]; then
+    sleep 3
+    note "before restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
+    stopped sleep 2 || fail_check "recovery: the node did not stop and start"
+    status="$(wait_terminal launcher "$sleep_thread" 180)"
+    case "$status" in
+        completed | failed | killed | cancelled | canceled)
+            pass "recovery: thread $sleep_thread ended $status after the restart (not left running)"
+            launched+=("recovery:$sleep_thread") ;;
+        *) fail_check "recovery: thread $sleep_thread status $status after the restart" ;;
+    esac
+    rc=0
+    as_cli launcher execute "tool:$tool" --no-project --no-stream >"$work/after.out" 2>"$work/after.err" || rc=$?
+    ((rc == 0)) && pass "recovery: launcher still launches under its grant after the restart" \
+        || fail_check "recovery: launcher refused after the restart: $(tail -c 400 "$work/after.err")"
+else
+    fail_check "recovery: the sleep launch gave no thread id"
+fi
+
+# Each path's thread, as launcher's own list records it: requested by
+# launcher's key.
+as_key launcher threads/list '{"limit": 200}' >"$work/list.out"
+# The callback child: the echo tool's thread, started by the directive runtime.
+child="$(python3 -I - "$work/list.out" <<'PY'
+import json, sys
+status, _, body = open(sys.argv[1]).read().partition(" ")
+def rows(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("thread_id"), str) and "launchpaths/echo" in json.dumps(value):
+            yield value["thread_id"]
+        for inner in value.values():
+            yield from rows(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from rows(inner)
+try:
+    print(next(rows(json.loads(body)), ""))
+except Exception:
+    print("")
+PY
+)"
+if [[ -n "$child" ]]; then
+    launched+=("callback-child:$child")
+else
+    fail_check "callback: no tool:launchpaths/echo thread in launcher's list: $(head -c 600 "$work/list.out")"
+fi
+for entry in "${launched[@]}"; do
+    path="${entry%%:*}" thread="${entry#*:}"
+    row="$(python3 -I - "$work/list.out" "$thread" <<'PY'
+import json, sys
+status, _, body = open(sys.argv[1]).read().partition(" ")
+want = sys.argv[2]
+def rows(value):
+    if isinstance(value, dict):
+        if value.get("thread_id") == want:
+            yield value
+        for inner in value.values():
+            yield from rows(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from rows(inner)
+def field(value, key):
+    if isinstance(value, dict):
+        if key in value and not isinstance(value[key], (dict, list)):
+            return value[key]
+        for inner in value.values():
+            found = field(inner, key)
+            if found is not None:
+                return found
+    return None
+try:
+    found = next(rows(json.loads(body)), None)
+except Exception:
+    found = None
+if found is None:
+    print("missing")
+else:
+    print(field(found, "requested_by"), field(found, "item_ref"), field(found, "status"))
+PY
+)"
+    by="${row%% *}"
+    if [[ -n "$launcher_fp" && "$by" == *"${launcher_fp#fp:}"* ]]; then
+        pass "$path: thread $thread recorded as requested by launcher: $row"
+    else
+        fail_check "$path: thread $thread in launcher's list: $row (launcher $launcher_fp)"
+    fi
+done
+
+if ((failed)); then
+    note "launch paths proof FAILED"
+    exit 1
+fi
+note "launch paths proof passed"
