@@ -5474,16 +5474,33 @@ fn node_journal_check_with(
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     match journal.load() {
-        Ok(state) => check(
-            "node_journal",
-            OK,
-            serde_json::json!({
-                "last_sequence": state.last_sequence,
-                "retained": state.retained,
-                "dropped_records": state.dropped_records,
-                "head": state.head,
-            }),
-        ),
+        Ok(state) => {
+            // The newest recorded end of a run and the cause it holds, so a
+            // person reading doctor after a recovery sees why the last run
+            // stopped. A journal that verified but cannot be read for it
+            // reports that, not a missing cause.
+            let last_stop = match journal.last_exit() {
+                Ok(Some(exit)) => serde_json::json!({
+                    "record": exit.record_type,
+                    "sequence": exit.sequence,
+                    "recorded_at": exit.recorded_at,
+                    "cause": exit.cause,
+                }),
+                Ok(None) => serde_json::Value::Null,
+                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+            };
+            check(
+                "node_journal",
+                OK,
+                serde_json::json!({
+                    "last_sequence": state.last_sequence,
+                    "retained": state.retained,
+                    "dropped_records": state.dropped_records,
+                    "head": state.head,
+                    "last_stop": last_stop,
+                }),
+            )
+        }
         Err(error) => check(
             "node_journal",
             FAIL,

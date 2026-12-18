@@ -409,6 +409,10 @@ A signed direct call to a UI seat service that names a project by path (such as 
 
 A directive run now records a `cognition_input_dropped` event, naming the recorded kind of the correction and the reason `answered`, when a later reply answers an empty-reply correction and the conversation stops carrying it. Threads recorded before this release have no such event, so an answered correction in an old thread reads as carried in any view that depends on it. That is not true of the old thread: the run did drop it. Nothing is backfilled and nothing reads the old shape.
 
+## A stopped daemon leaves its cause
+
+A daemon now keeps a `last-stop-cause` file in its state directory: a panic or a fatal signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE) writes one line to it, and the next start copies that line into the `node.exit_inferred_unclean` journal record as a `cause` field, then removes the file. A stop no handler can see (SIGKILL, the kernel's out-of-memory kill, power loss) records the statement that no in-process cause was recorded. `ryeos node doctor` shows the newest recorded end of a run and its cause under `node_journal.last_stop`. Journal records written before this release have no `cause`; they read as "no cause recorded". An older daemon on the same node reads a journal with `cause` fields without trouble, since detail keys are open.
+
 ## Cuts
 
 ### clean-cut
