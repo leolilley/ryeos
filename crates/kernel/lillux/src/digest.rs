@@ -13,6 +13,9 @@ const TAG: &str = "sha256";
 /// moving the store to another algorithm changes it here and nowhere else.
 pub const HASH_HEX_LEN: usize = 64;
 
+// `decode_hex` returns 32 bytes, two hex characters each.
+const _: () = assert!(HASH_HEX_LEN == 2 * 32);
+
 /// A parsed SHA-256 digest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sha256Digest([u8; 32]);

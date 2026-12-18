@@ -4,7 +4,13 @@
 // tagged-hash helper. Three kinds of hand-written check exist today and are
 // listed in `hash_sites.txt`, one count per file:
 //
-// - `len64`: a `len() == 64` comparison;
+// - `len64`: a `len() == 64` or `len() != 64` comparison (the accepting and the
+//   refusing spelling of one check). Bounds such as `len() <= 64` are limits on
+//   names and ids, never a hash check, which needs an exact length, and a
+//   reversed `64 == x.len()` has no site in the tree;
+// - `hexconst`: a `const <NAME>: usize = 64;` whose name says hash, digest or
+//   hex (a local name for the same length), other than `HASH_HEX_LEN` itself and
+//   the `MAX_` limits on how many hashes a list may hold;
 // - `sql64`: a SQL `length(..) = 64` CHECK;
 // - `tagfmt`: a `"sha256:{` format string in code outside a `tests` directory
 //   (a second way of writing a tagged digest).
@@ -72,6 +78,60 @@ fn in_tests_directory(relative: &str) -> bool {
     parts[..parts.len() - 1].contains(&"tests") || name == "tests.rs" || name.ends_with("_tests.rs")
 }
 
+/// Constants `const <NAME>: usize = 64;` whose name says hash, digest or hex,
+/// other than the one `HASH_HEX_LEN`.
+fn hash_length_constants(text: &str) -> usize {
+    text.lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            let Some(at) = line.find("const ") else {
+                return false;
+            };
+            let rest = &line[at + "const ".len()..];
+            let Some((name, tail)) = rest.split_once(':') else {
+                return false;
+            };
+            let name = name.trim();
+            tail.trim_start().starts_with("usize = 64;")
+                && name != "HASH_HEX_LEN"
+                && !name.starts_with("MAX_")
+                && ["HASH", "DIGEST", "HEX"]
+                    .iter()
+                    .any(|word| name.contains(word))
+        })
+        .count()
+}
+
+/// Lines of the table that fail: sites beyond the list, and listed sites that
+/// are gone or fewer, so the list only shrinks.
+fn compare(
+    allowed: &BTreeMap<(String, String), usize>,
+    found: &BTreeMap<(String, String), usize>,
+) -> (Vec<String>, Vec<String>) {
+    let mut added = Vec::new();
+    let mut gone = Vec::new();
+    for (key, count) in found {
+        let listed = allowed.get(key).copied().unwrap_or(0);
+        if *count > listed {
+            added.push(format!(
+                "{} {}: {count} found, {listed} listed",
+                key.0, key.1
+            ));
+        } else if *count < listed {
+            gone.push(format!(
+                "{} {}: {count} found, {listed} listed",
+                key.0, key.1
+            ));
+        }
+    }
+    for (key, listed) in allowed {
+        if !found.contains_key(key) {
+            gone.push(format!("{} {}: 0 found, {listed} listed", key.0, key.1));
+        }
+    }
+    (added, gone)
+}
+
 fn allowed() -> BTreeMap<(String, String), usize> {
     LIST.lines()
         .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
@@ -89,7 +149,10 @@ fn found() -> BTreeMap<(String, String), usize> {
     let root = repository_root();
     let mut files = Vec::new();
     rust_files(&root.join("crates"), &mut files);
-    let length_needle = ["len", "() == ", "64"].concat();
+    let length_needles = [
+        ["len", "() == ", "64"].concat(),
+        ["len", "() != ", "64"].concat(),
+    ];
     let tag_needle = ["\"sha256", ":{"].concat();
     let mut table = BTreeMap::new();
     for path in files {
@@ -108,7 +171,14 @@ fn found() -> BTreeMap<(String, String), usize> {
                 table.insert((kind.to_string(), relative.clone()), count);
             }
         };
-        add("len64", text.matches(&length_needle).count());
+        add(
+            "len64",
+            length_needles
+                .iter()
+                .map(|needle| text.matches(needle.as_str()).count())
+                .sum(),
+        );
+        add("hexconst", hash_length_constants(&text));
         add("sql64", sql_length_checks(&text));
         if !in_tests_directory(&relative) {
             add("tagfmt", text.matches(&tag_needle).count());
@@ -121,27 +191,7 @@ fn found() -> BTreeMap<(String, String), usize> {
 fn no_hash_length_or_tag_check_is_added_by_hand() {
     let allowed = allowed();
     let found = found();
-    let mut added = Vec::new();
-    let mut gone = Vec::new();
-    for (key, count) in &found {
-        let listed = allowed.get(key).copied().unwrap_or(0);
-        if *count > listed {
-            added.push(format!(
-                "{} {}: {} found, {} listed",
-                key.0, key.1, count, listed
-            ));
-        } else if *count < listed {
-            gone.push(format!(
-                "{} {}: {} found, {} listed",
-                key.0, key.1, count, listed
-            ));
-        }
-    }
-    for (key, listed) in &allowed {
-        if !found.contains_key(key) {
-            gone.push(format!("{} {}: 0 found, {} listed", key.0, key.1, listed));
-        }
-    }
+    let (added, gone) = compare(&allowed, &found);
     assert!(
         added.is_empty(),
         "a hash length or tag is checked by hand where it was not before; check lengths with \
@@ -180,4 +230,69 @@ fn the_scan_reads_planted_sites() {
     assert!(in_tests_directory("crates/x/tests/a.rs"));
     assert!(in_tests_directory("crates/x/src/tests.rs"));
     assert!(!in_tests_directory("crates/x/src/lib.rs"));
+}
+
+fn table(rows: &[(&str, &str, usize)]) -> BTreeMap<(String, String), usize> {
+    rows.iter()
+        .map(|(kind, path, count)| ((kind.to_string(), path.to_string()), *count))
+        .collect()
+}
+
+/// A planted found table against a planted list: the table check refuses a new
+/// file, a raised count, a lowered count and a vanished file, and accepts an
+/// exact match.
+#[test]
+fn the_table_check_refuses_new_sites_and_an_outdated_list() {
+    let listed = table(&[("len64", "crates/a.rs", 2), ("sql64", "crates/b.rs", 1)]);
+
+    let exact = table(&[("len64", "crates/a.rs", 2), ("sql64", "crates/b.rs", 1)]);
+    assert_eq!(compare(&listed, &exact), (vec![], vec![]));
+
+    let new_file = table(&[
+        ("len64", "crates/a.rs", 2),
+        ("sql64", "crates/b.rs", 1),
+        ("len64", "crates/new.rs", 1),
+    ]);
+    let (added, gone) = compare(&listed, &new_file);
+    assert_eq!(added, vec!["len64 crates/new.rs: 1 found, 0 listed"]);
+    assert!(gone.is_empty());
+
+    let raised = table(&[("len64", "crates/a.rs", 3), ("sql64", "crates/b.rs", 1)]);
+    let (added, gone) = compare(&listed, &raised);
+    assert_eq!(added, vec!["len64 crates/a.rs: 3 found, 2 listed"]);
+    assert!(gone.is_empty());
+
+    let lowered = table(&[("len64", "crates/a.rs", 1), ("sql64", "crates/b.rs", 1)]);
+    let (added, gone) = compare(&listed, &lowered);
+    assert!(added.is_empty());
+    assert_eq!(gone, vec!["len64 crates/a.rs: 1 found, 2 listed"]);
+
+    let vanished = table(&[("len64", "crates/a.rs", 2)]);
+    let (added, gone) = compare(&listed, &vanished);
+    assert!(added.is_empty());
+    assert_eq!(gone, vec!["sql64 crates/b.rs: 0 found, 1 listed"]);
+}
+
+#[test]
+fn the_scan_reads_the_refusing_spelling_and_named_length_constants() {
+    let refusing = ["if s.len", "() != ", "64 { return false; }"].concat();
+    assert_eq!(
+        refusing.matches(&["len", "() != ", "64"].concat()).count(),
+        1
+    );
+    assert_eq!(hash_length_constants("const DIGEST_LEN: usize = 64;"), 1);
+    assert_eq!(
+        hash_length_constants("    pub const OWNER_HEX_LEN: usize = 64;"),
+        1
+    );
+    assert_eq!(
+        hash_length_constants("pub const HASH_HEX_LEN: usize = 64;"),
+        0
+    );
+    assert_eq!(hash_length_constants("const MAX_DEPTH: usize = 64;"), 0);
+    assert_eq!(
+        hash_length_constants("const MAX_EVIDENCE_HASHES: usize = 64;"),
+        0
+    );
+    assert_eq!(hash_length_constants("const DIGEST_LEN: usize = 640;"), 0);
 }
