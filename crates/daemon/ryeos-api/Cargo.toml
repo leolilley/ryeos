@@ -125,5 +125,12 @@ path = "tests/service_path_fields_guard.rs"
 name = "service_disclosure_inventory"
 path = "tests/service_disclosure_inventory.rs"
 
+# The scheduler-compositions job runs it with default features off and again
+# with `model-provider-setup`, so it cannot share a binary with tests that need
+# the default feature set.
+[[test]]
+name = "provider_setup_composition"
+path = "tests/provider_setup_composition.rs"
+
 [lints]
 workspace = true
