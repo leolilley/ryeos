@@ -47,6 +47,7 @@ test-support = [
   "dep:tempfile",
   "ryeos-app/test-support",
   "ryeos-engine/test-support",
+  "ryeos-executor/test-support",
   "ryeos-node/test-support",
   "ryeos-node-runtime/test-support",
 ]
@@ -158,6 +159,11 @@ path = "tests/detached_birth_refusal_e2e.rs"
 [[test]]
 name = "child_lineage_crash_e2e"
 path = "tests/child_lineage_crash_e2e.rs"
+
+# feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
+[[test]]
+name = "pending_removal_crash_e2e"
+path = "tests/pending_removal_crash_e2e.rs"
 
 # feature-gated (all(unix, feature = "crash-qualification-test-support")): a crate-level cfg would empty a family binary; run by name by the crash or process-scope suites.
 [[test]]

@@ -511,7 +511,7 @@ pub(crate) async fn dispatch_runtime_method_with_publication(
     }
 
     if let Some(cap) = callback_cap.as_ref() {
-        cap.runtime_method_surface.authorize(method)?;
+        cap.runtime_method_surface.permits_runtime_method(method)?;
         // A thread under a workload ceiling reaches only the callback methods
         // classified as judged or bookkeeping; every other method, including
         // one added later, is refused before its body runs.
@@ -7492,7 +7492,12 @@ mod tests {
         ] {
             enforce_aggregate_work_deadline_at_ms(method, &state, Some(&root), deadline_at_ms)
                 .unwrap();
-            assert!(workload.runtime_method_surface.authorize(method).is_err());
+            assert!(
+                workload
+                    .runtime_method_surface
+                    .permits_runtime_method(method)
+                    .is_err()
+            );
         }
         assert_eq!(
             ledger

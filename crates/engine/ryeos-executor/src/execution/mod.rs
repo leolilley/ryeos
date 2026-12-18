@@ -23,6 +23,8 @@ pub(crate) mod external_qualification_local_worker;
 pub(crate) mod external_qualification_relay;
 pub mod external_qualification_start;
 pub(crate) mod external_structured_session_relay;
+#[cfg(feature = "test-support")]
+pub mod fault_injection;
 pub(crate) mod host_access_gate;
 pub mod launch;
 pub(crate) mod launch_claim;
