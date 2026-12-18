@@ -13,6 +13,9 @@
 
 use ryeosd::test_support as common;
 
+#[path = "handoff_crash_recovery_e2e/fault_profile.rs"]
+mod fault_profile;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -5433,6 +5436,557 @@ async fn real_portable_worker_completes_cross_site_handoff_on_qualified_host() -
         Some(measurements),
         measured_millis(measurements, "total_handoff_ms")?,
     )?;
+    let report = HandoffMeasurementReport {
+        schema: "ryeos.worker_handoff_qualification_report.v1".to_owned(),
+        host: HandoffReportHost::Qualified,
+        records: vec![record],
+    };
+    let canonical = report.canonical_bytes()?;
+    let retained: HandoffMeasurementReport = serde_json::from_slice(&canonical)?;
+    anyhow::ensure!(
+        retained == report,
+        "canonical typed measurement report drifted"
+    );
+
+    // Operational sync jobs have an ordinary retention horizon. The
+    // permanent node-signed receipt must replay the exact target response
+    // without contacting the now-offline source or retaining that job. A
+    // later operator-grant revocation fences runnable recovery and private
+    // credential state; it cannot erase historical terminal testimony.
+    let target_store = open_daemon_state(&handoff.target.state_path)?;
+    assert_adopted_successor_attested_by_target(&handoff, &target_store, &successor_id)?;
+    let receipt = target_store
+        .worker_handoff_adoption_receipt(&operation_id)?
+        .context("completed handoff retained no adoption receipt")?;
+    let receipt_hash = target_store
+        .worker_handoff_target_branch_hash(&operation_id)?
+        .context("completed handoff retained no adoption receipt head")?;
+    let (deleted_jobs, _) = target_store
+        .with_state_db(|db| db.delete_terminal_sync_jobs_before("9999-12-31T23:59:59Z"))?;
+    anyhow::ensure!(deleted_jobs > 0, "qualification retired no terminal jobs");
+    anyhow::ensure!(
+        target_store
+            .with_state_db(|db| db.get_sync_job(&target_job_id(&operation_id)))?
+            .is_none(),
+        "target handoff job survived the retention qualification"
+    );
+    anyhow::ensure!(
+        target_store.worker_handoff_adoption_receipt(&operation_id)? == Some(receipt.clone()),
+        "adoption receipt did not survive terminal-job retention"
+    );
+    drop(target_store);
+    replace_target_remote_principal_grant(
+        &handoff,
+        &PORTABLE_OPERATOR_HANDOFF_SCOPES[..PORTABLE_OPERATOR_HANDOFF_SCOPES.len() - 1],
+    )?;
+    // With the operator grant revoked, a restarted target keeps its recovering
+    // successor session only until the node's own recovery of that session's
+    // root runs and is refused: that cancels the session. It is the startup
+    // recovery, not the replay, so let the target run idle long enough for it
+    // to finish before the "before" projection is read. If the session is
+    // still not settled after the tries below, the `ensure!` after the loop
+    // fails naming the unfinished startup recovery, so the replay comparison
+    // after it only ever sees a settled session.
+    const STARTUP_RECOVERY_TRIES: usize = 3;
+    const STARTUP_RECOVERY_DWELL: Duration = Duration::from_secs(15);
+    let mut private_projection_before_replay = serde_json::Value::Null;
+    for _ in 0..STARTUP_RECOVERY_TRIES {
+        handoff
+            .target
+            .respawn_with(|command| {
+                command.env("HOSTNAME", "handoff-target");
+            })
+            .await?;
+        tokio::time::sleep(STARTUP_RECOVERY_DWELL).await;
+        handoff.target.kill_daemon().await?;
+        wait_for_state_lock_release(&handoff.target.state_path).await?;
+        private_projection_before_replay =
+            revoked_terminal_replay_private_projection(&handoff.target.state_path, &successor_id)?;
+        if private_projection_before_replay.pointer("/session/state")
+            == Some(&serde_json::json!("terminal"))
+        {
+            break;
+        }
+    }
+    // The recovering session of the revoked-grant target settles before any
+    // replay, and as a cancellation: the node's startup recovery of the
+    // successor root is refused and its root-stop path
+    // (`abort_session_for_root_stop`) cancels the session. Assert that, so the
+    // replay comparison below can only be about the replay.
+    anyhow::ensure!(
+        private_projection_before_replay.pointer("/session/state")
+            == Some(&serde_json::json!("terminal"))
+            && private_projection_before_replay.pointer("/session/terminal_reason")
+                == Some(&serde_json::json!("cancelled")),
+        "with the operator grant revoked the target's startup recovery must settle the recovering successor session as cancelled before the replay; it was given {STARTUP_RECOVERY_TRIES} starts of {STARTUP_RECOVERY_DWELL:?} each and had not finished (a slow runner, not a replay): {private_projection_before_replay}"
+    );
+    handoff
+        .target
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-target");
+        })
+        .await?;
+    let (retained_status, retained_response) = post_remote_adopt(
+        handoff.target.bind,
+        &handoff.source_fixture.node,
+        &handoff.target_fixture.node,
+        &receipt.request,
+    )
+    .await?;
+    let retained_result: WorkerPlacementAdoptResult = serde_json::from_value(
+        retained_response
+            .get("result")
+            .cloned()
+            .context("retained adoption replay returned no typed result")?,
+    )?;
+    retained_result.validate()?;
+    anyhow::ensure!(
+        retained_result.terminal_attestation_hash() == receipt_hash,
+        "retained adoption replay changed its terminal attestation head"
+    );
+    anyhow::ensure!(
+        retained_status == reqwest::StatusCode::OK
+            && retained_response
+                .pointer("/result/response/operation_id")
+                .and_then(serde_json::Value::as_str)
+                == Some(operation_id.as_str())
+            && retained_response
+                .pointer("/result/response/placement_thread_id")
+                .and_then(serde_json::Value::as_str)
+                == Some(successor_id.as_str()),
+        "retention-independent adoption replay failed: {retained_status} {retained_response}"
+    );
+    handoff.target.kill_daemon().await?;
+    wait_for_state_lock_release(&handoff.target.state_path).await?;
+    let private_projection_after_replay =
+        revoked_terminal_replay_private_projection(&handoff.target.state_path, &successor_id)?;
+    anyhow::ensure!(
+        private_projection_after_replay == private_projection_before_replay,
+        "terminal receipt replay mutated worker or credential-private projections: before={private_projection_before_replay} after={private_projection_after_replay}"
+    );
+    handoff
+        .target
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-target");
+        })
+        .await?;
+    let mut opposite_operation = receipt.target_operation.clone();
+    opposite_operation.role = WorkerHandoffJobRole::Source;
+    opposite_operation.peer_remote_name = PORTABLE_TARGET_REMOTE.to_owned();
+    opposite_operation.validate()?;
+    let (opposite_status, _) = post_remote_abort(
+        handoff.target.bind,
+        &handoff.source_fixture.node,
+        &handoff.target_fixture.node,
+        &opposite_operation,
+        &"c".repeat(64),
+    )
+    .await?;
+    anyhow::ensure!(
+        !opposite_status.is_success(),
+        "retained adoption branch admitted the competing abort branch"
+    );
+    handoff.target.kill_daemon().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn target_operator_grant_change_after_preflight_refuses_pre_cut_handoff() -> Result<()> {
+    settled_or_host_unqualified(
+        target_operator_grant_change_after_preflight_refuses_pre_cut_handoff_on_qualified_host()
+            .await,
+    )
+}
+
+async fn target_operator_grant_change_after_preflight_refuses_pre_cut_handoff_on_qualified_host()
+-> Result<()> {
+    let mut handoff = start_real_portable_handoff().await?;
+    let (preflight_id, successor_id) = handoff.preflight().await?;
+    handoff.target.kill_daemon().await?;
+    replace_target_remote_principal_grant(
+        &handoff,
+        &PORTABLE_OPERATOR_HANDOFF_SCOPES[..PORTABLE_OPERATOR_HANDOFF_SCOPES.len() - 1],
+    )?;
+    handoff
+        .target
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-target");
+        })
+        .await?;
+    handoff.refresh_routes()?;
+
+    let (status, response) = handoff.handoff(&preflight_id).await?;
+    anyhow::ensure!(
+        !status.is_success(),
+        "changed target operator grant admitted a pre-cut handoff: {response}"
+    );
+    handoff.source.kill_daemon().await?;
+    handoff.target.kill_daemon().await?;
+    let source_store = open_daemon_state(&handoff.source.state_path)?;
+    let source_placement = source_store
+        .current_chain_placement_thread_id(&handoff.checkpoint.chain_root_id)?
+        .context("source chain lost its current placement")?;
+    anyhow::ensure!(
+        source_placement != successor_id,
+        "pre-cut grant mutation transferred source writer authority"
+    );
+    let source_session = source_store
+        .dedicated_session(&source_placement)?
+        .context("pre-cut source session disappeared")?;
+    anyhow::ensure!(
+        source_session.state == "frozen",
+        "pre-cut grant refusal did not preserve the frozen source session: {source_session:?}"
+    );
+    // A test thread holds one Store at a time.
+    drop(source_store);
+    let target_store = open_daemon_state(&handoff.target.state_path)?;
+    anyhow::ensure!(
+        target_store.get_thread(&successor_id)?.is_none()
+            && !target_store
+                .live_worker_processes()?
+                .iter()
+                .any(|worker| worker.placement_thread_id == successor_id)
+            && !portable_fixture_state_is_installed(&handoff.target.state_path)?,
+        "pre-cut grant refusal installed target-private successor state"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn target_operator_grant_change_after_source_cut_fences_then_exact_restore_recovers()
+-> Result<()> {
+    settled_or_host_unqualified(target_operator_grant_change_after_source_cut_fences_then_exact_restore_recovers_on_qualified_host().await)
+}
+
+async fn target_operator_grant_change_after_source_cut_fences_then_exact_restore_recovers_on_qualified_host()
+-> Result<()> {
+    let (mut handoff, preflight_id, successor_id, _, cut) =
+        crash_real_source_handoff_at(HandoffCrashBoundary::SourceWriterCutPublished).await?;
+    let grant_path = target_remote_principal_grant_path(&handoff);
+    let exact_grant = std::fs::read(&grant_path)
+        .with_context(|| format!("read exact target operator grant {}", grant_path.display()))?;
+    handoff.target.kill_daemon().await?;
+    replace_target_remote_principal_grant(
+        &handoff,
+        &PORTABLE_OPERATOR_HANDOFF_SCOPES[..PORTABLE_OPERATOR_HANDOFF_SCOPES.len() - 1],
+    )?;
+    handoff
+        .target
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-target");
+        })
+        .await?;
+    handoff
+        .source
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-source");
+        })
+        .await?;
+    handoff.refresh_routes()?;
+    let (changed_status, changed_response) = handoff.handoff(&preflight_id).await?;
+    anyhow::ensure!(
+        !changed_status.is_success(),
+        "changed target operator grant admitted post-cut private-state installation: {changed_response}"
+    );
+
+    handoff.source.kill_daemon().await?;
+    handoff.target.kill_daemon().await?;
+    let source_store = open_daemon_state_with_trusted_nodes(
+        &handoff.source.state_path,
+        &[&handoff.source_fixture.node, &handoff.target_fixture.node],
+    )?;
+    anyhow::ensure!(
+        source_store.current_chain_placement_thread_id(&handoff.checkpoint.chain_root_id)?
+            == Some(successor_id.clone()),
+        "post-cut grant refusal illegally restored source placement authority"
+    );
+    let source_thread = source_store
+        .get_thread(&handoff.checkpoint.chain_root_id)?
+        .context("post-cut grant refusal lost the source placement")?;
+    anyhow::ensure!(
+        source_thread.status == "continued",
+        "post-cut grant refusal reactivated or terminalized source authority: {source_thread:?}"
+    );
+    drop(source_store);
+    let target_store = open_daemon_state(&handoff.target.state_path)?;
+    anyhow::ensure!(
+        target_store.get_thread(&successor_id)?.is_none()
+            && target_store.dedicated_session(&successor_id)?.is_none()
+            && !target_store
+                .live_worker_processes()?
+                .iter()
+                .any(|worker| worker.placement_thread_id == successor_id)
+            && !portable_fixture_state_is_installed(&handoff.target.state_path)?,
+        "post-cut grant refusal installed successor thread/process/private state"
+    );
+    let reservation = target_store
+        .credential_profile_reservation_for_successor(&successor_id)?
+        .context("post-cut grant refusal lost its recoverable credential reservation")?;
+    anyhow::ensure!(
+        reservation.state == "reserved" && reservation.project_fence_state == "active",
+        "post-cut grant refusal released recovery authority: {reservation:?}"
+    );
+    drop(target_store);
+
+    // The digest-fenced placement requires the exact original signed bytes.
+    // Re-authoring equivalent scopes would produce a different grant and must
+    // not silently substitute for the authority sealed before source cut.
+    std::fs::write(&grant_path, &exact_grant).with_context(|| {
+        format!(
+            "restore exact target operator grant {}",
+            grant_path.display()
+        )
+    })?;
+    handoff
+        .target
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-target");
+        })
+        .await?;
+    handoff
+        .source
+        .respawn_with(|command| {
+            command.env("HOSTNAME", "handoff-source");
+        })
+        .await?;
+    handoff.refresh_routes()?;
+    // Trigger recovery without making the outer HTTP wait timeout another
+    // authority for durable handoff completion. Observe the source job through
+    // the existing pushed/status projection, then replay the now-terminal
+    // operation for its exact response.
+    let request = serde_json::json!({
+        "chain_root_id":handoff.checkpoint.chain_root_id,
+        "manifest_ref":handoff.checkpoint.manifest_ref,
+        "remote":PORTABLE_TARGET_REMOTE,
+        "target_credential_profile_id":PORTABLE_CREDENTIAL_PROFILE_ID,
+        "preflight_id":preflight_id,
+    });
+    let source_bind = handoff.source.bind;
+    let source_user_key = handoff
+        .source
+        .user_key
+        .as_ref()
+        .context("source user key missing")?
+        .clone();
+    let source_node_key = handoff
+        .source
+        .node_key
+        .as_ref()
+        .context("source node key missing")?
+        .clone();
+    let recovery_request = tokio::spawn(async move {
+        post_handoff_request(source_bind, &source_user_key, &source_node_key, request).await
+    });
+    if let Err(error) = wait_for_handoff_terminal_state(
+        &handoff.source,
+        &handoff.checkpoint.chain_root_id,
+        "completed",
+    )
+    .await
+    {
+        recovery_request.abort();
+        let source_stderr = stderr_tail(&handoff.source.drain_stderr_nonblocking().await, 200);
+        let target_stderr = stderr_tail(&handoff.target.drain_stderr_nonblocking().await, 200);
+        anyhow::bail!(
+            "exact target grant restoration did not settle the durable operation: {error:#}\nsource daemon stderr:\n{source_stderr}\ntarget daemon stderr:\n{target_stderr}"
+        );
+    }
+    recovery_request.abort();
+    let (status, response) = handoff.handoff(&preflight_id).await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK
+            && response
+                .pointer("/result/placement_thread_id")
+                .and_then(serde_json::Value::as_str)
+                == Some(successor_id.as_str()),
+        "exact target grant restoration did not resume operation {}: {status} {response}",
+        cut.operation_id
+    );
+    assert_real_handoff_completed(&mut handoff, &successor_id).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn failed_terminal_fetch_retries_in_the_same_source_process() -> Result<()> {
+    settled_or_host_unqualified(
+        failed_terminal_fetch_retries_in_the_same_source_process_on_qualified_host().await,
+    )
+}
+
+async fn failed_terminal_fetch_retries_in_the_same_source_process_on_qualified_host() -> Result<()>
+{
+    let (mut handoff, _) = start_real_portable_handoff_with(
+        None,
+        &[("RYEOS_TEST_HANDOFF_FAIL_TERMINAL_FETCH_ONCE", "1")],
+    )
+    .await?;
+    let (preflight_id, successor_id) = handoff.preflight().await?;
+    handoff.refresh_routes()?;
+    let source_pid = handoff.source.child.id();
+
+    let (first_status, first_response) = handoff.handoff(&preflight_id).await?;
+    anyhow::ensure!(
+        !first_status.is_success() && handoff.source.child.id() == source_pid,
+        "injected post-response fetch failure did not return from the live source daemon: {first_status} {first_response}"
+    );
+
+    let (second_status, second_response) = handoff.handoff(&preflight_id).await?;
+    anyhow::ensure!(
+        second_status == reqwest::StatusCode::OK
+            && second_response
+                .pointer("/result/placement_thread_id")
+                .and_then(serde_json::Value::as_str)
+                == Some(successor_id.as_str())
+            && handoff.source.child.id() == source_pid,
+        "healthy retry in the same source process did not settle the exact operation: {second_status} {second_response}"
+    );
+    let operation_id = second_response
+        .pointer("/result/operation_id")
+        .and_then(serde_json::Value::as_str)
+        .context("same-process retry returned no operation id")?;
+    let evidence = live_retry_job_evidence(
+        &handoff.source,
+        &format!("worker-handoff-source:{operation_id}"),
+        WorkerHandoffJobRole::Source,
+    )
+    .await?
+    .context("same-process retry lost its source job")?;
+    anyhow::ensure!(
+        evidence.state == "completed"
+            && evidence.attempt_count >= 2
+            && evidence
+                .attempts
+                .values()
+                .any(|attempt| attempt.state == "failed")
+            && evidence
+                .attempts
+                .values()
+                .any(|attempt| attempt.state == "completed")
+            && evidence
+                .attempts
+                .values()
+                .all(|attempt| attempt.state != "running"),
+        "same-process retry did not settle the failed reservation and later success exactly: {evidence:#?}"
+    );
+    assert_real_handoff_completed(&mut handoff, &successor_id).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn explicit_handoff_acceptance_matrix_emits_retained_report() -> Result<()> {
+    match explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_host().await {
+        Err(error)
+            if error
+                .downcast_ref::<HostCannotQualifyProcessScopes>()
+                .is_some() =>
+        {
+            // Fails the test when the real process-scope mode is selected; on
+            // any other host it names the reason, and the report below keeps
+            // what this host proved.
+            common::process_scopes::skip_or_fail_unqualified(&error.to_string());
+            retain_unqualified_host_report(error.to_string())
+        }
+        other => other,
+    }
+}
+
+/// The retained report of a host that could not run the matrix: it names the
+/// refusal and carries no measurements, so the gate retains a report that says
+/// exactly what this host proved.
+fn retain_unqualified_host_report(mut refusal: String) -> Result<()> {
+    let bound = HandoffMeasurementReport::MAX_REFUSAL_BYTES;
+    if refusal.len() > bound {
+        let mut cut = bound;
+        while !refusal.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        refusal.truncate(cut);
+    }
+    let report = HandoffMeasurementReport {
+        schema: "ryeos.worker_handoff_qualification_report.v1".to_owned(),
+        host: HandoffReportHost::Unqualified { refusal },
+        records: Vec::new(),
+    };
+    let bytes = report.canonical_bytes()?;
+    if let Some(path) = std::env::var_os("RYEOS_HANDOFF_QUALIFICATION_REPORT") {
+        let path = std::path::PathBuf::from(path);
+        anyhow::ensure!(
+            path.is_absolute() && path.parent().is_some_and(Path::exists),
+            "handoff qualification report path must have an existing absolute parent"
+        );
+        lillux::atomic_write_with_mode(&path, &bytes, 0o644)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("retain handoff qualification report {}", path.display()))?;
+    }
+    println!(
+        "RYEOS_HANDOFF_QUALIFICATION_REPORT_JSON={}",
+        String::from_utf8(bytes).context("canonical qualification report is not UTF-8")?
+    );
+    Ok(())
+}
+
+async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_host() -> Result<()>
+{
+    let selected_case = std::env::var("RYEOS_HANDOFF_QUALIFICATION_CASE")
+        .ok()
+        .filter(|value| !value.is_empty());
+    // The declared fault profile drives the run: every (workload profile,
+    // crash point) pair it lists is qualified, and only from what ran is the
+    // count taken.
+    let profile = fault_profile::load()?;
+    fault_profile::assert_equals_matrix(&profile)?;
+    let declared_pairs = fault_profile::pairs(&profile)?;
+    let mut records = Vec::with_capacity(declared_pairs.len());
+    let mut pairs_run: Vec<(String, String)> = Vec::new();
+    for (workload, case_id) in declared_pairs.iter().filter(|(_, case_id)| {
+        selected_case
+            .as_deref()
+            .is_none_or(|selected| selected == case_id)
+    }) {
+        let case = fault_profile::case_named(case_id)?;
+        println!("qualifying explicit handoff case {case_id} under {workload}");
+        let recovery_request = matches!(
+            case.request_outcome_at_cut,
+            RequestOutcomeAtCut::RecoveryInterrupted
+        );
+        let record = match (case.interrupted_node, recovery_request) {
+            (HandoffNode::Source, false) => qualify_source_request_case(case).await?,
+            (HandoffNode::Source, true) => qualify_source_recovery_case(case).await?,
+            (HandoffNode::Target, false) => qualify_target_request_case(case).await?,
+            (HandoffNode::Target, true) => qualify_target_recovery_case(case).await?,
+        };
+        anyhow::ensure!(
+            &record.workload_profile_id == workload,
+            "case `{case_id}` ran under `{}`, not the declared `{workload}`",
+            record.workload_profile_id
+        );
+        println!("pair run: {workload} {case_id}");
+        pairs_run.push((workload.clone(), case_id.clone()));
+        records.push(record);
+    }
+
+    if let Some(selected_case) = selected_case.as_deref() {
+        anyhow::ensure!(
+            records.iter().all(|record| record.case_id == selected_case) && !records.is_empty(),
+            "unknown handoff qualification case `{selected_case}`"
+        );
+        println!(
+            "qualification filtered: RYEOS_HANDOFF_QUALIFICATION_CASE={selected_case}; \
+             this run is not counted as qualifying"
+        );
+    } else {
+        anyhow::ensure!(
+            pairs_run == declared_pairs,
+            "the pairs that ran ({}) are not the declared profiles x cases ({})",
+            pairs_run.len(),
+            declared_pairs.len()
+        );
+        anyhow::ensure!(
+            records
+                .iter()
+                .map(|record| record.case_id.as_str())
+                .eq(declared_pairs.iter().map(|(_, case_id)| case_id.as_str())),
+            "qualification report does not preserve the declared fault-profile order"
+        );
+    }
     let report = HandoffMeasurementReport {
         schema: "ryeos.worker_handoff_qualification_report.v1".to_owned(),
         host: HandoffReportHost::Qualified,

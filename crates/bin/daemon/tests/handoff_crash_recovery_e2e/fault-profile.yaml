@@ -1,0 +1,4 @@
+schema: ryeos.handoff_fault_profile.v1
+workload_profiles:
+- worker:handoff-fixture/portable
+points: []
