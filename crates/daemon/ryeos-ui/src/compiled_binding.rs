@@ -1575,13 +1575,21 @@ fn compile_affordances(
 pub const REFUSAL_CAPABILITY_REQUIRED: &str = "capability_required";
 
 /// The capabilities `required` names that `caller_scopes` does not grant.
+/// `caller_scopes` is the browser session's own list, sealed when the session
+/// launched: the one check judges it at scope any, ahead of the service gate
+/// that judges the caller's whole grant when the bound service runs.
 pub fn missing_capabilities(caller_scopes: &[String], required: &[String]) -> Vec<String> {
+    let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+    let sealed = ryeos_runtime::grant_check::ThreadCaps::from_minted(caller_scopes);
     required
         .iter()
         .filter(|required| {
-            !caller_scopes
-                .iter()
-                .any(|granted| ryeos_state::capability::grant_matches(granted, required))
+            authorizer
+                .check_thread(
+                    &sealed,
+                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+                )
+                .is_err()
         })
         .cloned()
         .collect()
@@ -1717,6 +1725,39 @@ mod tests {
     use super::*;
     use ryeos_engine::resolution::{EffectiveDefinitionDigest, TrustClass};
     use serde_json::json;
+
+    #[test]
+    fn a_required_capability_in_the_sealed_list_is_admitted_and_one_outside_it_is_refused() {
+        let sealed = vec![
+            "cap.read".to_owned(),
+            "ryeos.execute.service.ui/*".to_owned(),
+        ];
+        // In the list: admitted, and a wildcard sealed name covers as the one
+        // check covers.
+        assert!(missing_capabilities(&sealed, &["cap.read".to_owned()]).is_empty());
+        assert!(
+            missing_capabilities(&sealed, &["ryeos.execute.service.ui/state".to_owned()])
+                .is_empty()
+        );
+        // Outside it: each missing name is refused, in order, with the same
+        // text as before.
+        let required = vec![
+            "cap.read".to_owned(),
+            "cap.write".to_owned(),
+            "ryeos.execute.service.other/x".to_owned(),
+        ];
+        assert_eq!(
+            missing_capabilities(&sealed, &required),
+            vec!["cap.write", "ryeos.execute.service.other/x"]
+        );
+        assert_eq!(
+            capability_refusal(&sealed, &required).as_deref(),
+            Some("capability_required: the session lacks cap.write, ryeos.execute.service.other/x")
+        );
+        assert_eq!(capability_refusal(&sealed, &["cap.read".to_owned()]), None);
+        // An empty seal admits nothing.
+        assert_eq!(missing_capabilities(&[], &required), required);
+    }
 
     #[test]
     fn result_effect_vocabulary_is_the_three_declared_effects() {

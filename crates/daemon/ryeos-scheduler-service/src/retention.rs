@@ -80,16 +80,35 @@ impl SchedulerService {
         }
         // Successful task drain must leave this exact gate immediately free.
         // Contention is retained unresolved work, not a new waiting interval.
-        let _guard =
-            self.runtime_gate.clone().try_write_owned().map_err(|_| {
-                anyhow::anyhow!("scheduler shutdown gate remains occupied after drain")
-            })?;
+        let _guard = self
+            .runtime_gate
+            .clone()
+            .try_write_owned()
+            .map_err(|_| self.occupied_gate_refusal())?;
         self.db
             .close()
             .map_err(anyhow::Error::new)
             .context("close selected scheduler database after shutdown drain")?;
         self.closed_for_finalization.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// The refusal for an occupied gate, naming what the gate holds so a later
+    /// sighting shows the cause: whether a reader or a writer stands in the
+    /// way, and how many owners of the gate (this service's own handle
+    /// included) are alive, each an owned guard or a clone of the handle.
+    fn occupied_gate_refusal(&self) -> anyhow::Error {
+        // A read lock is granted only when no writer holds or waits for the
+        // gate, so a granted read means the occupants are readers.
+        let occupants = if self.runtime_gate.clone().try_read_owned().is_ok() {
+            "readers hold it"
+        } else {
+            "a writer holds it or waits for it"
+        };
+        anyhow::anyhow!(
+            "scheduler shutdown gate remains occupied after drain: {occupants}; {} owners of the gate are alive",
+            Arc::strong_count(&self.runtime_gate)
+        )
     }
 
     /// Transfer the exact closed scheduler DB out of its service only after
