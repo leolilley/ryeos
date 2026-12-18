@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-16T02:49:14Z:b109a40035af0c453aefbd53d08f36c27bcd9273112ef6f0681295f141098f65:JVwwarq9L3YYGlfQ2cSMcN3TJcfpDJZaUbta1CHJqc84Bw2ZDTd12f+R4Q4QoOqR6Fyy3uy2Onh5mIzk9sH+Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T13:27:38Z:370cf4f7e68b5ddc0588088a31c29867fa0720ce6993b346ef2ba5af7c3eb1d2:5gzhDlZ005r7vv97i/1kewr6PI3AqT7pgUJkb9F8id6IpMVOsgdVusBli0xOieofnFXQ8u05zeI3mZ9TCFSaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
@@ -106,7 +106,13 @@ Otherwise it is one of the CLI's own `cli_*` codes: `cli_config_invalid`,
 `cli_node_not_running`, `cli_node_starting`, `cli_node_unresponsive`,
 `cli_project_resolution_failed`, `cli_project_required`, `cli_reported`, and
 `cli_internal` for a local failure that names no cause of its own. `details`
-appears only when the source refusal carried typed fields. `message` is the
+appears only when the source refusal carried typed fields; for
+`cli_daemon_request_failed` it carries the daemon's answer when that is a JSON
+object: `http_status`, `daemon_code` (the daemon's typed code, when it sent a
+valid one) and `daemon_body`, and, when the daemon passed on a peer node's
+refusal (`remote_http_error`), `peer` with the peer's own `status`, `code`,
+`url` and `body`. Text output names the same code, and the peer's refusal as
+the peer's. `message` is the
 same text as stderr's, and `fix` is the same fix: what to do about it, which
 every failure names.
 
