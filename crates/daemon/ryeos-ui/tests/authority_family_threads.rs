@@ -1,15 +1,14 @@
 //! The core thread services, judged by capability through the real
 //! `/execute` route. Two identities each hold the services' capabilities at
-//! scope own and have a thread each; a third key holds them at scope any, a
-//! fourth at scope named owners of the first identity, and a fifth holds a
-//! grant with no capability.
+//! scope own and have a thread each; a third key holds them at scope any,
+//! and a fourth holds a grant with no capability. The named-owners filter is
+//! proved by the handlers' own tests.
 //!
 //! - A caller with no capability is refused by the service gate with its
 //!   typed refusal before any handler runs, for every thread service.
 //! - A scope-own holder reads its own thread and gets, for the other
 //!   identity's thread, exactly the answer a thread that does not exist gets.
 //! - A scope-any holder reads both identities' threads.
-//! - A named-owners holder reads the named identity's thread only.
 //! - A scope-own holder lists its own threads only; a scope-any holder lists
 //!   both.
 //! - The node-wide failure reason is read at scope any only.
@@ -85,7 +84,6 @@ struct Family {
     own_a: SigningKey,
     own_b: SigningKey,
     any: SigningKey,
-    named_a: SigningKey,
     none: SigningKey,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
@@ -99,24 +97,10 @@ fn plant() -> Family {
         state,
         ..
     } = planted_node();
-    let (own_a, own_b, any, named_a, none) =
-        (key(0xc1), key(0xc2), key(0xc3), key(0xc4), key(0xc5));
+    let (own_a, own_b, any, none) = (key(0xc1), key(0xc2), key(0xc3), key(0xc5));
     scoped_grant_until(&state, &own_a, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &own_b, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &any, &caps, GrantScope::Any, UNTIL);
-    let identity_a = state
-        .engine
-        .trust_store
-        .owner_for(&fingerprint(&own_a))
-        .expect("A's identity")
-        .principal;
-    scoped_grant_until(
-        &state,
-        &named_a,
-        &caps,
-        GrantScope::NamedOwners(vec![identity_a]),
-        UNTIL,
-    );
     local_grant(&state, &none, &[], UNTIL);
     plant_thread(&state, THREAD_OF_A, &fingerprint(&own_a));
     plant_thread(&state, THREAD_OF_B, &fingerprint(&own_b));
@@ -125,7 +109,6 @@ fn plant() -> Family {
         own_a,
         own_b,
         any,
-        named_a,
         none,
         _owner,
         _tmp,
@@ -253,28 +236,6 @@ async fn check_the_family() {
                 "{service}: a scope-any holder reads {thread}",
             );
         }
-        assert_eq!(
-            cell(
-                &family,
-                &family.named_a,
-                service,
-                naming(field, THREAD_OF_A)
-            )
-            .await,
-            "admit",
-            "{service}: a named-owners holder reads the named identity's thread",
-        );
-        assert_eq!(
-            cell(
-                &family,
-                &family.named_a,
-                service,
-                naming(field, THREAD_OF_B)
-            )
-            .await,
-            "stopped:not_found",
-            "{service}: a named-owners holder gets not found for an identity it does not name",
-        );
     }
 
     let only = |thread: &str| BTreeSet::from([thread.to_owned()]);
