@@ -1096,59 +1096,11 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_deregister.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain_fire.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_list.rs
-  function: operator_sees_node_owned
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
   function: handle
   term: delegated_capabilities(
   calls: 1
   callee: launch_authority::delegated_capabilities
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_show_fires.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/sync_jobs_inspect.rs
   function: handle_for_operator
@@ -1213,12 +1165,6 @@ sites:
 - file: crates/daemon/ryeos-api/src/objects_read_scope.rs
   function: resolve_thread_result
   term: ctx.is_owner(
-  calls: 1
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/project_deploy/mod.rs
-  function: ProjectScheduleCallerAdapter::require_owner
-  term: caller.is_owner(
   calls: 1
   callee: HandlerContext::is_owner
   changes_with: ''

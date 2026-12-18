@@ -69,8 +69,11 @@ impl ProjectScheduleCaller for ProjectScheduleCallerAdapter {
         self.caller
             .require_verified()
             .map_err(anyhow::Error::from)?;
-        let (caller, trust) = (&self.caller, &self.engine.trust_store);
-        if caller.is_owner(trust, Some(owner)) {
+        // Reconciling seals the caller's identity as the schedule's owner, so
+        // only a key acting for the existing owner reconciles it, whatever
+        // its scope: a wider scope never moves another identity's schedule.
+        let acting = self.caller.acting_identity(&self.engine.trust_store);
+        if ryeos_runtime::grant_check::is_own(acting.as_ref(), Some(owner)) {
             return Ok(());
         }
         if !self.caller.is_present() {
