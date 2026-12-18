@@ -920,13 +920,21 @@ fn list_in(
     layout: &SystemdLayout,
     prefix: &str,
 ) -> Result<Option<Vec<super::HostServiceAssociation>>> {
+    list_within(layout, prefix, MAX_LISTED_SERVICES)
+}
+
+fn list_within(
+    layout: &SystemdLayout,
+    prefix: &str,
+    max_services: usize,
+) -> Result<Option<Vec<super::HostServiceAssociation>>> {
     let root = match layout.open_base(&layout.records) {
         Ok(Some(root)) => root,
         Ok(None) => return Ok(None),
         Err(error) if super::runit::permission_denied(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let entries = match root.entries_no_follow_bounded(MAX_LISTED_SERVICES) {
+    let entries = match root.entries_no_follow_bounded(max_services) {
         Ok(entries) => entries,
         Err(error) if super::runit::permission_denied(&error) => return Ok(None),
         Err(error) => return Err(error),
@@ -1443,6 +1451,103 @@ mod tests {
             refusal
                 .to_string()
                 .starts_with("host_service_manager_process_file_limit")
+        );
+    }
+
+    #[test]
+    fn admission_and_the_probe_agree_where_the_old_directory_rule_split() {
+        use crate::host_floor::{InitSystem, init_system_from};
+        // A systemd host that keeps runit's directories but runs no runsvdir:
+        // the old directory rule said runit; the probe says systemd.
+        let systemd_with_runit_dirs = planted(&[
+            "run/systemd/system",
+            "etc/runit/sv",
+            "etc/runit/runsvdir/default",
+        ]);
+        assert_eq!(
+            init_system_from(probe_host_service_manager(systemd_with_runit_dirs.path())),
+            InitSystem::Systemd
+        );
+        // A host with runit's directories and nothing supervising them: the
+        // old rule admitted runit; the probe refuses, so there is no adapter.
+        let idle_runit = planted(&RUNIT_TREE);
+        assert_eq!(
+            init_system_from(probe_host_service_manager(idle_runit.path())),
+            InitSystem::None
+        );
+        assert!(!InitSystem::None.has_host_service_adapter());
+        // A live root runsvdir is runit, as the probe's own test shows.
+        let live = planted(&RUNIT_TREE);
+        plant_process(
+            live.path(),
+            9,
+            0,
+            &["runsvdir", "-P", "/etc/runit/runsvdir/default"],
+        );
+        assert_eq!(
+            init_system_from(probe_host_service_manager(live.path())),
+            InitSystem::Runit
+        );
+    }
+
+    #[test]
+    fn a_unit_lists_exactly_the_launch_variables_and_inherits_none() {
+        // What systemd itself adds to every service it starts.
+        const SYSTEMD_FIXED_VARIABLES: [&str; 6] = [
+            "PATH",
+            "LANG",
+            "INVOCATION_ID",
+            "JOURNAL_STREAM",
+            "SYSLOG_IDENTIFIER",
+            "SYSTEMD_EXEC_PID",
+        ];
+        let launch = launch(serde_json::json!({"A": "1", "B": "2"}));
+        let rendered =
+            String::from_utf8(render_unit("ryeos-x", &launch, &policy()).unwrap()).unwrap();
+        let listed: Vec<String> = rendered
+            .lines()
+            .filter_map(|line| line.strip_prefix("Environment=\""))
+            .map(|rest| rest.split('=').next().unwrap().to_owned())
+            .collect();
+        assert_eq!(listed, vec!["A".to_owned(), "B".to_owned()]);
+        for forbidden in [
+            "EnvironmentFile=",
+            "PassEnvironment=",
+            "ImportCredential=",
+            "UnsetEnvironment=",
+        ] {
+            assert!(!rendered.contains(forbidden), "{forbidden}");
+        }
+        // The check a started daemon's environment goes through.
+        let outside = |started: &[&str]| -> Vec<String> {
+            started
+                .iter()
+                .filter(|name| {
+                    !listed.iter().any(|own| own == *name)
+                        && !SYSTEMD_FIXED_VARIABLES.contains(name)
+                })
+                .map(|name| (*name).to_owned())
+                .collect()
+        };
+        assert!(outside(&["A", "B", "PATH", "INVOCATION_ID"]).is_empty());
+        assert_eq!(
+            outside(&["A", "HOME", "SSH_AUTH_SOCK"]),
+            vec!["HOME", "SSH_AUTH_SOCK"]
+        );
+    }
+
+    #[test]
+    fn a_records_directory_over_the_listing_bound_is_refused_not_cut_short() {
+        let fixture = fixture("systemd 255 (255.4)", "inactive");
+        for name in ["ryeos-a", "ryeos-b", "ryeos-c"] {
+            std::fs::create_dir(fixture.layout.records.join(name)).unwrap();
+        }
+        let refusal = list_within(&fixture.layout, "ryeos-", 2)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.contains("exceeds maximum entry count 2"),
+            "{refusal}"
         );
     }
 

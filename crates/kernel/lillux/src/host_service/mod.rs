@@ -251,7 +251,10 @@ pub fn list_host_services(prefix: &str) -> Result<Option<Vec<HostServiceAssociat
 pub fn retire_host_service(name: &str, expected: &HostServiceLaunch) -> Result<bool> {
     // The recorded manager retires it. With no records of either, a host that
     // probes as systemd goes to systemd's retire (leftovers of an interrupted
-    // setup) and every other host to runit's, which returns `Ok(false)`.
+    // setup) and every other host to runit's. That includes a host whose
+    // probe refuses: with no records of either manager and none to find,
+    // runit's retire only reports `Ok(false)`, "nothing was retired", which
+    // is true there and removes nothing.
     let manager = select_manager(
         name,
         runit::discover(name)?.is_some(),
