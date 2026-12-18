@@ -45,9 +45,9 @@ fn activity_states(events: &[Value]) -> Vec<String> {
         .items
         .iter()
         .map(|item| serde_json::to_value(item).unwrap())
-        .filter(|item| item.pointer("/entry/type").and_then(Value::as_str) == Some("activity"))
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("activity"))
         .map(|item| {
-            item.pointer("/entry/state")
+            item.get("state")
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned()
