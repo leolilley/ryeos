@@ -1196,8 +1196,7 @@ fn add_daemon_dumpability(view: &mut HostCapabilities, dumpable: Result<bool, St
             PROCESS_DAEMON_DUMPABLE,
             "daemon_dumpable: true: the daemon is dumpable, so a same-uid process can read \
              its memory or attach; cure: restart the node (`ryeos stop`, then `ryeos start`) \
-             so the daemon clears its own dumpable flag at start, and if it still reports \
-             dumpable, reinstall the daemon binary",
+             so the daemon clears its own dumpable flag at start",
         ),
         Err(reason) => view.refuse(
             PROCESS_DAEMON_DUMPABLE,
