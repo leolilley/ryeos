@@ -16679,6 +16679,8 @@ mod tests {
                 offline_reset: None,
                 offline_native,
                 remote_offline_operations: Vec::new(),
+                gc_park_wait_millis: 60_000,
+                gc_park_retries: 3,
             })])
         };
         let contract = InstalledExternalExecutionBinding::test_fixture().backend_contract();
