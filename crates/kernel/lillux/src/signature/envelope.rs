@@ -137,6 +137,37 @@ pub fn sign_field(
     )
 }
 
+/// The message a line's signature covers: the digest of the payload for
+/// `domain`. Verifiers that hold a key of their own type verify this message
+/// with it; [`verify_field`] does so for an Ed25519 key.
+pub fn signed_message(
+    domain: LineDomain,
+    signed_at: &str,
+    content_hash: &str,
+    fingerprint: &str,
+) -> String {
+    digest(&payload(
+        domain,
+        signed_at,
+        content_hash,
+        fingerprint,
+        ED25519_TAG,
+    ))
+}
+
+/// The base64 signature bytes of an Ed25519 signature field, refusing an
+/// unknown algorithm tag and a field with no tag.
+pub fn ed25519_field_base64(field: &str) -> Result<&str, EnvelopeRefusal> {
+    let (tag, encoded) = field.split_once('.').ok_or(EnvelopeRefusal::Malformed)?;
+    if tag == ED25519_TAG {
+        Ok(encoded)
+    } else {
+        Err(EnvelopeRefusal::UnknownAlgorithm {
+            tag: tag.to_owned(),
+        })
+    }
+}
+
 /// Verify a signature field against the payload the verifier builds for
 /// `domain`. Dispatches on the tag, not on the field's length.
 pub fn verify_field(

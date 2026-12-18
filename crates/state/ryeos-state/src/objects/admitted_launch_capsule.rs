@@ -1080,14 +1080,18 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| anyhow::anyhow!("BundleExecutor signed manifest header is malformed"))?;
         let expected_manifest_body =
             format!("ryeos:bundle-executor-manifest\n{executor_manifest_hash}\n");
+        let signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&header.signature_b64).map_err(
+                |refusal| anyhow::anyhow!("signed manifest signature refused: {}", refusal.code()),
+            )?;
         let signature = base64::engine::general_purpose::STANDARD
-            .decode(&header.signature_b64)
+            .decode(signature_base64)
             .context("decode BundleExecutor signed manifest signature")?;
         if manifest_body != expected_manifest_body
             || header.signer_fingerprint != executor_manifest_signer
             || header.content_hash != lillux::signature::content_hash(manifest_body)
             || signature.len() != 64
-            || base64::engine::general_purpose::STANDARD.encode(&signature) != header.signature_b64
+            || base64::engine::general_purpose::STANDARD.encode(&signature) != signature_base64
         {
             anyhow::bail!("BundleExecutor signed manifest ref contradicts its manifest identity");
         }
@@ -1162,8 +1166,13 @@ impl BundleExecutorMemberSourceProofV1 {
             .ok_or_else(|| {
                 anyhow::anyhow!("BundleExecutor ItemSource sidecar header is malformed")
             })?;
+        let sidecar_signature_base64 =
+            lillux::signature::envelope::ed25519_field_base64(&sidecar_header.signature_b64)
+                .map_err(|refusal| {
+                    anyhow::anyhow!("sidecar signature refused: {}", refusal.code())
+                })?;
         let sidecar_signature = base64::engine::general_purpose::STANDARD
-            .decode(&sidecar_header.signature_b64)
+            .decode(sidecar_signature_base64)
             .context("decode BundleExecutor ItemSource sidecar signature")?;
         let canonical_item_source = std::str::from_utf8(&item_source)?;
         if sidecar_body != canonical_item_source
@@ -1171,7 +1180,7 @@ impl BundleExecutorMemberSourceProofV1 {
             || sidecar_header.content_hash != lillux::signature::content_hash(sidecar_body)
             || sidecar_signature.len() != 64
             || base64::engine::general_purpose::STANDARD.encode(&sidecar_signature)
-                != sidecar_header.signature_b64
+                != sidecar_signature_base64
         {
             anyhow::bail!("BundleExecutor ItemSource sidecar contradicts retained source identity");
         }

@@ -551,6 +551,29 @@ pub fn verified_leading_body<'a>(
     Ok(body)
 }
 
+/// Verify a signature line's field under `domain`: the payload is built from
+/// the line's signed time, content hash and signer fingerprint, so a line
+/// signed for another kind of document, or with any field changed, is refused.
+/// Comparing `content_hash` with the body is the caller's step.
+pub fn verify_line_signature(
+    domain: envelope::LineDomain,
+    signed_at: &str,
+    content_hash: &str,
+    signer_fingerprint: &str,
+    signature_field: &str,
+    verifying_key: &VerifyingKey,
+) -> bool {
+    envelope::verify_field(
+        verifying_key,
+        domain,
+        signed_at,
+        content_hash,
+        signer_fingerprint,
+        signature_field,
+    )
+    .is_ok()
+}
+
 /// [`check_signature`] as a yes or no.
 pub fn verify_signature(
     content_hash: &str,

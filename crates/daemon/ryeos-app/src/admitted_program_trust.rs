@@ -27,8 +27,11 @@ pub fn verify_admitted_signed_descriptor_document(
     let signer = trust_store.get(expected_signer).ok_or_else(|| {
         anyhow!("admitted descriptor signer is no longer trusted: {expected_signer}")
     })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {

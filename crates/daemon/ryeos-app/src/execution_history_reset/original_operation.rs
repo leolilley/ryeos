@@ -119,6 +119,8 @@ pub(super) fn require_own_operation_file(
     let header = header.context("staged reset operation is unsigned")?;
     ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
@@ -404,6 +406,8 @@ impl OriginalOperation {
         let header = header.context("original reset operation is unsigned")?;
         ensure!(
             lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Evidence,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,

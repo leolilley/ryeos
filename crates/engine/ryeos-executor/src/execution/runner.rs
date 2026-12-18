@@ -6290,8 +6290,11 @@ fn recovered_direct_protocol(
         .node_trust_store
         .get(protocol_signer_fingerprint)
         .ok_or_else(|| anyhow::anyhow!("admitted direct protocol signer was revoked"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         protocol_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &protocol_signer.verifying_key,
     ) {

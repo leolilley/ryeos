@@ -3532,6 +3532,8 @@ where
     let header = header.context("scheduler retirement record is unsigned")?;
     ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Evidence,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

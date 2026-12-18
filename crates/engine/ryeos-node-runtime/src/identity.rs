@@ -989,10 +989,15 @@ fn load_grant_ignoring_revocation(
     if actual_hash != header.content_hash {
         bail!("tampered key file");
     }
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("authorized-key signature is not valid base64")?;
-    node_identity.verify_hash(&header.content_hash, &sig_bytes)?;
+    lillux::signature::envelope::verify_field(
+        node_identity.verifying_key(),
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|refusal| anyhow::anyhow!("authorized-key signature refused: {}", refusal.code()))?;
 
     let header: GrantBodyHeader = toml::from_str(&body)
         .map_err(|error| anyhow::anyhow!("invalid authorized-key grant body: {error}"))?;
@@ -1408,16 +1413,15 @@ pub fn verify_node_signed_toml_with_key(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("tampered record");
     }
-    let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("record signature is not valid base64")?;
-    PublicKey::from_ed25519(*node_key)
-        .context("node key refused")?
-        .verify(
-            header.content_hash.as_bytes(),
-            &KeySignature::from_bytes(&sig_bytes).context("signature verification failed")?,
-        )
-        .context("signature verification failed")?;
+    lillux::signature::envelope::verify_field(
+        node_key,
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|refusal| anyhow::anyhow!("signature verification failed: {}", refusal.code()))?;
     Ok(body.to_string())
 }
 

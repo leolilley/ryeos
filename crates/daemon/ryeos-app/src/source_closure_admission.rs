@@ -1518,6 +1518,8 @@ composer: handler:ryeos/core/identity
         .context("temporary signature malformed")?;
         ensure!(
             lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,

@@ -49,6 +49,8 @@ pub(crate) fn verify_retained_signed_envelope(
     ensure!(
         lillux::sha256_hex(raw.as_bytes()) == body_hash
             && lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,

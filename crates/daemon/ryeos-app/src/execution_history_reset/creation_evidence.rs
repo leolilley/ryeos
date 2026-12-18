@@ -409,6 +409,7 @@ fn verify_inspection_record<T: for<'de> Deserialize<'de> + Serialize>(
     );
     let raw = std::str::from_utf8(bytes)?;
     let body = lillux::signature::verified_leading_body(
+        lillux::signature::envelope::LineDomain::Evidence,
         raw,
         "#",
         None,

@@ -512,6 +512,8 @@ mod tests {
         assert_eq!(body, expected_body);
         let header = header.expect("node-signed output manifest has a signature header");
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

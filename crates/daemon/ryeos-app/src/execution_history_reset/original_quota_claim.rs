@@ -100,6 +100,8 @@ impl ClaimRecord {
         let header = header.context("offline quota claim is unsigned")?;
         ensure!(
             lillux::signature::is_valid_signature_for(
+                lillux::signature::envelope::LineDomain::Evidence,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,

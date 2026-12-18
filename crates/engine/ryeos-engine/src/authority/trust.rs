@@ -1489,7 +1489,14 @@ pub fn verify_node_signed_document(
             actual: actual_hash,
         });
     }
-    if !lillux::signature::verify_signature(&header.content_hash, &header.signature_b64, node_key) {
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+        node_key,
+    ) {
         return Err(EngineError::SignatureVerificationFailed {
             canonical_ref: String::new(),
             reason: "Ed25519 signature verification failed".into(),
@@ -1555,8 +1562,13 @@ pub fn verify_item_signature_with_hash(
     }
 
     // Step 3: Decode and verify the Ed25519 signature
+    let signature_base64 = lillux::signature::envelope::ed25519_field_base64(&header.signature_b64)
+        .map_err(|refusal| EngineError::SignatureVerificationFailed {
+            canonical_ref: String::new(),
+            reason: format!("signature field refused: {}", refusal.code()),
+        })?;
     let sig_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
+        .decode(signature_base64)
         .map_err(|e| EngineError::SignatureVerificationFailed {
             canonical_ref: String::new(),
             reason: format!("invalid base64 in signature: {e}"),
@@ -1586,7 +1598,16 @@ pub fn verify_item_signature_with_hash(
                     canonical_ref: String::new(),
                     reason: format!("signer key refused: {reason}"),
                 })?
-                .verify(header.content_hash.as_bytes(), &signature)
+                .verify(
+                    lillux::signature::envelope::signed_message(
+                        lillux::signature::envelope::LineDomain::Item,
+                        &header.timestamp,
+                        &header.content_hash,
+                        &header.signer_fingerprint,
+                    )
+                    .as_bytes(),
+                    &signature,
+                )
                 .map_err(|error| EngineError::SignatureVerificationFailed {
                     canonical_ref: String::new(),
                     reason: format!("Ed25519 signature verification failed: {}", error.code()),

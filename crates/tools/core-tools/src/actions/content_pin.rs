@@ -266,6 +266,8 @@ fn run_content_pin_prepared(
 
     let signature_is_current = existing_signature.as_ref().is_some_and(|header| {
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

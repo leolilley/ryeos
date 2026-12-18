@@ -392,6 +392,8 @@ pub fn verify_retained_signed_bundle_manifest_bytes(
     })?;
     if lillux::crypto::fingerprint(verifier) != expected_signer
         || !lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

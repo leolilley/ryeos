@@ -154,6 +154,8 @@ fn verify_managed_route(
         bail!("managed route marker is absent");
     }
     if !lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Document,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,
