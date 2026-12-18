@@ -35,6 +35,7 @@ mod respawn_taken_port_e2e;
 mod restart_replay_e2e;
 mod scheduler_e2e;
 mod scheduler_owner_identity_e2e;
+mod snapshot_outlasts_run_e2e;
 mod state_span_tree;
 mod state_store_integration;
 mod thread_projection_authority;
