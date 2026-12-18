@@ -28,6 +28,10 @@ pub fn cause_path(state_dir: &Path) -> PathBuf {
 }
 
 static PANIC_FILE: OnceLock<Mutex<File>> = OnceLock::new();
+/// The descriptor the fatal-signal recorder writes to: held here, open for the
+/// life of the process.
+#[cfg(unix)]
+static SIGNAL_FILE: OnceLock<File> = OnceLock::new();
 
 /// Start this incarnation's cause file and install the panic hook and the
 /// fatal-signal recorder. Call once, after the previous run's cause was read.
@@ -58,10 +62,9 @@ pub fn install(state_dir: &Path, started_at: &str) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::os::fd::AsRawFd;
-        lillux::fatal_signal::install(file_for_signals.as_raw_fd(), "")
+        let held = SIGNAL_FILE.get_or_init(|| file_for_signals).as_raw_fd();
+        lillux::fatal_signal::install(held, "")
             .map_err(|error| anyhow::anyhow!("install the fatal-signal recorder: {error}"))?;
-        // The descriptor stays open for the life of the process.
-        std::mem::forget(file_for_signals);
     }
     #[cfg(not(unix))]
     drop(file_for_signals);
