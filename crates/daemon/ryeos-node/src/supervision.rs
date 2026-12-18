@@ -433,6 +433,7 @@ pub fn provision_host_service(
     account: lillux::ControllerAccount,
     node_resources: lillux::NodeHostResources,
     bundle_publisher: Option<BundlePublisherDeclaration>,
+    restart_prevent_exit_statuses: Vec<u8>,
 ) -> Result<DesiredState> {
     lillux::require_administrator()?;
     node_resources
@@ -498,14 +499,23 @@ pub fn provision_host_service(
     daemon.require_owner(0)?;
     daemon.require_executable()?;
 
-    let process_scopes =
-        lillux::ProcessScopeConfiguration::provision_host_delegation(&association_name)
-            .map_err(anyhow::Error::msg)?;
+    // One manager for the association, read from its records or probed once
+    // when it has none; the publisher's delegation and provision go through
+    // the same one, and a publisher recorded under the other is refused.
+    let manager = lillux::host_service_manager_for(&association_name)?;
+    let process_scopes = lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+        manager,
+        &association_name,
+    )
+    .map_err(anyhow::Error::msg)?;
     let publisher_name = publisher_service_name(&association_name);
     let bundle_publisher_process_scopes = match &bundle_publisher {
         Some(_) => Some(
-            lillux::ProcessScopeConfiguration::provision_host_delegation(&publisher_name)
-                .map_err(anyhow::Error::msg)?,
+            lillux::ProcessScopeConfiguration::provision_host_service_delegation(
+                manager,
+                &publisher_name,
+            )
+            .map_err(anyhow::Error::msg)?,
         ),
         None => None,
     };
@@ -526,16 +536,33 @@ pub fn provision_host_service(
     };
     let node_existed = lillux::discover_host_service(&association_name)?.is_some();
     let launch = expected_native_launch(&binding);
-    lillux::provision_host_service(&association_name, &launch)?;
+    lillux::provision_host_service(
+        manager,
+        &association_name,
+        &launch,
+        &lillux::HostServicePolicy {
+            resources: node_resources.envelope(),
+            restart_prevent_exit_statuses,
+        },
+    )?;
     let installation = lillux::discover_host_service(&association_name)?
         .context("published host service disappeared")?;
     publish_service_state(&installation.state_directory, &binding)?;
     // The publisher association matches the binding just published: present
     // with exactly its derived launch, or absent.
     let publisher = match &binding.bundle_publisher {
-        Some(_) => {
-            lillux::provision_host_service(&publisher_name, &expected_publisher_launch(&binding))
-        }
+        // The publisher runs within the node's resource envelope and has no
+        // exit status that must not be restarted: a failed launch is retried
+        // as on runit.
+        Some(_) => lillux::provision_host_service(
+            manager,
+            &publisher_name,
+            &expected_publisher_launch(&binding),
+            &lillux::HostServicePolicy {
+                resources: node_resources.envelope(),
+                restart_prevent_exit_statuses: Vec::new(),
+            },
+        ),
         None => retire_recorded_association(&publisher_name),
     };
     if let Err(error) = publisher {

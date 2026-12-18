@@ -119,6 +119,11 @@ const LOCAL_COMMANDS: &[LocalCommandDescriptor] = &[
         category: "lifecycle",
     },
     LocalCommandDescriptor {
+        tokens: &["node", "authority-log", "check"],
+        summary: "Check the node's authority log against this client's pinned head, and pin the new head",
+        category: "lifecycle",
+    },
+    LocalCommandDescriptor {
         tokens: &["node", "offline-operation", "facts"],
         summary: "Print the node facts a signed offline-operation request is signed against; works with the daemon stopped; --remote reads a remote's through this node",
         category: "lifecycle",
@@ -489,6 +494,12 @@ pub async fn try_dispatch(
             run_node_doctor_command(&argv[2..], console)
                 .await
                 .map_err(map_local_err_with(APP_ROOT_FIX))?;
+            Ok(true)
+        }
+        ("node", Some("authority-log")) if argv.get(2).map(String::as_str) == Some("check") => {
+            crate::authority_log_check::run(&argv[3..], console)
+                .await
+                .map_err(map_local_err)?;
             Ok(true)
         }
         ("node", Some("offline-operation")) if argv.get(2).map(String::as_str) == Some("facts") => {
@@ -4166,6 +4177,7 @@ async fn run_node_doctor_command(argv: &[String], console: &crate::tty::Console)
 
     // Host-wide: native services of nodes whose app root is gone. Read-only
     // enumeration of administrator-owned records; nothing is retired here.
+    checks.push(host_service_manager_check(lillux::host_service_manager()));
     checks.push(host_services_check(ryeos_node::supervision::host_services()));
     // The node's own constrained publisher service, beside it, when declared.
     if let Some(row) = bundle_publisher_service_check(&config.app_root) {
@@ -6431,6 +6443,29 @@ fn vault_ceiling_row(
     )
 }
 
+/// The `host_service_manager` row: the native service manager host setup
+/// would use on this host, found by probing, or why there is none.
+fn host_service_manager_check(
+    probed: std::result::Result<lillux::HostServiceProbe, lillux::HostServiceManagerRefusal>,
+) -> ryeos_core_tools::actions::doctor::CheckResult {
+    use ryeos_core_tools::actions::doctor::{OK, WARN};
+    match probed {
+        Ok(probe) => check(
+            "host_service_manager",
+            OK,
+            serde_json::json!({ "manager": probe.manager.as_str(), "reason": probe.reason }),
+        ),
+        Err(refusal) => check(
+            "host_service_manager",
+            WARN,
+            serde_json::json!({
+                "error": refusal.to_string(),
+                "note": "host setup cannot place a native host service on this host",
+            }),
+        ),
+    }
+}
+
 /// Build a check row in core-tools doctor vocabulary (its constructor is
 /// module-private; the fields are the contract).
 /// The `host_services` row: WARN when a ryeos node service records an app
@@ -7536,7 +7571,7 @@ const SUPPORTED_DISTROS: &str = "Debian 13 or newer, Ubuntu 26.04, Ubuntu 24.04 
     kernel, Fedora, Arch and Void";
 
 /// A node whose host class needs process scopes runs under a host service, and
-/// only runit has an adapter: refuse where that service is about to be used.
+/// only runit and systemd have an adapter: refuse where that service is about to be used.
 fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<()> {
     let init = lillux::host_floor::init_system();
     if init.has_host_service_adapter() {
@@ -7555,8 +7590,8 @@ fn require_host_service_adapter_for_node(app_root: &std::path::Path) -> Result<(
 fn host_service_init_unsupported(init: lillux::host_floor::InitSystem) -> anyhow::Error {
     anyhow::anyhow!(
         "host_service_init_unsupported: this host's init system ({}) has no host-service adapter; \
-         only runit has one; fix: run the node on a runit host (there is no systemd adapter in \
-         this release), or inside a container initialize with `--host-class hosted`",
+         only runit and systemd have one; fix: run the node on a runit or systemd host, or \
+         inside a container initialize with `--host-class hosted`",
         init.name()
     )
 }
@@ -9412,6 +9447,26 @@ mod tests {
             activated: true,
             log_directory: Ok(()),
         })
+    }
+
+    #[test]
+    fn doctor_names_the_probed_service_manager_or_why_none() {
+        use ryeos_core_tools::actions::doctor::{OK, WARN};
+        let systemd = host_service_manager_check(Ok(lillux::HostServiceProbe {
+            manager: lillux::HostServiceManager::Systemd,
+            reason: "systemd is PID 1".to_owned(),
+        }));
+        assert_eq!(systemd.status, OK);
+        assert_eq!(systemd.detail["manager"], "systemd");
+        let refused =
+            host_service_manager_check(Err(lillux::HostServiceManagerRefusal::Unsupported));
+        assert_eq!(refused.status, WARN);
+        assert!(
+            refused.detail["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("host_service_manager_unsupported")
+        );
     }
 
     #[test]
