@@ -484,9 +484,15 @@ struct RemoteNode {
 impl RemoteNode {
     /// Starts a remote node for `scenario` and waits until it is serving.
     fn start(scenario: &str) -> Self {
+        // The server's name inside this test binary: the module path without the
+        // binary's own name, then the function.
+        let server_test = match module_path!().split_once("::") {
+            Some((_, module)) => format!("{module}::remote_node_server"),
+            None => "remote_node_server".to_string(),
+        };
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
-                "remote_node_server",
+                server_test.as_str(),
                 "--exact",
                 "--nocapture",
                 "--test-threads=1",

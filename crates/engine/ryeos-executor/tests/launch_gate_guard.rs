@@ -172,7 +172,7 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     (
         "crates/daemon/ryeos-app/src/launch_authority.rs",
         "LaunchInputs::for_launch(",
-        1,
+        2,
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
@@ -197,7 +197,7 @@ const GATE_CALLS: &[(&str, &str, usize)] = &[
     (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
         "judge_launch(",
-        1,
+        2,
     ),
 ];
 

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 const LIST_CAP: &str = "ryeos.execute.service.identity/grants/list";
 const SERVICE_ITEM: &str =
-    include_str!("../../../../bundles/core/.ryeos/services/identity/grants/list.yaml");
+    include_str!("../../../../../bundles/core/.ryeos/services/identity/grants/list.yaml");
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
