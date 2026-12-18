@@ -1832,6 +1832,28 @@ impl DaemonHarness {
     /// This split enables the caller to perform actions (e.g. kill
     /// an orphaned subprocess) between daemon death and respawn, so
     /// the new daemon's reconciler sees the correct process state.
+    /// Send `signal` to the daemon child and wait for it to end, returning how
+    /// it ended. For a test that needs the daemon to die by a signal its own
+    /// handler can record, not SIGKILL.
+    #[cfg(unix)]
+    pub async fn end_daemon_by_signal(
+        &mut self,
+        signal: i32,
+    ) -> anyhow::Result<std::process::ExitStatus> {
+        let pid = self
+            .child
+            .id()
+            .context("the daemon child has no process id")?;
+        // SAFETY: a plain kill(2) of the daemon child this harness spawned.
+        let sent = unsafe { libc::kill(pid as libc::pid_t, signal) };
+        anyhow::ensure!(sent == 0, "kill({pid}, {signal}) failed");
+        let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .context("the daemon did not end within 10s of the signal")??;
+        let _ = std::fs::remove_file(&self.uds_path);
+        Ok(status)
+    }
+
     pub async fn kill_daemon(&mut self) -> anyhow::Result<()> {
         self.child
             .start_kill()

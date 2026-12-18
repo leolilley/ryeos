@@ -35,7 +35,6 @@ mod standalone_authority;
 #[cfg(feature = "scheduling")]
 mod standalone_scheduler;
 mod startup;
-mod stop_cause_plant;
 
 const STARTUP_FAILURE_REPORTING_GRACE: Duration = Duration::from_secs(30);
 /// Stack of the thread that runs native shutdown and settlement. Fixed by
@@ -4593,7 +4592,6 @@ async fn run(
                         ) {
                             tracing::warn!(error = %format!("{error:#}"), "failed to start the stop-cause recorder");
                         }
-                        stop_cause_plant::plant_if_selected();
                     }
                     Err(JournalError::Integrity(error)) => {
                         return Err(error).context(
