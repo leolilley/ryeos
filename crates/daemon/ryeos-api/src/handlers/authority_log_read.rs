@@ -1,0 +1,126 @@
+//! `authority-log.read`: the node's authority log from a pinned sequence.
+//!
+//! Every caller that holds the read gets the signed head and every envelope
+//! from `from` (or the first kept one) to the head, so it can check its pin.
+//! A body is shown only where the one check admits the caller's grant for
+//! this service's capability at the ownership of one of the entry's parties
+//! (its actor or its subject): an entry at scope own reaches the bodies of
+//! acts the caller's own identity took part in, scope any reaches every body.
+//! A body the retention window removed is shown to no one.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::handler_context::HandlerContext;
+use crate::handler_error::{HandlerError, HandlerResult};
+use crate::registry::ServiceDescriptor;
+use ryeos_app::handler_error::typed_refusal;
+use ryeos_app::state::AppState;
+use ryeos_executor::executor::ServiceAvailability;
+use ryeos_node_runtime::authority_log::{AuthorityLog, BodyRead};
+use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::grant_check::{Owner, Target};
+
+/// The schema every answer of this read carries.
+pub const SCHEMA: &str = "ryeos.read.authority-log/v1";
+/// The capability this read requires, and the one a body read is judged for
+/// at each party's ownership.
+pub const CAPABILITY: &str = "ryeos.execute.service.authority-log/read";
+/// The most envelopes one answer carries.
+const MAX_LIMIT: usize = 1000;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    /// The first sequence wanted: the caller's pinned sequence. Default 1.
+    #[serde(default)]
+    pub from: Option<u64>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+fn internal(error: impl std::fmt::Display) -> HandlerError {
+    HandlerError::Internal(format!("{error:#}"))
+}
+
+/// Whether the caller's grant admits a body read at `party`'s ownership.
+fn reaches(ctx: &HandlerContext, party: &ryeos_state::principal_id::PrincipalId) -> bool {
+    crate::routes::caller_check::check_caller(
+        &Authorizer::new(),
+        ctx.caller_grant.as_ref(),
+        &ctx.scopes,
+        &AuthorizationPolicy::require(CAPABILITY),
+        &Target {
+            owner: Owner::Known(party.clone()),
+            resource: None,
+        },
+    )
+    .is_ok()
+}
+
+pub async fn handle(
+    req: Request,
+    ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> HandlerResult<Value> {
+    ctx.require_verified()?;
+    let limit = req.limit.unwrap_or(MAX_LIMIT);
+    if limit == 0 || limit > MAX_LIMIT {
+        return Err(typed_refusal(
+            "authority_log_limit_out_of_range",
+            400,
+            format!("limit must be between 1 and {MAX_LIMIT}"),
+        ));
+    }
+    let from = req.from.unwrap_or(1);
+    tokio::task::spawn_blocking(move || {
+        let log = AuthorityLog::open_read(&state.config.app_root, state.identity.verifying_key())
+            .map_err(internal)?;
+        let Some(fetched) = log.fetch_from(from) else {
+            return Err(typed_refusal(
+                "authority_log_unsigned",
+                503,
+                "this node's authority log has no signed head",
+            ));
+        };
+        let more = fetched.envelopes.len() > limit;
+        let mut entries = Vec::new();
+        for envelope in fetched.envelopes.iter().take(limit) {
+            let entry = log
+                .entries()
+                .iter()
+                .find(|entry| entry.envelope.seq == envelope.seq);
+            let body = match entry.map(|entry| {
+                entry.read_body(|parties| parties.iter().any(|party| reaches(&ctx, party)))
+            }) {
+                Some(BodyRead::Body(body)) => json!({"state": "shown", "body": body}),
+                Some(BodyRead::Refused) => json!({"state": "withheld"}),
+                Some(BodyRead::NotRetained) | None => json!({"state": "not_retained"}),
+            };
+            entries.push(json!({"envelope": envelope, "body": body}));
+        }
+        Ok(json!({
+            "schema": SCHEMA,
+            "head": fetched.head,
+            "checkpoint": fetched.checkpoint,
+            "entries": entries,
+            "more": more,
+        }))
+    })
+    .await
+    .map_err(|error| HandlerError::Internal(format!("authority log read task failed: {error}")))?
+}
+
+pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
+    service_ref: "service:authority-log/read",
+    endpoint: "authority-log.read",
+    availability: ServiceAvailability::Both,
+    handler: |params, ctx, _proof, state| {
+        Box::pin(async move {
+            let req: Request = crate::handler_error::parse_request(params)?;
+            handle(req, ctx, state).await.map_err(Into::into)
+        })
+    },
+};
