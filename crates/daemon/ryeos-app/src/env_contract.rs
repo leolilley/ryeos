@@ -140,6 +140,48 @@ pub fn reach_child_lineage_crash_cut() {
     }
 }
 
+/// Test-only crash-cut selector for the removal of a pending-transition file:
+/// the boundary after the file is moved to its quarantine name and before the
+/// quarantine is unlinked. Read in-process by the daemon itself; never
+/// forwarded into any spawned child environment and absent from production
+/// builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const PENDING_REMOVAL_TEST_CUT_ENV: &str = "RYEOS_PENDING_REMOVAL_TEST_CUT";
+
+/// The one boundary [`PENDING_REMOVAL_TEST_CUT_ENV`] selects.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const PENDING_REMOVAL_CUT_BOUNDARY: &str = "moved_before_unlink";
+
+/// Register the conditional-removal hook that parks a pending-transition
+/// file's removal between its quarantine move and its unlink when the
+/// qualification environment selects that boundary, after announcing it on
+/// stderr. The harness SIGKILLs the daemon there. Only a file named like a
+/// chain's pending transition (`<thread id>.json`) is selected, once.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn install_pending_removal_cut() {
+    lillux::secure_fs::install_conditional_removal_hook(pending_removal_cut);
+}
+
+#[cfg(feature = "crash-qualification-test-support")]
+fn pending_removal_cut(source: &std::ffi::OsStr, _quarantine: &std::ffi::OsStr) {
+    let selected = std::env::var_os(PENDING_REMOVAL_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(PENDING_REMOVAL_CUT_BOUNDARY)) {
+        return;
+    }
+    let Some(name) = source.to_str() else {
+        return;
+    };
+    if !(name.starts_with("T-") && name.ends_with(".json")) {
+        return;
+    }
+    eprintln!(
+        "{TEST_CRASH_CUT_REACHED_PREFIX}pending_removal:{PENDING_REMOVAL_CUT_BOUNDARY}:{name}"
+    );
+    loop {
+        std::thread::park();
+    }
+}
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -712,6 +754,7 @@ mod tests {
                 (DETACHED_BIRTH_TEST_CUT_ENV, "sealed_unborn"),
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
                 (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
+                (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
             ]))
             .unwrap()
             .build();
@@ -721,6 +764,7 @@ mod tests {
         assert!(!map.contains_key(DETACHED_BIRTH_TEST_CUT_ENV));
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
         assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
+        assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
     }
 
     #[test]
