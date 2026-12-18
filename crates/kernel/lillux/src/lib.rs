@@ -31,6 +31,7 @@ pub mod network;
 pub mod pinned_tree;
 pub mod platform;
 pub mod process_control;
+mod procfs;
 pub mod progress;
 /// Test support only: a spawn path without the fork barrier.
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
@@ -110,11 +111,12 @@ pub use cas::{
 pub use guest_account::{GuestRuntimeAccount, effective_uid};
 pub use host_service::{
     HostServiceAssociation, HostServiceController, HostServiceInstallation, HostServiceLaunch,
-    HostServiceLogDirectoryRefused, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
+    HostServiceLogDirectoryRefused, HostServiceManager, HostServiceManagerRefusal,
+    HostServicePolicy, HostServiceProbe, LogRootAdmission, MAXIMUM_CONTROLLER_OOM_SCORE_ADJ,
     MINIMUM_CONTROLLER_OOM_SCORE_ADJ, NodeHostResources, NodeHostResourcesRefusal,
-    discover_host_service, exec_install_transaction, host_log_root_admission, list_host_services,
-    provision_host_service, retire_host_service, run_as_administrator,
-    validate_install_transaction,
+    discover_host_service, exec_install_transaction, host_log_root_admission, host_service_manager,
+    host_service_manager_for, list_host_services, provision_host_service, retire_host_service,
+    run_as_administrator, validate_install_transaction,
 };
 pub use json::deserialize_json_str_stack_safe;
 pub use local_ipc::{

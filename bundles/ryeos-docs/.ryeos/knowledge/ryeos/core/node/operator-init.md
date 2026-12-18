@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:137b2921194e951328b09eee78a59a46cea32813a262c319ab245da3385b8d65:Fxq0RMEXHp/hZSqh89AnA98jPmED52JuRySWzB+lJKubhHMVAptrxhD41XywWHvYOdgnDFOuqtlLwRhsqQfqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T10:42:36Z:430403fb6a9992c9b350ec36f2d994fc51536bd10505003dcf3c515c17a8bb8a:XR5X8LHp+aSvVCsxQzjE6R9loiSZ1BqSI3uQG8f7aVGD7NRlt1AKs7UVRdtYYoxEmZQYlb1p3kPTjJcus0xtDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]
@@ -254,6 +254,23 @@ release installer's default `/usr/local`, or the distribution package) for a
 node that runs this way. Afterwards `ryeos start`, `stop` and `status` go
 through the service. `ryeos node host retire --confirm` removes the association
 again; the node must be stopped first.
+
+Host setup probes the host's service manager and prints which one it uses and
+why. runit is used when a root-owned `runsvdir` supervises
+`/etc/runit/runsvdir/default`, even on a host whose PID 1 is systemd. Otherwise
+systemd is used when it is PID 1. A host with neither is refused
+(`host_service_manager_unsupported`). Under systemd, setup
+writes an administrator-owned unit that is never enabled, so nothing starts the
+node at boot until `ryeos start`. It also writes one polkit rule that lets only
+your account run `start`, `stop` and `kill` on that unit. Setup is refused when
+polkit is missing or too old to read `rules.d` rules
+(`host_service_control_unavailable`), and when systemd is older than 254
+(`systemd_delegate_subgroup_unsupported`; Debian 12 ships 252). The node's
+memory and task ceilings sit on the unit's delegated cgroup. Stopping the
+service signals only the daemon: jobs still running are ended by the next
+start's recovery, as under runit. Because of that, systemd logs a "left-over
+process" warning for the unit on that start, which is expected. The service's
+log lines go to the journal (`journalctl -u ryeos-<digest>.service`).
 
 ## What init does not do
 
