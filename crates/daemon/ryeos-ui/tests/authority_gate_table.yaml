@@ -652,12 +652,6 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_list.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/credential_profiles.rs
   function: abandon_login
   term: ctx.require_owner(
