@@ -12,7 +12,6 @@ mod pinned_consumer_head_gate;
 mod pinned_validation;
 mod project_mint_judgement;
 mod project_snapshot_status;
-mod provider_setup_composition;
 mod staged_install_docs;
 mod thread_live_input_channel;
 mod thread_retained_result_projection;
