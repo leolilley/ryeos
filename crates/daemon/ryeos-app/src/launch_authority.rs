@@ -524,6 +524,56 @@ pub fn issuer_key_identity(
     }
 }
 
+/// Admit `capabilities` for a launch acting for `acting_principal` by the one
+/// check of its live grant, judged at the owner the launch runs as (the stamp
+/// of the first recorded thread of `threads`, else the acting identity), with
+/// the live request's facts when `handler_context` came from a signed
+/// request. Unlike [`LaunchInputs::for_launch`], every capability given is
+/// judged: none is set aside as a runtime-minted name. A route invoker holds
+/// no grant: its launched item was judged at its route, and anything more is
+/// judged against `route_capabilities`, the capability list its signed route
+/// sealed, by the one check over that list.
+pub fn admit_launch_capabilities(
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&crate::handler_context::HandlerContext>,
+    threads: &[&str],
+    capabilities: &[String],
+    route_capabilities: &[String],
+) -> Result<(), LaunchRefusal> {
+    if is_route_invoker_principal(acting_principal) {
+        return judge_route_capabilities(acting_principal, capabilities, route_capabilities);
+    }
+    let mut inputs =
+        LaunchInputs::for_launch(state, acting_principal, handler_context, None, &[], threads);
+    inputs.capabilities = capabilities.to_vec();
+    admit_launch(state, &inputs)
+}
+
+/// Judge `capabilities` for a route invoker against the capability list its
+/// signed route sealed.
+fn judge_route_capabilities(
+    acting_principal: &str,
+    capabilities: &[String],
+    route_capabilities: &[String],
+) -> Result<(), LaunchRefusal> {
+    let sealed = ryeos_runtime::grant_check::ThreadCaps::from_minted(route_capabilities);
+    let authorizer = Authorizer::new();
+    for capability in capabilities {
+        authorizer
+            .check_thread(&sealed, &AuthorizationPolicy::require(capability))
+            .map_err(|refusal| {
+                LaunchRefusal::refused(
+                    "capability_missing",
+                    format!(
+                        "the route of `{acting_principal}` does not carry `{capability}`: {refusal}"
+                    ),
+                )
+            })?;
+    }
+    Ok(())
+}
+
 /// Admit a process a running job starts through its callback capability (a
 /// dedicated session worker, a local model worker stream) by the one check.
 /// The key judged is the one the job acts for, read from the job's own

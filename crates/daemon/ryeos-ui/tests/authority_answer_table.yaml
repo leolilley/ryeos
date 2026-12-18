@@ -4712,13 +4712,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: refuse:local_operator_required
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: refuse:local_operator_required
+    g05_second_key: refuse:local_operator_required
+    g06_remote_principal: refuse:local_operator_required
+    g07_remote_node: refuse:local_operator_required
+    g08_class: refuse:local_operator_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4796,13 +4796,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4816,9 +4816,10 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-10
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability before the handler runs; the input is an opening selection and placement this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: projects/resolve
   gap: no-caps
@@ -7350,128 +7351,45 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/projects/forget
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/projects/list
-  gap: no-caps
-  today:
-    g01_full: admit
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  after:
-    g01_full: admit
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-- kind: service
-  id: ui/projects/resolve
-  gap: no-caps
-  today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-- kind: service
-  id: ui/ryeos-ui/config/get
-  gap: no-caps
-  today:
-    g01_full: admit
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  after:
-    g01_full: admit
-    g02_exact: refuse:missing_required_capability
-    g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
-    g09_lapsed: refuse:grant_expired
-    g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
-- kind: service
-  id: ui/ryeos-ui/config/update
   gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7485,32 +7403,117 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a UI config of the caller made or written for the caller: scope own makes the caller its owner, so every shape holding the capability takes the full grant''s answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet'
-  changes_with: unassigned
+  differs: false
+  why: ''
+  changes_with: ''
 - kind: service
-  id: ui/ryeos-ui/coverage/wording
-  gap: no-caps
+  id: ui/projects/resolve
+  gap: none
+  today:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:method_invalid_arg
+    g02_exact: stopped:method_invalid_arg
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
+- kind: service
+  id: ui/ryeos-ui/config/get
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: ''
+  changes_with: ''
+- kind: service
+  id: ui/ryeos-ui/config/update
+  gap: none
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: false
+  why: 'a UI config of the caller made or written for the caller: scope own makes the caller its owner, so every shape holding the capability takes the full grant''s answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet'
+  changes_with: unassigned
+- kind: service
+  id: ui/ryeos-ui/coverage/wording
+  gap: none
+  today:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: admit
+    g02_exact: admit
+    g03_none: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7518,27 +7521,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/dimension/get
-  gap: no-caps
+  gap: none
   today:
     g01_full: refuse:service_refused/compiled_browser_ui_dispatch_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:service_refused/compiled_browser_ui_dispatch_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7546,111 +7549,117 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/execution/occurrence
-  gap: no-caps
+  gap: none
+  params:
+    occurrence_id: answer-table
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:conflict
+    g02_exact: stopped:conflict
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:conflict
+    g05_second_key: stopped:conflict
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:conflict
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:conflict
+    g02_exact: stopped:conflict
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:conflict
+    g05_second_key: stopped:conflict
+    g06_remote_principal: stopped:conflict
+    g07_remote_node: stopped:conflict
+    g08_class: stopped:conflict
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
+  changes_with: AR-19a
+  not_reached: the gate judges the capability and the named thread's owner; the input names an occurrence id the planted thread does not hold, so every caller the gate admits stops at the handler's occurrence lookup (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/comparison
-  gap: no-caps
+  gap: none
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/definition
-  gap: no-caps
+  gap: none
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: stopped:request_field_missing
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/execution
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7658,27 +7667,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/field/project
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7686,27 +7695,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/field/runs
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7714,111 +7723,114 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/files/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/files/read
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/files/tree
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/gc/status
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7826,55 +7838,56 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/item/inspect
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a canonical item ref this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/node/activity
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7882,27 +7895,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/node/capabilities/wording
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7913,24 +7926,24 @@ rows:
   gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7938,27 +7951,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/node/usage
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -7994,55 +8007,56 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/projects/forget
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/projects/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8050,55 +8064,56 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/projects/resolve
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/recent/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8106,55 +8121,56 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/recent/touch
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/remotes/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8162,27 +8178,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/remotes/probe
-  gap: no-caps
+  gap: none
   today:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:service_refused/compiled_ui_attachment_required
-    g02_exact: refuse:missing_required_capability
+    g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8190,44 +8206,45 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/schedules/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: 'no caller check in the handler past the service gate, which judges the item''s capability (and, where the item names one, its owner) before the handler runs; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: ui/ryeos-ui/surfaces/resume
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8241,105 +8258,114 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
+  not_reached: the gate judges the capability and the caller's own threads; the input needs a canonical creation request id and a saved surface this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/thread/inspect
-  gap: no-caps
+  gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
+  changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/timeline/raw
-  gap: no-caps
+  gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
+    from_chain_seq: 1
+    to_chain_seq: 1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
+  changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/timeline/thread
-  gap: no-caps
+  gap: none
+  params:
+    chain_root_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
+  changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/view-sets/resume
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8353,21 +8379,22 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
+  not_reached: the gate judges the capability and the caller's own threads; the input needs a canonical creation request id and a saved view set this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/work/acknowledge
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -8381,32 +8408,33 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: a work item belongs to an identity, but the full grant stops at its answer before any work item is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
+  not_reached: the gate judges the capability and the caller's own threads; the input names an attention item this table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/work/approval-history
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8414,27 +8442,27 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/work/attention
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
@@ -8442,55 +8470,57 @@ rows:
   changes_with: ''
 - kind: service
   id: ui/ryeos-ui/work/candidate
-  gap: no-caps
+  gap: none
+  params:
+    thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
-    g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
-    g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g01_full: admit
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: a holder at scope any reaches every identity's thread; the remote principal and remote node shapes still answer not_found, their forwarded reads not yet judged by the gate's scope
+  changes_with: AR-19a
 - kind: service
   id: ui/ryeos-ui/work/list
-  gap: no-caps
+  gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: refuse:missing_required_capability
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false

@@ -235,6 +235,8 @@ pub struct ThreadReader {
     /// A source a project-authored view or Surface declared reads threads of
     /// its seat's own project and nothing else.
     project_authored_source: bool,
+    /// The read was admitted at scope any: it reaches threads of every owner.
+    every_owner: bool,
 }
 
 impl ThreadReader {
@@ -251,6 +253,16 @@ impl ThreadReader {
             key,
             seat_project: SeatProjectState::Projectless,
             project_authored_source: false,
+            every_owner: false,
+        }
+    }
+
+    /// [`Self::for_signed_key`] for a read the service gate admitted at scope
+    /// any: it reads threads of every owner while its key is active.
+    pub fn for_signed_key_at_scope_any(fingerprint: &str) -> Self {
+        Self {
+            every_owner: true,
+            ..Self::for_signed_key(fingerprint)
         }
     }
 
@@ -267,6 +279,7 @@ impl ThreadReader {
             key: key.to_owned(),
             seat_project: SeatProjectState::from_sealed(bound_to_checkout, signer_project),
             project_authored_source,
+            every_owner: false,
         }
     }
 
@@ -284,12 +297,15 @@ impl ThreadReader {
     /// Everything this reader's judgement depends on, as canonical text, so a
     /// cursor or revision can be bound to the reader it was issued to.
     pub fn judgement_text(&self) -> String {
-        serde_json::json!({
+        let mut text = serde_json::json!({
             "key": self.key,
             "seat_project": self.seat_project,
             "project_authored_source": self.project_authored_source,
-        })
-        .to_string()
+        });
+        if self.every_owner {
+            text["every_owner"] = serde_json::Value::Bool(true);
+        }
+        text.to_string()
     }
 
     /// Whether this reader may read `subject`, judged against `trust` (the
@@ -300,6 +316,9 @@ impl ThreadReader {
         let Ok(reader) = trust.owner_for(&self.key) else {
             return false;
         };
+        if self.every_owner {
+            return true;
+        }
         // The identity the thread was stamped with at its birth, never the
         // key that launched it.
         let owns = subject.owner.as_ref() == Some(&reader.principal);

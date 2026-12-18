@@ -397,6 +397,14 @@ A caller without the diagnostics capability no longer receives node text in an e
 How long a published index stays valid is now `index_validity_secs` in the node's signed `publication` policy (schema 2, required; the shipped profiles set 259200, three days). The node refuses a policy that lacks the field or sets it outside its bounds. A node whose signed policy is still schema 1 does not load: re-run init, or add the field and re-sign the policy.
 
 
+## A launch's binding, runtime and evidence capabilities are judged by the caller's live grant
+
+What a launch needs beyond its item (each ref binding's execute capability, the capabilities a runtime declares in `required_caps`, a method target's execute capability, each evidence attachment's bundle-event scan capability) is now judged by the one check of the acting key's live grant, at the owner the launch runs as, on every path including recovery and continuation. Before, these were matched against the request's scope list, so a withdrawn grant, an expired one or an entry whose condition is unmet could still pass them. A refused runtime capability still answers `insufficient_caps` (403); its message now names the check's refusal code instead of listing the caller's scopes. A refused binding still answers `ref_binding_unauthorized` with the binding's name. A forwarded schedule's forwarding node is judged the same way at each fire for the forwarded-operator attestation capability (`forwarding_attestation_not_covered` when it no longer holds it). A route invoker holds no grant: these capabilities are judged against the capability list its signed route seals, so a route can no longer launch with a binding, runtime or evidence capability it does not list. `scheduler.reauthorize` judges each capability a schedule carries by the one check of the registrant key's live grant at the schedule's owner, as a fire does, and still answers `schedule_reauthorize_not_covered` with the uncovered capabilities.
+
+## Seat services refuse a project path that is not canonical
+
+A signed direct call to a UI seat service that names a project by path (such as `ui/ryeos-ui/files/list` and `ui/ryeos-ui/files/tree`) must name the checkout's canonical path. A path that resolves elsewhere, such as one through a symlink, is now refused with code `project_path_not_canonical` (400) instead of being followed. Callers that pass the path `ryeos` registered, or the path `realpath` prints, are unaffected.
+
 ## Cuts
 
 ### clean-cut

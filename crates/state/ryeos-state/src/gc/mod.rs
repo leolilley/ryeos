@@ -205,6 +205,9 @@ mod params_tests {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GcResult {
+    /// Live persistent sessions parked for this pass, sorted by id.
+    #[serde(default)]
+    pub parked_sessions: Vec<String>,
     pub roots_walked: usize,
     pub reachable_objects: usize,
     pub reachable_blobs: usize,

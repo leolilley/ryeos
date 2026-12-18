@@ -11,11 +11,15 @@ const SITES: &[&str] = &[
     "bin/daemon/src/uds/server/dedicated_sessions.rs",
     "bin/daemon/src/uds/server/workload_client.rs",
     "daemon/ryeos-app/src/bundle_event_service.rs",
+    // A route invoker's capability list, sealed by its signed route.
+    "daemon/ryeos-app/src/launch_authority.rs",
     "daemon/ryeos-app/src/runtime_item_author_service.rs",
     "daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
     "daemon/ryeos-app/src/runtime_vault_service.rs",
     "engine/ryeos-executor/src/execution/runtime_dispatch.rs",
     "engine/ryeos-executor/src/execution/spawn_follow_child.rs",
+    // A stored delegation's lent list, sealed when the delegation was stored.
+    "engine/ryeos-node-runtime/src/remote_delegation.rs",
 ];
 
 /// Whether `source` builds a `ThreadCaps` from a bare list. The whole file is

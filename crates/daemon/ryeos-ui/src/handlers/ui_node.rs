@@ -63,7 +63,7 @@ pub(crate) fn observe_authorized_subjects(
     // A seat with no project binding lists its own identity's threads; a seat
     // whose key acts for no identity is refused by cause (the node's or its).
     let owner = match &project_root {
-        None => Some(caller.require_identity(state)?),
+        None => caller.list_owner(state)?,
         Some(_) => None,
     };
     let filter = ryeos_app::thread_lifecycle::ThreadListFilter {
