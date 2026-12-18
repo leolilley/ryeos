@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
-use base64::Engine;
 use serde_json::Value;
 
 use ryeos_api::registry::ServiceDescriptor;
