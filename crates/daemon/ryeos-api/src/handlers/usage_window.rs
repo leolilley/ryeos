@@ -225,8 +225,7 @@ pub async fn handle_at(
                     "node_scope_requires_scope_any",
                     403,
                     "scope \"node\" needs this capability at scope any; ask for scope \"own\"",
-                )
-                .into());
+                ));
             }
             None
         }
