@@ -195,11 +195,16 @@ impl DelegationBody {
         })
     }
 
-    /// Whether the delegation lends a capability that covers `required`.
+    /// Whether the delegation lends a capability that covers `required`,
+    /// judged by the one check over the lent list sealed when the delegation
+    /// was stored.
     pub fn covers(&self, required: &str) -> bool {
-        self.scopes
-            .iter()
-            .any(|scope| ryeos_state::capability::grant_matches(scope, required))
+        ryeos_runtime::authorizer::Authorizer::new()
+            .check_thread(
+                &ryeos_runtime::grant_check::ThreadCaps::from_minted(&self.scopes),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(required),
+            )
+            .is_ok()
     }
 
     fn validate_shape(&self) -> Result<(), DelegationError> {
@@ -797,6 +802,17 @@ mod tests {
                 .body
                 .covers("ryeos.execute.service.remote/run/extra")
         );
+    }
+
+    #[test]
+    fn a_wildcard_lent_name_covers_and_an_empty_list_covers_nothing() {
+        let parties = Parties::new();
+        let mut delegation = signed(&parties, 2_000);
+        delegation.body.scopes = vec!["ryeos.execute.service.remote/*".to_owned()];
+        assert!(delegation.body.covers("ryeos.execute.service.remote/push"));
+        assert!(!delegation.body.covers("ryeos.execute.service.trust/list"));
+        delegation.body.scopes = Vec::new();
+        assert!(!delegation.body.covers("ryeos.execute.service.remote/run"));
     }
 
     #[test]
