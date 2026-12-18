@@ -5,10 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where the function is defined, and its one caller.
+/// Where the function is defined, its one caller, and this guard's own file
+/// and the module list that names it.
 const ALLOWED: &[&str] = &[
     "crates/daemon/ryeos-app/src/project_registry.rs",
     "crates/daemon/ryeos-app/src/seat_authority.rs",
+    "crates/daemon/ryeos-app/tests/guards/main.rs",
     "crates/daemon/ryeos-app/tests/guards/registered_project_outcome_guard.rs",
 ];
 
