@@ -3062,6 +3062,17 @@ impl Runner {
         Ok(())
     }
 
+    /// [`Self::settle_input_drops`] for a run that stops on a cancel, a
+    /// deadline or an error: the stop goes on whatever happens here, so a
+    /// failed write is a warning, not a second failure.
+    async fn settle_input_drops_at_a_stop(&mut self, warnings: &mut Vec<String>) {
+        if let Err(error) = self.settle_input_drops().await {
+            warnings.push(format!(
+                "an answered correction's drop record was not written before the stop: {error}"
+            ));
+        }
+    }
+
     /// The run's own record, folded as a same-thread resume folds it.
     async fn load_own_record(&mut self) -> Result<crate::resume::ResumeState, String> {
         let rebuilt = crate::resume::load_resume_state(
@@ -7193,6 +7204,7 @@ impl Runner {
                 }
 
                 State::Errored { error } => {
+                    self.settle_input_drops_at_a_stop(&mut warnings).await;
                     // A failed compaction summary call fails the run with its
                     // own typed code. This is a deliberate choice, not the
                     // carry-on-uncompacted behaviour a gentler design would
@@ -7255,6 +7267,7 @@ impl Runner {
                 }
 
                 State::DeadlineStopped => {
+                    self.settle_input_drops_at_a_stop(&mut warnings).await;
                     let stopped_at_ms = lillux::time::timestamp_millis();
                     let result = json!({
                         "outcome": "deadline",
@@ -7299,6 +7312,7 @@ impl Runner {
                 }
 
                 State::Cancelled => {
+                    self.settle_input_drops_at_a_stop(&mut warnings).await;
                     let runtime_result = RuntimeResult {
                         success: false,
                         status: RuntimeResultStatus::Cancelled,
@@ -12196,6 +12210,21 @@ mod tests {
         );
         runner.settle_input_drops().await.unwrap();
         assert_eq!(drop_records(&store).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_deadline_or_error_stop_writes_the_owed_record_once() {
+        let store = Arc::new(EventStore::default());
+        let mut runner = ledger_runner_with_policy(store.clone(), make_policy());
+        let kind = record_answered_empty_correction(&store, &mut runner);
+        let mut warnings = Vec::new();
+        runner.settle_input_drops_at_a_stop(&mut warnings).await;
+        runner.settle_input_drops_at_a_stop(&mut warnings).await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            drop_records(&store),
+            vec![json!({"kind": kind, "reason": "answered"})]
+        );
     }
 
     #[tokio::test]
