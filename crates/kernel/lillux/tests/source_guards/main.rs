@@ -6,6 +6,7 @@
 //! `Cargo.toml`.
 
 mod dumpable_writes_guard;
+mod hash_sites_guard;
 mod key_role_writers_guard;
 mod no_hardcoded_root_pid_namespace;
 #[path = "../../../../../tests/support/rust_source_text.rs"]

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{AuthorityLog, Body, CHECKPOINT_KIND, Checkpoint};
 use crate::grant_body::PrincipalId;
-use crate::state_lock::StateLock;
+use crate::state_lock::HeldStateLock;
 
 /// The retention a node's policy declares, in seconds and bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ impl AuthorityLog {
     /// of a checkpoint.
     pub fn trim(
         &mut self,
-        held: &StateLock,
+        held: &dyn HeldStateLock,
         node_key: &Ed25519SigningKey,
         node: &PrincipalId,
         retention: Retention,
