@@ -82,6 +82,38 @@ impl PersistentSessionPool {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // A start admitted but not yet bound still owes its durable
+            // binding publication, a write outside any request lease, and is
+            // not in the exclusive map to be parked. Wait for those starts to
+            // settle within the same bound a turn gets, then take the sessions
+            // that exist.
+            let Some(total) = wait.checked_mul(attempts) else {
+                // Policy validation refuses a product that overflows.
+                return Err(SessionParkRefusal {
+                    session_id: String::new(),
+                    wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    attempts,
+                });
+            };
+            let budget = MonotonicDeadline::after(total);
+            while state.exclusive_starts_in_flight != 0 {
+                let remaining = budget.remaining();
+                if remaining.is_zero() {
+                    let mut starting: Vec<&String> = state.exclusive_start_stages.keys().collect();
+                    starting.sort();
+                    return Err(SessionParkRefusal {
+                        session_id: starting.first().map(|id| (*id).clone()).unwrap_or_default(),
+                        wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                        attempts,
+                    });
+                }
+                state = self
+                    .inner
+                    .changed
+                    .wait_timeout(state, remaining)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .0;
+            }
             let candidates: Vec<_> = state
                 .exclusive
                 .iter()
@@ -141,6 +173,12 @@ impl PersistentSessionPool {
     /// Take the exclusive session's request lease. While an online GC parks the
     /// session the request waits for the release, until its own deadline;
     /// otherwise an already leased session is refused as busy with `busy`.
+    ///
+    /// The wait is a `std::thread::sleep`, which is right only because both
+    /// exclusive entry points (`execute_exclusive_attributed_with_deadline`
+    /// and `execute_exclusive_control_with_deadline`) are synchronous and run
+    /// off the async runtime. Keep every caller that way; an async caller
+    /// would stall a runtime thread for the length of a GC.
     pub(super) fn lease_exclusive(
         &self,
         session_id: &str,

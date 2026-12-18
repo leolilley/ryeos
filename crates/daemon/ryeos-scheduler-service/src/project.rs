@@ -2004,6 +2004,36 @@ mod deploy_recovery_tests {
     }
 
     #[tokio::test]
+    async fn an_occupied_shutdown_gate_names_what_holds_it() {
+        let host = TestSchedulerHost::acquire();
+        let fixture = Fixture::new();
+        let node = fixture.open(&host);
+        // A writer in the way.
+        let writer = node.service.runtime_gate.clone().write_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(
+            refusal.contains("shutdown gate remains occupied after drain")
+                && refusal.contains("a writer holds it or waits for it")
+                && refusal.contains("owners of the gate are alive"),
+            "{refusal}"
+        );
+        drop(writer);
+        // A reader in the way.
+        let reader = node.service.runtime_gate.clone().read_owned().await;
+        let refusal = format!(
+            "{:#}",
+            node.service.close_after_shutdown_drain().unwrap_err()
+        );
+        assert!(refusal.contains("readers hold it"), "{refusal}");
+        drop(reader);
+        // Nothing in the way: the close goes through.
+        fixture.close(&host, node);
+    }
+
+    #[tokio::test]
     async fn scheduler_is_one_registered_pin_source_in_both_modes() {
         use ryeos_app::retention_exclusion::{
             ExclusionMode, PinSourceId, RetentionCoordinator, ThreadPinGuard, ThreadPinSource,

@@ -127,3 +127,44 @@ fn an_unparked_busy_session_is_refused_as_busy_not_waited_for() {
     assert!(error.to_string().contains("the session is busy"));
     retire(&pool, &id, &process);
 }
+
+#[test]
+fn a_start_in_flight_is_waited_for_and_its_session_is_parked_once_bound() {
+    let pool = PersistentSessionPool::new();
+    let id = "c".repeat(64);
+    let reservation = pool
+        .reserve_exclusive(&id, &test_lifecycle(), &test_wire())
+        .unwrap();
+    let bind = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        reservation.bind(fake_framed_session().unwrap()).unwrap();
+    });
+    let parked = pool
+        .park_exclusive_sessions(Duration::from_secs(5), 1)
+        .unwrap();
+    bind.join().unwrap();
+    assert_eq!(parked.session_ids(), std::slice::from_ref(&id));
+    let process = {
+        let state = pool.inner.state.lock().unwrap();
+        Arc::clone(&state.exclusive.get(&id).unwrap().process)
+    };
+    drop(parked);
+    retire(&pool, &id, &process);
+}
+
+#[test]
+fn a_start_that_never_settles_refuses_with_its_id_and_parks_nothing() {
+    let pool = PersistentSessionPool::new();
+    let id = "d".repeat(64);
+    let reservation = pool
+        .reserve_exclusive(&id, &test_lifecycle(), &test_wire())
+        .unwrap();
+    let refusal = pool
+        .park_exclusive_sessions(Duration::from_millis(60), 2)
+        .err()
+        .expect("a start still in flight refuses");
+    assert_eq!(refusal.session_id, id);
+    assert_eq!(refusal.attempts, 2);
+    assert!(pool.inner.state.lock().unwrap().parked.is_empty());
+    drop(reservation);
+}
