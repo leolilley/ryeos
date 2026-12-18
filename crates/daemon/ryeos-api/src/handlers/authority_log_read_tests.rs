@@ -119,13 +119,15 @@ fn every_reader_gets_every_envelope_and_only_the_bodies_the_one_check_admits() {
         &[],
     )
     .unwrap();
+    // The gate hands a scope-any capability on as a name in the scope list,
+    // beside the grant (the grant keeps only its narrowed entries there).
     let as_any = answer(
         &log,
         1,
         Some(1000),
         BOUND,
         Some(&holding(&c, Scope::Any)),
-        &[],
+        &[CAPABILITY.to_owned()],
     )
     .unwrap();
     let as_carried = answer(&log, 1, Some(1000), BOUND, None, &[CAPABILITY.to_owned()]).unwrap();
@@ -185,11 +187,19 @@ fn a_pinned_reader_gets_the_envelopes_from_its_pin_and_is_told_of_more() {
     let root = tempfile::tempdir().unwrap();
     let log = planted(root.path());
     let any = holding(&pid('c'), Scope::Any);
-    let page = answer(&log, 2, Some(1), BOUND, Some(&any), &[]).unwrap();
+    let page = answer(
+        &log,
+        2,
+        Some(1),
+        BOUND,
+        Some(&any),
+        &[CAPABILITY.to_owned()],
+    )
+    .unwrap();
     assert_eq!(page["entries"].as_array().unwrap().len(), 1);
     assert_eq!(page["entries"][0]["envelope"]["seq"], 2);
     assert_eq!(page["more"], true);
-    let rest = answer(&log, 3, None, BOUND, Some(&any), &[]).unwrap();
+    let rest = answer(&log, 3, None, BOUND, Some(&any), &[CAPABILITY.to_owned()]).unwrap();
     assert_eq!(rest["more"], false);
 }
 
@@ -219,7 +229,15 @@ fn the_page_bound_is_the_signed_items_max_items_and_a_limit_past_it_is_refused()
     let log = planted(root.path());
     let any = holding(&pid('c'), Scope::Any);
     for limit in [0, 3] {
-        let error = answer(&log, 1, Some(limit), 2, Some(&any), &[]).unwrap_err();
+        let error = answer(
+            &log,
+            1,
+            Some(limit),
+            2,
+            Some(&any),
+            &[CAPABILITY.to_owned()],
+        )
+        .unwrap_err();
         let shown = format!("{error:?}");
         assert!(
             shown.contains("authority_log_limit_out_of_range"),
@@ -227,7 +245,7 @@ fn the_page_bound_is_the_signed_items_max_items_and_a_limit_past_it_is_refused()
         );
         assert!(shown.contains("between 1 and 2"), "{shown}");
     }
-    let page = answer(&log, 1, None, 2, Some(&any), &[]).unwrap();
+    let page = answer(&log, 1, None, 2, Some(&any), &[CAPABILITY.to_owned()]).unwrap();
     assert_eq!(page["entries"].as_array().unwrap().len(), 2);
     assert_eq!(page["more"], true);
 }
