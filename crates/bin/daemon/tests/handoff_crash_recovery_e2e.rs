@@ -915,7 +915,10 @@ fn open_daemon_state_with_trusted_nodes(
     let identity = daemon_identity(state_path)?;
     let signer = Arc::new(NodeIdentitySigner::from_identity(&identity));
     let mut head_trust = ryeos_state::refs::TrustStore::new();
-    head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     for key in trusted_nodes {
         let verifying_key = key.public_key();
         head_trust.insert(
@@ -3267,7 +3270,7 @@ fn plant_target_abort_state(
     let source_fingerprint = lillux::signature::compute_fingerprint(&source_verifying_key);
     let source_principal = format!("fp:{source_fingerprint}");
     let source_public_key =
-        base64::engine::general_purpose::STANDARD.encode(source_verifying_key.as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(source_verifying_key.raw_bytes());
     let mut remotes = HashMap::new();
     remotes.insert(
         TARGET_REMOTE_NAME.to_owned(),
