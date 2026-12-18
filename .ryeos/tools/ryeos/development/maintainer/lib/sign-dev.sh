@@ -59,10 +59,25 @@ sign_file() {
   else
     cp "$body_tmp" "$signed_body_tmp"
   fi
-  hash="$(sha256sum "$body_tmp" | cut -d' ' -f1)"
-  printf '%s' "$hash" > "$hash_tmp"
-  sig="$(openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp" 2>/dev/null | base64_one_line)"
+  # Stamp lines (`<prefix>ryeos:stamp:`) directly after the signature line are
+  # outside the hash: the hashed text is the body without those leading lines
+  # of what follows the signature line.
+  stamp_prefix="${prefix}ryeos:stamp:"
+  drop_leading_stamps() { awk -v pfx="$stamp_prefix" 'lead != 1 && index($0, pfx) == 1 { next } { lead = 1; print }'; }
+  hashed_tmp="$(mktemp)"
+  if [[ "$after_shebang" == true ]] && head -n 1 "$body_tmp" | grep -q '^#!'; then
+    { head -n 1 "$body_tmp"; tail -n +2 "$body_tmp" | drop_leading_stamps; } > "$hashed_tmp"
+  else
+    drop_leading_stamps < "$body_tmp" > "$hashed_tmp"
+  fi
+  hash="$(sha256sum "$hashed_tmp" | cut -d' ' -f1)"
   timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # The signature covers a domain-framed payload, not the bare hash: the same
+  # framing and domain the verifiers build for an item line.
+  printf 'ryeos-item-line-v1\n%s\n%s\n%s\ned25519\n' "$timestamp" "$hash" "$PUBLISHER_FP" > "$hash_tmp"
+  sha256sum "$hash_tmp" | cut -d' ' -f1 | tr -d '\n' > "$hash_tmp.msg"
+  sig="ed25519.$(openssl pkeyutl -sign -inkey "$KEY" -rawin -in "$hash_tmp.msg" 2>/dev/null | base64_one_line)"
+  rm -f "$hash_tmp.msg" "$hashed_tmp"
   if [[ "$after_shebang" == true ]] && head -n 1 "$body_tmp" | grep -q '^#!'; then
     {
       head -n 1 "$body_tmp"

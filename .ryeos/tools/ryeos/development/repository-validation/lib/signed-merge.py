@@ -142,17 +142,23 @@ class DevKey:
                 "this helper re-signs only with the development key"
             )
 
-    def verifies(self, content_hash: str, signature_b64: str) -> bool:
+    def verifies(self, signed_at: str, content_hash: str, signature_field: str) -> bool:
+        tag, _, signature_b64 = signature_field.partition(".")
+        if tag != "ed25519":
+            return False
         try:
             signature = base64.b64decode(signature_b64, validate=True)
         except ValueError:
             return False
+        # The signature covers the digest of a domain-framed payload.
+        payload = f"ryeos-item-line-v1\n{signed_at}\n{content_hash}\n{self.fingerprint}\ned25519\n"
+        message = hashlib.sha256(payload.encode()).hexdigest()
         der = SPKI_ED25519_PREFIX + self.raw
         pem = b"-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(der) + b"-----END PUBLIC KEY-----\n"
         with tempfile.TemporaryDirectory() as tmp:
             paths = {name: Path(tmp, name) for name in ("key.pem", "msg", "sig")}
             paths["key.pem"].write_bytes(pem)
-            paths["msg"].write_bytes(content_hash.encode())
+            paths["msg"].write_bytes(message.encode())
             paths["sig"].write_bytes(signature)
             result = subprocess.run(
                 ["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(paths["key.pem"]),
@@ -167,7 +173,7 @@ def checked_body(path: str, side: str, data: bytes, key: DevKey) -> tuple[str, b
     parsed = split_signed(data)
     if parsed is None:
         raise Refused(f"{path}: the {side} side carries no ryeos signature line")
-    (_, content_hash, signature, fingerprint), body = parsed
+    (signed_at, content_hash, signature, fingerprint), body = parsed
     if fingerprint != key.fingerprint:
         raise Refused(
             f"{path}: the {side} side is signed by fingerprint {fingerprint}, not the dev key "
@@ -176,7 +182,7 @@ def checked_body(path: str, side: str, data: bytes, key: DevKey) -> tuple[str, b
     actual = hashlib.sha256(body).hexdigest()
     if actual != content_hash:
         raise Refused(f"{path}: the {side} side's signature line is stale (signed {content_hash}, body {actual})")
-    if not key.verifies(content_hash, signature):
+    if not key.verifies(signed_at, content_hash, signature):
         raise Refused(f"{path}: the {side} side's signature does not verify with the dev key")
     return content_hash, body
 
@@ -304,10 +310,10 @@ def checks(repo: Path, key: DevKey, entries: list[dict]) -> list[str]:
         parsed = split_signed((repo / entry["path"]).read_bytes())
         if parsed is None:
             raise Refused(f"{entry['path']}: the re-signed file carries no signature line")
-        (_, content_hash, signature, fingerprint), body = parsed
+        (signed_at, content_hash, signature, fingerprint), body = parsed
         if body != entry["body"]:
             raise Refused(f"{entry['path']}: the signer changed the merged body (a second signature-shaped line?)")
-        if fingerprint != key.fingerprint or not key.verifies(content_hash, signature):
+        if fingerprint != key.fingerprint or not key.verifies(signed_at, content_hash, signature):
             raise Refused(f"{entry['path']}: the new signature does not verify with the dev key")
         if hashlib.sha256(body).hexdigest() != content_hash:
             raise Refused(f"{entry['path']}: the new signature line does not match the merged body")
