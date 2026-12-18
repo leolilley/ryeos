@@ -13,8 +13,7 @@
 
 use ryeosd::test_support as common;
 
-#[path = "handoff_crash_recovery_e2e/fault_profile.rs"]
-mod fault_profile;
+use ryeos_app::worker_handoff::test_support::fault_profile;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

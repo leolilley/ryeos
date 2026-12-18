@@ -4,8 +4,8 @@
 //! the equality test below ties it to the executable acceptance matrix both
 //! ways, field by field, so neither can drift from the other.
 
+use super::{HANDOFF_ACCEPTANCE_MATRIX, HandoffAcceptanceCase};
 use anyhow::{Context, Result};
-use ryeos_app::worker_handoff::test_support::{HANDOFF_ACCEPTANCE_MATRIX, HandoffAcceptanceCase};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -151,7 +151,7 @@ fn a_drifted_profile_is_refused_in_each_direction() {
 }
 
 /// Prints the profile the matrix implies, to regenerate the data file:
-/// `cargo test -p ryeosd --features handoff-test-support --test handoff_crash_recovery_e2e print_fault_profile -- --ignored --nocapture`.
+/// `cargo test -p ryeos-app --lib fault_profile::print_fault_profile -- --ignored --nocapture`.
 #[test]
 #[ignore = "prints the data file; run by hand"]
 fn print_fault_profile() {
