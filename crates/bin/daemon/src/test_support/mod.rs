@@ -1825,13 +1825,6 @@ impl DaemonHarness {
         Ok(())
     }
 
-    /// SIGKILL the daemon child and wait for it to exit and for the
-    /// UDS socket to disappear. Does **not** re-spawn — call
-    /// [`respawn_with`] afterward.
-    ///
-    /// This split enables the caller to perform actions (e.g. kill
-    /// an orphaned subprocess) between daemon death and respawn, so
-    /// the new daemon's reconciler sees the correct process state.
     /// Send `signal` to the daemon child and wait for it to end, returning how
     /// it ended. For a test that needs the daemon to die by a signal its own
     /// handler can record, not SIGKILL.
@@ -1844,9 +1837,8 @@ impl DaemonHarness {
             .child
             .id()
             .context("the daemon child has no process id")?;
-        // SAFETY: a plain kill(2) of the daemon child this harness spawned.
-        let sent = unsafe { libc::kill(pid as libc::pid_t, signal) };
-        anyhow::ensure!(sent == 0, "kill({pid}, {signal}) failed");
+        lillux::fatal_signal::send_signal(pid, signal)
+            .with_context(|| format!("kill({pid}, {signal}) failed"))?;
         let status = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
             .await
             .context("the daemon did not end within 10s of the signal")??;
@@ -1854,6 +1846,13 @@ impl DaemonHarness {
         Ok(status)
     }
 
+    /// SIGKILL the daemon child and wait for it to exit and for the
+    /// UDS socket to disappear. Does **not** re-spawn — call
+    /// [`respawn_with`] afterward.
+    ///
+    /// This split enables the caller to perform actions (e.g. kill
+    /// an orphaned subprocess) between daemon death and respawn, so
+    /// the new daemon's reconciler sees the correct process state.
     pub async fn kill_daemon(&mut self) -> anyhow::Result<()> {
         self.child
             .start_kill()

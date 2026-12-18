@@ -117,3 +117,15 @@ pub fn install(fd: RawFd, prefix: &str) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Send `signal` to the process `pid`. For a test that needs a process to end
+/// by a signal its handler can record.
+pub fn send_signal(pid: u32, signal: i32) -> std::io::Result<()> {
+    // SAFETY: a plain kill(2) of a process the caller names.
+    let sent = unsafe { libc::kill(pid as libc::pid_t, signal) };
+    if sent == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
