@@ -9,6 +9,7 @@ pub mod callback_contract;
 pub mod callback_uds;
 pub mod checkpoint;
 pub mod cognition;
+pub mod cognition_dropped;
 pub mod command;
 pub mod compiled_template;
 pub mod daemon_rpc;
