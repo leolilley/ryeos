@@ -182,7 +182,7 @@ impl BackupManifest {
             "credential_backup_signature: signature is malformed",
         )?;
         crate::keys::verify(
-            &key,
+            key,
             &self.payload()?,
             &signature,
             "credential_backup_signature: manifest signature does not verify",

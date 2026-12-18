@@ -87,14 +87,8 @@ impl AuthorizeClientRequest {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.public_key)
             .context("invalid base64 public key")?;
-        let public_key = PublicKey::from_raw(
-            lillux::crypto::KeyAlgorithm::Ed25519,
-            bytes
-                .as_slice()
-                .try_into()
-                .context("public key must be 32 bytes (ed25519)")?,
-        )
-        .context("invalid ed25519 public key")?;
+        let public_key = PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
+            .context("invalid ed25519 public key")?;
         // The key enters the authorized-key role: judge it from the key-role
         // table, keeping the typed refusal.
         lillux::crypto::admit_key(public_key.clone(), lillux::crypto::role::AUTHORIZED_KEY)?;

@@ -971,7 +971,7 @@ impl RetainedExternalExecutionBinding {
             document,
             signed_source,
             signer,
-            signer_verifying_key: signer_verifying_key.try_into().unwrap(),
+            signer_verifying_key: signer_verifying_key,
         }
     }
 
@@ -1126,7 +1126,7 @@ impl RetainedExternalExecutionBinding {
             document,
             signed_source,
             signer,
-            signer_verifying_key: signer_verifying_key.try_into().unwrap(),
+            signer_verifying_key: signer_verifying_key,
         };
         fixture.validate()?;
         Ok(fixture)

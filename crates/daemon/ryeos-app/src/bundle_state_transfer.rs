@@ -104,7 +104,7 @@ impl ArchiveManifest {
             "archive signature is malformed",
         )?;
         crate::keys::verify(
-            &key,
+            key,
             &self.payload()?,
             &signature,
             "archive manifest signature does not verify",

@@ -150,7 +150,7 @@ impl HomeRecord {
             "home record signature is malformed",
         )?;
         crate::keys::verify(
-            &key,
+            key,
             &self.signing_payload()?,
             &signature,
             "home record signature does not verify under this node's key",
