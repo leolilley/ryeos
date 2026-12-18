@@ -68,7 +68,7 @@ impl TestSigner {
         // Deterministic seed: 32 bytes of 42
         let seed = [42u8; 32];
         let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&seed);
-        let fingerprint = lillux::sha256_hex(&signing_key.public_key().raw_bytes());
+        let fingerprint = lillux::sha256_hex(signing_key.public_key().raw_bytes());
 
         Self {
             signing_key,
