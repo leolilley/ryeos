@@ -437,6 +437,8 @@ impl WorkerHandoffPhase {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
+    pub mod fault_profile;
+
     use std::collections::BTreeMap;
     use std::fmt;
     use std::io::Write;

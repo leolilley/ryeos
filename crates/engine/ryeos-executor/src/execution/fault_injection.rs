@@ -12,6 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The place in a run where an armed fault fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {
+    /// Before the runtime process of a directive launch is built: the stored
+    /// thread error.
+    PreRuntime,
     /// The blocking spawn task of a waited run panics.
     Spawn,
     /// Observing the reaped process fails.
@@ -23,6 +26,7 @@ pub enum Site {
 impl Site {
     const fn name(self) -> &'static str {
         match self {
+            Site::PreRuntime => "pre_runtime",
             Site::Spawn => "spawn",
             Site::Observe => "observe",
             Site::Settle => "settle",
@@ -30,10 +34,12 @@ impl Site {
     }
 
     const fn fired(self) -> &'static AtomicBool {
+        static PRE_RUNTIME: AtomicBool = AtomicBool::new(false);
         static SPAWN: AtomicBool = AtomicBool::new(false);
         static OBSERVE: AtomicBool = AtomicBool::new(false);
         static SETTLE: AtomicBool = AtomicBool::new(false);
         match self {
+            Site::PreRuntime => &PRE_RUNTIME,
             Site::Spawn => &SPAWN,
             Site::Observe => &OBSERVE,
             Site::Settle => &SETTLE,
