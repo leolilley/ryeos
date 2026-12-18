@@ -257,7 +257,7 @@ pub(crate) async fn run(argv: &[String], console: &crate::tty::Console) -> Resul
     if args.json {
         crate::tty::write_json(&report)?;
     } else {
-        println!("{}: {}", judgement.code, judgement.detail);
+        console.text(&format!("{}: {}", judgement.code, judgement.detail))?;
     }
     if judgement.store.is_none() {
         bail!(
