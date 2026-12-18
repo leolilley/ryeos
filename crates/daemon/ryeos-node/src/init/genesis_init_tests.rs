@@ -452,6 +452,74 @@ fn a_resumed_genesis_appends_the_grants_its_log_lacks_and_refuses_a_foreign_log(
 }
 
 #[test]
+fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    run_init(&make_opts(&state)).expect("init");
+    let node = node_key(&state);
+    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+        .unwrap()
+        .expect("a genesis");
+    let grant_file = |key: &str| {
+        state
+            .join(".ryeos/node/auth/authorized_keys")
+            .join(format!("{}.toml", key.strip_prefix("fp:").unwrap()))
+    };
+    // A crash after the node's entry was logged: the resume writes the
+    // grants and then completes the log, as first run does.
+    cut_authority_log(&state, 1);
+    let node_grant = fs::read(grant_file(&genesis.node.key)).unwrap();
+    // A later second, so a grant written again would differ.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    {
+        let trust = TrustStore::load_node_registry(&state).unwrap();
+        let operator = lillux::crypto::load_signing_key(
+            &ryeos_engine::roots::RuntimeRoot::new(state.clone()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        let roles = ryeos_node_runtime::node_policy::generation::GenesisRoles {
+            first_holder: "full".to_owned(),
+            node: "node-own".to_owned(),
+        };
+        genesis::write_first_genesis(genesis::FirstGenesis {
+            app_root: &state,
+            roles: Some(&roles),
+            trust: &trust,
+            node_key: &node,
+            holder_key: &operator.verifying_key(),
+            holder_custody: KeyCustody::NodeVolumeFile,
+            extra_holders: &[],
+            state_lock: &lock,
+            log_retention: test_retention(),
+        })
+        .expect("the resume completes");
+    }
+    assert_eq!(
+        fs::read(grant_file(&genesis.node.key)).unwrap(),
+        node_grant,
+        "a grant the log already names is kept as written"
+    );
+    let log =
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.verifying_key())
+            .unwrap();
+    let keys: Vec<_> = std::iter::once(&genesis.node.key)
+        .chain(genesis.holders.iter().map(|holder| &holder.key))
+        .collect();
+    assert_eq!(log.entries().len(), keys.len());
+    for (entry, key) in log.entries().iter().zip(keys) {
+        assert_eq!(
+            entry.body.as_ref().unwrap().after.as_deref(),
+            Some(lillux::cas::sha256_hex(&fs::read(grant_file(key)).unwrap()).as_str()),
+            "the entry for {key} names its grant file's digest"
+        );
+    }
+}
+
+#[test]
 fn the_genesis_rule_is_read_from_the_installed_role_item() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
