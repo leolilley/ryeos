@@ -6659,6 +6659,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/cancel
   gap: none
@@ -6717,6 +6718,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/children
   gap: none
@@ -6745,6 +6747,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/diagnostics
   gap: none
@@ -6773,6 +6776,7 @@ rows:
   differs: false
   why: 'a thread belongs to an identity: the row names no existing thread, so every shape holding the capability gets the absent-object answer, which is also the answer a scope that does not reach the owner gets; shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer'
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/get
   gap: none
@@ -6801,6 +6805,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/input
   gap: none
@@ -6890,6 +6895,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/result
   gap: none
@@ -6918,6 +6924,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/run_chains
   gap: none
@@ -6946,6 +6953,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/set_facet
   gap: none
@@ -7007,6 +7015,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/timeline
   gap: none
@@ -7035,6 +7044,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/tree
   gap: none
