@@ -3111,7 +3111,7 @@ async fn run_node_offline_operation_facts_command(
                 "operation": spec.id,
                 "scope": spec.scope(),
                 "authority_bearing": spec.authority_bearing,
-                "local_signer_only": spec.local_signer_only,
+                "local_socket_only": spec.local_socket_only,
                 "pins": ryeos_node::offline_operation::facts::MANDATORY_FACTS
                     .iter()
                     .chain(spec.preconditions)

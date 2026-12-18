@@ -13,10 +13,11 @@
 //! the key whose fingerprint is the node's operator genesis (the local form,
 //! which names no grant) or a key holding a verified `remote_principal` grant.
 //! Another key of the operator's, held on another machine, is the second
-//! kind: it is a grant, never the local form. The operation is `local_signer_only`, and
-//! the envelope refuses every grant-holder for such an operation
-//! (`LocalSignerOnly`, after the scope check, and before delegation is
-//! consulted), so such a key cannot activate a stage. Delegation of this
+//! kind: it is a grant, never the local form. The operation is `local_socket_only`, so
+//! its grant entry counts only for a request that arrived on this machine,
+//! and the envelope refuses a remote grant-holder for it (`ConditionUnmet`,
+//! in the one check, before delegation is consulted), so such a key cannot
+//! activate a stage. Delegation of this
 //! operation waits for a grant that can name the exact stage.
 //!
 //! A refusal is a result, not a failure: the handler returns

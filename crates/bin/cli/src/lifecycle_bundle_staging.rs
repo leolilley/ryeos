@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn the_operation_the_sugar_signs_is_in_the_compiled_table() {
         let spec = lookup(OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]
@@ -674,7 +674,7 @@ mod tests {
     #[test]
     fn the_plan_operation_is_in_the_compiled_table_and_local_only() {
         let spec = lookup(PLAN_OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]
