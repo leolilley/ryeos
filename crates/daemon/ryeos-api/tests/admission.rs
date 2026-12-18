@@ -1,7 +1,6 @@
 use ryeos_api::test_support as test_state;
 
 use base64::Engine as _;
-use lillux::crypto::Signer as _;
 use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
@@ -375,7 +374,7 @@ async fn minting_a_role_beyond_the_minters_own_grant_is_refused() {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.public_key().raw_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::direct_any(
             identity.clone(),
             "operator",
@@ -691,7 +690,7 @@ fn public_key_of(key: &lillux::crypto::Ed25519SigningKey) -> String {
 }
 
 fn sign_with(key: &lillux::crypto::Ed25519SigningKey) -> impl FnOnce(&[u8]) -> String + '_ {
-    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).to_bytes())
+    move |bytes| base64::engine::general_purpose::STANDARD.encode(key.sign(bytes).as_bytes())
 }
 
 fn minted(token: &str, class: AuthorizedKeyPrincipalClass) -> admission_claim::MintedToken {
@@ -896,7 +895,7 @@ fn sign_claim(claim: ClaimToSign<'_>, claimant: &lillux::crypto::Ed25519SigningK
     );
     let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
     let signature = claimant.sign(content_hash.as_bytes());
-    base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+    base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
 }
 
 /// The node's own identity: the minter a token minted on disk names.
@@ -1084,7 +1083,7 @@ fn admit_forwarding_node(
     site: &str,
     scopes: &[String],
 ) -> String {
-    let vk = forwarder.verifying_key();
+    let vk = forwarder.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state.config.authorized_keys_dir,
@@ -1126,14 +1125,14 @@ fn cosign(
         &req.nonce,
         req.custody,
     );
-    let forwarder_fp = lillux::signature::compute_fingerprint(&forwarder.verifying_key());
+    let forwarder_fp = lillux::signature::compute_fingerprint(&forwarder.public_key());
     let key_id = format!("fp:{forwarder_fp}");
     let hash = admission_claim::cosignature_content_hash(
         &audience,
         &lillux::cas::sha256_hex(claim.as_bytes()),
         req.signed_at,
         &req.nonce,
-        &lillux::signature::compute_fingerprint(&claimant.verifying_key()),
+        &lillux::signature::compute_fingerprint(&claimant.public_key()),
         &req.signature,
         &key_id,
         site,
@@ -1141,7 +1140,7 @@ fn cosign(
     let signature = forwarder.sign(hash.as_bytes());
     req.forwarding_key_id = Some(key_id);
     req.forwarding_signature =
-        Some(base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()));
+        Some(base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()));
 }
 
 fn refusal_code(result: &Result<serde_json::Value, HandlerError>) -> String {
@@ -1603,7 +1602,7 @@ async fn a_minter_whose_entry_carries_a_condition_the_role_lacks_is_refused() {
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.public_key().raw_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &content,
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms {

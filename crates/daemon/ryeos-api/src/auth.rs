@@ -1215,7 +1215,7 @@ mod tests {
                 s("audience"),
             );
             assert_eq!(hash, s("content_hash"), "{}", s("name"));
-            let sig = lillux::crypto::Signer::sign(&key, hash.as_bytes());
+            let sig = &key.sign(hash.as_bytes());
             assert_eq!(
                 base64::engine::general_purpose::STANDARD.encode(sig.to_bytes()),
                 s("signature"),
@@ -1226,15 +1226,14 @@ mod tests {
     }
 
     use base64::Engine;
-    use lillux::crypto::{Ed25519SigningKey, EncodePrivateKey};
+    use lillux::crypto::Ed25519SigningKey;
     use tempfile::TempDir;
 
     use super::*;
-    use lillux::crypto::Signature;
     use ryeos_node_runtime::identity::NodeIdentity;
 
     fn make_node_identity(sk: &Ed25519SigningKey, dir: &std::path::Path) -> NodeIdentity {
-        let pem = sk.to_pkcs8_pem(Default::default()).unwrap();
+        let pem = sk.to_pkcs8_pem().unwrap();
         let key_path = dir.join("node_key.pem");
         std::fs::write(&key_path, pem.as_bytes()).unwrap();
         NodeIdentity::load(&key_path).unwrap()
@@ -1251,8 +1250,8 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let real_fp = lillux::signature::compute_fingerprint(&real_subject.verifying_key());
-        let attacker_vk = attacker_subject.verifying_key();
+        let real_fp = lillux::signature::compute_fingerprint(&real_subject.public_key());
+        let attacker_vk = attacker_subject.public_key();
         let attacker_key_b64 =
             base64::engine::general_purpose::STANDARD.encode(attacker_vk.as_bytes());
 
@@ -1288,7 +1287,7 @@ mod tests {
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
-        let vk = subject.verifying_key();
+        let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
         let body = format!(
@@ -1318,7 +1317,7 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let client_vk = client_key.verifying_key();
+        let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
         let client_key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
 
@@ -1373,7 +1372,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
-        let client_vk = client_key.verifying_key();
+        let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
 
@@ -1411,7 +1410,7 @@ mod tests {
         let node_identity = make_node_identity(&node_signer, tmp.path());
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
-        let client_vk = client_key.verifying_key();
+        let client_vk = client_key.public_key();
         let client_fp = lillux::signature::compute_fingerprint(&client_vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(client_vk.as_bytes());
         let path = auth_dir.join(format!("{client_fp}.toml"));
@@ -1481,7 +1480,7 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
+        let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
@@ -1527,7 +1526,7 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
+        let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
@@ -1565,7 +1564,7 @@ mod tests {
         let auth_dir = tmp.path().join("auth");
         std::fs::create_dir_all(&auth_dir).unwrap();
 
-        let vk = subject.verifying_key();
+        let vk = subject.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
 
@@ -1655,7 +1654,7 @@ mod tests {
         let mut head_trust = ryeos_state::refs::TrustStore::new();
         head_trust.insert(
             identity.fingerprint().to_string(),
-            *identity.verifying_key(),
+            identity.verifying_key().clone(),
         );
         let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
         let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -1800,7 +1799,7 @@ mod tests {
         state: &ryeos_app::state::AppState,
         client_key: &Ed25519SigningKey,
     ) -> String {
-        let vk = client_key.verifying_key();
+        let vk = client_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
         ryeos_node_runtime::identity::write_authorized_key_toml(
@@ -1839,7 +1838,7 @@ mod tests {
         site_id: &str,
         scopes: &[String],
     ) -> String {
-        let vk = operator_key.verifying_key();
+        let vk = operator_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
         ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
@@ -1864,7 +1863,7 @@ mod tests {
         node_key: &Ed25519SigningKey,
         site_id: &str,
     ) -> String {
-        let vk = node_key.verifying_key();
+        let vk = node_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
         ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
@@ -1916,7 +1915,7 @@ mod tests {
             nonce,
             audience,
         );
-        let sig = lillux::crypto::Signer::sign(client_key, content_hash.as_bytes());
+        let sig = client_key.sign(content_hash.as_bytes());
         let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
 
         let mut headers = axum::http::HeaderMap::new();
@@ -1944,7 +1943,7 @@ mod tests {
     fn self_enrol_verifier_admits_a_grantless_key_and_the_ordinary_verifier_refuses_it() {
         let (_tmp, _store_owner, state) = build_test_state();
         let key = Ed25519SigningKey::from_seed(&[61u8; 32]);
-        let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fp = lillux::signature::compute_fingerprint(&key.public_key());
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
         let body = self_certified_body(&key);
@@ -1978,8 +1977,8 @@ mod tests {
         let (_tmp, _store_owner, state) = build_test_state();
         let signer = Ed25519SigningKey::from_seed(&[62u8; 32]);
         let named = Ed25519SigningKey::from_seed(&[63u8; 32]);
-        let signer_fp = lillux::signature::compute_fingerprint(&signer.verifying_key());
-        let named_fp = lillux::signature::compute_fingerprint(&named.verifying_key());
+        let signer_fp = lillux::signature::compute_fingerprint(&signer.public_key());
+        let named_fp = lillux::signature::compute_fingerprint(&named.public_key());
         let audience = state.identity.principal_id();
         let uri: axum::http::Uri = "/identity/self-enrol".parse().unwrap();
 
@@ -2045,12 +2044,13 @@ mod tests {
         let signature = base64::engine::general_purpose::STANDARD
             .decode(headers.get("x-ryeos-signature").unwrap().to_str().unwrap())
             .unwrap();
-        lillux::crypto::verify_ed25519(
-            &client_key.verifying_key(),
-            digest.as_bytes(),
-            &Signature::from_slice(&signature).unwrap(),
-        )
-        .expect("the request digest is exactly what the caller signed");
+        &client_key
+            .public_key()
+            .verify(
+                digest.as_bytes(),
+                &lillux::crypto::KeySignature::from_bytes(&signature).unwrap(),
+            )
+            .expect("the request digest is exactly what the caller signed");
         assert_ne!(
             signed_request_digest("fp:audience", "POST", &uri, &headers, b"{}"),
             Some(digest),
@@ -2096,7 +2096,7 @@ mod tests {
             &forwarding_key_id,
             forwarding_site_id,
         );
-        let signature = lillux::crypto::Signer::sign(forwarding_key, content_hash.as_bytes());
+        let signature = forwarding_key.sign(content_hash.as_bytes());
         headers.insert(
             "x-ryeos-forwarding-key-id",
             forwarding_key_id.parse().unwrap(),
@@ -2408,7 +2408,7 @@ mod tests {
     fn configured_operator_key_is_never_accepted_as_remote_node() {
         let (_tmp, _store_owner, state) = build_test_state();
         let operator_key = Ed25519SigningKey::from_seed(&[27u8; 32]);
-        let pem = operator_key.to_pkcs8_pem(Default::default()).unwrap();
+        let pem = operator_key.to_pkcs8_pem().unwrap();
         let operator_pem = _tmp.path().join("operator-27.pem");
         std::fs::write(&operator_pem, pem.as_bytes()).unwrap();
         let operator = NodeIdentity::load(&operator_pem).unwrap();
@@ -2444,7 +2444,7 @@ mod tests {
         state: &ryeos_app::state::AppState,
         client_key: &Ed25519SigningKey,
     ) -> String {
-        let vk = client_key.verifying_key();
+        let vk = client_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let key_b64 = base64::engine::general_purpose::STANDARD.encode(vk.as_bytes());
         ryeos_node_runtime::identity::create_authorized_key_toml(
@@ -2530,7 +2530,7 @@ mod tests {
             .expect("a lapsed grant keeps its integrity");
 
         let stale_key = Ed25519SigningKey::from_seed(&[84u8; 32]);
-        let vk = stale_key.verifying_key();
+        let vk = stale_key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         let body = format!(
             "schema_version = 2\nprincipal_class = \"local_client\"\nfingerprint = \"{fp}\"\npublic_key = \"ed25519:{}\"\nscopes = [\"ryeos.execute.service.vault/list\"]\nlabel = \"old\"\ngranted_by = \"test\"\ncreated_at = \"2026-01-01T00:00:00Z\"\n",
@@ -2726,7 +2726,7 @@ mod tests {
     fn a_signed_request_never_acts_for_a_route_invoker_principal() {
         let (_tmp, _store_owner, state) = build_test_state();
         let key = Ed25519SigningKey::from_seed(&[71u8; 32]);
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         let fp = lillux::signature::compute_fingerprint(&vk);
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &state.config.authorized_keys_dir,
@@ -2945,7 +2945,7 @@ mod tests {
         let body = DelegationBody::new(
             &format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&stranger.verifying_key())
+                lillux::signature::compute_fingerprint(&stranger.public_key())
             ),
             DelegationParties {
                 delegate_site: SITE_A,
@@ -3013,7 +3013,7 @@ mod tests {
                 reachability: crate::remote::config::Reachability::InboundOnly,
                 principal_id: format!(
                     "fp:{}",
-                    lillux::signature::compute_fingerprint(&origin.verifying_key())
+                    lillux::signature::compute_fingerprint(&origin.public_key())
                 ),
                 signing_key: format!("ed25519:{public}"),
                 site_id: SITE_A.to_owned(),

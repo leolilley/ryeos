@@ -76,7 +76,7 @@ async fn mint_and_claim() -> Admitted {
         scopes: vec![DIRECT.to_owned()],
         label: Some("member".to_owned()),
     };
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let public_key = format!(
         "ed25519:{}",
         base64::Engine::encode(
@@ -89,7 +89,6 @@ async fn mint_and_claim() -> Admitted {
         &token,
         &public_key,
         |bytes| {
-            use lillux::crypto::Signer as _;
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
                 claimant.sign(bytes).to_bytes(),
@@ -221,7 +220,7 @@ async fn a_minting_key_that_may_no_longer_pass_on_refuses_the_entries_naming_the
         operator.fingerprint(),
         &base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            operator.verifying_key().as_bytes(),
+            operator.verifying_key().raw_bytes(),
         ),
         &content,
         "2026-01-01T00:00:00Z",
@@ -268,7 +267,7 @@ async fn claim_planted(
     state: Arc<ryeos_app::state::AppState>,
     token: &str,
 ) -> Result<serde_json::Value, HandlerError> {
-    let claimant = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let claimant = lillux::crypto::Ed25519SigningKey::generate();
     let public_key = format!(
         "ed25519:{}",
         base64::Engine::encode(
@@ -286,7 +285,6 @@ async fn claim_planted(
         },
         &public_key,
         |bytes| {
-            use lillux::crypto::Signer as _;
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
                 claimant.sign(bytes).to_bytes(),
@@ -358,7 +356,7 @@ async fn a_token_whose_minting_key_does_not_act_for_its_minter_is_refused() {
     .unwrap()
     .to_string();
     // A key no record joins to the operator's identity.
-    let stranger = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+    let stranger = lillux::crypto::Ed25519SigningKey::generate();
     let key = format!(
         "fp:{}",
         lillux::signature::compute_fingerprint(&stranger.verifying_key())

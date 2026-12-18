@@ -30,7 +30,7 @@ fn grant_shaped(
     shape: impl FnOnce(&mut ryeos_node_runtime::identity::GrantContent),
 ) -> String {
     let issued = crate::test_support::operator_passes_on(state);
-    let vk = key.verifying_key();
+    let vk = key.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let mut content =
         ryeos_node_runtime::identity::GrantContent::for_tests("conditions", &[SCOPE.to_owned()]);
@@ -68,7 +68,7 @@ fn send(
         nonce,
         &state.identity.principal_id(),
     );
-    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    let signature = key.sign(content_hash.as_bytes());
     let mut headers = axum::http::HeaderMap::new();
     headers.insert("x-ryeos-key-id", format!("fp:{fp}").parse().unwrap());
     headers.insert("x-ryeos-timestamp", timestamp.parse().unwrap());
@@ -207,7 +207,7 @@ fn signer(
     status: ryeos_engine::trust::SignerStatus,
 ) -> ryeos_engine::trust::SignerRecord {
     let mut record = ryeos_engine::trust::SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "identity-test-signer",
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope {
@@ -249,7 +249,7 @@ fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed
     let successor_fp = grant_requiring(&state, &successor, Vec::new());
     let records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     let before_rotation = ryeos_engine::trust::TrustStore::from_registry(
-        *state.identity.verifying_key(),
+        state.identity.verifying_key().clone(),
         records
             .iter()
             .cloned()
@@ -277,9 +277,12 @@ fn a_rotated_key_carries_its_root_identity_and_the_retired_root_is_refused_typed
         predecessor: Some(root_fp.clone()),
     };
     std::sync::Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[succeeded]);
+        ryeos_engine::trust::TrustStore::from_registry(
+            state.identity.verifying_key().clone(),
+            records,
+        )
+        .unwrap()
+        .with_succession_chain(&[succeeded]);
 
     let rotated = send(
         &state,

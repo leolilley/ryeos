@@ -1117,7 +1117,7 @@ pub fn test_member_key() -> lillux::crypto::Ed25519SigningKey {
 pub fn test_member_principal() -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&test_member_key().verifying_key())
+        lillux::signature::compute_fingerprint(&test_member_key().public_key())
     )
 }
 
