@@ -312,9 +312,18 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                                 Some(refused) => {
                                     Self::generic(public_error.code(), refused.to_string())
                                 }
-                                None => {
-                                    Self::generic(public_error.code(), public_error.to_string())
-                                }
+                                None => match public_error {
+                                    // An internal failure's cause is node text: it goes
+                                    // to the node log, and the caller gets the code and a
+                                    // fixed line.
+                                    crate::dispatch_error::DispatchError::Internal(cause) => {
+                                        tracing::error!(error = %format!("{cause:#}"), "internal failure answered without its cause");
+                                        Self::generic(public_error.code(), "internal error")
+                                    }
+                                    _ => {
+                                        Self::generic(public_error.code(), public_error.to_string())
+                                    }
+                                },
                             }
                         }
                     },
@@ -328,6 +337,15 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_internal_failure_answers_with_a_fixed_line_and_no_cause() {
+        let error =
+            crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!("planted cause /srv/x"));
+        let payload = StructuredErrorPayload::from(&error);
+        assert_eq!(payload.code, "internal");
+        assert_eq!(payload.error, "internal error");
+    }
+
     use super::*;
 
     #[test]
