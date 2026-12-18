@@ -155,7 +155,7 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
 async fn queue_operation(h: &DaemonHarness, operation: &str, arguments: Value) {
     let delivery = sign_operation(h, operation, arguments).await;
     let (status, reply) = h
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )
