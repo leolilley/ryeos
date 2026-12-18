@@ -75,7 +75,7 @@ fn target_node_signing_key() -> Ed25519SigningKey {
 fn daemon_target_site_id() -> String {
     format!(
         "site:{}",
-        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key())
+        lillux::signature::compute_fingerprint(&target_node_signing_key().public_key())
     )
 }
 
@@ -115,7 +115,7 @@ fn remote_config(
     project_binding: Option<(&Path, &Path)>,
 ) -> Result<ryeos_api::remote::config::RemoteConfig> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote.node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote.node.public_key().raw_bytes());
     let project_bindings = if let Some((local, target)) = project_binding {
         HashMap::from([(
             ryeos_api::remote::config::local_project_identity(
@@ -173,7 +173,7 @@ fn authorize_remote_node(
     scopes: &[&str],
 ) -> Result<()> {
     let public_key =
-        base64::engine::general_purpose::STANDARD.encode(remote.node.verifying_key().as_bytes());
+        base64::engine::general_purpose::STANDARD.encode(remote.node.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &state_path
             .join(ryeos_engine::AI_DIR)
@@ -201,9 +201,9 @@ fn authorize_remote_principal(
     remote_site_id: &str,
     scopes: &[&str],
 ) -> Result<()> {
-    let public_key = base64::engine::general_purpose::STANDARD
-        .encode(remote_principal.verifying_key().as_bytes());
-    let fingerprint = lillux::signature::compute_fingerprint(&remote_principal.verifying_key());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(remote_principal.public_key().raw_bytes());
+    let fingerprint = lillux::signature::compute_fingerprint(&remote_principal.public_key());
     let identity = daemon_identity(state_path)?;
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state_path
@@ -237,7 +237,7 @@ fn authorize_remote_principal(
 
 fn target_remote_principal_grant_path(handoff: &RealPortableHandoff) -> PathBuf {
     let fingerprint = lillux::signature::compute_fingerprint(
-        &common::fast_fixture::user_signing_key().verifying_key(),
+        &common::fast_fixture::user_signing_key().public_key(),
     );
     handoff
         .target
@@ -690,14 +690,14 @@ fn opt_in_trusted_portable_session(state_path: &Path, node: &Ed25519SigningKey) 
         .and_then(|line| lillux::signature::parse_signature_line(line, "#", None))
         .context("fixture isolation policy has no node signature")?;
     let body = lillux::signature::strip_signature_lines(&signed);
-    let fingerprint = lillux::signature::compute_fingerprint(&node.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&node.public_key());
     anyhow::ensure!(
         lillux::signature::is_valid_signature_for(
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &node.verifying_key(),
+            &node.public_key(),
             &fingerprint,
         ),
         "fixture isolation policy is not signed by its exact node"
@@ -862,7 +862,7 @@ fn assert_adopted_successor_attested_by_target(
         .job_attestation_record(successor_id)?
         .context("the adopted successor carries no attestation on the target")?;
     let target_fingerprint =
-        lillux::signature::compute_fingerprint(&target_node_signing_key().verifying_key());
+        lillux::signature::compute_fingerprint(&target_node_signing_key().public_key());
     anyhow::ensure!(
         record.attestation.issuer == format!("fp:{target_fingerprint}"),
         "the adopted successor's attestation is issued by {}, not the target",
@@ -885,7 +885,7 @@ fn assert_adopted_successor_attested_by_target(
     );
     let report = ryeos_state::job_attestation::verify_job_attestation(
         &record.attestation,
-        &target_node_signing_key().verifying_key(),
+        &target_node_signing_key().public_key(),
         Some(&target_fingerprint),
         &ryeos_state::job_attestation::JobRecordFacts {
             thread_id: record.thread_id.clone(),
@@ -917,7 +917,7 @@ fn open_daemon_state_with_trusted_nodes(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
     for key in trusted_nodes {
-        let verifying_key = key.verifying_key();
+        let verifying_key = key.public_key();
         head_trust.insert(
             lillux::signature::compute_fingerprint(&verifying_key),
             verifying_key,
@@ -1828,7 +1828,7 @@ fn verified_signed_placement(
             ryeos_state::objects::canonical_value_digest(&value)? == *root,
             "signed placement root changed its canonical digest"
         );
-        attestation.verify_with_key(&target_key.verifying_key())?;
+        attestation.verify_with_key(&target_key.public_key())?;
         anyhow::ensure!(
             !attestation.is_expired_at(&lillux::time::iso8601_now())?,
             "signed placement expired during qualification"
@@ -3263,7 +3263,7 @@ fn plant_target_abort_state(
     source: &SourceAbortAuthority,
     source_url: &str,
 ) -> Result<()> {
-    let source_verifying_key = source.signing_key.verifying_key();
+    let source_verifying_key = source.signing_key.public_key();
     let source_fingerprint = lillux::signature::compute_fingerprint(&source_verifying_key);
     let source_principal = format!("fp:{source_fingerprint}");
     let source_public_key =
@@ -4371,7 +4371,7 @@ async fn start_real_portable_handoff_with(
     let source_operator_key = common::fast_fixture::user_signing_key();
     let source_operator_principal = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&source_operator_key.verifying_key())
+        lillux::signature::compute_fingerprint(&source_operator_key.public_key())
     );
     let target_profile_owner = source_operator_principal.clone();
     let register_source_operator_key = source_operator_key.clone();
@@ -4386,7 +4386,7 @@ async fn start_real_portable_handoff_with(
             // daemon loads its registry.
             common::pin_signer(
                 state_path,
-                &register_source_operator_key.verifying_key(),
+                &register_source_operator_key.public_key(),
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::operator_default(),
             );

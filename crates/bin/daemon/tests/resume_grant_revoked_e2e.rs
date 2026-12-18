@@ -351,7 +351,7 @@ async fn await_terminal(
 /// and after the thread settled.
 async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
     let launcher = Ed25519SigningKey::from_seed(&LAUNCHER_SEED);
-    let launcher_fp = lillux::signature::compute_fingerprint(&launcher.verifying_key());
+    let launcher_fp = lillux::signature::compute_fingerprint(&launcher.public_key());
     let mock = MockProvider::start(vec![MockResponse::Text("liveroot complete".to_string())]).await;
     let mock_url = mock.base_url.clone();
     let plant_launcher = launcher.clone();
@@ -405,7 +405,7 @@ async fn interrupt_and_resume(revoke_grant: bool) -> (Value, usize, usize) {
             .expect("load the node identity from the state");
         let operator_fp = format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&fixture.user.verifying_key())
+            lillux::signature::compute_fingerprint(&fixture.user.public_key())
         );
         revoke_authorized_key(
             &state_root.authorized_keys_dir(),

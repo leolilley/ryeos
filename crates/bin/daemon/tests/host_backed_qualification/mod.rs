@@ -152,15 +152,15 @@ impl HostBackedQualificationEndpoint {
             &state_path.join(".ryeos/node/identity/private_key.pem"),
         )?;
         ensure!(
-            lillux::signature::compute_fingerprint(&node_key.verifying_key())
+            lillux::signature::compute_fingerprint(&node_key.public_key())
                 == service.binding.runtime.node_fingerprint
-                && lillux::signature::compute_fingerprint(&node_key.verifying_key())
+                && lillux::signature::compute_fingerprint(&node_key.public_key())
                     == lillux::signature::compute_fingerprint(
-                        &common::fast_fixture::node_signing_key().verifying_key(),
+                        &common::fast_fixture::node_signing_key().public_key(),
                     )
-                && lillux::signature::compute_fingerprint(&user_key.verifying_key())
+                && lillux::signature::compute_fingerprint(&user_key.public_key())
                     == lillux::signature::compute_fingerprint(
-                        &common::fast_fixture::user_signing_key().verifying_key(),
+                        &common::fast_fixture::user_signing_key().public_key(),
                     ),
             "disposable host does not carry the signed diagnostic fixture identity"
         );
