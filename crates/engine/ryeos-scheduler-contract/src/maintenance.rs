@@ -458,20 +458,34 @@ mod tests {
     #[test]
     fn offline_quota_requires_explicit_current_policy_and_every_dimension() {
         let disabled: NodeMaintenancePolicy = serde_json::from_value(
-            serde_json::json!({"schema": 5, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": []}),
+            serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3}),
         )
         .unwrap();
         disabled.validate().unwrap();
+        for missing in ["gc_park_wait_millis", "gc_park_retries"] {
+            let mut body = serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3});
+            body.as_object_mut().unwrap().remove(missing);
+            assert!(
+                serde_json::from_value::<NodeMaintenancePolicy>(body).is_err(),
+                "{missing} is required, with no code default"
+            );
+        }
+        for (wait, retries) in [(0u64, 3u32), (60_000, 0)] {
+            let mut zero = disabled.clone();
+            zero.gc_park_wait_millis = wait;
+            zero.gc_park_retries = retries;
+            assert!(zero.validate().is_err(), "a zero park bound is refused");
+        }
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(serde_json::json!({
-                "schema": 5, "schedules": [], "offline_reset": null, "offline_native": {}
+                "schema": 6, "schedules": [], "offline_reset": null, "offline_native": {}, "gc_park_wait_millis": 60000, "gc_park_retries": 3
             }))
             .is_err(),
             "remote_offline_operations is required, empty when nothing is delegated"
         );
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(
-                serde_json::json!({"schema": 5, "schedules": [], "offline_native": {}})
+                serde_json::json!({"schema": 6, "schedules": [], "offline_native": {}, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3})
             )
             .is_err()
         );
@@ -487,7 +501,7 @@ mod tests {
         enabled.validate().unwrap();
         assert!(
             serde_json::from_value::<NodeMaintenancePolicy>(
-                serde_json::json!({"schema": 5, "schedules": [], "offline_reset": null})
+                serde_json::json!({"schema": 6, "schedules": [], "offline_reset": null, "remote_offline_operations": [], "gc_park_wait_millis": 60000, "gc_park_retries": 3})
             )
             .is_err(),
             "offline_native is required"
