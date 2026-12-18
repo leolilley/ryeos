@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T07:04:20Z:18194115437f701b555fbe641e656fb09160e0c128c86132c269b1fe2185eab0:7jsGVCNMOj3/IY5D+h0HlxXY0ipYbqgosV8r91g0xOTyVkXZLijGUYKrteuOWHwAZoQQQwwvzPul0pula+L7Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:47:55Z:846949bd3f0ff516ddda5b5d041bbdb58cb570b06ad7894ccf2450ecc80a1277:tvsf94vlph942iss5qTpAWI58c5dh0JlrGTy0wlKFWR9EPlz4EdXJ8MixDWDelft5lOH6qGVSt9ZNjeMofSFAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -388,6 +388,7 @@ fi
 # interrupted_by_restart instead). The model calls the sleeping tool, so the
 # directive is waiting on it when the node is stopped; after the start the
 # node recovers the directive under launcher's grant and it completes.
+requests_before="$(wc -l <"$record")"
 rc=0
 as_cli launcher execute directive:launchpaths/recover --project "$project" --async --no-stream \
     >"$work/recover.out" 2>"$work/recover.err" || rc=$?
@@ -396,14 +397,18 @@ note "launcher directive launch (restart_recoverable, the CLI's default): exit $
 if [[ -n "$sleep_thread" ]]; then
     deadline=$((SECONDS + 30))
     while ((SECONDS < deadline)) && [[ "$(status_of launcher "$sleep_thread")" != running ]]; do sleep 1; done
+    # The model's first answer (the tool call) has been served once the stub
+    # records the launch's first request; the tool then sleeps 20 s.
     deadline=$((SECONDS + 30))
-    while ((SECONDS < deadline)) && ! grep -q 'call_sleep' "$record"; do sleep 1; done
-    sleep 4
-    note "before restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
+    while ((SECONDS < deadline)) && (($(wc -l <"$record") <= requests_before)); do sleep 1; done
+    sleep 3
+    before="$(status_of launcher "$sleep_thread")"
+    note "before restart: thread $sleep_thread status $before (stub requests $(wc -l <"$record"), $requests_before before the launch)"
+    [[ "$before" == running ]] || fail_check "recovery: thread $sleep_thread was $before, not running, when the node was stopped"
     stopped sleep 2 || fail_check "recovery: the node did not stop and start"
     note "after restart: thread $sleep_thread status $(status_of launcher "$sleep_thread")"
     status="$(wait_terminal launcher "$sleep_thread" 240)"
-    if [[ "$status" == completed ]]; then
+    if [[ "$status" == completed && "$before" == running ]]; then
         pass "recovery: restart-recoverable thread $sleep_thread was recovered under launcher's grant and completed"
         launched+=("recovery:$sleep_thread")
     else
