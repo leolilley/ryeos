@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T07:45:53Z:59fcd4db210db720b7a886cdef6a6d8d0dda2e3213d5ca23fc401a0ce7561157:Tq0Y0QrC1AySjbJeQrkrvNcOHOsXt5qFhdmbnA/2UN0j9HYIHK1c4GPLkHPN2iSPvq/R1so6i75ftsRbK8x/DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T04:09:05Z:a04c75d0d53e158db754a0337debd62c41eccfa07d99de129591d6ef2ecf82b5:7fG8ZR0X0Kye8zNPHGjveHltrbx/kq6F5CEi1lUoC+O7/HB0ppseiruTjHohPOgTFshmm8DQvhbOzjXO4pFwBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -178,6 +178,10 @@ events:
     - emit:
         - type: marker
           project: {headline: {join: [{path: payload.reason, prefix: "context compacted · "}]}}
+
+  # The run stopped carrying one of its recorded inputs. Drawn by the history
+  # view's own fold; the timeline itself shows nothing for it.
+  cognition_input_dropped: [{drop: true}]
 
   # What the launch prepared the run with: the model and provider it was bound
   # to. A quiet row; a run with no model binding draws nothing.

@@ -46,6 +46,8 @@ pub const TYPED_EFFECT_EVENT_TYPES: &[&str] = &[
 ];
 
 const MODEL_IO: &str = "model input or output, not an action the run did";
+const HARNESS_FACT: &str =
+    "a harness fact that reports a decision the run folded, not an action the run took";
 const LIFECYCLE: &str = "thread lifecycle or continuation, not an action the run did";
 const RECORD: &str =
     "a record about the run (observation, cost, launch fact, facet), not an action";
@@ -63,6 +65,7 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("cognition_reasoning", MODEL_IO),
     ("cognition_frame", MODEL_IO),
     ("cognition_compaction", MODEL_IO),
+    ("cognition_input_dropped", HARNESS_FACT),
     ("thread_created", LIFECYCLE),
     ("thread_started", LIFECYCLE),
     ("thread_completed", LIFECYCLE),

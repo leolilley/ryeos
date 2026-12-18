@@ -959,6 +959,7 @@ pub const THREAD_CEILING_ALLOWED_EVENT_TYPES: &[&str] = &[
     ryeos_state::event_types::COGNITION_REASONING,
     ryeos_state::event_types::COGNITION_FRAME,
     ryeos_state::event_types::COGNITION_COMPACTION,
+    ryeos_state::event_types::COGNITION_INPUT_DROPPED,
     ryeos_state::event_types::TOOL_CALL_START,
     ryeos_state::event_types::TOOL_CALL_RESULT,
     ryeos_state::event_types::STREAM_OPENED,
@@ -3529,6 +3530,7 @@ mod tests {
                 "cognition_reasoning",
                 "cognition_frame",
                 "cognition_compaction",
+                "cognition_input_dropped",
                 "tool_call_start",
                 "tool_call_result",
                 "stream_opened",
@@ -3582,6 +3584,23 @@ mod tests {
                 ["observation", "artifact_published"]
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_bounded_thread_may_record_a_dropped_input_and_a_type_left_off_the_list_is_refused() {
+        let bounded = bounded_thread_ceiling(ryeos_state::objects::ThreadEffectCeiling::Recorded);
+        authorize_event_types_under_thread_ceiling(
+            &bounded,
+            [ryeos_state::event_types::COGNITION_INPUT_DROPPED],
+        )
+        .unwrap();
+        assert_eq!(
+            refusal_code(authorize_event_types_under_thread_ceiling(
+                &bounded,
+                ["cognition_input_dropped_unlisted"]
+            )),
+            THREAD_CEILING_EVENT_TYPE_REFUSED
         );
     }
 
