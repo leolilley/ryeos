@@ -3816,6 +3816,19 @@ impl Runner {
                 }
 
                 State::CallingProvider => {
+                    // A continuation successor that is about to make its first
+                    // model request: its thread and its link to the predecessor
+                    // are committed, and no request has been made.
+                    if self.chain_depth > 0
+                        && self.summary_job.is_none()
+                        && turn == self.initial_turn
+                    {
+                        block_at_directive_recovery_test_cut(
+                            &self.callback,
+                            "continuation_committed",
+                        )
+                        .await;
+                    }
                     let turn_start = Instant::now();
                     // A compaction's summary call takes a turn coordinate but is
                     // not a model turn of the directive: it does not count
