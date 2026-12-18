@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T21:15:04Z:9e369b0ca35bb80624ee74aa8a728cfa99b7e54f8c526f3e203c97ff3d5abf51:3vozu7JuSgLsFcKIgz15+LDFQUkAZassZ3t85rrU5BqnoGghqNTuDQWmhlyaEQAQDFGrLuhMhlhj9+/rSI95AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T01:57:08Z:e92cbad09d5a9d282bc66e0d3888adfc3123deead56b2ba49eb074ed2848cb4f:K6AR3Kq6n3XaGejW0lbXAL7FTeQUV3ffTlm2Gw1ULnujvKTbZiCVETi7z1fY/VIzfLqTcYVox1WKI+VnPfc5BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -508,7 +508,7 @@ policies:
       # Hosted development selects the same retained platform and vendor
       # products as the local development profile. The aggregate bound must
       # admit those exact manifests; other profiles remain unchanged.
-      max_entries: 65536
+      max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296

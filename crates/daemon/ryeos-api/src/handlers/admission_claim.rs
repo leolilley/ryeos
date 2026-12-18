@@ -89,6 +89,10 @@ struct AdmissionTokenFile {
     /// The identity that minted the token, the issuer of the grant a claim
     /// writes.
     minted_by: ryeos_node_runtime::identity::PrincipalId,
+    /// The key a request minted the token with; absent on a token the node
+    /// minted itself.
+    #[serde(default)]
+    minted_key: Option<String>,
     #[serde(default)]
     label: Option<String>,
     scopes: Vec<String>,
@@ -247,24 +251,50 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
             ),
         )
     })?;
-    let carried: Vec<ryeos_node_runtime::condition::Condition> = role
+    // Who passes the grant on: a request-minted token's minting key, so the
+    // grant is judged at use against what that key still holds; the node
+    // itself for a token minted on disk.
+    let minter = token_minter(&state, &token)?;
+    let evidence = format!(
+        "{}{}",
+        ryeos_node_runtime::grant_body::TOKEN_EVIDENCE_PREFIX,
+        token_hash.chars().take(12).collect::<String>()
+    );
+    // A passed-on grant carries every condition of the minting key's
+    // entries that cover the direct scopes, as a grant authorize-client
+    // passes on does.
+    let passed_conditions = match &minter {
+        TokenMinter::Key(key) => {
+            super::grant_terms::conditions_key_passes_on(&state, key, &scopes)?
+        }
+        TokenMinter::Node => Vec::new(),
+    };
+    let mut carried: Vec<ryeos_node_runtime::condition::Condition> = role
         .capabilities
         .iter()
         .flat_map(|capability| capability.conditions.iter().cloned())
         .collect();
+    for condition in &passed_conditions {
+        if !carried.contains(condition) {
+            carried.push(condition.clone());
+        }
+    }
     let custody = super::grant_terms::receiver_custody(
         &state,
         fingerprint.strip_prefix("fp:").unwrap_or(&fingerprint),
         &carried,
         req.custody,
     )?;
-    let mut issued = ryeos_node_runtime::identity::Issuance::admission(
-        token.minted_by.clone(),
-        format!(
-            "admission:{}",
-            token_hash.chars().take(12).collect::<String>()
+    let mut issued = match &minter {
+        TokenMinter::Key(key) => ryeos_node_runtime::identity::Issuance::passed_on_by_token(
+            token.minted_by.clone(),
+            key,
+            evidence,
         ),
-    );
+        TokenMinter::Node => {
+            ryeos_node_runtime::identity::Issuance::admission(token.minted_by.clone(), evidence)
+        }
+    };
     if let Some(custody) = custody {
         issued = issued.with_receiver_custody(custody);
     }
@@ -321,6 +351,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
         &key_b64,
         &ryeos_node_runtime::identity::GrantContent {
             roles: vec![token.role.clone()],
+            conditions: passed_conditions,
             ..ryeos_node_runtime::identity::GrantContent::direct_any(
                 holder,
                 label.as_str(),
@@ -372,6 +403,54 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> HandlerResult<Value> 
 
 fn admission_token_path(app_root: &Path, token_hash: &str) -> PathBuf {
     admission_tokens_dir(app_root).join(format!("{token_hash}.toml"))
+}
+
+/// Who passes on the grant a token's claim writes.
+enum TokenMinter {
+    /// The key (`fp:<hex>`) a request minted the token with.
+    Key(String),
+    /// The node itself, for a token minted on disk with no request.
+    Node,
+}
+
+/// The token's minter. A request-minted token names its minting key, which
+/// must still act for the identity that minted it
+/// (`admission_token_minter_moved` otherwise: the grant would hold nothing).
+/// A token with no minting key is the node's own; one that names another
+/// minter was minted before tokens recorded their key and is refused
+/// (`admission_token_unbound_minter`): its minter mints it again.
+fn token_minter(state: &AppState, token: &AdmissionTokenFile) -> HandlerResult<TokenMinter> {
+    match token.minted_key.as_deref() {
+        Some(key) => {
+            let acts_for_minter = state
+                .engine
+                .trust_store
+                .owner_for(key)
+                .is_ok_and(|owner| owner.principal == token.minted_by);
+            if !acts_for_minter {
+                return Err(refusal(
+                    "admission_token_minter_moved",
+                    403,
+                    format!(
+                        "the key that minted this token no longer acts for {}; ask its owner to mint a new token",
+                        token.minted_by
+                    ),
+                ));
+            }
+            Ok(TokenMinter::Key(key.to_owned()))
+        }
+        None => {
+            let node = super::grant_terms::node_identity(state)?;
+            if token.minted_by != node {
+                return Err(refusal(
+                    "admission_token_unbound_minter",
+                    403,
+                    "this token was minted before tokens recorded the key that minted them; ask its owner to mint a new token".to_owned(),
+                ));
+            }
+            Ok(TokenMinter::Node)
+        }
+    }
 }
 
 fn read_token_file(

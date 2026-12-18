@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T21:15:04Z:1d4761adef5e0efdc4340705fbca0256e49c435cb8cccdb98c6d3cf2eab90e65:U+c5R4z9D791aXiLhuSsVQ1VfiBH0MIn/ac6W82UYEjuZ7ME9+3E5tEk+PfSSDtzDF6Q2ngrVvXgVTA4p1/ICA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T01:57:08Z:ddf4b4dd3cfabd95a9e867501dc3fa4158e61138e696221938d380bd06d2cfb0:EykfsatH5LI/56MtO8uPF6R6ALggpQ07piYkaCeo8u5baSZoH1nNjxE7NHQ/Ra8QcVqIXCg/zZvRiveeMYd1DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -621,7 +621,7 @@ policies:
       # operations compose that platform with the independently retained vendor
       # closure, so the aggregate ceiling must admit both exact manifests.
       # Ordinary profiles stay unchanged.
-      max_entries: 65536
+      max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296
