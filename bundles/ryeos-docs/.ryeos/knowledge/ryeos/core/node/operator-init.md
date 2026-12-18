@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:137b2921194e951328b09eee78a59a46cea32813a262c319ab245da3385b8d65:Fxq0RMEXHp/hZSqh89AnA98jPmED52JuRySWzB+lJKubhHMVAptrxhD41XywWHvYOdgnDFOuqtlLwRhsqQfqCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:137b2921194e951328b09eee78a59a46cea32813a262c319ab245da3385b8d65:ed25519.IQ/kacjKqni9Dwe+zQYxNs+bPcYh8as7lrq469mA4+FZZOAvSEYzXd1B26rlDTUmqhSz5x/zpKO7F8ui9MG0Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [node, init, setup, bundles, trust, publisher, ryeos-node]

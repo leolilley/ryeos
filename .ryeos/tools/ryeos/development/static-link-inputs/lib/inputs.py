@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-29T03:29:27Z:198874212e219e7c1754775916de1e036ad042808ca89dd171ae1d709e1a89e2:QoddHDW21O8s95GZ35sPj+FW79bjgVmuQUoeUGwEkfwJkWIQfvPXMqatY1yECMRBBbYrhqrexGeSWrYFVQuRCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:198874212e219e7c1754775916de1e036ad042808ca89dd171ae1d709e1a89e2:ed25519.3TD5zwZgmOrM7Xq0RGyvMM7+m9CummXdyvVH0caZFAnZGOjxx+hfboBq/7w50qaIQqdC/F4U71f2DWXz4m05DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Shared bounded static-input contract parser; no acquisition or execution."""
 import json
 from pathlib import PurePosixPath

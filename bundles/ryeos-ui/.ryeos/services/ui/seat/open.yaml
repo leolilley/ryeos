@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-15T08:08:37Z:593871966c7e43e33fbed5e0892230d5e40bd9c9dfdbd0fe44de5a1a6f46c756:cW6/UKTE5eRXcX4kLvDAzv/bhYB49RZ8WQlkhKpsdo2Nb64FfXpO/WoprVzvZe1hTff8PQppJ2zwUaL8NDk2BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:593871966c7e43e33fbed5e0892230d5e40bd9c9dfdbd0fe44de5a1a6f46c756:ed25519.yo5ySt6d0sdij29vGdDj26cR0DD7ux5p+uTLqwE2v3MBMuDq4+KeJ2YHaBIO3/qxK8pJrFZ4lkd3p9zTX/NpAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: seat-open
 version: "1.0.0"

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T10:22:19Z:58a0cc1fb9e7de507c761b80078f7f083a098393ac70ba3e7e8cbf89147de00c:Dn+5QPupveb7jYL/piCiGoXdi3WkZIElpWKVPsjDIO+LZOHPHDoLlG5ZvwGfRUuo0r59OtB2Lfded6DGhN3oAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:21Z:58a0cc1fb9e7de507c761b80078f7f083a098393ac70ba3e7e8cbf89147de00c:ed25519.f3WGCv+G7BCSt4T0NXYoekhQdmibkiqF4GvtEymdmjyjBbL7FRQDhGvmGVoYo1Ll54FTjI6go2eeVWhJcInRBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Data read by skip-sites-check.py: the rule that recognises a skip-as-pass
 # site, and one entry per Rust file that has any. The rule was written from the
 # sites that exist today (a print macro whose first string, on the macro's line

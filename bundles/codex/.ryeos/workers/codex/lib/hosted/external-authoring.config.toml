@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-05T21:01:02Z:21a8c4156bd540df9a3a55bb6786699272289cc20d5bca020d356ca57d2da503:wI/b7zKmu2U0ke25x6BqcEXyxIydwD82tClPHu6f5E0PuSbo6a2+NBAyJVyQ2rAxc41C2638NJwsL9qnCayOBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:21a8c4156bd540df9a3a55bb6786699272289cc20d5bca020d356ca57d2da503:ed25519.cjjE/zR0tq5Jljlxe7b8ixXdnbVIN2YQQ7RMIgZJqHkX9r+nLBKVdP91eR8nzodN4QRlc+43LioU/IRvSi1FBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 forced_login_method = "chatgpt"
 cli_auth_credentials_store = "file"
 model_provider = "openai"

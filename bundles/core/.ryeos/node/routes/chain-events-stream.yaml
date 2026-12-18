@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-19T05:40:59Z:06ed5941a6c713c545e8794e784850c999a7787f662b08b2e36b8f9bba7ce689:pC1xiId0EIaVUGyilp5R82vPfpzITc90XUapedHK8Ho9r3F8Qr+Jz6E+BO3ugZK4gazbY6Fqrvlrh9UzoE+kDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:06ed5941a6c713c545e8794e784850c999a7787f662b08b2e36b8f9bba7ce689:ed25519.d0ZZHcUQapWOwxLgB8cRgFtlMTKiaiWemRHAQXRxDMS8FTCCGKV6ziaq1RO9PpJ1Thxzat/LIIZbpGWd2T3MAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: chain/events-stream
 path: /chains/{chain_root_id}/events/stream
 methods:

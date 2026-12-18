@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T00:45:07Z:f085f134f384643d37f4808ad2df29adb2121fb652a89a7bd4863e8b200742ba:FmXAHkOVBc528jPD7ZbaX7V5IS4eKmxQCpLcX54vkkGYfXklvaKVLQZGnWTGDXTsrT1muilazW7W9m23IRYdDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:f085f134f384643d37f4808ad2df29adb2121fb652a89a7bd4863e8b200742ba:ed25519.rX8ArQZCDWw4mhA+nafYHs1qDwaksgn5M1YgTfeKip7OIAh5/OM4M9FFSv9Yn97y3jqjxC6lZjp2iPT6VDh7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, release]
 description: Release an external-content consumer binding
 forms:

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-22T09:46:53Z:325db80a4d08f87fc905392714200c6dec6f552ebbff383118e2faeb4e9e34e6:J9HyqlnRRPcRHaX3JSXjB6Do3UeFzhF/fnj4E6ikEEflEPBs7Hfi/eFJfiGeQCZK7R15Kbp89laDCuvLmePgBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:53Z:325db80a4d08f87fc905392714200c6dec6f552ebbff383118e2faeb4e9e34e6:ed25519.dm8Vd+VgNQx30pzfqAXmk+wFwDui9u5iEEzkQsgnhcDCfgidRrO254T7+2iHkVMjVTyqQ0le23maNo6QerNIAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime"
 retries: 2
 retry_status_codes: [429, 500, 502, 503, 504, 529]

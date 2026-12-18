@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:281872d7aebc678f39a5f960508067fc1674c57f142e1733c32abd9eca9f8cd8:G9ebcMLYAThEGbrxAHes1Tc56NLNTVYBXGaT7i1S2btaWB+EJmCVpnpzLAy5uH2V4eBsqm38A3iFOC/SDELBBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:281872d7aebc678f39a5f960508067fc1674c57f142e1733c32abd9eca9f8cd8:ed25519.+x7fsFIdeFBg8fPF5QURgY8h+CTpE2eIkc13C9abg2QXzEB8AQzOof7wd3tzXoNWF58vVJUwdsPPXZaBzZqABg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Finite utility production for an admitted, private RyeOS Tool execution.
 
 This library owns the recipe used by build-utilities and its separate E2E probe.

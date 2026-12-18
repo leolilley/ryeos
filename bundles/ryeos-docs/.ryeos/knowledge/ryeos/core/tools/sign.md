@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:7f017cc48be1013052d3ebdf606fbdeee6eea0d083323d08263ab2c434ca202f:tkbwKy5ZcqUYh+Kcx7m8Gr8CxuYY7z5ItpFxrtHmTqKdWhGjrhM6vV2z3s8uxji41yOCweH0OqccQpwNmSOgBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:7f017cc48be1013052d3ebdf606fbdeee6eea0d083323d08263ab2c434ca202f:ed25519.zHCrKBtUXgL+vxvjhWdegsk5/vVyOVYX6UsxlMzyCuL6WRqh0FTDxGM83QfoWmV/QmDfxj3vv1X0aGPvCpKGCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/tools
 tags: [tool, sign, signatures, authoring]

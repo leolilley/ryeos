@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:a08ca2561bb0c068c1fbfe8b83f5492db55f018d9a3ac25fc4ff10a4047400eb:UHXbfvjZPOv5v1rzhh/0sRbUu3Fm9s9mG8l2z8bW7PeitVlMBjnZQx3WBDuGoSGtzn6NSp+MQbGlMnyDCM6VDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:a08ca2561bb0c068c1fbfe8b83f5492db55f018d9a3ac25fc4ff10a4047400eb:ed25519.ooJSVXLf5HGYClFcSe6Pl0balTiU997Nj5laiM9mTNCSsmxorqg7AyLS0lFowBjuyF+vKVrujWtD+V4p2ZzgDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: worker-executions
 name: resolve-approval
 kind: service

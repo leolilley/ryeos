@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T05:06:13Z:05e2c186ef0b3f23a3a729f3d963b3ea8f21dddb5780e21fe9dd9038dd3dd730:bLoGyPTkWj9yZRDVIcrD+OFKrFKBe5evVmJqccPZa48paxC3NEzGMc31Y87Yi7+1HZYCUb9e4sNt3NcBUvq8BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:05e2c186ef0b3f23a3a729f3d963b3ea8f21dddb5780e21fe9dd9038dd3dd730:ed25519.Uu12tDuYItVTsqtINmtCFJXhKkR1mHddRgLmtZsDQH8FqTvat4a0ov3ucUXsg54WDJtFzXsk8TS1Nrd0g9uXDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, bind]
 description: Bind a staged external-content manifest to one exact consumer authority
 arguments:

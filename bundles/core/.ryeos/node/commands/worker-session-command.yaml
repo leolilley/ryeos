@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-26T10:18:38Z:cb515a07997397f7ca5dad444209609e4de6054cddbcdf282b8ef0f917ed2750:rsajCzLRM1MRZH/FuUiD2nKiPTP5pBXjDuJmnuK6jQ5EawFmeL615Dmi6f2QBwaeuqW0pCRywhJfRxPwNTW+Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:cb515a07997397f7ca5dad444209609e4de6054cddbcdf282b8ef0f917ed2750:ed25519.L1pDUQlC9AwLlaL/FUqJLe1D5809GlMsbJt1wv9dzmaWTrh+y6kG40gawIkEcBTkODe3eWO9TY1nR5sda+OKAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, command]
 description: "Send one idempotent typed command to a hosted worker session"
 forms:

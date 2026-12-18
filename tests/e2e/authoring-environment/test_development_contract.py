@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-30T09:22:30Z:7c08f64a59d6c9c2dae62fe61f6cd11794ed987acba65d177e1954187d80afb3:dUDKLABrH78LeHf3yTORsnAFb/Jy61UJ/j/PL00s2SLF0gJtbxfH672U5nqXLpLxp3WY8hZrPUkZHKeDgDSvDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:13Z:7c08f64a59d6c9c2dae62fe61f6cd11794ed987acba65d177e1954187d80afb3:ed25519.GwkF8pMLMe1zfGqErCDT8Luv2D1EDJf0nLt1b1NNmkSCjdQ/88K1QUN5E712FZTbcmcglDbkb+yeM1A+iwqUCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Source composition checks, not a claim of installed worker qualification."""
 
 from pathlib import Path

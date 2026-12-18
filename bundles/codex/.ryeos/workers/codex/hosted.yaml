@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T02:09:38Z:739cc7d66aa388263ee75befe5d2012973fcb203861ef8bac4c2cb6eea178856:wkX3dKpxnmos8OIGL6EV32KiQgR1/+yRyP6MphpU+h4F6DT14/t4OpHYUkNuvLofdQ5er6sIHIIjlwCQc0R8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:739cc7d66aa388263ee75befe5d2012973fcb203861ef8bac4c2cb6eea178856:ed25519.ij3XSKrhamC3hE1W6nzDC4+XBr6xM4hePw7Ugj1i4MwXvXOIjPsA7QHjFKvprlinSYCbFHsHFLbIA25pHG/CCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "codex"
 version: "1.0.4"
 executor_id: "@subprocess"
