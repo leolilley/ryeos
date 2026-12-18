@@ -451,7 +451,9 @@ pub mod test_support {
             &policy,
             &ryeos_runtime::grant_check::Target::undeclared(),
         ) {
-            Ok(proof) => (descriptor.handler)(params, ctx, proof, state),
+            Ok(proof) => {
+                (descriptor.handler)(params, ctx.with_gate_proof(proof.clone()), proof, state)
+            }
             Err(refusal) => {
                 let service_ref = descriptor.service_ref;
                 Box::pin(async move {

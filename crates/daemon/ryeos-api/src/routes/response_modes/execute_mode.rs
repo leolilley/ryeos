@@ -623,7 +623,7 @@ pub fn resolve_execution_contract_with_posture(
         let live_target = ryeos_app::project_registry::live_project_target(
             state,
             project_ctx.original_path.as_path(),
-        )
+        )?
         .unwrap_or_else(Target::undeclared);
         ryeos_app::execution_policy::authorize_live_project_access(
             state.authorizer.as_ref(),

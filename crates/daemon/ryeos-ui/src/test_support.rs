@@ -1207,3 +1207,60 @@ pub fn session_handler_context(
     principal.scopes = scopes;
     principal.handler_context()
 }
+
+/// Call a seat service as a compiled binding dispatches it: the binding
+/// holds `ryeos.execute.service.<ref>` for every service its sources and
+/// affordances name, so the seat's context carries the called service's
+/// capability before the gate judges it. A service whose owner is the
+/// project its request names has that field filled with the seat's bound
+/// project, as the dispatch fills it, when the call runs inside a compiled
+/// attachment.
+pub fn call_seat_service(
+    descriptor: &ryeos_app::service_registry::ServiceDescriptor,
+    params: serde_json::Value,
+    mut ctx: ryeos_app::handler_context::HandlerContext,
+    state: Arc<AppState>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<serde_json::Value>> + Send>>
+{
+    let capability = format!(
+        "ryeos.execute.service.{}",
+        descriptor.service_ref.trim_start_matches("service:")
+    );
+    if !ctx.scopes.contains(&capability) {
+        ctx.scopes.push(capability);
+    }
+    let descriptor = *descriptor;
+    let reads_named_project = crate::seat_project_field::reads_named_project(
+        &shipped_service_metadata(descriptor.service_ref),
+    );
+    Box::pin(async move {
+        let mut params = params;
+        if reads_named_project && let Some(attachment) = crate::seat_auth::compiled_ui_attachment()
+        {
+            crate::seat_project_field::fill_seat_project(
+                &mut params,
+                crate::seat_auth::attachment_project_query_identity(&attachment)?.as_deref(),
+            )?;
+        }
+        ryeos_app::state::test_support::call_service(&descriptor, params, ctx, state).await
+    })
+}
+
+/// The top-level fields of a shipped service item, read from its own file
+/// in the workspace's bundles.
+fn shipped_service_metadata(
+    service_ref: &str,
+) -> std::collections::HashMap<String, serde_json::Value> {
+    let relative = format!(
+        ".ryeos/services/{}.yaml",
+        service_ref.trim_start_matches("service:")
+    );
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let path = std::fs::read_dir(&bundles)
+        .expect("the workspace's bundles")
+        .map(|entry| entry.expect("a bundle").path().join(&relative))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("no shipped service item for {service_ref}"));
+    serde_yaml::from_str(&std::fs::read_to_string(&path).expect("read the item"))
+        .expect("parse the item")
+}

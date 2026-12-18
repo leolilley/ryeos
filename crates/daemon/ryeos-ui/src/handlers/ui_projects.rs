@@ -10,9 +10,7 @@ use serde_json::{Value, json};
 use ryeos_api::registry::ServiceDescriptor;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::{HandlerError, parse_request};
-use ryeos_app::principal::{
-    HostedPrincipalResolver, LOCAL_PRINCIPAL_ID, LockedPrincipalStore, PrincipalStore,
-};
+use ryeos_app::principal::{LockedPrincipalStore, PrincipalStore};
 use ryeos_app::state::AppState;
 pub use ryeos_client_base::surface::saved_surfaces::{
     ParticularSurfaceRecord, ReusableSurfaceRecord, SavedSurfaceOrigin,
@@ -1877,59 +1875,14 @@ impl LockedRyeosPrincipalStoreExt for LockedPrincipalStore {
 }
 
 fn resolve_principal_store(ctx: &HandlerContext, state: &AppState) -> Result<PrincipalStore> {
-    if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        return PrincipalStore::resolve_with(&resolver, &user_principal_id);
-    }
-    require_local_store_principal(ctx, state)?;
-    PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)
+    crate::seat_store::caller_store(ctx, state)
 }
 
-async fn locked_principal_store(
+pub(super) async fn locked_principal_store(
     ctx: &HandlerContext,
     state: &AppState,
 ) -> Result<LockedPrincipalStore> {
-    if let Some(user_principal_id) = compiled_user_principal_id(state)? {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        return PrincipalStore::locked_with(&resolver, &user_principal_id).await;
-    }
-    require_local_store_principal(ctx, state)?;
-    PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await
-}
-
-fn compiled_user_principal_id(state: &AppState) -> Result<Option<String>> {
-    let Some(attachment) = crate::seat_auth::compiled_ui_attachment() else {
-        return Ok(None);
-    };
-    let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-        &state.config.app_root,
-    )?;
-    let principal_id = &attachment.compiled_binding.binding.principal_id;
-    Ok((!operator.is_key(principal_id)).then(|| principal_id.clone()))
-}
-
-fn require_local_store_principal(ctx: &HandlerContext, state: &AppState) -> Result<()> {
-    if let Some(attachment) = crate::seat_auth::compiled_ui_attachment() {
-        let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-            &state.config.app_root,
-        )?;
-        if !operator.is_key(&attachment.compiled_binding.binding.principal_id) {
-            return Err(HandlerError::Forbidden(
-                "UI session has no retained local-operator store authority".into(),
-            )
-            .into());
-        }
-        return Ok(());
-    }
-    ryeos_app::operator_authority::require_admitted_operator(state, ctx)
-        .map_err(|_| HandlerError::Forbidden("admitted operator required".into()))?;
-    Ok(())
+    crate::seat_store::locked_caller_store(ctx, state).await
 }
 
 fn retained_principal_id(_state: &AppState) -> Result<String> {
@@ -2040,11 +1993,11 @@ pub(crate) fn authorize_launch_project(
     state: &AppState,
     requested_root: &str,
 ) -> Result<(lillux::PinnedDirectory, Option<String>)> {
-    // Only the node's operator names a project root for a seat. A path in a
-    // request is never project authority, and registering a project is the
-    // operator's act, so a non-operator key has no registered project to
-    // launch into: refuse, whatever path it names, before the path is touched.
-    if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_err() {
+    // Naming a host folder as a seat's project root is the host-folder act:
+    // only the node's configured local operator may do it. A path in a
+    // request is never project authority, so any other key is refused,
+    // whatever path it names, before the path is touched.
+    if ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_err() {
         return Err(HandlerError::Structured {
             code: "project_seat_operator_only".into(),
             status: 403,
@@ -2058,7 +2011,7 @@ pub(crate) fn authorize_launch_project(
     let requested = canonical_project_root(requested_root, &state.config.app_root)?;
     let authority = lillux::PinnedDirectory::open(&requested)?
         .context("authorized UI project root disappeared")?;
-    let store = PrincipalStore::resolve_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID)?;
+    let store = crate::seat_store::store_for_key(state, &ctx.fingerprint)?;
     let registered_project_id = store
         .load_projects()?
         .projects
@@ -2078,15 +2031,7 @@ pub(crate) async fn lock_launch_project_registration(
     registered_project_id: &str,
     canonical_root: &Path,
 ) -> Result<LockedPrincipalStore> {
-    let store = if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-        PrincipalStore::locked_principal(&state.config.app_root, LOCAL_PRINCIPAL_ID).await?
-    } else {
-        let resolver = HostedPrincipalResolver::for_app_root(
-            &state.config.app_root,
-            &state.engine.trust_store,
-        );
-        PrincipalStore::locked_with(&resolver, &ctx.fingerprint).await?
-    };
+    let store = crate::seat_store::locked_store_for_key(state, &ctx.fingerprint).await?;
     let still_registered = store.load_projects()?.projects.into_iter().any(|project| {
         project.local_id == registered_project_id
             && same_existing_dir(&project.root, canonical_root.to_string_lossy().as_ref())
@@ -2281,6 +2226,7 @@ mod tests {
     }
 
     use super::*;
+    use ryeos_app::principal::HostedPrincipalResolver;
 
     #[test]
     fn admission_size_charges_completion_and_full_append_envelope() {
@@ -2872,8 +2818,9 @@ mod tests {
             .state_store
             .create_thread_for_test(&work_thread("T-alpha-work", ALPHA))
             .unwrap();
-        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
             principal_id: key.to_owned(),
+            every_owner: false,
         };
         let own = resolve_particular_work(&state, &operator(ALPHA), None, "T-alpha-work")
             .expect("the owning identity resolves its work");
@@ -2906,8 +2853,9 @@ mod tests {
                 record
             })
             .unwrap();
-        let operator = |key: &str| crate::seat_auth::SeatCaller::Operator {
+        let operator = |key: &str| crate::seat_auth::SeatCaller::Direct {
             principal_id: key.to_owned(),
+            every_owner: false,
         };
         std::sync::Arc::make_mut(&mut state.engine).trust_store = trust;
         let by_c = resolve_particular_work(&state, &operator(&key_c), None, "T-person-work")
