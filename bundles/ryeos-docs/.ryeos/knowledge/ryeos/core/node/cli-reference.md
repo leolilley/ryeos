@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-<!-- ryeos:signed:2026-12-18T16:24:58Z:b109a40035af0c453aefbd53d08f36c27bcd9273112ef6f0681295f141098f65:ed25519.jEPm8+D13BGS+Hw172lsrnf6Aez2QDTlK++9dBR2xc5k+ZkGY9yL62zN1VIvbDIfi5EGGpyNtw9fTpDn9hT9Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
-=======
-<!-- ryeos:signed:2026-12-18T13:27:38Z:370cf4f7e68b5ddc0588088a31c29867fa0720ce6993b346ef2ba5af7c3eb1d2:5gzhDlZ005r7vv97i/1kewr6PI3AqT7pgUJkb9F8id6IpMVOsgdVusBli0xOieofnFXQ8u05zeI3mZ9TCFSaBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
->>>>>>> origin/next
+<!-- ryeos:signed:2026-12-18T17:25:14Z:370cf4f7e68b5ddc0588088a31c29867fa0720ce6993b346ef2ba5af7c3eb1d2:ed25519.titXcQqm2QFJ27N9OGMXyCvTA8RDxQxUqGGBfcCLyqCxB4yfOQI3mt9Sk3YpIU38tNrdHPnBwCpYSO36szskAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node
 tags: [reference, cli, verbs, aliases, lifecycle]
