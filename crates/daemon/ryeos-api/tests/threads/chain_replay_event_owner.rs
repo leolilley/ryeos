@@ -1,9 +1,11 @@
-//! `events/chain_replay` returns a chain's events to the chain root's owner
-//! only for the threads that owner's identity owns. A descendant thread owned
-//! by another identity stays out of the root owner's replay; the node's admitted
-//! operator reads the whole chain; a caller who does not own the root is
-//! refused as before. The timeline fold reads the chain through the same rule:
-//! its event page holds only the threads the reader may see.
+//! `events/chain_replay` returns a chain's events only for the threads the
+//! caller's scope reaches. A descendant thread owned by another identity stays
+//! out of a scope-own reader's replay; a scope-any reader reads the whole
+//! chain; a named-owners reader reads the named identities' threads. (The
+//! service gate refuses a caller whose scope misses the root; that is tested
+//! through the real route by the ryeos-ui `authority_family_threads` test.)
+//! The timeline fold reads the chain through the same rule: its event page
+//! holds only the threads the reader may see.
 
 use ryeos_api::test_support as test_state;
 
@@ -16,6 +18,11 @@ use ryeos_api::timeline_host::{ThreadFilter, chain_usage_for, visible_page};
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{NewEventRecord, NewThreadRecord};
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
+use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
+use ryeos_runtime::grant_check::{
+    CallerGrant, EntrySource, GrantEntry, Judged, Owner, Proof, Scope, Target,
+};
+use ryeos_state::principal_id::PrincipalId;
 use serde_json::Value;
 
 const A: &str = "fp:1111111111111111111111111111111111111111111111111111111111111111";
@@ -126,17 +133,50 @@ fn user(key: &str) -> HandlerContext {
     HandlerContext::new(key.to_owned(), Vec::new(), true).with_identity(Some(identity(key)))
 }
 
+const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
+
+/// The proof the one check makes for a caller acting for `caller` holding
+/// the replay capability at `scope`, judged at a chain rooted by `root_owner`.
+fn proof_at(caller: &PrincipalId, scope: Scope, root_owner: &PrincipalId) -> Proof {
+    let grant = CallerGrant {
+        identity: Some(caller.clone()),
+        entries: vec![GrantEntry {
+            capability: CAPABILITY.to_owned(),
+            scope,
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    Authorizer::new()
+        .check(
+            &grant,
+            &AuthorizationPolicy::require(CAPABILITY),
+            &Target {
+                owner: Owner::Known(root_owner.clone()),
+                resource: None,
+            },
+        )
+        .expect("the scope reaches the chain's root")
+}
+
 async fn replay(
     state: Arc<AppState>,
     ctx: HandlerContext,
     after: Option<i64>,
 ) -> Result<Value, HandlerError> {
-    replay_chain(state, ctx, "T-root", after).await
+    let caller = ctx
+        .identity
+        .clone()
+        .expect("a test caller acts for an identity");
+    let proof = proof_at(&caller, Scope::Own, &caller);
+    replay_chain(state, ctx, &proof, "T-root", after).await
 }
 
 async fn replay_chain(
     state: Arc<AppState>,
     ctx: HandlerContext,
+    proof: &Proof,
     chain_root_id: &str,
     after: Option<i64>,
 ) -> Result<Value, HandlerError> {
@@ -147,6 +187,7 @@ async fn replay_chain(
             limit: 200,
         },
         ctx,
+        proof,
         state,
     )
     .await
@@ -173,6 +214,7 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
     seed_chain_for(&state, "O-root", &operator.principal_id());
     let state = Arc::new(state);
 
+    let operator_identity = identity(&operator.principal_id());
     let operator_view = replay_chain(
         state.clone(),
         HandlerContext::new_with_authority(
@@ -182,7 +224,8 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
         )
-        .with_identity(Some(identity(&operator.principal_id()))),
+        .with_identity(Some(operator_identity.clone())),
+        &proof_at(&operator_identity, Scope::Any, &operator_identity),
         "O-root",
         None,
     )
@@ -204,13 +247,41 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
 }
 
 #[tokio::test]
-async fn a_caller_who_does_not_own_the_root_is_refused_as_not_found() {
+async fn a_scope_any_reader_reads_every_thread_and_a_named_reader_the_named() {
     let (_tmp, _state_owner, state) = test_state::build_test_state();
     seed(&state);
-    let error = replay(Arc::new(state), user(B), None)
-        .await
-        .expect_err("B does not own the chain root");
-    assert!(matches!(error, HandlerError::NotFound));
+    let state = Arc::new(state);
+
+    let any = replay_chain(
+        state.clone(),
+        user(B),
+        &proof_at(&identity(B), Scope::Any, &identity(A)),
+        "T-root",
+        None,
+    )
+    .await
+    .unwrap();
+    let seen = thread_ids(&any);
+    for thread in ["T-root", "T-mine", "T-theirs"] {
+        assert!(seen.iter().any(|id| id == thread), "{thread}: {seen:?}");
+    }
+
+    let named = replay_chain(
+        state,
+        user(B),
+        &proof_at(
+            &identity(B),
+            Scope::NamedOwners(vec![identity(A)]),
+            &identity(A),
+        ),
+        "T-root",
+        None,
+    )
+    .await
+    .unwrap();
+    let seen = thread_ids(&named);
+    assert!(seen.iter().any(|id| id == "T-mine"), "{seen:?}");
+    assert!(!seen.iter().any(|id| id == "T-theirs"), "{seen:?}");
 }
 
 fn timeline_threads(state: &AppState, filter: Option<&ThreadFilter<'_>>) -> Vec<String> {
