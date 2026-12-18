@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T04:36:39Z:536e5d8414023624727622edf058b013f97fa0410c23acb6a53cc00cd6638ec2:sV25mNSUKo6JcxM87nx9ZrHI8ZcZhZoDN2v1GmHU0jSaErlzPnCHeCQRbxWD32kLboMyE77p5N9h9Azqd2WICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T07:47:45Z:38ea9c9ee990b0f8264ea24c373c3e54c947a3f76613b56212f0754591db4ead:+D4RL+EgBOzjSeFRFSapPr/Y281WvrLcnbW0ZT2VxQf6YPGQQ0mCA/Er8AP+0NOhV4j182ZCRn2lLRuu4KUkDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - bundle-source
@@ -241,7 +241,11 @@ policies:
       - image/webp
       - text/plain
   maintenance:
-    schema: 5
+    schema: 6
+    # How long one online-GC attempt waits for a live persistent session's
+    # turn to end, and how many attempts it makes before refusing, typed.
+    gc_park_wait_millis: 60000
+    gc_park_retries: 3
     # Process-scoped native envelopes for stopped-node maintenance, keyed by
     # operation class. A class absent here is refused.
     # No authority-bearing offline operation is open to a remote signer.
@@ -300,9 +304,6 @@ policies:
     admission_enabled: false
     admission_token_ttl_secs: null
     allow_loopback_http: true
-  membership:
-    schema: 2
-    classes: {}
   client_address:
     schema: 1
     trusted_proxies: []
@@ -418,6 +419,16 @@ policies:
         verified_artifact_file_bytes: 67108864
         verified_artifact_total_bytes: 268435456
         verified_artifact_files: 4096
+  # The node's authority log keeps bodies body_retention_days; envelopes
+  # (the chain every identity on the node may read and pin) are kept
+  # envelope_retention_days and then dropped behind a signed checkpoint.
+  # Past max_bytes the node reports the log; it never drops an entry inside
+  # either window.
+  authority_log:
+    schema: 1
+    body_retention_days: 90
+    envelope_retention_days: 400
+    max_bytes: 268435456
   # Which key storage satisfies each key role and each named workload. A host
   # offers some of hardware_sealed, operator_unlocked, platform_held (unlock
   # secret in the host platform's secret store) and memory_only; a role whose

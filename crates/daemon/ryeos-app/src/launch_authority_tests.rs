@@ -360,3 +360,272 @@ fn a_callback_start_is_judged_as_the_jobs_own_key() {
         "launch_grant_missing"
     );
 }
+
+#[test]
+fn every_route_invoker_form_is_still_made_by_its_producer() {
+    // A form whose producer no longer makes it must leave the list, so the
+    // gate never passes a principal nothing produces.
+    let daemon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for (prefix, producers) in ROUTE_INVOKER_PRINCIPAL_FORMS {
+        for producer in *producers {
+            let source = std::fs::read_to_string(daemon.join(producer)).unwrap();
+            assert!(
+                source.contains(&format!("\"{prefix}")),
+                "{producer} no longer makes a `{prefix}` principal"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
+    let (_root, _store, state) = state();
+    let holder = grant(&state, 21, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let identity = state
+        .engine
+        .trust_store
+        .owner_for(&holder)
+        .unwrap()
+        .principal;
+    let wanted = [CAPABILITY.to_owned()];
+    assert!(identity_holds(&state, &identity, &wanted, None).unwrap());
+    // Not a capability no grant of the identity holds.
+    let other = ["ryeos.execute.tool.test/other".to_owned()];
+    assert!(!identity_holds(&state, &identity, &other, None).unwrap());
+    // Not through the grant it is told to leave out.
+    assert!(!identity_holds(&state, &identity, &wanted, Some(&holder)).unwrap());
+    // Not another identity's grant.
+    let stranger = lillux::signature::compute_fingerprint(
+        &lillux::crypto::SigningKey::from_bytes(&[22; 32]).verifying_key(),
+    );
+    let stranger = state
+        .engine
+        .trust_store
+        .owner_for(&stranger)
+        .unwrap()
+        .principal;
+    assert!(!identity_holds(&state, &stranger, &wanted, None).unwrap());
+}
+
+#[test]
+fn a_launch_asking_for_a_host_that_enforces_tool_limits_is_refused_where_none_does() {
+    let (_root, _store, state) = state();
+    // The test node runs without an enforcing backend.
+    assert!(!host_enforces_tool_limits(&state));
+    let mut content = direct(&[CAPABILITY]);
+    content.conditions = vec![Condition::HostEnforcesToolLimits {}];
+    let holder = grant(&state, 18, &content, &GrantTerms::for_tests());
+    for facts in [
+        None,
+        Some(RequestFacts {
+            local_socket: true,
+            ..RequestFacts::default()
+        }),
+    ] {
+        match admit_launch(&state, &inputs(&holder, &[CAPABILITY], facts.clone())) {
+            Err(LaunchRefusal::Refused { code, message }) => {
+                assert_eq!(code, "condition_unmet");
+                assert!(
+                    message.contains("host_enforces_tool_limits") && message.contains("absent"),
+                    "{message}"
+                );
+            }
+            other => panic!("{facts:?}: not refused for the absent fact: {other:?}"),
+        }
+    }
+    // The same grant on a host that enforces them.
+    let facts = RequestFacts {
+        host_enforces_tool_limits: true,
+        ..RequestFacts::default()
+    };
+    admit_launch(&state, &inputs(&holder, &[CAPABILITY], Some(facts))).unwrap();
+}
+
+/// What a launch needs beyond its item (a ref binding's execute capability,
+/// a runtime's declared ones, an evidence attachment's scan) is judged by the
+/// one check of the acting key's live grant: held admits, missing refuses,
+/// and an entry that is withdrawn or whose condition is unmet refuses too. A
+/// name the launch's own list would set aside as runtime-minted is judged
+/// all the same.
+#[test]
+fn every_capability_a_launch_needs_is_judged_by_the_live_grant() {
+    let (_root, _store, state) = state();
+    let scan = ryeos_bundle::runtime_authority::bundle_event_cap(
+        &ryeos_bundle::manifest::BundleEventOperation::Scan,
+        "test-bundle",
+        "test-event",
+    );
+    assert!(
+        delegated_capabilities(std::slice::from_ref(&scan)).is_empty(),
+        "the scan capability is one the launch's own list sets aside"
+    );
+    let needs = |capability: &str| vec![capability.to_owned()];
+
+    let holder = grant(
+        &state,
+        31,
+        &direct(&[CAPABILITY, scan.as_str()]),
+        &GrantTerms::for_tests(),
+    );
+    let acting = format!("fp:{holder}");
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(CAPABILITY), &[]).unwrap();
+    admit_launch_capabilities(&state, &acting, None, &[], &needs(&scan), &[]).unwrap();
+
+    let lacking = grant(&state, 32, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &format!("fp:{lacking}"),
+            None,
+            &[],
+            &needs(&scan),
+            &[]
+        )),
+        "capability_missing"
+    );
+
+    let stored = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &holder,
+        &state.config.authorized_keys_dir,
+        &state.identity,
+    )
+    .unwrap()
+    .unwrap();
+    ryeos_node_runtime::grant_revocation::write_tombstone(
+        &ryeos_node_runtime::grant_revocation::revocations_dir(&state.config.authorized_keys_dir),
+        &holder,
+        &stored.source_file_hash,
+        "fp:operator",
+        "test",
+        &state.identity,
+    )
+    .unwrap();
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &acting,
+            None,
+            &[],
+            &needs(CAPABILITY),
+            &[]
+        )),
+        "grant_revoked"
+    );
+
+    let mut conditioned = direct(&[CAPABILITY]);
+    conditioned.conditions = vec![Condition::LocalSocket {}];
+    let conditioned = grant(&state, 33, &conditioned, &GrantTerms::for_tests());
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            &format!("fp:{conditioned}"),
+            None,
+            &[],
+            &needs(CAPABILITY),
+            &[]
+        )),
+        "condition_unmet"
+    );
+}
+
+/// A forwarded schedule's forwarding node is judged at each fire by the one
+/// check on its own live grant: admitted while it holds the forwarded-operator
+/// attestation capability, refused typed once its grant lacks it or is
+/// withdrawn.
+#[test]
+fn a_forwarding_nodes_attestation_is_judged_by_its_live_grant() {
+    use ryeos_node_runtime::identity::FORWARDED_OPERATOR_ATTESTATION_SCOPE;
+    use ryeos_scheduler_contract::{
+        ScheduleExecution, ScheduleExecutionAuthority, ScheduledAuthorityRefusal,
+        ScheduledAuthorityRefusalKind,
+    };
+    let (_root, _store, state) = state();
+    let attesting = grant(
+        &state,
+        34,
+        &direct(&[FORWARDED_OPERATOR_ATTESTATION_SCOPE]),
+        &GrantTerms::for_tests(),
+    );
+    let lacking = grant(&state, 35, &direct(&[CAPABILITY]), &GrantTerms::for_tests());
+    let execution = |forwarder: &str| ScheduleExecution {
+        owner: ryeos_node_runtime::grant_body::test_identity(),
+        authority: ScheduleExecutionAuthority::Authenticated {
+            principal_id: format!("fp:{}", "9".repeat(64)),
+            principal_class:
+                ryeos_engine::principal_contract::AuthorizedKeyPrincipalClass::RemotePrincipal,
+            effective_origin_site_id: "site:test".to_owned(),
+            grant_authority: ryeos_engine::principal_contract::AuthenticatedGrantAuthority {
+                principal_grant_hash: "00".repeat(32),
+                forwarding: Some(
+                    ryeos_engine::principal_contract::ForwardingAuthorityEvidence {
+                        source_node_fingerprint: forwarder.to_owned(),
+                        source_node_grant_hash: "11".repeat(32),
+                        delegation_digest: None,
+                        delegation_not_after: None,
+                    },
+                ),
+            },
+            registration_request_hash: "88".repeat(32),
+        },
+        capabilities: vec![CAPABILITY.to_owned()],
+        policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
+            ryeos_engine::execution_contract::ExecutionResponse::Accepted,
+        ),
+        limits: None,
+        max_fires: None,
+        expires_at: None,
+        sealed_project: None,
+    };
+    let parts = crate::scheduled_execution_authority::ScheduleAuthorityParts::from_state(&state);
+    crate::scheduled_execution_authority::check_forwarding_attestation(
+        &parts,
+        &execution(&attesting),
+    )
+    .unwrap();
+    for forwarder in [lacking.as_str(), &"7".repeat(64)] {
+        let error = crate::scheduled_execution_authority::check_forwarding_attestation(
+            &parts,
+            &execution(forwarder),
+        )
+        .expect_err("a forwarding node without the capability is refused");
+        let refusal = ScheduledAuthorityRefusal::find(&error)
+            .unwrap_or_else(|| panic!("untyped refusal: {error:#}"));
+        assert_eq!(
+            refusal.kind,
+            ScheduledAuthorityRefusalKind::ForwardingAttestationNotCovered
+        );
+    }
+}
+
+/// A route invoker holds no grant: what a launch needs beyond its routed item
+/// is judged against the capability list its signed route sealed, never
+/// admitted for being a route.
+#[test]
+fn a_route_invokers_extra_capabilities_are_judged_against_its_sealed_list() {
+    let (_root, _store, state) = state();
+    let route = "route:test/route";
+    let sealed = vec!["ryeos.execute.tool.test/*".to_owned()];
+    admit_launch_capabilities(&state, route, None, &[], &[CAPABILITY.to_owned()], &sealed).unwrap();
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            route,
+            None,
+            &[],
+            &["ryeos.execute.tool.other/job".to_owned()],
+            &sealed,
+        )),
+        "capability_missing"
+    );
+    assert_eq!(
+        code(admit_launch_capabilities(
+            &state,
+            route,
+            None,
+            &[],
+            &[CAPABILITY.to_owned()],
+            &[],
+        )),
+        "capability_missing"
+    );
+}

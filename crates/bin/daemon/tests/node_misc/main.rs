@@ -32,6 +32,7 @@ mod outcome_events_e2e;
 mod pinned_advance_head_e2e;
 mod records_read_e2e;
 mod respawn_taken_port_e2e;
+mod restart_replay_e2e;
 mod scheduler_e2e;
 mod scheduler_owner_identity_e2e;
 mod state_span_tree;

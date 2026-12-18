@@ -199,14 +199,6 @@ pub struct HandlerContext {
     #[serde(skip)]
     pub source_address:
         Option<ryeos_node_runtime::node_policy::sections::client_address::SourceAddress>,
-    /// Membership class of the caller, when its grant was issued by an
-    /// admission token and the key is not the operator by key. The request
-    /// verifier resolves it once from the node's membership policy and the
-    /// retained token record; the caller's scopes are already narrowed by the
-    /// class ceiling. `None` for every other caller. Local dispatch context
-    /// only: never serialized and never caller input.
-    #[serde(skip)]
-    pub member_class: Option<String>,
     /// Scopes the forwarding node's own grant holds, for a request that node
     /// forwarded under a delegation. `None` for a request that was not
     /// forwarded. Local dispatch context only: never serialized and never
@@ -229,6 +221,12 @@ pub struct HandlerContext {
     /// dispatch context only: never serialized and never caller input.
     #[serde(skip)]
     pub caller_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
+    /// The proof the service gate made for this call, set where the gate
+    /// hands the call to its handler, so a handler's own reads follow the
+    /// scope that admitted it. Local dispatch context only: never serialized
+    /// and never caller input.
+    #[serde(skip)]
+    pub gate_proof: Option<ryeos_runtime::grant_check::Proof>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -297,7 +295,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -310,6 +307,7 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
         }
     }
 
@@ -329,7 +327,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -342,6 +339,7 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
         }
     }
 
@@ -362,7 +360,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -375,6 +372,7 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
         }
     }
 
@@ -396,7 +394,6 @@ impl HandlerContext {
             signed_request_digest: None,
             delegated_via: None,
             source_address: None,
-            member_class: None,
             forwarding_scopes: None,
             recorded_service_root_id: None,
             launch_origin_chain: None,
@@ -409,6 +406,7 @@ impl HandlerContext {
             identity: None,
             facts: Default::default(),
             caller_grant: None,
+            gate_proof: None,
         }
     }
 
@@ -536,13 +534,6 @@ impl HandlerContext {
         self
     }
 
-    /// Record the membership class the request verifier resolved for the
-    /// caller.
-    pub fn with_member_class(mut self, class: Option<String>) -> Self {
-        self.member_class = class;
-        self
-    }
-
     /// Record the scopes the forwarding node's own grant holds.
     pub fn with_forwarding_scopes(mut self, scopes: Option<Vec<String>>) -> Self {
         self.forwarding_scopes = scopes;
@@ -569,6 +560,25 @@ impl HandlerContext {
 
     /// What the service gate judges for this caller: its scopes at scope
     /// any, and the narrowed entries of its grant when it carries one.
+    /// This context with the proof the service gate made for the call.
+    pub fn with_gate_proof(mut self, proof: ryeos_runtime::grant_check::Proof) -> Self {
+        self.gate_proof = Some(proof);
+        self
+    }
+
+    /// Whether the gate admitted this call at scope any for every capability
+    /// it required: the call reaches objects of every owner. False when the
+    /// call carries no proof or the proof required nothing.
+    pub fn gate_reaches_every_owner(&self) -> bool {
+        self.gate_proof.as_ref().is_some_and(|proof| {
+            !proof.clauses().is_empty()
+                && proof
+                    .clauses()
+                    .iter()
+                    .all(|clause| clause.scope == ryeos_runtime::grant_check::Scope::Any)
+        })
+    }
+
     pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
         ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
     }

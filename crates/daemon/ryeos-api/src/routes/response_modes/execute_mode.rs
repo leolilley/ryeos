@@ -618,10 +618,19 @@ pub fn resolve_execution_contract_with_posture(
     )?;
     if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
         let required_capability = access.required_capability();
+        // Judged at the owner of the checkout's registration, so a scope-own
+        // key runs live only in a project its identity owns.
+        let live_target = ryeos_app::project_registry::live_project_target(
+            state,
+            project_ctx.original_path.as_path(),
+        )?
+        .unwrap_or_else(Target::undeclared);
         ryeos_app::execution_policy::authorize_live_project_access(
             state.authorizer.as_ref(),
+            caller_grant,
             caller_scopes,
             *access,
+            &live_target,
         )
         .map_err(|_| {
             anyhow::anyhow!(
@@ -697,6 +706,7 @@ pub fn resolve_execution_contract_with_posture(
         (!no_project_requested).then_some(project_ctx.original_path.as_path()),
         project_ctx.current_head_destination.as_ref(),
         acting_principal,
+        caller_grant,
         caller_scopes,
     )?)?;
     let authority = if posture.is_host_direct() {
@@ -1100,6 +1110,7 @@ pub fn admission_signer_project(
     live_root: Option<&Path>,
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
     acting_principal: &str,
+    caller_grant: Option<&CallerGrant>,
     caller_scopes: &[String],
 ) -> anyhow::Result<ryeos_engine::contracts::LogicalProject> {
     use ryeos_engine::contracts::{LogicalProject, LogicalProjectAbsence};
@@ -1115,6 +1126,7 @@ pub fn admission_signer_project(
             Some(root) => ryeos_app::project_registry::live_logical_project(
                 state,
                 acting_principal,
+                caller_grant,
                 caller_scopes,
                 root,
             ),
@@ -1281,10 +1293,14 @@ pub fn preauthorize_execution_policy_with(
     )?;
     if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
         let required_capability = access.required_capability();
+        // Before the checkout is named: the caller's own identity, judged
+        // again at the registration's owner once the project is resolved.
         ryeos_app::execution_policy::authorize_live_project_access(
             authorizer,
+            caller_grant,
             caller_scopes,
             *access,
+            &launch_target(caller_grant),
         )
         .map_err(|_| {
             anyhow::anyhow!(

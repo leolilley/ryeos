@@ -7767,17 +7767,18 @@ fn authorize_candidate_operation_refs(
             &canonical.bare_id,
             "execute",
         );
-        state
-            .authorizer
-            .authorize(
-                &ctx.scopes,
-                &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
-            )
-            .map_err(|_| {
-                HandlerError::Forbidden(format!(
-                    "candidate operation requires capability `{capability}`"
-                ))
-            })?;
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            ctx.caller_grant.as_ref(),
+            &ctx.scopes,
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(&capability),
+            &crate::routes::caller_check::launch_target(ctx.caller_grant.as_ref()),
+        )
+        .map_err(|_| {
+            HandlerError::Forbidden(format!(
+                "candidate operation requires capability `{capability}`"
+            ))
+        })?;
     }
     Ok(())
 }
@@ -11805,25 +11806,33 @@ fn publication_not_applied(
     })
 }
 
+/// The publication writes the head's project: the caller's whole grant,
+/// judged at that head's owner.
+fn check_publication_target(
+    authorizer: &ryeos_runtime::authorizer::Authorizer,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    head_owner: &ryeos_state::principal_id::PrincipalId,
+) -> Result<ryeos_runtime::grant_check::Proof, ryeos_runtime::grant_check::Refusal> {
+    crate::routes::caller_check::check_caller(
+        authorizer,
+        grant,
+        scopes,
+        &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
+        ),
+        &ryeos_runtime::grant_check::Target {
+            owner: ryeos_runtime::grant_check::Owner::Known(head_owner.clone()),
+            resource: None,
+        },
+    )
+}
+
 async fn publish(
     req: PublishRequest,
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    state
-        .authorizer
-        .authorize(
-            &ctx.scopes,
-            &ryeos_runtime::authorizer::AuthorizationPolicy::require(
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-            ),
-        )
-        .map_err(|_| {
-            HandlerError::Forbidden(format!(
-                "candidate publication requires fixed capability `{}`",
-                ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
-            ))
-        })?;
     let initial = owned_session(&state, &ctx, &req.chain_root_id)?;
     let invocation_root_id = ctx
         .recorded_service_root_id()
@@ -11868,6 +11877,18 @@ async fn publish(
         publication_authority.project_hash.as_str(),
     )
     .map_err(internal)?;
+    check_publication_target(
+        &state.authorizer,
+        ctx.caller_grant.as_ref(),
+        &ctx.scopes,
+        head_key.owner(),
+    )
+    .map_err(|_| {
+        HandlerError::Forbidden(format!(
+            "candidate publication requires fixed capability `{}`",
+            ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY
+        ))
+    })?;
     let candidate_evaluation_hash = publication_authority.candidate_evaluation_hash.as_str();
     let published_result = format!("published:{candidate}");
     let already_published =
@@ -12492,11 +12513,17 @@ pub const DISCARD_DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
 };
 
 #[cfg(test)]
+#[path = "dedicated_sessions/candidate_ref_check_tests.rs"]
+mod candidate_ref_check_tests;
+#[cfg(test)]
 #[path = "dedicated_sessions/ceiling_preflight_tests.rs"]
 mod ceiling_preflight_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/evaluator_contract_tests.rs"]
 mod evaluator_contract_tests;
+#[cfg(test)]
+#[path = "dedicated_sessions/publication_target_tests.rs"]
+mod publication_target_tests;
 #[cfg(test)]
 #[path = "dedicated_sessions/writing_callee_finding_tests.rs"]
 mod writing_callee_finding_tests;

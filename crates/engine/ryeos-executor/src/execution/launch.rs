@@ -3577,37 +3577,69 @@ fn caller_capability_not_covered_error(
     }
 }
 
-/// The membership launch gate shared by both spawn families and method
-/// threads, over the inputs the path built with
-/// [`ryeos_app::membership_judgement::MemberLaunchInputs::for_launch`] (the
-/// launch's delegated capabilities, without the runtime authority a signed
-/// manifest mints, and the launched item's own execute capability). A refusal
-/// is a typed launch-policy refusal, so the thread ends with the gate's code
-/// before any process contact.
-pub(crate) fn admit_member_launch_gate(
-    state: &AppState,
-    inputs: &ryeos_app::membership_judgement::MemberLaunchInputs,
-    launch: &ryeos_app::launch_authority::LaunchInputs,
-    item_ref: &str,
-) -> Result<Option<ryeos_app::membership_judgement::MemberLaunch>, BuildAndLaunchError> {
-    let member = ryeos_app::membership_judgement::admit_member_launch_inputs(state, inputs)
-        .map_err(|error| match error {
-            ryeos_app::membership_judgement::MembershipJudgementError::Refused(refusal) => {
+/// Judge each ref binding's execute capability by the one check of the
+/// acting key's live grant, at the owner the launch runs as. A refusal names
+/// the binding under `ref_binding_unauthorized`.
+fn admit_ref_binding_capabilities(
+    params: &BuildAndLaunchParams<'_>,
+    thread_id: &str,
+    principal_capabilities: &[String],
+    prepared: &super::launch_preparation::PreparedRuntimeLaunch,
+) -> Result<(), BuildAndLaunchError> {
+    for (name, record) in &prepared.binding_records {
+        let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.canonical_ref)
+            .map_err(|error| {
+                BuildAndLaunchError::Internal(anyhow::anyhow!(
+                    "ref binding `{name}` records a ref that does not parse: {error}"
+                ))
+            })?;
+        let required = ryeos_runtime::authorizer::canonical_cap(
+            &canonical.kind,
+            &canonical.bare_id,
+            "execute",
+        );
+        ryeos_app::launch_authority::admit_launch_capabilities(
+            params.state,
+            params.acting_principal,
+            params.handler_context,
+            &[thread_id],
+            std::slice::from_ref(&required),
+            principal_capabilities,
+        )
+        .map_err(|refusal| match refusal {
+            ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
                 BuildAndLaunchError::LaunchPreparation(Box::new(
                     DispatchError::LaunchPolicyForbidden {
-                        code: refusal.code().to_owned(),
-                        message: format!("launch of `{item_ref}` refused: {refusal}"),
-                        binding: None,
+                        code: "ref_binding_unauthorized".to_owned(),
+                        message: format!(
+                            "ref binding `{name}` is not authorized: {code}: {message}"
+                        ),
+                        binding: Some(name.clone()),
                     },
                 ))
             }
-            ryeos_app::membership_judgement::MembershipJudgementError::Unavailable(reason) => {
+            ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
                 BuildAndLaunchError::Internal(anyhow::anyhow!(
-                    "membership launch judgement unavailable: {reason}"
+                    "judge ref binding `{name}`: {reason}"
                 ))
             }
         })?;
-    // Then the one check of the acting key's live grant, for every key.
+    }
+    Ok(())
+}
+
+/// The launch gate shared by both spawn families and method threads: the one
+/// check of the acting key's live grant over the inputs the path built with
+/// [`ryeos_app::launch_authority::LaunchInputs::for_launch`] (the launch's
+/// delegated capabilities, without the runtime authority a signed manifest
+/// mints, and the launched item's own execute capability), for every key. A
+/// refusal is a typed launch-policy refusal, so the thread ends with the
+/// check's code before any process contact.
+pub(crate) fn admit_launch_gate(
+    state: &AppState,
+    launch: &ryeos_app::launch_authority::LaunchInputs,
+    item_ref: &str,
+) -> Result<(), BuildAndLaunchError> {
     ryeos_app::launch_authority::admit_launch(state, launch).map_err(|refusal| match refusal {
         ryeos_app::launch_authority::LaunchRefusal::Refused { code, message } => {
             BuildAndLaunchError::LaunchPreparation(Box::new(DispatchError::LaunchPolicyForbidden {
@@ -3619,8 +3651,7 @@ pub(crate) fn admit_member_launch_gate(
         ryeos_app::launch_authority::LaunchRefusal::Unavailable(reason) => {
             BuildAndLaunchError::Internal(anyhow::anyhow!("launch authority unavailable: {reason}"))
         }
-    })?;
-    Ok(member)
+    })
 }
 
 fn caller_capability_not_covered(
@@ -4686,18 +4717,12 @@ async fn prepare_managed_launch_authority_in_mode(
     transferred_continuation_capsule: Option<&ryeos_state::objects::AdmittedLaunchCapsule>,
     rebind_names: Option<&BTreeSet<String>>,
 ) -> Result<PreparedManagedLaunchAuthority, BuildAndLaunchError> {
-    // A member's key, live class and the launched item are judged before
+    // The acting key's live grant and the launched item are judged before
     // anything below writes, materializes, stages or spawns (launch
     // augmentations start helper processes). The launch's delegated
     // capabilities are judged again once they are composed.
-    admit_member_launch_gate(
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            params.acting_principal,
-            params.handler_context,
-            Some(&params.resolved.resolved_item.canonical_ref),
-            &[],
-        ),
         &ryeos_app::launch_authority::LaunchInputs::for_launch(
             params.state,
             params.acting_principal,
@@ -5539,6 +5564,12 @@ async fn prepare_managed_launch_authority_in_mode(
     .map_err(BuildAndLaunchError::from)?;
     super::launch_preparation::require_prepared_project_result(&prepared_launch, params.provenance)
         .map_err(BuildAndLaunchError::from)?;
+    // Every ref binding's execute capability is judged by the one check of
+    // the acting key's live grant, on every path that reaches a managed
+    // launch, a recovered or continued one included.
+    let principal_capabilities =
+        super::launch_preparation::principal_scopes(&params.resolved.plan_context.requested_by);
+    admit_ref_binding_capabilities(params, thread_id, &principal_capabilities, &prepared_launch)?;
     // The launch's own sealed external-effect authority (its provider calls)
     // must fit under the ceiling it will run under, judged here, before
     // anything is sealed or spawned.
@@ -5571,7 +5602,12 @@ async fn prepare_managed_launch_authority_in_mode(
     let evidence_publication = super::persistent_session::prepare_or_verify_evidence_attachments(
         params.state,
         &selected_runtime.yaml.launch_contract.evidence_attachments,
-        &params.resolved.plan_context.requested_by,
+        &super::persistent_session::LaunchAuthority {
+            acting_principal: params.acting_principal,
+            handler_context: params.handler_context,
+            threads: &[thread_id],
+            route_capabilities: &principal_capabilities,
+        },
         params.parameters,
         &mut prepared_launch,
         admitted_capsule.is_some(),
@@ -5736,18 +5772,11 @@ async fn prepare_managed_launch_authority_in_mode(
             &child_execute_cap,
         )?
     };
-    // A member's launch is judged again here, on every path that reaches a
-    // managed launch (a request, a schedule fire, a resume, a continuation, a
-    // callback child), against the current grant, membership policy and
-    // running isolation class.
-    admit_member_launch_gate(
+    // The launch is judged again here, on every path that reaches a managed
+    // launch (a request, a schedule fire, a resume, a continuation, a callback
+    // child), against the acting key's live grant.
+    admit_launch_gate(
         params.state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            params.acting_principal,
-            params.handler_context,
-            Some(&params.resolved.resolved_item.canonical_ref),
-            &effective_caps,
-        ),
         &ryeos_app::launch_authority::LaunchInputs::for_launch(
             params.state,
             params.acting_principal,
@@ -16800,35 +16829,24 @@ mod reserve_binding_tests {
 }
 
 #[cfg(test)]
-mod member_gate_tests {
+mod launch_gate_tests {
     use super::*;
 
     #[test]
-    fn a_member_gate_refusal_is_a_typed_launch_policy_refusal() {
+    fn a_launch_gate_refusal_is_a_typed_launch_policy_refusal() {
         let root = tempfile::tempdir().unwrap();
-        let (_store, mut state) = ryeos_app::state::test_support::build(root.path()).unwrap();
-        ryeos_app::membership_test_support::set_membership_classes(
-            &mut state,
-            &[("guest", &["ryeos.fetch.item.*"])],
-        );
-        let member = ryeos_app::membership_test_support::register_member_key(
+        let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
+        let key = ryeos_app::test_support_grants::register_granted_key(
             &state,
             71,
-            "guest",
             &["ryeos.fetch.item.*".to_owned()],
         );
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse("tool:test/job").unwrap();
-        let refused = admit_member_launch_gate(
+        let refused = admit_launch_gate(
             &state,
-            &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-                &member,
-                None,
-                Some(&launched),
-                &[],
-            ),
             &ryeos_app::launch_authority::LaunchInputs::for_launch(
                 &state,
-                &member,
+                &key,
                 None,
                 Some(&launched),
                 &[],
@@ -16839,12 +16857,12 @@ mod member_gate_tests {
         match refused {
             Err(BuildAndLaunchError::LaunchPreparation(dispatch)) => match *dispatch {
                 DispatchError::LaunchPolicyForbidden { code, .. } => {
-                    assert_eq!(code, "member_sealed_capability_not_covered")
+                    assert_eq!(code, "capability_missing")
                 }
                 other => panic!("not a launch-policy refusal: {other}"),
             },
             Err(other) => panic!("not a launch-preparation refusal: {other}"),
-            Ok(_) => panic!("a member's launch of an item no class covers was admitted"),
+            Ok(()) => panic!("a launch of an item the grant does not hold was admitted"),
         }
     }
 }

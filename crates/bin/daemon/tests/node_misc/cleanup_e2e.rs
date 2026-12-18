@@ -716,3 +716,20 @@ response:
         }
     }
 }
+
+// ── Test: online GC reports the sessions it parked ─────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn online_gc_on_a_node_with_no_live_session_reports_an_empty_parked_list() {
+    let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    let (status, body) = h
+        .post_execute("service:maintenance/gc", ".", serde_json::json!({}))
+        .await
+        .expect("post /execute");
+    assert!(status.is_success(), "status was {status}, body={body}");
+    assert_eq!(
+        body["result"]["parked_sessions"],
+        serde_json::json!([]),
+        "a node with no live session parks none: {body:#}"
+    );
+}

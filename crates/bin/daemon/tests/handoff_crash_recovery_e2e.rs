@@ -13,6 +13,8 @@
 
 use ryeosd::test_support as common;
 
+use ryeos_app::worker_handoff::test_support::fault_profile;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -5925,13 +5927,21 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
     let selected_case = std::env::var("RYEOS_HANDOFF_QUALIFICATION_CASE")
         .ok()
         .filter(|value| !value.is_empty());
-    let mut records = Vec::with_capacity(HANDOFF_ACCEPTANCE_MATRIX.len());
-    for case in HANDOFF_ACCEPTANCE_MATRIX.iter().filter(|case| {
+    // The declared fault profile drives the run: every (workload profile,
+    // crash point) pair it lists is qualified, and only from what ran is the
+    // count taken.
+    let profile = fault_profile::load()?;
+    fault_profile::assert_equals_matrix(&profile)?;
+    let declared_pairs = fault_profile::pairs(&profile)?;
+    let mut records = Vec::with_capacity(declared_pairs.len());
+    let mut pairs_run: Vec<(String, String)> = Vec::new();
+    for (workload, case_id) in declared_pairs.iter().filter(|(_, case_id)| {
         selected_case
             .as_deref()
-            .is_none_or(|selected| selected == case.case_id)
+            .is_none_or(|selected| selected == case_id)
     }) {
-        println!("qualifying explicit handoff case {}", case.case_id);
+        let case = fault_profile::case_named(case_id)?;
+        println!("qualifying explicit handoff case {case_id} under {workload}");
         let recovery_request = matches!(
             case.request_outcome_at_cut,
             RequestOutcomeAtCut::RecoveryInterrupted
@@ -5942,21 +5952,38 @@ async fn explicit_handoff_acceptance_matrix_emits_retained_report_on_qualified_h
             (HandoffNode::Target, false) => qualify_target_request_case(case).await?,
             (HandoffNode::Target, true) => qualify_target_recovery_case(case).await?,
         };
+        anyhow::ensure!(
+            &record.workload_profile_id == workload,
+            "case `{case_id}` ran under `{}`, not the declared `{workload}`",
+            record.workload_profile_id
+        );
+        println!("pair run: {workload} {case_id}");
+        pairs_run.push((workload.clone(), case_id.clone()));
         records.push(record);
     }
 
     if let Some(selected_case) = selected_case.as_deref() {
         anyhow::ensure!(
-            records.len() == 1 && records[0].case_id == selected_case,
+            records.iter().all(|record| record.case_id == selected_case) && !records.is_empty(),
             "unknown handoff qualification case `{selected_case}`"
         );
+        println!(
+            "qualification filtered: RYEOS_HANDOFF_QUALIFICATION_CASE={selected_case}; \
+             this run is not counted as qualifying"
+        );
     } else {
+        anyhow::ensure!(
+            pairs_run == declared_pairs,
+            "the pairs that ran ({}) are not the declared profiles x cases ({})",
+            pairs_run.len(),
+            declared_pairs.len()
+        );
         anyhow::ensure!(
             records
                 .iter()
                 .map(|record| record.case_id.as_str())
-                .eq(HANDOFF_ACCEPTANCE_MATRIX.iter().map(|case| case.case_id)),
-            "qualification report does not preserve the acceptance-matrix order"
+                .eq(declared_pairs.iter().map(|(_, case_id)| case_id.as_str())),
+            "qualification report does not preserve the declared fault-profile order"
         );
     }
     let report = HandoffMeasurementReport {

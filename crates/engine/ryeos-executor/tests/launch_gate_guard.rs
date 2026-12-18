@@ -1,11 +1,11 @@
-//! Every process-contact site is pinned to a membership-gated entry.
+//! Every process-contact site is pinned to a gated launch entry.
 //!
-//! A member's job process may start only after the membership launch gate has
-//! judged the acting key on that path. This guard reads the non-test source of
+//! A job process may start only after the launch gate (the one check of the
+//! acting key's live grant) has judged the acting key on that path. This guard reads the non-test source of
 //! the executor, the application crate and the daemon binary, counts every
 //! call that starts an operating-system process for a job, and compares the
 //! counts with the table below, where each site is classified with the gated
-//! entry it sits behind or why no member request can reach it. A new site, or
+//! entry it sits behind or why no request can reach it. A new site, or
 //! one more call at an existing site, fails until it is classified here. The
 //! gate calls themselves are asserted present at each gated entry, each built
 //! through the one shared inputs function, and in each entry the gate comes
@@ -56,7 +56,7 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
             ),
             (
                 2,
-                "direct tool: run_and_wait and the detached task of run_detached and run_existing_recovered_thread, gated by admit_direct_member_launch",
+                "direct tool: run_and_wait and the detached task of run_detached and run_existing_recovered_thread, gated by admit_direct_launch",
             ),
         ),
         (
@@ -110,7 +110,7 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
             ),
             (
                 1,
-                "session worker: started through a job's callback, gated by admit_member_callback_start",
+                "session worker: started through a job's callback, gated by admit_callback_start",
             ),
         ),
         (
@@ -120,7 +120,7 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
             ),
             (
                 1,
-                "a signed kind schema's context helper during composition: reached only from managed launch preparation, after its early member gate",
+                "a signed kind schema's context helper during composition: reached only from managed launch preparation, after its early launch gate",
             ),
         ),
         (
@@ -151,58 +151,53 @@ fn expected() -> BTreeMap<(&'static str, &'static str), (usize, &'static str)> {
 const GATE_CALLS: &[(&str, &str, usize)] = &[
     (
         "crates/engine/ryeos-executor/src/execution/launch.rs",
-        "admit_member_launch_gate(",
+        "admit_launch_gate(",
         3,
     ),
     (
         "crates/engine/ryeos-executor/src/execution/launch.rs",
-        "MemberLaunchInputs::for_launch(",
+        "LaunchInputs::for_launch(",
         2,
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
-        "MemberLaunchInputs::for_launch(",
+        "LaunchInputs::for_launch(",
         1,
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
-        "MemberLaunchInputs::for_launch(",
+        "LaunchInputs::for_launch(",
         1,
     ),
     (
-        "crates/daemon/ryeos-app/src/membership_judgement.rs",
-        "MemberLaunchInputs::for_launch(",
-        1,
+        "crates/daemon/ryeos-app/src/launch_authority.rs",
+        "LaunchInputs::for_launch(",
+        2,
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
-        "admit_member_launch_gate(",
+        "admit_launch_gate(",
         1,
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
-        "admit_direct_member_launch(",
+        "admit_direct_launch(",
         4,
     ),
     (
         "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
-        "admit_member_callback_start(",
+        "admit_callback_start(",
         1,
     ),
     (
         "crates/bin/daemon/src/uds/server/accounting.rs",
-        "admit_member_callback_start(",
+        "admit_callback_start(",
         1,
     ),
     (
         "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "admit_member_launch_inputs(",
-        1,
-    ),
-    (
-        "crates/daemon/ryeos-app/src/scheduled_execution_authority.rs",
-        "MemberLaunchInputs::for_launch(",
-        1,
+        "judge_launch(",
+        2,
     ),
 ];
 
@@ -213,37 +208,37 @@ const GATE_ORDER: &[(&str, &str, &str)] = &[
     (
         "crates/engine/ryeos-executor/src/execution/launch.rs",
         "async fn prepare_managed_launch_authority_in_mode(",
-        "admit_member_launch_gate(",
+        "admit_launch_gate(",
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "pub async fn run_and_wait(",
-        "admit_direct_member_launch(",
+        "admit_direct_launch(",
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "pub async fn run_detached(",
-        "admit_direct_member_launch(",
+        "admit_direct_launch(",
     ),
     (
         "crates/engine/ryeos-executor/src/execution/runner.rs",
         "async fn run_existing_recovered_thread(",
-        "admit_direct_member_launch(",
+        "admit_direct_launch(",
     ),
     (
         "crates/engine/ryeos-executor/src/dispatch.rs",
         "pub(crate) async fn dispatch_method(",
-        "admit_member_launch_gate(",
+        "admit_launch_gate(",
     ),
     (
         "crates/bin/daemon/src/uds/server/dedicated_sessions.rs",
         "pub(super) async fn start(",
-        "admit_member_callback_start(",
+        "admit_callback_start(",
     ),
     (
         "crates/bin/daemon/src/uds/server/accounting.rs",
         "pub(super) fn handle_provider_attempt_local_stream_start(",
-        "admit_member_callback_start(",
+        "admit_callback_start(",
     ),
     (
         "crates/state/ryeos-scheduler/src/timer.rs",
@@ -487,7 +482,7 @@ fn unclassified(observed: &BTreeMap<(String, String), usize>) -> Vec<String> {
             )),
             None => problems.push(format!(
                 "{file}: `{pattern}` appears {count} times and is not classified: \
-                 route it through a membership-gated entry and add it to the table"
+                 route it through a gated launch entry and add it to the table"
             )),
         }
     }
@@ -517,7 +512,7 @@ fn read_sources(root: &Path) -> Vec<(String, String)> {
 }
 
 #[test]
-fn every_process_contact_site_is_classified_behind_a_membership_gate() {
+fn every_process_contact_site_is_classified_behind_the_launch_gate() {
     let root = repo_root();
     let problems = unclassified(&observed_sites(&root, &read_sources(&root)));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -572,22 +567,22 @@ fn in_every_gated_entry_the_gate_comes_first() {
 fn a_gate_planted_after_a_reservation_fails_the_order_check() {
     let planted = "pub async fn run_and_wait(state: AppState, params: ExecutionParams) {\n    \
                    let claim = ThreadLaunchClaim::acquire_fresh(&state, &id)?;\n    \
-                   admit_direct_member_launch(&state, &params)?;\n}\n";
+                   admit_direct_launch(&state, &params)?;\n}\n";
     let problems = effects_before_gate(
         planted,
         "pub async fn run_and_wait(",
-        "admit_direct_member_launch(",
+        "admit_direct_launch(",
         &["ThreadLaunchClaim::"],
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
     let in_order = "pub async fn run_and_wait(state: AppState, params: ExecutionParams) {\n    \
-                    admit_direct_member_launch(&state, &params)?;\n    \
+                    admit_direct_launch(&state, &params)?;\n    \
                     let claim = ThreadLaunchClaim::acquire_fresh(&state, &id)?;\n}\n";
     assert!(
         effects_before_gate(
             in_order,
             "pub async fn run_and_wait(",
-            "admit_direct_member_launch(",
+            "admit_direct_launch(",
             &["ThreadLaunchClaim::"],
         )
         .is_empty()

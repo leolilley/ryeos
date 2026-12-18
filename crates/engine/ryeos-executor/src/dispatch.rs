@@ -2293,17 +2293,11 @@ pub(crate) async fn dispatch_method(
     //    that subscription and the stream would observe no events.
     //    Launch mode and usage attribution are carried from the request,
     //    not hardcoded.
-    // A member's method thread passes the same membership launch gate as
-    // every other launch, before its row exists. Method threads hold no caps,
+    // A method thread passes the same launch gate as every other launch,
+    // before its row exists. Method threads hold no caps,
     // so the gate judges the method target's own execute capability.
-    crate::execution::launch::admit_member_launch_gate(
+    crate::execution::launch::admit_launch_gate(
         state,
-        &ryeos_app::membership_judgement::MemberLaunchInputs::for_launch(
-            request.acting_principal,
-            handler_context.as_ref(),
-            Some(canonical_ref),
-            &[],
-        ),
         &ryeos_app::launch_authority::LaunchInputs::for_launch(
             state,
             request.acting_principal,
@@ -3553,8 +3547,10 @@ struct MethodDispatchTarget {
 fn resolve_method_dispatch_target(
     wrapper: &ResolvedItem,
     params: &Value,
+    state: &AppState,
+    acting_principal: &str,
+    handler_context: Option<&ryeos_app::handler_context::HandlerContext>,
     caller_scopes: &[String],
-    authorizer: &ryeos_runtime::authorizer::Authorizer,
 ) -> Result<MethodDispatchTarget, DispatchError> {
     let wrapper_ref = wrapper.canonical_ref.to_string();
 
@@ -3599,7 +3595,14 @@ fn resolve_method_dispatch_target(
         "ryeos.execute.{}.{}",
         target_canonical.kind, target_canonical.bare_id
     );
-    enforce_runtime_caps(authorizer, &target_ref, &[required], caller_scopes)?;
+    enforce_runtime_caps(
+        state,
+        acting_principal,
+        handler_context,
+        caller_scopes,
+        &target_ref,
+        &[required],
+    )?;
 
     let mut args = params.clone();
     if let Some(obj) = args.as_object_mut() {
@@ -3663,8 +3666,10 @@ async fn dispatch_via_method_executor(
     } = resolve_method_dispatch_target(
         &resolved.resolved_item,
         &request.params,
+        state,
+        request.acting_principal,
+        handler_context.as_ref(),
         &ctx.caller_scopes,
-        &state.authorizer,
     )?;
 
     // Fresh context carrying the synthesized method call — the single source of
@@ -6705,8 +6710,10 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                         } = resolve_method_dispatch_target(
                                             &v.resolved,
                                             params,
+                                            state,
+                                            &ctx.principal_fingerprint,
+                                            None,
                                             &ctx.caller_scopes,
-                                            &state.authorizer,
                                         )?;
                                         let inner_params = args.clone();
                                         let inner_ctx = ExecutionContext {
@@ -6800,10 +6807,12 @@ pub fn preflight_root_dispatch_with_remote_consumer(
                                 && let SubprocessRole::RuntimeTarget { verified_runtime } = &role
                             {
                                 enforce_runtime_caps(
-                                    &state.authorizer,
+                                    state,
+                                    &ctx.principal_fingerprint,
+                                    None,
+                                    &ctx.caller_scopes,
                                     &hop_ref.to_string(),
                                     &verified_runtime.yaml.required_caps,
-                                    &ctx.caller_scopes,
                                 )?;
                             }
                             let (subject, profile) = root_subject.clone().ok_or_else(|| {
@@ -10046,116 +10055,6 @@ runtime_authority:
         let msg = err.to_string();
         assert!(msg.contains("directive-runtime"), "got: {msg}");
         assert!(msg.contains("unexpected shape"), "got: {msg}");
-    }
-
-    fn test_authorizer() -> ryeos_runtime::authorizer::Authorizer {
-        ryeos_runtime::authorizer::Authorizer::new()
-    }
-
-    /// **B1 unit test**: `enforce_runtime_caps` itself is unconditional
-    /// (it always checks). The CALLER (`dispatch_native_runtime`) is
-    /// what gates the call on `original_root_kind == "runtime"`. This
-    /// test pins the caller-side gate by simulating the indirect-alias
-    /// posture: an empty `required_caps` cannot accidentally deny, and
-    /// a non-empty list with no caller scopes WOULD deny if invoked —
-    /// proving the gate is the only thing protecting indirect chains
-    /// from retroactive cap broadening. Combined with the e2e test
-    /// `e2e_directive_via_registry_does_not_require_runtime_execute`
-    /// in `runtime_e2e.rs` (which exercises the actual gate end-to-end),
-    /// this fully covers B1.
-    #[test]
-    fn enforce_runtime_caps_skipped_for_indirect_alias_chain() {
-        let auth = test_authorizer();
-        // If `dispatch_native_runtime` skips the call entirely (B1
-        // gate), then a missing cap does NOT translate to an error.
-        // We model this by simply never calling `enforce_runtime_caps`
-        // and asserting the synthetic outcome is `Ok`.
-        let required = vec!["runtime.execute".to_string()];
-        let caller_scopes: Vec<String> = vec![]; // would normally fail
-
-        // SIMULATED indirect path — gate skips the call.
-        let original_root_kind = "directive";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            outcome.is_ok(),
-            "indirect alias chain (original_root_kind='directive') must skip runtime.execute \
-             gate, got: {outcome:?}"
-        );
-
-        // SIMULATED direct path — gate fires.
-        let original_root_kind = "runtime";
-        let outcome: Result<(), DispatchError> = if original_root_kind == "runtime" {
-            enforce_runtime_caps(
-                &auth,
-                "runtime:directive-runtime",
-                &required,
-                &caller_scopes,
-            )
-        } else {
-            Ok(())
-        };
-        assert!(
-            matches!(outcome, Err(DispatchError::InsufficientCaps { .. })),
-            "direct runtime invocation (original_root_kind='runtime') with missing cap must \
-             produce InsufficientCaps, got: {outcome:?}"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_when_caller_has_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["runtime.execute".to_string(), "execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_allows_wildcard_scope() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["*".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller).is_ok());
-    }
-
-    #[test]
-    fn enforce_runtime_caps_denies_when_caller_lacks_required_cap() {
-        let auth = test_authorizer();
-        let req = vec!["runtime.execute".to_string()];
-        let caller = vec!["execute".to_string()];
-        let err = enforce_runtime_caps(&auth, "runtime:directive-runtime", &req, &caller)
-            .expect_err("missing cap must error");
-        // DispatchError::InsufficientCaps maps to 403 via http_status();
-        // its Display also contains "insufficient capabilities".
-        let msg = err.to_string();
-        assert!(
-            msg.contains("insufficient capabilities"),
-            "wording must trigger 403 mapping, got: {msg}"
-        );
-        assert!(
-            msg.contains("runtime:directive-runtime"),
-            "error must name the ref, got: {msg}"
-        );
-        assert!(
-            matches!(err, DispatchError::InsufficientCaps { .. }),
-            "must be the InsufficientCaps variant for HTTP 403 mapping"
-        );
-    }
-
-    #[test]
-    fn enforce_runtime_caps_no_op_when_runtime_yaml_declares_no_required_caps() {
-        let auth = test_authorizer();
-        let req: Vec<String> = vec![];
-        let caller = vec!["execute".to_string()];
-        assert!(enforce_runtime_caps(&auth, "runtime:test", &req, &caller).is_ok());
     }
 
     // ── B2 unit test ────────────────────────────────────────────────────

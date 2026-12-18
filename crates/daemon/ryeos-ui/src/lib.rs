@@ -15,11 +15,12 @@ pub mod item_hints;
 mod phase_timing;
 pub mod seat_auth;
 mod seat_project;
+mod seat_project_field;
 pub mod seat_read_policy;
+mod seat_store;
 mod seat_stream_policy;
 pub mod session_authority;
 pub mod session_bus;
-pub mod session_root_policy;
 pub mod session_surface_policy;
 pub mod state;
 #[cfg(feature = "test-support")]

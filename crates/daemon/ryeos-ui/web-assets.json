@@ -1,7 +1,7 @@
 {
   "schema_version": "ryeos.ui.asset-manifest.v1",
   "ui_binding_revision": "ryeos.ui.binding.v19",
-  "source_digest": "509c3bcc3459f21dda5b2cce170f64ac3d887cff15b976308ed1574660684e8c",
+  "source_digest": "de67a65c4e9bce685cb999a480f62327802ff76f9a2d8d73ca7eb56319746c30",
   "assets": [
     {
       "route": "/ui",

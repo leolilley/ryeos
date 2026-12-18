@@ -33,6 +33,24 @@ pub type PlannedRemovalHook = fn(&OsStr, &OsStr) -> PlannedRemovalCut;
 #[cfg(feature = "crash-qualification-test-support")]
 static PLANNED_REMOVAL_HOOK: std::sync::OnceLock<PlannedRemovalHook> = std::sync::OnceLock::new();
 
+/// Called with the child name and its quarantine name after a conditional
+/// removal's move and checks succeeded and before its unlink. The hook may
+/// block forever to park the process at that boundary. It has its own slot, so
+/// it never competes with the planned-removal hook for installation.
+#[cfg(feature = "crash-qualification-test-support")]
+pub type ConditionalRemovalHook = fn(&OsStr, &OsStr);
+
+#[cfg(feature = "crash-qualification-test-support")]
+static CONDITIONAL_REMOVAL_HOOK: std::sync::OnceLock<ConditionalRemovalHook> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide conditional-removal hook. The first installation
+/// wins; later calls with another hook are ignored.
+#[cfg(feature = "crash-qualification-test-support")]
+pub fn install_conditional_removal_hook(hook: ConditionalRemovalHook) {
+    CONDITIONAL_REMOVAL_HOOK.get_or_init(|| hook);
+}
+
 /// Install the process-wide planned-removal hook. The first installation
 /// wins; later calls with another hook are ignored.
 #[cfg(feature = "crash-qualification-test-support")]
@@ -8407,6 +8425,10 @@ impl PinnedDirectory {
                         ),
                     )),
                 };
+            }
+            #[cfg(all(target_os = "linux", feature = "crash-qualification-test-support"))]
+            if let Some(hook) = CONDITIONAL_REMOVAL_HOOK.get() {
+                hook(name, &quarantine_name);
             }
             #[cfg(target_os = "linux")]
             if unsafe { libc::unlinkat(self.directory.as_raw_fd(), quarantine_name_c.as_ptr(), 0) }

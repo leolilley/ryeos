@@ -568,6 +568,15 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     if fire_retention.is_some() && scheduler.is_none() {
         anyhow::bail!("schedule fire retention requires a scheduler in this composition");
     }
+    // Live persistent sessions are parked first, before any gate, so a session
+    // that cannot be parked refuses the pass before anything is held. The guard
+    // releases them on every exit path. A dry run writes nothing and parks
+    // nothing.
+    let parked_sessions = if params.dry_run {
+        None
+    } else {
+        Some(crate::maintenance_park::park_live_sessions(state).await?)
+    };
     let retention_gate = state
         .acquire_retention_gate(ryeos_app::retention_exclusion::ExclusionMode::Exclusive)
         .await?;
@@ -821,6 +830,10 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     gc_result.deleted_thread_runtime_rows = deleted_thread_runtime_rows;
     gc_result.deleted_thread_runtime_files = deleted_thread_runtime_files;
     gc_result.pending_retirements_recovered = pending_retirements_recovered;
+    gc_result.parked_sessions = parked_sessions
+        .as_ref()
+        .map(|parked| parked.ids().to_vec())
+        .unwrap_or_default();
 
     Ok(gc_result)
 }

@@ -171,6 +171,32 @@ impl std::fmt::Display for SectionSchemaMissing {
 
 impl std::error::Error for SectionSchemaMissing {}
 
+/// A generation or profile holds a section this release does not read: one
+/// a release retired, or one from a newer release. Nothing in it is
+/// honoured, so the node refuses it whole rather than run without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionUnknown {
+    pub section: String,
+}
+
+impl SectionUnknown {
+    pub const CODE: &'static str = "node_policy_section_unknown";
+}
+
+impl std::fmt::Display for SectionUnknown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{}: node policy section `{}` is not a section this release reads; with the \
+             daemon stopped replace the generation with `{POLICY_GENERATION_RESET_COMMAND}`",
+            Self::CODE,
+            self.section
+        )
+    }
+}
+
+impl std::error::Error for SectionUnknown {}
+
 /// The installed generation holds a section at a schema this release no
 /// longer reads, so the node does not load. The cure is the stopped-node
 /// policy generation replacement. `profile` and `host_class` are the node's
@@ -285,7 +311,6 @@ impl NodeInitProfile {
             bail!("node policy set exact_bundles is empty");
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
-        super::sections::membership::check_generation(&self.policies)?;
         for host_class in self.host_classes()? {
             let selected = self.for_host_class(&host_class)?;
             validate_policy_bodies(policy_table, &selected.policies, source_file)
@@ -575,9 +600,12 @@ pub fn validate_policy_bodies(
     }
     for (section_name, body) in policies {
         validate_policy_name("node policy section", section_name)?;
-        let section = policy_table
-            .get(section_name)
-            .with_context(|| format!("unknown node policy section `{section_name}`"))?;
+        let Some(section) = policy_table.get(section_name) else {
+            return Err(SectionUnknown {
+                section: section_name.clone(),
+            }
+            .into());
+        };
         if !body.is_object() {
             bail!("node policy section `{section_name}` must contain a YAML mapping");
         }
@@ -630,7 +658,6 @@ fn validate_policy_generation(
         }
     }
     super::sections::host_access::check_generation(&policies)?;
-    super::sections::membership::check_generation(&policies)?;
     for section in operator_sections.iter().flatten() {
         if !policies.contains_key(section) {
             bail!(
@@ -1384,6 +1411,26 @@ mod tests {
                     .unwrap_or_else(|error| panic!("{} {host_class}: {error:#}", path.display()));
             }
         }
+    }
+
+    #[test]
+    fn a_section_this_release_does_not_read_is_refused_typed() {
+        let table = NodePolicyTable::new();
+        let mut policies = authored_profile("standard")
+            .for_host_class("local_unconfined")
+            .unwrap()
+            .policies;
+        policies.insert(
+            "membership".to_owned(),
+            serde_json::json!({ "schema": 2, "classes": {} }),
+        );
+        let error = validate_policy_bodies(&table, &policies, Path::new("standard.yaml"))
+            .expect_err("a retired section must not load");
+        let unknown = error
+            .downcast_ref::<SectionUnknown>()
+            .unwrap_or_else(|| panic!("expected the typed refusal, got {error:#}"));
+        assert_eq!(unknown.section, "membership");
+        assert!(error.to_string().starts_with(SectionUnknown::CODE));
     }
 
     fn authored_profile(name: &str) -> NodeInitProfile {

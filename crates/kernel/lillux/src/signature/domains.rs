@@ -12,9 +12,13 @@
 /// signed over a verifier's challenge.
 pub const DAEMON_IDENTITY_PROOF_DOMAIN: &str = "ryeos-daemon-identity-proof-v1";
 
+/// The domain of a node's signature over the head of its authority log.
+pub const AUTHORITY_LOG_HEAD_DOMAIN: &str = "ryeos-authority-log-head-v1";
+
 /// The closed list of registered signing domains, all distinct.
 pub const SIGNING_DOMAINS: &[&str] = &[
-    "ryeos-admission-claim-v3",
+    "ryeos-admission-claim-v4",
+    "ryeos-authority-log-head-v1",
     "ryeos-daemon-identity-proof-v1",
     "ryeos-document-line-v1",
     "ryeos-endorsement-v2",

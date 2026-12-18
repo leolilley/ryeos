@@ -48,32 +48,33 @@ struct ProjectRequest {
 
 pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     let caller = crate::seat_auth::require_seat_caller(&ctx, &state)?;
+    // The project is the seat's bound project, as the request's field names
+    // it and the service gate judged its owner. A direct call names none:
+    // view data can never select a host path.
+    let mut params = params;
+    let project = crate::seat_project_field::take_seat_project(&caller, &state, &mut params)?;
     let request = serde_json::from_value::<ProjectRequest>(params).map_err(|error| {
         HandlerError::BadRequest(format!("invalid field project request: {error}"))
     })?;
-    // Unlike the existing operator topology endpoint, field/project has no
-    // project-path parameter. Its authority comes only from the admitted UI
-    // session. Project-authored view data can never select a host path.
-    let project_access = caller.project_access()?;
-    let project_root = project_access
-        .as_ref()
-        .map(|access| access.path().to_string_lossy().into_owned());
-    let project_query_identity = caller.project_query_identity()?;
+    let project_access = project.seat_access();
+    let project_root = project_access.map(|access| access.path().to_string_lossy().into_owned());
+    let project_query_identity = project.identity().map(std::path::Path::to_path_buf);
     let root_surface = match &caller {
         crate::seat_auth::SeatCaller::Attachment(attachment) => Some(attachment.root_ref.clone()),
-        crate::seat_auth::SeatCaller::Operator { .. } => None,
+        crate::seat_auth::SeatCaller::Direct { .. } => None,
     };
     let signer_project = super::signed_item_topology::seat_live_project(
         &state,
         caller.principal_id(),
+        ctx.caller_grant.as_ref(),
         &ctx.scopes,
-        project_access.as_ref().map(|access| access.path()),
+        project_access.map(|access| access.path()),
     );
     let topology = super::signed_item_topology::build_topology(
         &state,
         &signer_project,
         project_root.clone(),
-        project_access.as_ref(),
+        project_access,
         project_query_identity
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
@@ -101,7 +102,7 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
     let ui_state = crate::state::get_ui_state(&state).context("UI state is not registered")?;
     // The project is reached only through its retained directory owner; its
     // descriptor pathname is a resolution coordinate, never walked.
-    let mut projection_session = match project_access.as_ref() {
+    let mut projection_session = match project_access {
         Some(access) => EffectiveProgramProjectionSession::new_under_project_authority(
             &state.engine,
             &state.config.app_root,

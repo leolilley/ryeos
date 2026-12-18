@@ -339,14 +339,71 @@ A grant that never expires is honoured for the configured operator and for a
 first holder the node admitted at genesis (`ryeos init --holder`); any other
 is still refused with `grant_never_expires_not_operator`.
 
+## Membership classes are gone; admission tokens name a role
+
+A node's policy has no `membership` section, and a key admitted by token is
+judged like any other key, by the one check over its live grant. A policy
+generation or profile that still holds a `membership` section is refused
+(`node_policy_section_unknown`); with the daemon stopped, replace the
+generation with `ryeos node reset policy-generation`. `ryeos admission-token`
+takes `--role <name>` in place of `--membership-class`: the role must be
+installed on the node (`admission_role_unknown`) and the minter must hold
+every capability of it with leave to pass it on (`issuer_not_holding`). The
+claimed grant gives that role, read live at each request. Tokens are format
+5; an unclaimed token of an earlier format is refused at claim like an
+unknown token, and is minted again. `identity/grants/list` rows name their
+grant's `roles` in place of `membership_class` and `scope_ceiling`. Only the
+node's operator opens a UI Surface until Surfaces carry their own open
+capability.
+
+Admission claims are protocol 4: the claim signature covers the claimant's
+stated custody (`--custody file|hardware_store|browser_non_extractable` on
+`ryeos admission claim`), which the claim must carry when the token's role has
+an entry that asks where the holder's key is held (`grant_custody_missing`),
+is checked against what the node already knows of the key
+(`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
+is refused. `ryeos policy-apply membership` is refused with
+`node_policy_section_unknown`. A remote node or remote principal claim states
+no custody, so a token for such a key names a role whose entries ask for none.
+
+A grant or role entry can require `fact: host_enforces_tool_limits`: met only
+when the node's running host class enforces what a member's tool needs (an
+enforcing isolation backend, required process scopes, no trusted
+process-group sessions, and the member tool floor required outright). It is
+judged at every launch, attended or not, and an unmet one is refused
+`condition_unmet` saying the fact is absent. A role that gives a member a
+launch capability on a hosted node should carry it on those entries; the
+shipped roles do not.
+
+A grant claimed from a token minted through the daemon is passed on by the
+key that minted the token: the token records that key (`minted_key`, signed
+with the token), the grant carries the conditions of the minter's entries
+that cover its scopes, and at each request its role and scopes hold only
+while the minting key still holds them with leave to pass them on. Revoking
+the minter's grant, retiring its key or taking away its pass-on refuses the
+admitted key's entries naming the broken link (`issuer_missing`,
+`issuer_not_holding`). A token the node minted on disk stands on its own as
+before. A claim of a token whose minting key no longer acts for its minter is
+refused (`admission_token_minter_moved`), and an unclaimed token minted
+through the daemon before this release, which names no minting key, is
+refused (`admission_token_unbound_minter`): ask its minter to mint it again.
+
 ## Error text for callers
 
-A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability.
+A caller without the diagnostics capability no longer receives node text in an error. A run that fails inside the daemon answers with a code and a fixed step text (`subprocess_run_failed`, a failed method run, a refused admission or schema step) and the cause goes to the thread's diagnostics record, or to the node log when no thread exists yet. The error stored on a thread that failed before its runtime attached, or on a child that failed to link, or on a native resume that failed, is now `{"code", "step"}` instead of `{"code", "message"}` or `{"code", "reason"}`; threads finalized before this release keep their old stored error, and readers accept both shapes. Read the reason with `threads/diagnostics` under the diagnostics capability. The wire answer of a failed run now also carries the failing step as `details.step`.
 
 ## Publication index validity is a policy field
 
 How long a published index stays valid is now `index_validity_secs` in the node's signed `publication` policy (schema 2, required; the shipped profiles set 259200, three days). The node refuses a policy that lacks the field or sets it outside its bounds. A node whose signed policy is still schema 1 does not load: re-run init, or add the field and re-sign the policy.
 
+
+## A launch's binding, runtime and evidence capabilities are judged by the caller's live grant
+
+What a launch needs beyond its item (each ref binding's execute capability, the capabilities a runtime declares in `required_caps`, a method target's execute capability, each evidence attachment's bundle-event scan capability) is now judged by the one check of the acting key's live grant, at the owner the launch runs as, on every path including recovery and continuation. Before, these were matched against the request's scope list, so a withdrawn grant, an expired one or an entry whose condition is unmet could still pass them. A refused runtime capability still answers `insufficient_caps` (403); its message now names the check's refusal code instead of listing the caller's scopes. A refused binding still answers `ref_binding_unauthorized` with the binding's name. A forwarded schedule's forwarding node is judged the same way at each fire for the forwarded-operator attestation capability (`forwarding_attestation_not_covered` when it no longer holds it). A route invoker holds no grant: these capabilities are judged against the capability list its signed route seals, so a route can no longer launch with a binding, runtime or evidence capability it does not list. `scheduler.reauthorize` judges each capability a schedule carries by the one check of the registrant key's live grant at the schedule's owner, as a fire does, and still answers `schedule_reauthorize_not_covered` with the uncovered capabilities.
+
+## Seat services refuse a project path that is not canonical
+
+A signed direct call to a UI seat service that names a project by path (such as `ui/ryeos-ui/files/list` and `ui/ryeos-ui/files/tree`) must name the checkout's canonical path. A path that resolves elsewhere, such as one through a symlink, is now refused with code `project_path_not_canonical` (400) instead of being followed. Callers that pass the path `ryeos` registered, or the path `realpath` prints, are unaffected.
 
 ## Cuts
 
@@ -1412,3 +1469,21 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+### node-policy section authority_log.rs
+
+New policy section `authority_log` (schema 1), required in every node policy generation. It declares the node's authority log retention: `body_retention_days` (how long an entry's body, its actor, subject and act, is kept), `envelope_retention_days` (how long the chain of envelopes every identity on the node may read and pin is kept, at least the body window) and `max_bytes`. Envelopes past their window are dropped behind a signed checkpoint entry that names the last dropped envelope, so the kept chain still verifies; nothing inside either window is dropped to meet `max_bytes`, and a log over it is reported instead. The shipped profiles keep bodies 90 days, envelopes 400 days and set 256 MiB. A first initialization writes the log's first entries, one per genesis grant.
+
+Detector: D4, D4b
+
+Operator steps:
+- On a node initialised on this release's profiles there is nothing to do: the section is already in its policy generation.
+- A node whose policy generation lacks `authority_log` refuses to start naming the missing section. Take the shipped value by resetting the policy generation from this release's profile (`ryeos node upgrade` adopts it with `--reset-section authority_log`; by hand, `ryeos node reset policy-generation`). The reset replaces the whole generation, so re-apply any section you had applied yourself afterwards. An existing node's log starts empty; its genesis grants are not written back into it.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authority_log.rs::CURRENT_SCHEMA
+
+The schema number (1) of the new `authority_log` policy section; see the entry for that section.
+
+Detector: none: the first schema of a section no earlier release wrote to a node
+Operator steps:
+- None: this is the number the new section is read at; the section's own entry carries the steps.

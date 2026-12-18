@@ -175,7 +175,10 @@ impl CallbackRuntimeMethodSurface {
         })
     }
 
-    pub fn authorize(&self, method: &str) -> Result<()> {
+    /// Whether the token's method list names `method`. It judges which runtime
+    /// methods a token may call, nothing about a caller's capabilities: the
+    /// capability check is `Authorizer::check`.
+    pub fn permits_runtime_method(&self, method: &str) -> Result<()> {
         let Some(methods) = self.exact.as_ref() else {
             return Ok(());
         };
@@ -2064,12 +2067,12 @@ mod tests {
             .unwrap();
         narrowed
             .runtime_method_surface
-            .authorize(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
+            .permits_runtime_method(ryeos_runtime::RUNTIME_DISPATCH_ACTION_METHOD)
             .unwrap();
         assert!(
             narrowed
                 .runtime_method_surface
-                .authorize("runtime.vault_get")
+                .permits_runtime_method("runtime.vault_get")
                 .is_err()
         );
         assert!(
@@ -2098,8 +2101,8 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
-            assert!(local.authorize(method).is_err());
+            remote.permits_runtime_method(method).unwrap();
+            assert!(local.permits_runtime_method(method).is_err());
         }
         for method in [
             "runtime.scoped_child_start",
@@ -2110,7 +2113,7 @@ mod tests {
             "runtime.publish_artifact",
             "runtime.provider_attempt_prepare",
         ] {
-            assert!(remote.authorize(method).is_err());
+            assert!(remote.permits_runtime_method(method).is_err());
         }
     }
 
@@ -2150,7 +2153,7 @@ mod tests {
         ];
         let remote = CallbackRuntimeMethodSurface::qualification_remote_consumer();
         for method in state_changing {
-            assert!(remote.authorize(method).is_err(), "{method}");
+            assert!(remote.permits_runtime_method(method).is_err(), "{method}");
         }
         // The only methods a captured-compatible remote verifier holds are the
         // verification methods, each joined to the admitted grant by its handler.
@@ -2160,13 +2163,13 @@ mod tests {
             "runtime.consumer_verification_observe",
             "runtime.consumer_verification_settle",
         ] {
-            remote.authorize(method).unwrap();
+            remote.permits_runtime_method(method).unwrap();
         }
         // The scoped surface drives a daemon-owned producer process; it is not
         // a captured-compatible class and must not overlap the remote surface.
         let scoped = CallbackRuntimeMethodSurface::qualification_scoped_producer();
         for method in state_changing {
-            assert!(scoped.authorize(method).is_err(), "{method}");
+            assert!(scoped.permits_runtime_method(method).is_err(), "{method}");
         }
         // The class is bound by digest to the surface the daemon issues.
         use ryeos_engine::protocols::QualificationCallbackAuthority::{
@@ -2216,7 +2219,7 @@ mod tests {
             "runtime.scoped_child_read",
             "runtime.scoped_child_close_input",
         ] {
-            surface.authorize(method).unwrap();
+            surface.permits_runtime_method(method).unwrap();
         }
         for method in [
             "runtime.dispatch_action",
@@ -2227,7 +2230,7 @@ mod tests {
             "runtime.vault_get",
         ] {
             assert!(
-                surface.authorize(method).is_err(),
+                surface.permits_runtime_method(method).is_err(),
                 "unexpected method: {method}"
             );
         }

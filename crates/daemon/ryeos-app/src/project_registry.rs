@@ -409,17 +409,52 @@ pub fn registered_project_outcome(
     Ok(LiveSignerOutcome::NotRegistered)
 }
 
-/// Whether `scopes` authorize `ryeos.write.project.live` on this node.
-pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String]) -> bool {
-    state
+/// What a live checkout's project acts on: the owner of the one registration
+/// that lists it. `None` when the checkout cannot be inspected or no single
+/// registration lists it; `Err` when the registry cannot be read.
+pub fn live_project_target(
+    state: &crate::state::AppState,
+    checkout: &Path,
+) -> Result<Option<ryeos_runtime::grant_check::Target>> {
+    let Ok((canonical, _)) = inspect_checkout(&state.config.app_root, checkout) else {
+        return Ok(None);
+    };
+    Ok(
+        match crate::live_project_path::read_named_checkout(state, &canonical)? {
+            crate::live_project_path::NamedCheckout::Registered { identity, .. } => {
+                Some(ryeos_runtime::grant_check::Target {
+                    owner: ryeos_runtime::grant_check::Owner::Known(identity.owner().clone()),
+                    resource: None,
+                })
+            }
+            _ => None,
+        },
+    )
+}
+
+/// Whether the caller's grant authorizes `ryeos.write.project.live` at the
+/// owner of `checkout`'s registration. A checkout no single registration lists
+/// names no owner, so only a scope-any entry reaches it (and the registration
+/// lookup that follows then answers not registered, as it always did). A
+/// registry the node cannot read is `Err`.
+pub fn holds_live_project_write(
+    state: &crate::state::AppState,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
+    scopes: &[String],
+    checkout: &Path,
+) -> Result<bool> {
+    let target = live_project_target(state, checkout)?
+        .unwrap_or_else(ryeos_runtime::grant_check::Target::undeclared);
+    Ok(state
         .authorizer
-        .authorize(
-            scopes,
+        .check(
+            &ryeos_runtime::grant_check::CallerGrant::at_gate(grant, scopes),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require(
                 ryeos_engine::execution_contract::LIVE_PROJECT_WRITE_CAPABILITY,
             ),
+            &target,
         )
-        .is_ok()
+        .is_ok())
 }
 
 /// [`live_signer_project`] for a caller of this node: the caller is the
@@ -429,18 +464,21 @@ pub fn holds_live_project_write(state: &crate::state::AppState, scopes: &[String
 pub fn live_logical_project(
     state: &crate::state::AppState,
     principal: &str,
+    grant: Option<&ryeos_runtime::grant_check::CallerGrant>,
     scopes: &[String],
     checkout: &Path,
 ) -> ryeos_state::project_identity::LogicalProject {
-    let holds_live_write = holds_live_project_write(state, scopes);
-    match live_signer_project(
-        &state.config.app_root,
-        state.identity.verifying_key(),
-        &state.engine.trust_store,
-        principal,
-        holds_live_write,
-        checkout,
-    ) {
+    let project = holds_live_project_write(state, grant, scopes, checkout).and_then(|holds| {
+        live_signer_project(
+            &state.config.app_root,
+            state.identity.verifying_key(),
+            &state.engine.trust_store,
+            principal,
+            holds,
+            checkout,
+        )
+    });
+    match project {
         Ok(project) => project,
         Err(error) => {
             tracing::warn!(
