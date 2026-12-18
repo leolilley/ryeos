@@ -87,8 +87,15 @@ impl PersistentSessionPool {
             // not in the exclusive map to be parked. Wait for those starts to
             // settle within the same bound a turn gets, then take the sessions
             // that exist.
-            let budget =
-                MonotonicDeadline::after(wait.checked_mul(attempts).unwrap_or(Duration::MAX));
+            let Some(total) = wait.checked_mul(attempts) else {
+                // Policy validation refuses a product that overflows.
+                return Err(SessionParkRefusal {
+                    session_id: String::new(),
+                    wait_millis: u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    attempts,
+                });
+            };
+            let budget = MonotonicDeadline::after(total);
             while state.exclusive_starts_in_flight != 0 {
                 let remaining = budget.remaining();
                 if remaining.is_zero() {
