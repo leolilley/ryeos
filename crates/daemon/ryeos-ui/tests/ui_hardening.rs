@@ -70,7 +70,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
 
     let session = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_session_current::DESCRIPTOR,
             json!(null),
             ctx.clone(),
@@ -92,7 +92,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
     // The core item list reads as the seat's own reader, as the compiled
     // dispatch attaches it.
     let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's reader");
-    let items = ryeos_app::state::test_support::call_service(
+    let items = ryeos_ui::test_support::call_seat_service(
         &ryeos_api::handlers::items_list::DESCRIPTOR,
         json!({
             "kind": "surface",
@@ -115,7 +115,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
 
     let effective = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_api::handlers::items_effective::DESCRIPTOR,
             json!({
                 "canonical_ref": root["root_ref"],
@@ -137,7 +137,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
         &state,
         &session_id,
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_dimension::DESCRIPTOR,
             json!(null),
             ctx.clone(),
@@ -150,7 +150,7 @@ async fn browser_boot_sequence_endpoints_accept_same_session() {
 
     let inspection = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_items::ITEM_INSPECT_DESCRIPTOR,
             json!({
                 "canonical_ref": "surface:ryeos/ui/base",
@@ -185,7 +185,7 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
 
     // A session principal is not a key: the core thread list reads it no
     // thread, whatever the session.
-    let threads = ryeos_app::state::test_support::call_service(
+    let threads = ryeos_ui::test_support::call_seat_service(
         &ryeos_api::handlers::threads_list::DESCRIPTOR,
         json!({"limit": 1}),
         ctx.clone(),
@@ -202,7 +202,7 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
 
     #[cfg(feature = "scheduling")]
     {
-        let schedules = ryeos_app::state::test_support::call_service(
+        let schedules = ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_schedules::DESCRIPTOR,
             json!({}),
             ctx.clone(),
@@ -215,7 +215,7 @@ async fn ryeos_admin_lists_reject_unknown_session_ids() {
         );
     }
 
-    let gc = ryeos_app::state::test_support::call_service(
+    let gc = ryeos_ui::test_support::call_seat_service(
         &ryeos_ui::handlers::ui_gc::DESCRIPTOR,
         json!({}),
         ctx,
@@ -234,7 +234,7 @@ async fn files_read_returns_lossy_utf8_for_invalid_bytes() {
     let (ctx, attachment) = mint_session(&state, Some(project.path().display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR,
             json!({"root": "project", "path": "bad.bin"}),
             ctx,
@@ -262,7 +262,7 @@ async fn files_read_blocks_parent_traversal_outside_project_root() {
     let (ctx, attachment) = mint_session(&state, Some(project.display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR,
             json!({"root": "project", "path": "../outside/secret.txt"}),
             ctx,
@@ -289,7 +289,7 @@ async fn files_read_blocks_symlink_escape_from_project_root() {
     let (ctx, attachment) = mint_session(&state, Some(project.display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR,
             json!({"root": "project", "path": "secret-link"}),
             ctx,
@@ -310,7 +310,7 @@ async fn files_read_truncates_large_files() {
     let (ctx, attachment) = mint_session(&state, Some(project.path().display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_files::FILES_READ_DESCRIPTOR,
             json!({"root": "project", "path": "large.txt"}),
             ctx,
@@ -336,7 +336,7 @@ async fn files_list_truncates_large_directories() {
     let (ctx, attachment) = mint_session(&state, Some(project.path().display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_files::FILES_LIST_DESCRIPTOR,
             json!({"root": "project", "path": ""}),
             ctx,
@@ -364,7 +364,7 @@ async fn item_inspect_raw_is_bounded_and_lossy() {
     let (ctx, attachment) = mint_session(&state, Some(project.path().display().to_string()));
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment.clone(),
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_items::ITEM_INSPECT_DESCRIPTOR,
             json!({
                 "canonical_ref": "tool:test/huge",
@@ -394,7 +394,7 @@ async fn items_list_applies_filters_and_accepts_include_shadowed() {
     let (_tmp, _state_owner, state) = test_state::build_test_state_with_live_bundles();
     let (ctx, attachment) = mint_session(&state, None);
     let reader = ryeos_ui::seat_auth::seat_thread_reader(&attachment).expect("the seat's reader");
-    let result = ryeos_app::state::test_support::call_service(
+    let result = ryeos_ui::test_support::call_seat_service(
         &ryeos_api::handlers::items_list::DESCRIPTOR,
         json!({
             "kind": "tool",
@@ -478,7 +478,7 @@ async fn usage_observes_only_signed_subjects_owned_by_projectless_caller() {
     let (context, attachment) = mint_session(&state, None);
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_usage::USAGE_DESCRIPTOR,
             json!({}),
             context,
@@ -569,7 +569,7 @@ async fn activity_returns_only_signed_subjects_owned_by_projectless_caller() {
     let (context, attachment) = mint_session(&state, None);
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR,
             json!({}),
             context,
@@ -706,7 +706,7 @@ async fn activity_of_a_project_seat_excludes_collaborator_and_other_project_thre
     let (context, attachment) = mint_launch_session(&state, launch);
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR,
             json!({}),
             context,
@@ -839,7 +839,7 @@ async fn activity_reports_windowed_usage_for_seat_attributed_launches() {
     let (context, attachment) = mint_session(&state, None);
     let result = ryeos_ui::seat_auth::with_compiled_ui_attachment(
         attachment,
-        ryeos_app::state::test_support::call_service(
+        ryeos_ui::test_support::call_seat_service(
             &ryeos_ui::handlers::ui_node::ACTIVITY_DESCRIPTOR,
             json!({}),
             context,

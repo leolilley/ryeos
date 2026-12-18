@@ -29,8 +29,9 @@ pub fn setup_of(callee: &str) -> Option<&'static str> {
 /// One shape's answers from every per-shape callee, keyed by callee.
 pub fn per_shape(state: &AppState, context: &HandlerContext) -> BTreeMap<&'static str, String> {
     use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
-    let seat = ryeos_ui::seat_auth::SeatCaller::Operator {
+    let seat = ryeos_ui::seat_auth::SeatCaller::Direct {
         principal_id: context.fingerprint.clone(),
+        every_owner: false,
     };
     let seat_cell = match ryeos_ui::seat_auth::require_local_operator_seat(&seat, context, state) {
         Ok(()) => "admit".to_owned(),

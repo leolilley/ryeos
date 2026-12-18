@@ -128,6 +128,9 @@ fn callee_of(term: &str) -> Option<&'static str> {
         "delegated_capabilities(" => "launch_authority::delegated_capabilities",
         "service_gate::judge(" => "service_gate::judge",
         "require_surface_admitted(" => "session_surface_policy::require_surface_admitted",
+        ".permits_runtime_method(" => "CallbackRuntimeMethodSurface::permits_runtime_method",
+        ".admit_ingress(" => "CompletedSeatIngressRead::admit_ingress",
+        ".permit_mutation(" => "SelectedMutationPermit::permit_mutation",
         _ => return None,
     })
 }
@@ -142,7 +145,7 @@ const PROBED_HERE: [&str; 9] = [
     "TrustStore::speaks_for",
     "Authorizer::authorize",
     "compiled_binding::capability_refusal",
-    "CallbackRuntimeMethodSurface::authorize",
+    "CallbackRuntimeMethodSurface::permits_runtime_method",
 ];
 const HERE: &str = "crates/daemon/ryeos-ui/tests/authority_gate_table.rs";
 
@@ -332,23 +335,32 @@ fn callback_cases() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "exact_listed_method".to_owned(),
-            cell(exact.authorize("runtime.gate_table_probe")),
+            cell(exact.permits_runtime_method("runtime.gate_table_probe")),
         ),
         (
             "exact_unlisted_method".to_owned(),
-            cell(exact.authorize("runtime.gate_table_other")),
+            cell(exact.permits_runtime_method("runtime.gate_table_other")),
         ),
         (
             "complete_protocol_any_method".to_owned(),
-            cell(Surface::complete_runtime_protocol().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::complete_runtime_protocol()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
         (
             "scoped_producer_unlisted_method".to_owned(),
-            cell(Surface::qualification_scoped_producer().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::qualification_scoped_producer()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
         (
             "remote_consumer_unlisted_method".to_owned(),
-            cell(Surface::qualification_remote_consumer().authorize("runtime.gate_table_other")),
+            cell(
+                Surface::qualification_remote_consumer()
+                    .permits_runtime_method("runtime.gate_table_other"),
+            ),
         ),
     ])
 }
@@ -371,7 +383,7 @@ fn setup_of(callee: &str) -> &'static str {
         "Authorizer::authorize" => {
             "policy: require ryeos.execute.service.gate-table/probe, which shapes g02 and on hold"
         }
-        "CallbackRuntimeMethodSurface::authorize" => {
+        "CallbackRuntimeMethodSurface::permits_runtime_method" => {
             "cases: a token's method surface and the runtime method asked for"
         }
         _ => "",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:50:49Z:527c07fa20de145d8cc2bcc1fbbcbc102a988f530c446b5800aef144de56e9ad:78TwuCJHzBcLo56W4vpACGt5lupedmcYnrjuh+dxyoNo9zhX70CD7bPQBso0fWFSivwx+JVrS/jLEC3d55qgCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-17T22:00:59Z:346ed20accc095085593584e3ae989669a821a1f247cde0e7f744962e19cf715:xcHFKNiJlerA7fkXZjdTctMwoqcGMrEu18JxXLpGYFsgIdVavLg6wko1jmaYVusSSfgAhDIehlPFqsaV7/dvBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -10,7 +10,8 @@
 # function. Every step uses the shipped CLI only.
 
 # member_role SCOPES_CSV: install role `member` in node 1's own space,
-# signed with the node key, giving exactly SCOPES_CSV at scope any. Each
+# signed with the node key, giving exactly SCOPES_CSV at scope any (an entry
+# written NAME@own gives NAME at scope own). Each
 # entry carries the custody condition of the shipped `full` role the
 # operator holds, so the operator holds every entry with leave to pass it on
 # and may mint a token for the role. An entry that launches (a tool,
@@ -27,13 +28,15 @@ def launches(scope):
     return scope.split(".")[:3] in (
         ["ryeos", "execute", "tool"], ["ryeos", "execute", "directive"], ["ryeos", "execute", "graph"]
     ) or scope in ("*", "ryeos.*", "ryeos.execute.*")
-body = "capabilities:\n" + "".join(
-    f'  - name: "{scope}"\n    scope: any\n    conditions:\n'
-    "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
-    + ("      - fact: host_enforces_tool_limits\n" if launches(scope) else "")
-    + "    pass_on: false\n"
-    for scope in scopes
-) + "expiry_required: false\n"
+def entry(scope):
+    name, _, reach = scope.partition("@")
+    return (
+        f'  - name: "{name}"\n    scope: {reach or "any"}\n    conditions:\n'
+        "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
+        + ("      - fact: host_enforces_tool_limits\n" if launches(name) else "")
+        + "    pass_on: false\n"
+    )
+body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
 text = open(node_pem).read()
 der = base64.b64decode("".join(line for line in text.splitlines() if not line.startswith("-----")))
 at = der.find(bytes.fromhex("04220420"))
