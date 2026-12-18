@@ -129,6 +129,28 @@ pub fn try_sign_content_at_with_options(
     signed_at: &str,
     after_shebang: bool,
 ) -> Result<String, ItemContentFramed> {
+    try_sign_content_at_for(
+        envelope::LineDomain::Item,
+        body,
+        signing_key,
+        prefix,
+        suffix,
+        signed_at,
+        after_shebang,
+    )
+}
+
+/// [`try_sign_content_at_with_options`] for the document kind `domain` names.
+/// The signature covers the domain, so the line verifies only under it.
+pub fn try_sign_content_at_for(
+    domain: envelope::LineDomain,
+    body: &str,
+    signing_key: &SigningKey,
+    prefix: &str,
+    suffix: Option<&str>,
+    signed_at: &str,
+    after_shebang: bool,
+) -> Result<String, ItemContentFramed> {
     let (shebang, rest) = split_shebang_body(body, after_shebang);
     let newline = preferred_newline(body);
     // The signature covers every byte of the file except its own line, so a
@@ -139,10 +161,15 @@ pub fn try_sign_content_at_with_options(
         None => rest.to_owned(),
     };
     refuse_framed_item_content(&signed_content)?;
-    let hash = content_hash(&signed_content);
-    let signature: ed25519_dalek::Signature = signing_key.sign(hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+    // Stamp lines directly after the signature line are outside the hash.
+    let stamps = envelope::leading_stamp_len(rest, prefix);
+    let hashed_content = match shebang {
+        Some(shebang) => format!("{shebang}{newline}{}", &rest[stamps..]),
+        None => rest[stamps..].to_owned(),
+    };
+    let hash = content_hash(&hashed_content);
     let fp = compute_fingerprint(&signing_key.verifying_key());
+    let sig_b64 = envelope::sign_field(signing_key, domain, signed_at, &hash, &fp);
 
     let sig_line = match suffix {
         Some(s) => format!("{prefix} {SIGNATURE_PREFIX}{signed_at}:{hash}:{sig_b64}:{fp} {s}"),
@@ -209,13 +236,13 @@ pub fn sign_content_bounded(
         .map_err(|_| "signature timestamp exceeds fixed storage")?;
     // Same envelope as sign_content_at_with_options with after_shebang=false:
     // prefix + space + marker + timestamp + three colons + SHA256 hex (64)
-    // + Ed25519 base64 (88) + fingerprint hex (64) + optional suffix + newline.
+    // + signature field (`ed25519.` + base64) + fingerprint hex (64) + optional suffix + newline.
     let envelope = prefix
         .len()
         .checked_add(1)
         .and_then(|n| n.checked_add(SIGNATURE_PREFIX.len()))
         .and_then(|n| n.checked_add(signed_at.used))
-        .and_then(|n| n.checked_add(3 + 64 + 88 + 64))
+        .and_then(|n| n.checked_add(3 + 64 + envelope::SIGNATURE_FIELD_LEN + 64))
         .and_then(|n| n.checked_add(newline.len()))
         .and_then(|n| match suffix {
             Some(s) => n.checked_add(1)?.checked_add(s.len()),
@@ -240,15 +267,21 @@ pub fn sign_content_bounded(
     // written below, and the final String checks the complete UTF-8 encoding.
     let mut output = unsafe { output.assume_init() };
     let hash = fixed_hex_digest(body.as_bytes());
-    let signature = signing_key.sign(&hash);
-    let mut encoded = [0; 88];
-    let encoded_len = base64::engine::general_purpose::STANDARD
-        .encode_slice(signature.to_bytes(), &mut encoded)
-        .map_err(|_| "signature base64 exceeds fixed storage")?;
-    if encoded_len != encoded.len() {
-        return Err("signature base64 length changed");
-    }
     let fingerprint = fixed_hex_digest(signing_key.verifying_key().as_bytes());
+    // The signature field is `<tag>.<base64>`: a few small values, then the
+    // one output allocation above.
+    let encoded = envelope::sign_field(
+        signing_key,
+        envelope::LineDomain::Item,
+        std::str::from_utf8(&signed_at.bytes[..signed_at.used])
+            .map_err(|_| "signature timestamp is not UTF-8")?,
+        std::str::from_utf8(&hash).map_err(|_| "content hash is not UTF-8")?,
+        std::str::from_utf8(&fingerprint).map_err(|_| "fingerprint is not UTF-8")?,
+    );
+    if encoded.len() != envelope::SIGNATURE_FIELD_LEN {
+        return Err("signature field length changed");
+    }
+    let encoded = encoded.as_bytes();
     let mut used = 0;
     let mut append = |bytes: &[u8]| -> Result<(), &'static str> {
         if bytes.len() > output.len().saturating_sub(used) {
@@ -266,7 +299,7 @@ pub fn sign_content_bounded(
         b":",
         &hash,
         b":",
-        &encoded,
+        encoded,
         b":",
         &fingerprint,
     ] {
@@ -404,15 +437,22 @@ pub fn strip_signature_lines_with_envelope(
     suffix: Option<&str>,
 ) -> String {
     let mut result = String::with_capacity(content.len());
+    let mut after_signature = false;
     for segment in content.split_inclusive('\n') {
         let line = segment
             .strip_suffix('\n')
             .unwrap_or(segment)
             .strip_suffix('\r')
             .unwrap_or_else(|| segment.strip_suffix('\n').unwrap_or(segment));
-        if !is_signature_line(line, prefix, suffix) {
-            result.push_str(segment);
+        if is_signature_line(line, prefix, suffix) {
+            after_signature = true;
+            continue;
         }
+        if after_signature && envelope::is_stamp_line(line, prefix) {
+            continue;
+        }
+        after_signature = false;
+        result.push_str(segment);
     }
     result
 }
@@ -458,6 +498,7 @@ pub fn strip_canonical_signature_with_envelope(
 /// line refusals as canonical item resolution. No body/header scratch allocation
 /// is needed. Caller-owned input, work and cryptography still need funding.
 pub fn verified_leading_body<'a>(
+    domain: envelope::LineDomain,
     content: &'a str,
     prefix: &str,
     suffix: Option<&str>,
@@ -465,6 +506,7 @@ pub fn verified_leading_body<'a>(
     expected_fingerprint: &str,
 ) -> anyhow::Result<&'a str> {
     let (line, body) = content.split_once('\n').unwrap_or((content, ""));
+    let body = &body[envelope::leading_stamp_len(body, prefix)..];
     anyhow::ensure!(
         !body
             .lines()
@@ -491,12 +533,12 @@ pub fn verified_leading_body<'a>(
     let fingerprint = fields.next().unwrap_or("");
     let signature = fields.next().unwrap_or("");
     let hash = fields.next().unwrap_or("");
-    anyhow::ensure!(
-        fields.next().is_some(),
-        "malformed leading signature fields"
-    );
+    let signed_at = fields.next();
+    anyhow::ensure!(signed_at.is_some(), "malformed leading signature fields");
     anyhow::ensure!(
         is_valid_signature_for(
+            domain,
+            signed_at.unwrap_or(""),
             hash,
             signature,
             fingerprint,
@@ -574,6 +616,8 @@ pub fn check_signature(
 /// This is the single canonical validity check used by all idempotent
 /// signing paths (operator sign, bundle sign, and publish).
 pub fn is_valid_signature_for(
+    domain: envelope::LineDomain,
+    signed_at: &str,
     header_hash: &str,
     signature_b64: &str,
     signer_fingerprint: &str,
@@ -590,7 +634,15 @@ pub fn is_valid_signature_for(
     if signer_fingerprint != expected_fingerprint {
         return false;
     }
-    verify_signature(header_hash, signature_b64, verifying_key)
+    envelope::verify_field(
+        verifying_key,
+        domain,
+        signed_at,
+        header_hash,
+        signer_fingerprint,
+        signature_b64,
+    )
+    .is_ok()
 }
 
 pub fn content_hash_after_signature(
@@ -638,6 +690,8 @@ pub fn content_hash_after_signature(
                     }
                 }
             }
+            // Stamp lines directly after the signature line are outside the hash.
+            offset += envelope::leading_stamp_len(&content[offset..], prefix);
             // Signed content is the whole file without its signature line:
             // a shebang above the line is covered like the body below it.
             let mut signed = Vec::with_capacity(content.len() - (offset - line_start));
@@ -687,6 +741,8 @@ mod tests {
         assert_eq!(refused.code(), "ed25519_signature_not_strict");
         assert!(!verify_signature(&hash, &encoded, &key));
         assert!(!is_valid_signature_for(
+            envelope::LineDomain::Item,
+            AT,
             &hash,
             &encoded,
             &fingerprint,
@@ -703,9 +759,15 @@ mod tests {
         let fingerprint = compute_fingerprint(&key.verifying_key());
         for body in ["{\"text\":\"é\"}", "first\r\nsecond\r\n"] {
             let signed = sign_content(body, &key, "#", None);
-            let borrowed =
-                verified_leading_body(&signed, "#", None, &key.verifying_key(), &fingerprint)
-                    .unwrap();
+            let borrowed = verified_leading_body(
+                envelope::LineDomain::Item,
+                &signed,
+                "#",
+                None,
+                &key.verifying_key(),
+                &fingerprint,
+            )
+            .unwrap();
             assert_eq!(borrowed, body);
             assert_eq!(
                 borrowed.as_ptr(),
@@ -716,13 +778,27 @@ mod tests {
         // body content. Preserve canonical resolution's refusal, not stripping.
         let embedded = sign_content("text\n# ryeos:signed malformed\n", &key, "#", None);
         assert!(
-            verified_leading_body(&embedded, "#", None, &key.verifying_key(), &fingerprint)
-                .is_err()
+            verified_leading_body(
+                envelope::LineDomain::Item,
+                &embedded,
+                "#",
+                None,
+                &key.verifying_key(),
+                &fingerprint
+            )
+            .is_err()
         );
         let valid = sign_content("payload", &key, "#", None);
         assert!(
-            verified_leading_body(&valid, "#", None, &key.verifying_key(), &"0".repeat(64))
-                .is_err()
+            verified_leading_body(
+                envelope::LineDomain::Item,
+                &valid,
+                "#",
+                None,
+                &key.verifying_key(),
+                &"0".repeat(64)
+            )
+            .is_err()
         );
     }
 
@@ -741,6 +817,8 @@ mod tests {
             let header = header.unwrap();
             assert_eq!(decoded, body);
             assert!(is_valid_signature_for(
+                envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,
@@ -1065,11 +1143,12 @@ mod tests {
 
     // ── is_valid_signature_for: the canonical three-part validity check ──
 
+    const AT: &str = "2026-12-18T00:00:00Z";
+
     fn signed_triple(body: &str, sk: &SigningKey) -> (String, String, String) {
         let hash = content_hash(body);
-        let sig: ed25519_dalek::Signature = sk.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
         let fp = compute_fingerprint(&sk.verifying_key());
+        let sig_b64 = envelope::sign_field(sk, envelope::LineDomain::Item, AT, &hash, &fp);
         (hash, sig_b64, fp)
     }
 
@@ -1079,6 +1158,8 @@ mod tests {
         let body = "authentic body\n";
         let (hash, sig_b64, fp) = signed_triple(body, &sk);
         assert!(is_valid_signature_for(
+            envelope::LineDomain::Item,
+            AT,
             &hash,
             &sig_b64,
             &fp,
@@ -1095,6 +1176,8 @@ mod tests {
         let sk = SigningKey::from_bytes(&[3u8; 32]);
         let (hash, sig_b64, fp) = signed_triple("authentic body\n", &sk);
         assert!(!is_valid_signature_for(
+            envelope::LineDomain::Item,
+            AT,
             &hash,
             &sig_b64,
             &fp,
@@ -1111,6 +1194,8 @@ mod tests {
         let (hash, sig_b64, fp) = signed_triple(body, &sk);
         let bogus_fp = "0".repeat(64);
         assert!(!is_valid_signature_for(
+            envelope::LineDomain::Item,
+            AT,
             &hash,
             &sig_b64,
             &bogus_fp,
@@ -1130,6 +1215,8 @@ mod tests {
         let body = "authentic body\n";
         let (hash, sig_b64, fp) = signed_triple(body, &signer);
         assert!(!is_valid_signature_for(
+            envelope::LineDomain::Item,
+            AT,
             &hash,
             &sig_b64,
             &fp,
@@ -1150,6 +1237,8 @@ mod tests {
 
         assert!(
             is_valid_signature_for(
+                envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,
@@ -1161,6 +1250,8 @@ mod tests {
         );
         assert!(
             !is_valid_signature_for(
+                envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
                 &header.signature_b64,
                 &header.signer_fingerprint,
@@ -1170,6 +1261,85 @@ mod tests {
             ),
             "post-signing body edit must be rejected"
         );
+    }
+
+    #[test]
+    fn stamp_lines_after_the_signature_line_stay_outside_the_hash() {
+        let sk = SigningKey::from_bytes(&[5u8; 32]);
+        let fp = compute_fingerprint(&sk.verifying_key());
+        let signed = sign_content("body\n", &sk, "#", None);
+        let (sig_line, rest) = signed.split_once('\n').unwrap();
+        let stamped = format!("{sig_line}\n# ryeos:stamp:t=1\n{rest}");
+        let (stripped, header) =
+            strip_canonical_signature_with_envelope(&stamped, "#", None, false).unwrap();
+        let header = header.unwrap();
+        assert_eq!(stripped, "body\n");
+        assert!(is_valid_signature_for(
+            envelope::LineDomain::Item,
+            &header.timestamp,
+            &header.content_hash,
+            &header.signature_b64,
+            &header.signer_fingerprint,
+            &stripped,
+            &sk.verifying_key(),
+            &fp
+        ));
+        assert_eq!(
+            content_hash_after_signature(&stamped, "#", None, false).unwrap(),
+            header.content_hash
+        );
+        assert_eq!(
+            verified_leading_body(
+                envelope::LineDomain::Item,
+                &stamped,
+                "#",
+                None,
+                &sk.verifying_key(),
+                &fp
+            )
+            .unwrap(),
+            "body\n"
+        );
+        // Any other appended line changes the hash.
+        let appended = format!("{signed}# extra\n");
+        let (body, header) =
+            strip_canonical_signature_with_envelope(&appended, "#", None, false).unwrap();
+        assert_ne!(content_hash(&body), header.unwrap().content_hash);
+        // A stamp not directly after the signature line is body content.
+        let later = format!("{signed}# ryeos:stamp:t=1\n");
+        let (body, header) =
+            strip_canonical_signature_with_envelope(&later, "#", None, false).unwrap();
+        assert_ne!(content_hash(&body), header.unwrap().content_hash);
+    }
+
+    #[test]
+    fn a_line_signed_as_one_kind_is_refused_as_each_other_kind() {
+        let sk = SigningKey::from_bytes(&[5u8; 32]);
+        let fp = compute_fingerprint(&sk.verifying_key());
+        let signed = try_sign_content_at_for(
+            envelope::LineDomain::Document,
+            "body\n",
+            &sk,
+            "#",
+            None,
+            AT,
+            false,
+        )
+        .unwrap();
+        let header = parse_signature_line(signed.lines().next().unwrap(), "#", None).unwrap();
+        for domain in envelope::LineDomain::ALL {
+            let ok = is_valid_signature_for(
+                domain,
+                &header.timestamp,
+                &header.content_hash,
+                &header.signature_b64,
+                &header.signer_fingerprint,
+                "body\n",
+                &sk.verifying_key(),
+                &fp,
+            );
+            assert_eq!(ok, domain == envelope::LineDomain::Document, "{domain:?}");
+        }
     }
 
     #[test]

@@ -30,6 +30,9 @@ use base64::Engine as _;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
+/// Length of an ed25519 signature field: the tag, a dot and 88 base64 bytes.
+pub const SIGNATURE_FIELD_LEN: usize = ED25519_TAG.len() + 1 + 88;
+
 /// Marker a stamp line starts with, after the item's comment prefix.
 pub const STAMP_PREFIX: &str = "ryeos:stamp:";
 
@@ -164,6 +167,21 @@ pub fn is_stamp_line(line: &str, prefix: &str) -> bool {
     line.trim()
         .strip_prefix(prefix)
         .is_some_and(|rest| rest.trim_start().starts_with(STAMP_PREFIX))
+}
+
+/// Byte length of the stamp lines at the start of `text` (the lines directly
+/// after a signature line). They are outside the signed content hash, so a
+/// stamp can be added without re-signing; any other line changes the hash.
+pub fn leading_stamp_len(text: &str, prefix: &str) -> usize {
+    let mut len = 0;
+    for segment in text.split_inclusive('\n') {
+        let line = segment.trim_end_matches('\n').trim_end_matches('\r');
+        if !is_stamp_line(line, prefix) {
+            break;
+        }
+        len += segment.len();
+    }
+    len
 }
 
 #[cfg(test)]
