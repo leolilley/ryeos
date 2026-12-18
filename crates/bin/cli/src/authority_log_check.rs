@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use clap::Parser;
-use lillux::crypto::VerifyingKey;
+use lillux::crypto::PublicKey;
 use ryeos_node_runtime::authority_log::pin::{Fetched, Pin, PinCheck, check};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -54,14 +54,17 @@ pub(crate) struct PinFile {
 }
 
 impl PinFile {
-    fn key(&self) -> Result<VerifyingKey> {
+    fn key(&self) -> Result<PublicKey> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(&self.node_key)
             .context("the pin file's node key is not base64")?;
         let bytes: [u8; 32] = bytes
             .try_into()
             .map_err(|_| anyhow::anyhow!("the pin file's node key is not 32 bytes"))?;
-        Ok(VerifyingKey::from_bytes(&bytes)?)
+        Ok(PublicKey::from_raw(
+            lillux::crypto::KeyAlgorithm::Ed25519,
+            &bytes,
+        )?)
     }
 }
 
@@ -78,7 +81,7 @@ pub(crate) struct Judgement {
 /// `first_key` is the node's public key, used only when nothing is pinned.
 pub(crate) fn judge(
     stored: Option<&PinFile>,
-    first_key: &VerifyingKey,
+    first_key: &PublicKey,
     fetched: Option<&Fetched>,
 ) -> Result<Judgement> {
     let Some(fetched) = fetched else {
@@ -102,7 +105,7 @@ pub(crate) fn judge(
             detail: json!({"pinned": pin.seq, "first": true}),
             store: Some(PinFile {
                 schema: PIN_SCHEMA.to_owned(),
-                node_key: base64::engine::general_purpose::STANDARD.encode(first_key.as_bytes()),
+                node_key: base64::engine::general_purpose::STANDARD.encode(first_key.raw_bytes()),
                 pin,
             }),
         });
