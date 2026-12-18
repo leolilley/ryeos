@@ -1479,3 +1479,11 @@ The schema number (1) of the new `authority_log` policy section; see the entry f
 Detector: none: the first schema of a section no earlier release wrote to a node
 Operator steps:
 - None: this is the number the new section is read at; the section's own entry carries the steps.
+
+### version crates/daemon/ryeos-api/src/handlers/authority_log_read.rs::SCHEMA
+
+The core read service `service:authority-log/read` answers on the schema `ryeos.read.authority-log/v1`: the node's signed authority log head, its newest checkpoint, and the envelopes from a pinned sequence (`from`, at most `limit`, `more` when the answer was cut), so a client can check its pinned head for a rollback or a fork. A caller holding `ryeos.execute.service.authority-log/read` gets every envelope; each entry's body is shown only where that capability reaches one of the entry's parties (its actor or subject) through the caller's grant: scope own shows the acts the caller's own identity took part in, scope any shows every body, and a body past the retention window is shown to no one. Node maintenance (`ryeos maintenance gc`) now applies the `authority_log` retention and reports `authority_log_bodies_removed`, `authority_log_envelopes_dropped` and `authority_log_over_size`. It is new in this release; nothing stored holds the schema.
+
+Detector: none: a new read service response; nothing is stored under the schema
+Operator steps:
+- None: a new read service; nothing is stored under the schema and no node state changes.

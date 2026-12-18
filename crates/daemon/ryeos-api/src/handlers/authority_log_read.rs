@@ -21,7 +21,7 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_node_runtime::authority_log::{AuthorityLog, BodyRead};
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
-use ryeos_runtime::grant_check::{Owner, Target};
+use ryeos_runtime::grant_check::{CallerGrant, Owner, Target};
 
 /// The schema every answer of this read carries.
 pub const SCHEMA: &str = "ryeos.read.authority-log/v1";
@@ -46,11 +46,15 @@ fn internal(error: impl std::fmt::Display) -> HandlerError {
 }
 
 /// Whether the caller's grant admits a body read at `party`'s ownership.
-fn reaches(ctx: &HandlerContext, party: &ryeos_state::principal_id::PrincipalId) -> bool {
+fn reaches(
+    grant: Option<&CallerGrant>,
+    scopes: &[String],
+    party: &ryeos_state::principal_id::PrincipalId,
+) -> bool {
     crate::routes::caller_check::check_caller(
         &Authorizer::new(),
-        ctx.caller_grant.as_ref(),
-        &ctx.scopes,
+        grant,
+        scopes,
         &AuthorizationPolicy::require(CAPABILITY),
         &Target {
             owner: Owner::Known(party.clone()),
@@ -78,39 +82,52 @@ pub async fn handle(
     tokio::task::spawn_blocking(move || {
         let log = AuthorityLog::open_read(&state.config.app_root, state.identity.verifying_key())
             .map_err(internal)?;
-        let Some(fetched) = log.fetch_from(from) else {
-            return Err(typed_refusal(
-                "authority_log_unsigned",
-                503,
-                "this node's authority log has no signed head",
-            ));
-        };
-        let more = fetched.envelopes.len() > limit;
-        let mut entries = Vec::new();
-        for envelope in fetched.envelopes.iter().take(limit) {
-            let entry = log
-                .entries()
-                .iter()
-                .find(|entry| entry.envelope.seq == envelope.seq);
-            let body = match entry.map(|entry| {
-                entry.read_body(|parties| parties.iter().any(|party| reaches(&ctx, party)))
-            }) {
-                Some(BodyRead::Body(body)) => json!({"state": "shown", "body": body}),
-                Some(BodyRead::Refused) => json!({"state": "withheld"}),
-                Some(BodyRead::NotRetained) | None => json!({"state": "not_retained"}),
-            };
-            entries.push(json!({"envelope": envelope, "body": body}));
-        }
-        Ok(json!({
-            "schema": SCHEMA,
-            "head": fetched.head,
-            "checkpoint": fetched.checkpoint,
-            "entries": entries,
-            "more": more,
-        }))
+        answer(&log, from, limit, ctx.caller_grant.as_ref(), &ctx.scopes)
     })
     .await
     .map_err(|error| HandlerError::Internal(format!("authority log read task failed: {error}")))?
+}
+
+/// The answer for a caller holding `grant` and `scopes`: the head, every
+/// envelope from `from` (at most `limit`), and each body the one check lets
+/// the caller read.
+fn answer(
+    log: &AuthorityLog,
+    from: u64,
+    limit: usize,
+    grant: Option<&CallerGrant>,
+    scopes: &[String],
+) -> HandlerResult<Value> {
+    let Some(fetched) = log.fetch_from(from) else {
+        return Err(typed_refusal(
+            "authority_log_unsigned",
+            503,
+            "this node's authority log has no signed head",
+        ));
+    };
+    let more = fetched.envelopes.len() > limit;
+    let mut entries = Vec::new();
+    for envelope in fetched.envelopes.iter().take(limit) {
+        let entry = log
+            .entries()
+            .iter()
+            .find(|entry| entry.envelope.seq == envelope.seq);
+        let body = match entry.map(|entry| {
+            entry.read_body(|parties| parties.iter().any(|party| reaches(grant, scopes, party)))
+        }) {
+            Some(BodyRead::Body(body)) => json!({"state": "shown", "body": body}),
+            Some(BodyRead::Refused) => json!({"state": "withheld"}),
+            Some(BodyRead::NotRetained) | None => json!({"state": "not_retained"}),
+        };
+        entries.push(json!({"envelope": envelope, "body": body}));
+    }
+    Ok(json!({
+        "schema": SCHEMA,
+        "head": fetched.head,
+        "checkpoint": fetched.checkpoint,
+        "entries": entries,
+        "more": more,
+    }))
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
@@ -124,3 +141,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
         })
     },
 };
+
+#[cfg(test)]
+#[path = "authority_log_read_tests.rs"]
+mod tests;

@@ -821,6 +821,13 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     gc_result.deleted_thread_runtime_rows = deleted_thread_runtime_rows;
     gc_result.deleted_thread_runtime_files = deleted_thread_runtime_files;
     gc_result.pending_retirements_recovered = pending_retirements_recovered;
+    if !params.dry_run {
+        crate::authority_log_trim::trim_authority_log(
+            state,
+            lillux::time::unix_secs_now(),
+            &mut gc_result,
+        )?;
+    }
 
     Ok(gc_result)
 }
