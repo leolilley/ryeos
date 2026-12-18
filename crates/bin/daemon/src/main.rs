@@ -3977,6 +3977,8 @@ fn main() -> Result<()> {
         .context("initialize exact command-settlement crash gate")?;
     #[cfg(feature = "crash-qualification-test-support")]
     snapshot_hold::initialize_from_env().context("initialize the held attached snapshot")?;
+    #[cfg(feature = "crash-qualification-test-support")]
+    ryeos_app::env_contract::install_pending_removal_cut();
     ryeos_api::maintenance::install_retention_composition(retention_composition())
         .context("install the retention composition")?;
     // Recovery and launch reconstruction deserialize the complete retained
