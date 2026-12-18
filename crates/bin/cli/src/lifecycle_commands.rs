@@ -6260,8 +6260,11 @@ fn capability_section(
         );
     }
     for (name, reason) in &report.missing {
+        let cure = crate::doctor_capability_cure::cure(name)
+            .map(|cure| format!("; {cure}"))
+            .unwrap_or_default();
         section.rows.push(
-            crate::tty::Row::text(format!("  cannot prove {name}: {reason}"))
+            crate::tty::Row::text(format!("  cannot prove {name}: {reason}{cure}"))
                 .with_tone(crate::tty::Tone::Muted),
         );
     }
@@ -10265,6 +10268,109 @@ mod tests {
             "durable (measured): ext4 at /data, durable by mount"
         );
         assert_eq!(row(&section, "listeners"), "none");
+    }
+
+    /// A bare capability report for the doctor's capability rows.
+    fn capability_report_fixture() -> ryeos_node::capability_report::NodeCapabilityReport {
+        use lillux::process_control::HostFacts;
+        use ryeos_node::capability_report::{
+            FloorAdmission, NodeCapabilityReport, NodeComposition, NodeExposure, ReportGeneration,
+        };
+        NodeCapabilityReport {
+            schema: ryeos_node::capability_report::CAPABILITY_REPORT_SCHEMA.to_owned(),
+            node_fingerprint: "fixture".to_owned(),
+            daemon_digest: "sha256:abc".to_owned(),
+            generated_at: "fixture".to_owned(),
+            generation: ReportGeneration {
+                boot_id: "fixture".to_owned(),
+                cgroup_enclosure: None,
+            },
+            subject: "node".to_owned(),
+            composition: NodeComposition {
+                profile: Some("hosted-node".to_owned()),
+                host_class: "hosted".to_owned(),
+                bundles: vec!["core".to_owned()],
+                compiled_features: Vec::new(),
+                policy_generation: "fixture".to_owned(),
+            },
+            exposure: NodeExposure::unattested(Vec::new()),
+            host: HostFacts::observe(0, std::path::Path::new("/")),
+            credential_home: lillux::process_control::PrivateDirectoryFacts::observe(
+                std::path::Path::new("/"),
+                std::path::Path::new("/"),
+            ),
+            durable_identity: ryeos_node::capability_report::DurableIdentityFacts {
+                app_root: lillux::IdentityStability::ReattachStable,
+                resume_root_identity:
+                    ryeos_node::capability_report::ResumeRootIdentityGuarantee::SameBoot,
+            },
+            in_place_roots: std::collections::BTreeMap::new(),
+            provided: std::collections::BTreeMap::new(),
+            missing: std::collections::BTreeMap::new(),
+            capacity: std::collections::BTreeMap::new(),
+            floor: FloorAdmission {
+                requires: Vec::new(),
+                admitted: true,
+                met_by: std::collections::BTreeMap::new(),
+                unmet: std::collections::BTreeMap::new(),
+            },
+            established_residency: None,
+            publications: ryeos_node::capability_report::PublicationsReport::empty(1 << 30),
+            secret_floor: ryeos_node::capability_report::SecretFloorReport::current(),
+        }
+    }
+
+    #[test]
+    fn doctor_proves_or_cannot_prove_the_daemon_dumpable_guarantee_with_a_cure() {
+        use lillux::process_control::{CapabilityEvidence, ProofSource};
+        use ryeos_node::capability_report::{PROCESS_DAEMON_DUMPABLE, SignedNodeCapabilityReport};
+        let report_with = |provided: bool| {
+            let mut report = capability_report_fixture();
+            report.provided.clear();
+            report.missing.clear();
+            if provided {
+                report.provided.insert(
+                    PROCESS_DAEMON_DUMPABLE.to_owned(),
+                    CapabilityEvidence {
+                        source: ProofSource::Measured,
+                        provider: lillux::process_control::HOST_PROVIDER.to_owned(),
+                        basis: "daemon_dumpable: false: the daemon cleared dumpability at start"
+                            .to_owned(),
+                    },
+                );
+            } else {
+                report.missing.insert(
+                    PROCESS_DAEMON_DUMPABLE.to_owned(),
+                    "daemon_dumpable: true: the daemon is dumpable".to_owned(),
+                );
+            }
+            SignedNodeCapabilityReport {
+                report,
+                digest: "sha256:fixture".to_owned(),
+                signer: "fp:fixture".to_owned(),
+                signature: String::new(),
+            }
+        };
+        let text = |signed: &SignedNodeCapabilityReport| {
+            capability_section(Some(signed), None)
+                .rows
+                .iter()
+                .map(|row| row.value.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let proved = text(&report_with(true));
+        assert!(
+            proved.contains("proves process:daemon_dumpable"),
+            "{proved}"
+        );
+        assert!(!proved.contains("cure:"), "{proved}");
+        let refused = text(&report_with(false));
+        assert!(
+            refused.contains("cannot prove process:daemon_dumpable"),
+            "{refused}"
+        );
+        assert!(refused.contains("cure: restart the node"), "{refused}");
     }
 
     #[test]
