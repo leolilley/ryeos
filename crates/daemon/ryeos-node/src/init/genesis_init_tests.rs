@@ -368,7 +368,7 @@ fn cut_authority_log(state: &Path, keep: usize) {
 
 fn rewrite_genesis_log(state: &Path) -> Result<()> {
     let node = node_key(state);
-    let genesis = genesis::read_node_genesis(state, &node.verifying_key())
+    let genesis = genesis::read_node_genesis(state, &node.public_key())
         .unwrap()
         .expect("a genesis");
     let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
@@ -392,7 +392,7 @@ fn a_resumed_genesis_appends_the_grants_its_log_lacks_and_refuses_a_foreign_log(
     run_init(&make_opts(&state)).expect("init");
     let node = node_key(&state);
     let read = || {
-        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.verifying_key())
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
             .unwrap()
     };
     let full: Vec<_> = read()
@@ -457,7 +457,7 @@ fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
     let node = node_key(&state);
-    let genesis = genesis::read_node_genesis(&state, &node.verifying_key())
+    let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
         .expect("a genesis");
     let grant_file = |key: &str| {
@@ -490,7 +490,7 @@ fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
             roles: Some(&roles),
             trust: &trust,
             node_key: &node,
-            holder_key: &operator.verifying_key(),
+            holder_key: &operator.public_key(),
             holder_custody: KeyCustody::NodeVolumeFile,
             extra_holders: &[],
             state_lock: &lock,
@@ -504,7 +504,7 @@ fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
         "a grant the log already names is kept as written"
     );
     let log =
-        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.verifying_key())
+        ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
             .unwrap();
     let keys: Vec<_> = std::iter::once(&genesis.node.key)
         .chain(genesis.holders.iter().map(|holder| &holder.key))
