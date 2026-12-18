@@ -1126,6 +1126,12 @@ sites:
   calls: 1
   callee: HandlerContext::require_owner
   changes_with: ''
+- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
+  function: handle
+  term: delegated_capabilities(
+  calls: 1
+  callee: launch_authority::delegated_capabilities
+  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
   function: handle
   term: .authorize(
