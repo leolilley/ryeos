@@ -133,6 +133,7 @@ fn each_genesis_grant_names_its_role_and_the_genesis_rule_and_states_the_holders
         &[a.verifying_key(), b.verifying_key()],
         Some(&rule),
         &node,
+        &[],
     )
     .unwrap();
     let node_identity =
@@ -184,6 +185,7 @@ fn a_public_key_that_is_not_the_holders_is_refused() {
         &[b.verifying_key()],
         None,
         &node,
+        &[],
     )
     .unwrap_err();
     assert_eq!(code(&error), "genesis_invalid");
