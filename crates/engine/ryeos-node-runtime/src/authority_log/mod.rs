@@ -33,9 +33,6 @@ pub const GENESIS_PREV: &str = "000000000000000000000000000000000000000000000000
 /// The kind of a checkpoint entry.
 pub const CHECKPOINT_KIND: &str = "checkpoint";
 
-/// The signing domain of a head.
-const HEAD_DOMAIN: &str = "ryeos-authority-log-head-v1\n";
-
 /// Where a node's log lives.
 pub fn authority_log_dir(app_root: &Path) -> PathBuf {
     app_root
@@ -185,7 +182,10 @@ impl SignedHead {
 }
 
 fn head_message(body: &HeadBody) -> Result<Vec<u8>> {
-    let mut message = HEAD_DOMAIN.as_bytes().to_vec();
+    let mut message = lillux::signature::domains::AUTHORITY_LOG_HEAD_DOMAIN
+        .as_bytes()
+        .to_vec();
+    message.push(b'\n');
     message.extend(lillux::canonical_json(&serde_json::to_value(body)?)?.into_bytes());
     Ok(message)
 }
