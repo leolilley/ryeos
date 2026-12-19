@@ -360,24 +360,23 @@ impl ThreadReader {
             ExecutionProjectAuthority::Projectless { .. } => (None, false),
         };
         // A stated project's threads are read by the keys of its owner: an
-        // ownership consequence, never a grant of any act. These three arms
-        // are this file's entry in the principal-owner guard's
-        // SPEAKS_FOR_CALLERS, which pins their count; unstated threads never
-        // ask it.
+        // ownership consequence, never a grant of any act. The key's identity,
+        // resolved once above, is compared with the project's owner.
+        let owns_project = |project: &ryeos_state::project_identity::ProjectIdentity| {
+            ryeos_runtime::grant_check::is_own(Some(&reader.principal), Some(project.owner()))
+        };
         if self.project_authored_source {
             return live
                 && sealed.is_some_and(|project| {
                     self.seat_project == SeatProjectState::Stated(project.clone())
-                        && trust.speaks_for(&self.key, project.owner())
+                        && owns_project(project)
                 });
         }
         match sealed {
             Some(project) => match &self.seat_project {
                 // A project view reads only its own project.
-                SeatProjectState::Stated(seat) => {
-                    seat == project && trust.speaks_for(&self.key, project.owner())
-                }
-                SeatProjectState::Projectless => trust.speaks_for(&self.key, project.owner()),
+                SeatProjectState::Stated(seat) => seat == project && owns_project(project),
+                SeatProjectState::Projectless => owns_project(project),
                 // Bound to a checkout that states no identity now (renamed, or
                 // its registration lapsed): the reader still reads what its
                 // identity owns, and nothing else of the project.
