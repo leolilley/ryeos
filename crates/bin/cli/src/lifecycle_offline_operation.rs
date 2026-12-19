@@ -66,7 +66,7 @@ pub(crate) fn operator_key_path(
 #[command(
     name = "ryeos node offline-operation sign",
     about = "Sign an offline-operation request against a node's facts, without the node",
-    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for one hour unless --lifetime-minutes says otherwise, up to 24 hours. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
+    long_about = "Builds and signs one request. The facts it is signed against come from the node: a file holding the output of `ryeos node offline-operation facts --json` (local, or of a remote with --remote), or the volume of a node on this machine. The facts name the authority the signing key holds on that node, read for that key: the node's local operator signs without a grant, and a remote operator's request names its current grant digest and origin site from them. Facts read for another key, or for a key the node holds no grant for, are refused. The request is valid for the node's recorded default lifetime unless --lifetime-minutes says otherwise, up to the node's recorded maximum. The output is a delivery document for `submit`; --stage-dir also writes the files a platform delivers to a node that cannot start.",
     no_binary_name = true
 )]
 struct SignArgs {
@@ -108,8 +108,8 @@ struct SignArgs {
     #[arg(long)]
     app_root: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -201,6 +201,7 @@ pub fn run_sign(argv: &[String], console: &crate::tty::Console) -> Result<()> {
             inputs,
             expected_result,
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes: args.lifetime_minutes,
             remote,
         },

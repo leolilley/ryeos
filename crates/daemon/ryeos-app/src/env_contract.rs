@@ -181,6 +181,14 @@ fn pending_removal_cut(source: &std::ffi::OsStr, _quarantine: &std::ffi::OsStr) 
         std::thread::park();
     }
 }
+/// Test-only crash-cut selector for delivering a followed child's terminal to
+/// its suspended parent: the boundary after the terminal is stored on the
+/// ready waiter and the parent's resume successor is claimed, before the
+/// terminal is spliced into that successor and it launches. Read in-process by
+/// the daemon itself; never forwarded into any spawned child environment and
+/// absent from production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const FOLLOW_DELIVERY_TEST_CUT_ENV: &str = "RYEOS_FOLLOW_DELIVERY_TEST_CUT";
 
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
@@ -755,6 +763,7 @@ mod tests {
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
                 (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
                 (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
+                (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
             ]))
             .unwrap()
             .build();
@@ -765,6 +774,7 @@ mod tests {
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
         assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
         assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
+        assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
     }
 
     #[test]

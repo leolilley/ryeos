@@ -20,7 +20,7 @@ use ryeos_node_runtime::identity::NodeIdentity;
 use serde_json::{Value, json};
 
 use super::apply::{Ledger, check_pins};
-use super::contract::{MAX_INBOX_REQUESTS, Refusal, RefusalReason, SignedRequest};
+use super::contract::{Refusal, RefusalReason, SignedRequest};
 use super::envelope::Envelope;
 use super::facts::{FACT_LEDGER_HEAD, measure};
 use super::store::{Read, Store};
@@ -107,14 +107,18 @@ pub fn accept(
         )
         .into());
     }
+    let limits = super::limits::read(app_root).map_err(DeliveryError::Failed)?;
     Envelope {
         app_root,
         node,
         now: now_secs,
         enforce_clock: true,
         arrived_local,
+        limits,
     }
     .check(&request)?;
+    // The envelope refused a node that records no limits.
+    let max_inbox = limits.map_or(usize::MAX, |limits| limits.max_inbox_requests as usize);
     let request_digest = request
         .digest()
         .map_err(|error| DeliveryError::Failed(error.context("digest the request")))?;
@@ -215,12 +219,12 @@ pub fn accept(
         Err(error) => return Err(DeliveryError::Failed(error.context("read the inbox"))),
     }
     let queued = store
-        .list_inbox()
+        .list_inbox(Some(max_inbox))
         .map_err(|error| DeliveryError::Failed(error.context("list the inbox")))?;
-    if queued.overflow || queued.requests.len() >= MAX_INBOX_REQUESTS {
+    if queued.overflow || queued.requests.len() >= max_inbox {
         return Err(Refusal::new(
             RefusalReason::InboxFull,
-            format!("the inbox already holds {MAX_INBOX_REQUESTS} requests"),
+            format!("the inbox already holds {max_inbox} requests"),
         )
         .into());
     }
@@ -329,6 +333,11 @@ pub fn facts_report(app_root: &Path, node: &NodeIdentity, signer: Option<&str>) 
         "ledger_head": state.head,
         "ledger_sequence": state.last_sequence,
     });
+    // The limits the signer reads; a node that records none reports none, and
+    // the signer refuses.
+    if let Some(limits) = super::limits::read(app_root)? {
+        report["offline_limits"] = serde_json::to_value(limits)?;
+    }
     if let Some(fingerprint) = signer {
         report["signer"] = signer_report(app_root, node, fingerprint);
     }
@@ -400,7 +409,8 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
         .load()
         .context("verify the offline-operation ledger")?;
     let mut queued = Vec::new();
-    for name in store.list_inbox()?.requests {
+    let max_inbox = super::limits::read(app_root)?.map(|limits| limits.max_inbox_requests as usize);
+    for name in store.list_inbox(max_inbox)?.requests {
         let Ok(Read::Bytes(bytes)) = store.read_request(&name) else {
             continue;
         };
@@ -495,6 +505,9 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
+        crate::offline_operation::limits::test_limits::set(Some(
+            crate::offline_operation::limits::test_limits::FIXTURE,
+        ));
         let root = tempfile::tempdir().unwrap();
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
         let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
@@ -1028,11 +1041,64 @@ mod tests {
         let fx = fixture();
         let store = Store::for_app_root(fx.path());
         store.create_layout().unwrap();
-        for index in 0..MAX_INBOX_REQUESTS {
+        for index in 0..crate::offline_operation::limits::test_limits::FIXTURE.max_inbox_requests {
             std::fs::write(store.inbox_dir().join(format!("{index:064x}.json")), b"{}").unwrap();
         }
         let request = fx.signed(fx.body());
         assert_eq!(refused(fx.submit(&request)), RefusalReason::InboxFull);
+    }
+
+    #[test]
+    fn the_inbox_bound_is_the_recorded_limit() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 2,
+            ..test_limits::FIXTURE
+        }));
+        let store = Store::for_app_root(fx.path());
+        store.create_layout().unwrap();
+        for index in 0..2 {
+            std::fs::write(store.inbox_dir().join(format!("{index:064x}.json")), b"{}").unwrap();
+        }
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InboxFull);
+    }
+
+    #[test]
+    fn a_request_over_the_recorded_maximum_lifetime_is_refused_at_delivery() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+            ..test_limits::FIXTURE
+        }));
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InvalidLifetime);
+    }
+
+    #[test]
+    fn a_node_that_records_no_limits_refuses_every_request_typed() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(None);
+        let request = fx.signed(fx.body());
+        let reason = refused(fx.submit(&request));
+        assert_eq!(reason, RefusalReason::OfflineLimitsUnconfigured);
+        assert_eq!(reason.code(), "offline_limits_unconfigured");
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
+    fn the_facts_report_carries_the_recorded_limits_and_omits_them_when_none() {
+        use crate::offline_operation::limits::{self, test_limits};
+        let fx = fixture();
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert_eq!(limits::from_report(&report).unwrap(), test_limits::FIXTURE);
+        test_limits::set(None);
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert!(limits::from_report(&report).is_err());
     }
 
     #[test]

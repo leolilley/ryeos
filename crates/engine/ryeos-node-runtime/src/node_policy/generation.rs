@@ -289,6 +289,11 @@ pub struct NodeInitProfile {
     /// initialization; absent is refused there, typed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub genesis_roles: Option<GenesisRoles>,
+    /// The bounds on offline requests the node starts with. Read only by a
+    /// first initialization, which records them in the signed init
+    /// completion; nothing reads them from the profile afterwards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offline_limits: Option<crate::offline_limits::OfflineLimits>,
     pub policies: BTreeMap<String, Value>,
 }
 
@@ -309,6 +314,9 @@ impl NodeInitProfile {
         }
         if self.exact_bundles.is_empty() {
             bail!("node policy set exact_bundles is empty");
+        }
+        if let Some(limits) = &self.offline_limits {
+            limits.validate()?;
         }
         validate_sorted_unique_bundle_names(&self.exact_bundles)?;
         for host_class in self.host_classes()? {
