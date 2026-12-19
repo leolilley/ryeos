@@ -81,9 +81,16 @@ const CONTINUATION_LOG_REASON: &str = "context_window";
 const DIRECTIVE_TEST_BLOCK_AT_ENV: &str = "RYEOS_DIRECTIVE_TEST_BLOCK_AT";
 
 async fn block_at_directive_recovery_test_cut(callback: &CallbackClient, stage: &str) {
-    if !ryeos_runtime::CheckpointWriter::is_resume()
-        && std::env::var(DIRECTIVE_TEST_BLOCK_AT_ENV).ok().as_deref() == Some(stage)
-    {
+    if !ryeos_runtime::CheckpointWriter::is_resume() {
+        reach_directive_recovery_test_cut(callback, stage).await;
+    }
+}
+
+/// The same cut for a stage a continuation successor reaches: the successor is
+/// launched from its predecessor's checkpoint, so it counts as a resume to the
+/// check above even on its first launch.
+async fn reach_directive_recovery_test_cut(callback: &CallbackClient, stage: &str) {
+    if std::env::var(DIRECTIVE_TEST_BLOCK_AT_ENV).ok().as_deref() == Some(stage) {
         tracing::info!(stage, "directive recovery test cut reached");
         // The feature-only daemon endpoint reports the exact phase to its
         // parent and intentionally never answers. A production daemon rejects
@@ -3816,6 +3823,16 @@ impl Runner {
                 }
 
                 State::CallingProvider => {
+                    // A continuation successor that is about to make its first
+                    // model request: its thread and its link to the predecessor
+                    // are committed, and no request has been made.
+                    if self.chain_depth > 0
+                        && self.summary_job.is_none()
+                        && turn == self.initial_turn
+                    {
+                        reach_directive_recovery_test_cut(&self.callback, "continuation_committed")
+                            .await;
+                    }
                     let turn_start = Instant::now();
                     // A compaction's summary call takes a turn coordinate but is
                     // not a model turn of the directive: it does not count
