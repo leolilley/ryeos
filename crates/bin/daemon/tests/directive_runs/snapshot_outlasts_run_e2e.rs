@@ -33,6 +33,37 @@ fn find_in_progress(value: &Value) -> Option<&Value> {
     }
 }
 
+/// The probe directive, also declaring the snapshot tool so the model can call
+/// it.
+fn plant_snapshot_directive(rig: &Rig) {
+    let body = format!(
+        r#"---
+name: run
+category: "probe"
+description: "stub probe directive"
+inputs:
+  - name: name
+    type: string
+    required: false
+model:
+  tier: general
+requires:
+  capabilities:
+    declared:
+      - "ryeos.execute.tool.*"
+      - "ryeos.execute.tool.core/snapshot-create"
+{NO_WRAP_UP_HEADER}---
+Call the tools as the model directs, then report completion.
+"#
+    );
+    let signed = lillux::signature::sign_content(&body, &rig.publisher, "<!--", Some("-->"));
+    std::fs::write(
+        rig.project.path().join(".ryeos/directives/probe/run.md"),
+        signed,
+    )
+    .expect("plant directive");
+}
+
 async fn snapshot_log(h: &DaemonHarness, project: &str) -> Value {
     let (_, response) = h
         .post_json(
@@ -68,6 +99,7 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
     )
     .await
     .expect("start rig");
+    plant_snapshot_directive(&rig);
     let id = launch_on_with(&rig, json!({"run_timeout": 45}))
         .await
         .expect("launch");
