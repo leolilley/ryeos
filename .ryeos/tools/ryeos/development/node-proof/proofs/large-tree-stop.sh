@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T09:18:10Z:e64eb9271a5c7fd5bc65b92c9815c7a09c1cfcb36d811d79ba34560cce6b2e88:ZA8HfuZi8MLt8IICeIUqi1gVCxPO+/HVsBKWyDGoUQzSHcZNUrbCfJBle5rtp9lz3be0Eupmd0ZM9NZCC0tbAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T10:22:38Z:ce1173bcd7a60ec9fce61e0aeb390ab86776c6befd3c9ee2d0d5276a26643275:C4M7x5G2gh1LZ8lSo74EIj1aAdPToYnbE/ZqHTWxnP6bfxbX3ygyWxM66crb7oe3f6NKBle5/EMKbUe8DtN9DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -109,7 +109,6 @@ executor_id: "@subprocess"
 execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 workspace_access: immutable_current_generation
-filesystem_authority: captured_execution
 config:
   command: /bin/sh
   args: ['-c', 'echo "large-tree-held bytes=$(du -sb tree | cut -f1) cwd=$(pwd -P)"']
