@@ -764,7 +764,6 @@ mod tests {
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
                 (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
                 (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
-                (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
                 (CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved"),
             ]))
             .unwrap()
@@ -776,7 +775,6 @@ mod tests {
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
         assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
         assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
-        assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
         assert!(!map.contains_key(CANDIDATE_PUBLICATION_TEST_CUT_ENV));
     }
 
