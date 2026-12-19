@@ -126,9 +126,8 @@ fn local_inference_entry_limit_admits_the_runtime_archive_and_refuses_one_over()
         .expect("a tree with the archive's entry count is admitted");
     let error = capture_planted(1, max_entries, max_depth, max_entries)
         .expect_err("a tree one entry over the declared limit is refused");
-    let message = format!("{error:#}");
     assert!(
-        message.contains("entry count") || message.contains("entries"),
-        "got {message}"
+        format!("{error:#}").contains("entry count"),
+        "got {error:#}"
     );
 }
