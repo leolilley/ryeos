@@ -2479,7 +2479,11 @@ class FullCiSubjects(unittest.TestCase):
         body = re.search(r"^crash_phase_test\(\) \{\n(.*?)^\}", gate_sh, re.S | re.M)
         if body is None:
             raise AssertionError("scripts/gate.sh has no crash_phase_test()")
-        tests = re.findall(r"\)\s+echo\s+([a-z0-9_]+)\s*;;", body.group(1))
+        tests = [
+            name
+            for names in re.findall(r"\)\s+echo\s+([a-z0-9_ ]+?)\s*;;", body.group(1))
+            for name in names.split()
+        ]
         if not tests:
             raise AssertionError("crash_phase_test() names no test")
         return tests
