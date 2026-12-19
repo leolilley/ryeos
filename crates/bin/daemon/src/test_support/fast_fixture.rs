@@ -1104,12 +1104,30 @@ pub fn write_authorized_key_with_own_scopes(
     signer_sk: &SigningKey,
     scopes: &[&str],
 ) -> Result<()> {
-    let capabilities = scopes
+    write_member_key(state_path, subject_sk, signer_sk, scopes, &[])
+}
+
+/// A member's key: `own` held at scope own, and `node_wide` (capabilities
+/// that name no owner, such as using the operator vault) at scope any.
+/// `signer_sk` MUST be the node identity.
+pub fn write_member_key(
+    state_path: &Path,
+    subject_sk: &SigningKey,
+    signer_sk: &SigningKey,
+    own: &[&str],
+    node_wide: &[&str],
+) -> Result<()> {
+    let capabilities = own
         .iter()
         .map(|scope| ryeos_node_runtime::grant_body::GrantCapability {
             scope: ryeos_node_runtime::grant_body::GrantScope::Own,
             ..ryeos_node_runtime::grant_body::GrantCapability::any(*scope)
         })
+        .chain(
+            node_wide
+                .iter()
+                .map(|scope| ryeos_node_runtime::grant_body::GrantCapability::any(*scope)),
+        )
         .collect::<Vec<_>>();
     write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
 }
