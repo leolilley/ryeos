@@ -107,7 +107,7 @@ fn local_inference_depth_admits_the_runtime_archive_and_refuses_one_level_more()
         "got {error:#}"
     );
     assert!(
-        max_depth >= RUNTIME_ARCHIVE_DIRECTORY_LEVELS + 1,
+        max_depth > RUNTIME_ARCHIVE_DIRECTORY_LEVELS,
         "declared depth {max_depth} must exceed the archive's {RUNTIME_ARCHIVE_DIRECTORY_LEVELS} levels"
     );
 }
