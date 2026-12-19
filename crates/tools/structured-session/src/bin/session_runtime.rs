@@ -1412,6 +1412,7 @@ mod tests {
             workload_client_delegation_caps: vec!["ryeos.execute.tool.*".to_owned()],
             credential_subject_contract: None,
             route_fixed_params: None,
+            thread_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
 
@@ -1512,6 +1513,7 @@ mod tests {
             workload_client_delegation_caps: Vec::new(),
             credential_subject_contract: None,
             route_fixed_params: None,
+            thread_acts: serde_json::json!({}),
         };
         validate_runtime_mode_policy(&config).unwrap();
         // A continuation that also names a session-start route is a
