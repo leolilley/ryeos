@@ -1967,7 +1967,11 @@ fn post_execution_foldback(
             // is never rebuilt. It must still be the acting principal's own.
             let sealed = ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(head_ref)
                 .context("sealed terminal publication ref")?;
-            if !ryeos_app::project_owner::speaks_for(state, acting_principal, sealed.owner()) {
+            let acting = state.engine.trust_store.owner_for(acting_principal).ok();
+            if !ryeos_runtime::grant_check::is_own(
+                acting.as_ref().map(|owner| &owner.principal),
+                Some(sealed.owner()),
+            ) {
                 anyhow::bail!(
                     "sealed terminal publication ref {head_ref:?} is not the acting principal's own head"
                 );

@@ -1198,7 +1198,11 @@ pub fn authorize_terminal_publication(
     let destination = current_head_destination.ok_or_else(|| {
         anyhow::anyhow!("advance-head publication requires a current-head project source")
     })?;
-    if !ryeos_app::project_owner::speaks_for(state, acting_principal, destination.head.owner()) {
+    let acting = state.engine.trust_store.owner_for(acting_principal).ok();
+    if !ryeos_runtime::grant_check::is_own(
+        acting.as_ref().map(|owner| &owner.principal),
+        Some(destination.head.owner()),
+    ) {
         anyhow::bail!("advance-head destination is not the acting principal's own head");
     }
     let admitted_head_ref = destination.head.ref_path();

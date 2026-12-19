@@ -29,7 +29,7 @@ const SOLO_PRINCIPAL_PRODUCERS: &[&str] = &[
 
 /// Files that may ask whether a key speaks for a principal: the resolver,
 /// the trust store and its endorsement ledger, and the project-ownership
-/// sites (head advances, checkout registration, resume re-checks, and the
+/// sites (checkout registration, resume re-checks, and the
 /// thread read rule, where a stated project's threads are read by the keys
 /// of its owner).
 const SPEAKS_FOR_CALLERS: &[&str] = &[
@@ -41,8 +41,6 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs",
-    "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
-    "crates/engine/ryeos-executor/src/execution/runner.rs",
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
     "crates/daemon/ryeos-app/src/seat_authority.rs",
     // A `remote_principal` is an admitted operator only if its key speaks for
