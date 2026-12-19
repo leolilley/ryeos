@@ -24,15 +24,15 @@ fn requested_by(key: &str) -> EffectivePrincipal {
     })
 }
 
-fn key_of(seed: u8) -> (lillux::crypto::SigningKey, String) {
-    let signing = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    let fingerprint = compute_fingerprint(&signing.verifying_key());
+fn key_of(seed: u8) -> (lillux::crypto::Ed25519SigningKey, String) {
+    let signing = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let fingerprint = compute_fingerprint(&signing.public_key());
     (signing, fingerprint)
 }
 
-fn record(key: &lillux::crypto::SigningKey, status: SignerStatus) -> SignerRecord {
+fn record(key: &lillux::crypto::Ed25519SigningKey, status: SignerStatus) -> SignerRecord {
     SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "resume-readmission-test",
         SignerRole::ProjectAuthor,
         SignerScope::authoring_default(),
@@ -100,7 +100,7 @@ fn a_revoked_key_is_refused() {
     let (revoked, revoked_fp) = key_of(12);
     let (active, active_fp) = key_of(13);
     let trust = TrustStore::from_registry(
-        lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&revoked, SignerStatus::Revoked),
             record(&active, SignerStatus::Active),
@@ -139,7 +139,7 @@ fn a_retired_key_is_refused_while_its_successor_keeps_the_checkout() {
         predecessor: Some(retired_fp.clone()),
     };
     let trust = TrustStore::from_registry(
-        lillux::crypto::SigningKey::from_bytes(&[1u8; 32]).verifying_key(),
+        lillux::crypto::Ed25519SigningKey::from_seed(&[1u8; 32]).public_key(),
         vec![
             record(&retired, SignerStatus::Retired),
             record(&successor, SignerStatus::Active),
@@ -162,8 +162,8 @@ fn a_key_the_record_adds_naming_an_unregistered_directory_is_refused_but_an_oper
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[17u8; 32]);
-    let retired = lillux::crypto::SigningKey::from_bytes(&[18u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[17u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[18u8; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(
         &mut state,
         &signer,
@@ -174,7 +174,7 @@ fn a_key_the_record_adds_naming_an_unregistered_directory_is_refused_but_an_oper
         &retired,
         SignerStatus::Retired,
     );
-    let added = lillux::crypto::SigningKey::from_bytes(&[16u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[16u8; 32]);
     let added_key = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
 
     let unregistered = tempfile::TempDir::new().unwrap();

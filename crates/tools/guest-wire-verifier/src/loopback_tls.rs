@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use lillux::crypto::{Signer, SigningKey, generate_random_bytes, generate_signing_key};
+use lillux::crypto::{Ed25519SigningKey, generate_random_bytes, generate_signing_key};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 const HEAD_LIMIT: usize = 16 * 1024;
@@ -124,7 +124,7 @@ struct CertSpec<'a> {
 }
 
 /// Build and sign a v3 certificate; `issuer_key` signs the TBS.
-fn build_certificate(spec: &CertSpec<'_>, issuer_key: &SigningKey) -> Vec<u8> {
+fn build_certificate(spec: &CertSpec<'_>, issuer_key: &Ed25519SigningKey) -> Vec<u8> {
     let version = tlv(0xa0, &tlv(0x02, &[2]));
     let validity = seq(&[&tlv(0x17, b"240101000000Z"), &tlv(0x17, b"491231235959Z")]);
     let ext_refs: Vec<&[u8]> = spec.extensions.iter().map(|e| e.as_slice()).collect();
@@ -139,8 +139,12 @@ fn build_certificate(spec: &CertSpec<'_>, issuer_key: &SigningKey) -> Vec<u8> {
         &spki_ed25519(&spec.subject_public),
         &extensions,
     ]);
-    let signature = issuer_key.sign(&tbs).to_bytes();
-    seq(&[&tbs, &alg_id_ed25519(), &bit_string(0, &signature)])
+    let signature = issuer_key.sign(&tbs);
+    seq(&[
+        &tbs,
+        &alg_id_ed25519(),
+        &bit_string(0, signature.as_bytes()),
+    ])
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +166,7 @@ impl EphemeralPki {
         let root_spec = CertSpec {
             subject_cn: "ryeos guest-wire root",
             issuer_cn: "ryeos guest-wire root",
-            subject_public: root_key.verifying_key().to_bytes(),
+            subject_public: root_key.public_key().raw_bytes().try_into().unwrap(),
             extensions: vec![
                 extension(OID_BASIC_CONSTRAINTS, true, &seq(&[&tlv(0x01, &[0xff])])),
                 // keyCertSign (bit 5) | cRLSign (bit 6): 0b0000_0110, one unused bit.
@@ -174,7 +178,7 @@ impl EphemeralPki {
         let leaf_spec = CertSpec {
             subject_cn: "ryeos guest-wire loopback",
             issuer_cn: "ryeos guest-wire root",
-            subject_public: leaf_key.verifying_key().to_bytes(),
+            subject_public: leaf_key.public_key().raw_bytes().try_into().unwrap(),
             extensions: vec![
                 // cA defaults to FALSE, so DER encodes an empty sequence.
                 extension(OID_BASIC_CONSTRAINTS, false, &seq(&[])),
@@ -189,14 +193,8 @@ impl EphemeralPki {
         // The root signing key is dropped here, after it has signed the leaf.
         drop(root_key);
 
-        // PKCS#8 v1 (no embedded public key): the ring provider loads Ed25519
-        // keys through a loader that accepts both v1 and v2 forms and derives
-        // the public key from the seed.
-        let mut pkcs8 = vec![
-            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
-            0x04, 0x20,
-        ];
-        pkcs8.extend_from_slice(&leaf_key.to_bytes());
+        // Lillux writes the key in PKCS#8; the ring provider loads it.
+        let pkcs8 = leaf_key.to_pkcs8_der()?.to_vec();
 
         Ok(Self {
             root_der,

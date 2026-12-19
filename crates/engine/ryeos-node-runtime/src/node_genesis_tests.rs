@@ -1,8 +1,8 @@
 use super::*;
 
 fn fp(seed: u8) -> String {
-    let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    ryeos_engine::trust::compute_fingerprint(&key.verifying_key())
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    ryeos_engine::trust::compute_fingerprint(&key.public_key())
 }
 
 fn identity(digit: char) -> PrincipalId {
@@ -39,8 +39,7 @@ fn genesis_states_custody_only_for_a_holder_key() {
 
 #[test]
 fn a_signature_round_trips_through_its_encoding() {
-    use lillux::crypto::Signer as _;
-    let key = lillux::crypto::SigningKey::from_bytes(&[4; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[4; 32]);
     let signature = key.sign(b"genesis");
     assert_eq!(
         decode_signature(&encode_signature(&signature)).unwrap(),

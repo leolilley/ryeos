@@ -42,7 +42,7 @@ fn setup_state_store() -> (TempDir, ryeos_app::test_support::TestStateStore) {
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
 
     let write_barrier = WriteBarrier::new();

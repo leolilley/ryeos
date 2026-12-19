@@ -74,7 +74,7 @@ fn planted(root: &std::path::Path) -> AuthorityLog {
         .unwrap();
     }
     drop(log);
-    AuthorityLog::open_read(root, &key.verifying_key()).unwrap()
+    AuthorityLog::open_read(root, &key.public_key()).unwrap()
 }
 
 fn states(answer: &Value) -> Vec<&str> {
@@ -207,7 +207,7 @@ fn a_pinned_reader_gets_the_envelopes_from_its_pin_and_is_told_of_more() {
 fn a_log_with_no_signed_head_is_refused_typed() {
     let root = tempfile::tempdir().unwrap();
     let key = lillux::crypto::signing_key_from_seed(&[9; 32]);
-    let log = AuthorityLog::open_read(root.path(), &key.verifying_key()).unwrap();
+    let log = AuthorityLog::open_read(root.path(), &key.public_key()).unwrap();
     let error = answer(&log, 1, Some(1000), BOUND, None, &[CAPABILITY.to_owned()]).unwrap_err();
     assert!(
         format!("{error:?}").contains("authority_log_unsigned"),

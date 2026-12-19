@@ -13,7 +13,7 @@ use anyhow::Result;
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const VIEWER_SCOPES: &[&str] = &[
@@ -22,8 +22,8 @@ const VIEWER_SCOPES: &[&str] = &[
     "ryeos.execute.service.records/kinds",
 ];
 
-fn viewer_key() -> SigningKey {
-    SigningKey::from_bytes(&[73_u8; 32])
+fn viewer_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[73_u8; 32])
 }
 
 fn plant_viewer(state_path: &Path, _user: &Path, fixture: &FastFixture) -> Result<()> {

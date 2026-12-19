@@ -163,8 +163,7 @@ pub struct SignedHead {
 }
 
 impl SignedHead {
-    pub fn sign(body: HeadBody, key: &lillux::crypto::SigningKey) -> Result<Self> {
-        use lillux::crypto::Signer as _;
+    pub fn sign(body: HeadBody, key: &lillux::crypto::Ed25519SigningKey) -> Result<Self> {
         let signature = key.sign(&head_message(&body)?);
         Ok(Self {
             body,
@@ -173,10 +172,11 @@ impl SignedHead {
     }
 
     /// Verify the head under the node key.
-    pub fn verify(&self, node_key: &lillux::crypto::VerifyingKey) -> Result<(), LogError> {
+    pub fn verify(&self, node_key: &lillux::crypto::PublicKey) -> Result<(), LogError> {
         let signature = decode_signature(&self.signature).ok_or(LogError::HeadUnsigned)?;
         let message = head_message(&self.body).map_err(|_| LogError::HeadUnsigned)?;
-        lillux::crypto::verify_ed25519(node_key, &message, &signature)
+        node_key
+            .verify(&message, &signature)
             .map_err(|_| LogError::HeadUnsigned)
     }
 }
@@ -190,12 +190,8 @@ fn head_message(body: &HeadBody) -> Result<Vec<u8>> {
     Ok(message)
 }
 
-fn decode_signature(encoded: &str) -> Option<lillux::crypto::Signature> {
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.strip_prefix("ed25519:")?)
-        .ok()?;
-    lillux::crypto::Signature::from_slice(&bytes).ok()
+fn decode_signature(encoded: &str) -> Option<lillux::crypto::KeySignature> {
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded).ok()
 }
 
 fn digest_of<T: Serialize>(value: &T) -> Result<String> {
