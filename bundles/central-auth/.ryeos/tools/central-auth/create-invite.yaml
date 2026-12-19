@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-15T00:04:42Z:fd9457a424b504527e618cd3e73e3d97da6af3e52e4819f69a71577b1db11f81:CRQZNTBJ00jToEl50ARKCKQfTPiWiztOAVVHt027tYnKo4wRi0Dy+246MiAYT+oVI+gtwuwsjUZFWto4jzYsDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:fd9457a424b504527e618cd3e73e3d97da6af3e52e4819f69a71577b1db11f81:ed25519.X/p4/yohRn0UbNLMSRkcunE4FxThklpKZlVaPDBufUZMw+wLqxwmnb8twqclehF8qXRK9PjedepWFhgjhkkICw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: "central-auth"
 name: "create-invite"

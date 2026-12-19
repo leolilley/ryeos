@@ -732,8 +732,11 @@ fn verify_signature_with_envelope(
                     fingerprint: h.signer_fingerprint.clone(),
                 }
             })?;
-            if !lillux::signature::verify_signature(
+            if !lillux::signature::verify_line_signature(
+                lillux::signature::envelope::LineDomain::Item,
+                &h.timestamp,
                 &h.content_hash,
+                &h.signer_fingerprint,
                 &h.signature_b64,
                 &signer.verifying_key,
             ) {

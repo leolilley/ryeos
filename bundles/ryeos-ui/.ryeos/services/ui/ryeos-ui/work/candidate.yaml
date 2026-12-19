@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:10fee10eacf08443110d32d09795f5f4b083b440bcf639ab7680586f268b9eef:NxV7aTApxbvOZLDZMp9JbqnzyvU1FnkFTb+CS33xD9n0/74yXDtT/mHFYOejkctQPGbu72PX6aiaplbN9qgaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:10fee10eacf08443110d32d09795f5f4b083b440bcf639ab7680586f268b9eef:ed25519.NR7CqFod309L2hoj/2s2reYBkXjIMYrc1B3jBMLlsu+0y9TMYrwU3fXcBO3dE3QqHomPREIcFLgHRSdoA5yzAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/candidate"]
 name: ryeos-ui/work/candidate

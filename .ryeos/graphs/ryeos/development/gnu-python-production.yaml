@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T10:36:33Z:675514c12108164233a9031e13b047f992ab74c737a5cdeb4158d118d2a6b8f2:f0+Jy9aZF+X87TRnxeiwFsfRz3m9k8+2vFnyNNWZGrVvRsTvFeGZ7SOG9syZyLzEViu8Pxww+okwesGMDF+KCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:675514c12108164233a9031e13b047f992ab74c737a5cdeb4158d118d2a6b8f2:ed25519.J1BACSwDSrnA0WcNr/F/MPq6OPuVVtT3g7SU2FsomkWZzHFsrPl8YsXPZz/qYiMJcLF9eSUDJkIMb3CAYvyDBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Produce the exact relocatable GNU CPython distribution as retained products

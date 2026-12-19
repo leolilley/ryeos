@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:c9789ac64cb111350472f6076fd99df2016b24e8ad6cd9721ec8159a4872efd1:fDuxhKdFXeuxJWtiLwuvqf0/2cvFNaDPCa7hy6RsgNamMANUcmTmm+wYrktfghbkxcAAqM2hIGF4BzN7wqB4BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:c9789ac64cb111350472f6076fd99df2016b24e8ad6cd9721ec8159a4872efd1:ed25519.MOHO+cuHhZZt5AnHerljGwDRRtFoA5QWxq1mb0hihps31QI0LSpZK64ywyqEcgRCEdV0+sPFy7Ws5TRwXxGhBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: bootstrap
 version: "1.0.0"

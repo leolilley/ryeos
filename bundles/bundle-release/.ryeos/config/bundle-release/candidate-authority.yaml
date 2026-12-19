@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-15T23:06:49Z:d22494d9849ed8ad9c4b55fcd9bb8ecc660ca8da0c26d38b82336dfd77738ac7:0pijFQ3q5YHa45gInOGY0zHs7SbZQRuVwlb1Pod4D9QT+qdPEJ7aWhXH6sRN7sZsN9rYMDjFej2pXHguKQS7CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:d22494d9849ed8ad9c4b55fcd9bb8ecc660ca8da0c26d38b82336dfd77738ac7:ed25519.rrv2RyrTQYyCPFKmf7Eb2RlqaDkk5KQEvbAw6LfGliM7dsSq+OPzKoUqnM1Vya4KYiEfLEexRr3xkfCYzPa5Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.0.0"
 description: Which signer fingerprints may sign a release candidate claiming each authority class.

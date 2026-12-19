@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T09:59:46Z:4c0dd43cda917e646db4af29663bcbf8d2bf192b283cce11944ed61cf48adb73:StIEfLx4PxTyTnVtwamXBRybrIZcqo8ZhH2bOgK8OJ7dJrluBqIri+JR5VgoqySjyEB4YPbwEcp+bE1D4ytXBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:4c0dd43cda917e646db4af29663bcbf8d2bf192b283cce11944ed61cf48adb73:ed25519.DktlKAzk7EgAkh+HOIwWTDyftwn+HDh4Y2DcYOc1cDco5/3JIlI71Wg7BB4Z28bBHefiY7GAYMQeTb3n7gV9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, bootstrap-runtime-source]
 description: Create one bounded source sandbox for a current captured product or admitted runtime materialization
 parameter_binding:

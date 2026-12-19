@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-05T13:58:44Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:SHYnp6hSMveNO4MYtkCrcMm4N8dJAMws76Nf5knyisK0dSk0IWzMepSQC3OigbX0v8335KAQAeTz8279OtiZCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:aa83468f56b781184a8f096d248f44f0522702a7edd7b2c1fe9c16ceb3338a0c:ed25519.ItHq4DtNzuKUdiCm14OHE8RU+IQWrfjdjoLDIwxvP9e3m1JcDo76zqzpJh1zprb5PQlTka6tlfLjo+9Q1pBWDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "release-process"

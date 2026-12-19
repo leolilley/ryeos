@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T09:38:30Z:51720515e63469378414faa0fde95bb321d7f669de36873e60faae964f4591d8:lV/psztu547kQfVfUDZKewMO71hr5AF+SuajihttGATFDUlvRLv3SUb5ZihzSscs5lzCX07Xmjv2fnXuBamNAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:20Z:51720515e63469378414faa0fde95bb321d7f669de36873e60faae964f4591d8:ed25519.POCQtL9ER3XrOCDRJ2hiSoQYTkygRVirVjVDJ/VgfNj2ICgE4s2eNyMlaSL2Ver1SBEglXrwoot4zlvivO0hDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/registry-production
 #   version: "1.0.4"
