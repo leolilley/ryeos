@@ -201,11 +201,11 @@ fn record_snapshot_in_progress(completion: &mut ExecutionCompletion, snapshot_wr
     }
     let mut marker = serde_json::json!({});
     ryeos_app::run_deadline::mark_snapshot_in_progress(&mut marker);
-    let mut error = completion
-        .error
-        .take()
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut error = match completion.error.take() {
+        Some(error) if error.is_object() => error,
+        Some(other) => serde_json::json!({ "message": other }),
+        None => serde_json::json!({}),
+    };
     error["snapshot_in_progress"] = marker["snapshot_in_progress"].clone();
     completion.error = Some(error);
 }
@@ -12267,6 +12267,16 @@ mod tests {
             "snapshot_in_progress"
         );
         assert_eq!(error["stderr"], "partial");
+        // An error that is not an object is kept under `message`, not dropped.
+        let mut text = timed_out_completion();
+        text.error = Some(serde_json::json!("plain text"));
+        record_snapshot_in_progress(&mut text, true);
+        let error = text.error.expect("error");
+        assert_eq!(error["message"], "plain text");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
         // No write running, or a tool that ended on its own, is left alone.
         let mut idle = timed_out_completion();
         record_snapshot_in_progress(&mut idle, false);
