@@ -184,3 +184,68 @@ fn no_role_offline(name: &str) -> crate::role_gate::RoleRefusal {
         name: name.to_owned(),
     })
 }
+
+/// The conditions a grant passing each of `names` on at scope any through
+/// the key `issuer_key` carries, once the issuer's identity is proved to
+/// hold each of them now with leave to pass it on. The issuer's holdings are
+/// read as everything offline is: its grants' direct capabilities, a role
+/// holding nothing. Otherwise `issuer_not_holding`, naming the first
+/// capability it lacks.
+pub fn offline_pass_on_conditions(
+    app_root: &Path,
+    authorized_keys_dir: &Path,
+    node: &NodeIdentity,
+    now: u64,
+    issuer_key: &str,
+    names: &[String],
+) -> Result<Vec<crate::condition::Condition>, OfflineRefusal> {
+    use crate::issuer_chain::{Holding, conditions_passed_on, issuer_holds, live_holdings};
+    use ryeos_runtime::grant_check::Scope;
+
+    let trust = TrustStore::load_node_registry(app_root)
+        .map_err(|error| OfflineRefusal::Unavailable(format!("load the signer registry: {error}")))?;
+    let issuer = crate::identity::identity_of_key(&trust, issuer_key)
+        .map_err(|error| OfflineRefusal::Unavailable(format!("{error:#}")))?;
+    let roles_hold_nothing = |name: &str| Ok(Role::holding_nothing(name));
+    let mut source = DirectoryIssuerGrants::new(
+        authorized_keys_dir,
+        node,
+        now,
+        |key| issuer_identity(&trust, key),
+        roles_hold_nothing,
+    )
+    .map_err(OfflineRefusal::Unavailable)?;
+    let held = match live_holdings(&issuer, &mut source) {
+        Ok((live, _)) => live,
+        Err(IssuerRefusal::Store(cause)) => return Err(OfflineRefusal::Unavailable(cause)),
+        Err(_) => Vec::new(),
+    };
+    let mut carried = Vec::new();
+    for name in names {
+        for condition in conditions_passed_on(&held, name) {
+            if !carried.contains(&condition) {
+                carried.push(condition);
+            }
+        }
+    }
+    for name in names {
+        let passed = Holding {
+            capability: name.clone(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: carried.clone(),
+            pass_on: true,
+            max_hops: None,
+        };
+        if !issuer_holds(&issuer, &held, &passed) {
+            return Err(OfflineRefusal::Refused {
+                code: "issuer_not_holding",
+                detail: format!(
+                    "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
+                     or may not pass it on"
+                ),
+            });
+        }
+    }
+    Ok(carried)
+}
