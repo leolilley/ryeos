@@ -331,8 +331,8 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                                             // An internal failure at one of a run's own failure
                                             // sites carries the step it failed at: its cause goes
                                             // to the node log and the caller gets a code, the step
-                                            // and a fixed line. Any other internal failure keeps
-                                            // its text.
+                                            // and a fixed line. Any other internal failure answers `internal`
+                                            // with a fixed line; its cause goes to the node log.
                                             crate::dispatch_error::DispatchError::Internal(
                                                 cause,
                                             ) => {
@@ -347,10 +347,13 @@ impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
                                                     )
                                                 }
                                             }
-                                            None => Self::generic(
-                                                public_error.code(),
-                                                public_error.to_string(),
-                                            ),
+                                            None => {
+                                                tracing::error!(error = %format!("{cause:#}"), "internal failure answered with the fixed line and no cause");
+                                                Self::generic(
+                                                    public_error.code(),
+                                                    "the node could not complete the request; its log names the cause",
+                                                )
+                                            }
                                         }
                                             }
                                             _ => Self::generic(
@@ -390,7 +393,8 @@ mod tests {
         let plain = crate::dispatch_error::DispatchError::Internal(anyhow::anyhow!("a reason"));
         let payload = StructuredErrorPayload::from(&plain);
         assert_eq!(payload.code, "internal");
-        assert!(payload.error.contains("a reason"), "{}", payload.error);
+        assert!(!payload.error.contains("a reason"), "{}", payload.error);
+        assert!(payload.error.contains("log"), "{}", payload.error);
     }
 
     use super::*;
