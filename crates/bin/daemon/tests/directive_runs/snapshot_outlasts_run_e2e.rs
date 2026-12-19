@@ -115,11 +115,11 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
     // The outcome names the snapshot still being written.
     let mut named = None;
     for thread in rig.h.list_threads(2000).await.unwrap_or_default() {
-        if let Ok(Some(record)) = rig.h.get_thread(&thread.thread_id).await {
-            if let Some(found) = find_in_progress(&record) {
-                named = Some(found.clone());
-                break;
-            }
+        if let Ok(Some(record)) = rig.h.get_thread(&thread.thread_id).await
+            && let Some(found) = find_in_progress(&record)
+        {
+            named = Some(found.clone());
+            break;
         }
     }
     let mut events = String::new();
