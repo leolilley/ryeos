@@ -2435,9 +2435,8 @@ pub fn prepare_bundle_set_init_completion(
             }
         }
     }
-    let verified = verify_init_completion(app_root)?.context(
-        "prospective bundle completion requires original verified capacity issuance",
-    )?;
+    let verified = verify_init_completion(app_root)?
+        .context("prospective bundle completion requires original verified capacity issuance")?;
     prepare_prospective_init_completion(
         signer,
         ProspectiveInitCompletionInput {
