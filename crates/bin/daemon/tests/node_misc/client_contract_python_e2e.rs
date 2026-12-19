@@ -21,6 +21,13 @@ use common::fast_fixture::write_authorized_key_with_scopes;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::json;
 
+/// The 32-byte seed of `key` as hex, read from its PKCS#8 form (the seed is
+/// the last 32 bytes), for the client driver's config.
+fn seed_hex(key: &lillux::crypto::Ed25519SigningKey) -> String {
+    let der = key.to_pkcs8_der().expect("encode key");
+    hex(&der[der.len() - 32..])
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -88,8 +95,8 @@ pub(crate) async fn run_driver_case(driver: &Driver, case: &str) {
             "fp:{}",
             lillux::signature::compute_fingerprint(&node_key.public_key())
         ),
-        "operator_seed": hex(&*operator.expose_seed()),
-        "limited_seed": hex(&*limited.expose_seed()),
+        "operator_seed": seed_hex(&operator),
+        "limited_seed": seed_hex(&limited),
         "project_path": project.path(),
         "quick_ref": "tool:clientlaunch/quick",
         "slow_ref": "tool:clientlaunch/slow",

@@ -111,7 +111,8 @@ fn private_material(key: &lillux::crypto::Ed25519SigningKey) -> Vec<Vec<u8>> {
         .lines()
         .filter(|line| !line.starts_with("-----"))
         .collect();
-    let secret = *key.expose_seed();
+    let der = key.to_pkcs8_der().expect("encode key");
+    let secret: [u8; 32] = der[der.len() - 32..].try_into().expect("32-byte seed");
     vec![
         body.into_bytes(),
         secret.to_vec(),

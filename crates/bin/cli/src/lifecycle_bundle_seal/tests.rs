@@ -61,7 +61,8 @@ impl Fixture {
 /// Every encoding of `key` a leak could take: the 32-byte seed and the 64-byte
 /// keypair, each raw, hex, standard and URL-safe base64, plus a PEM marker.
 fn forbidden_needles(key: &Ed25519SigningKey) -> Vec<Vec<u8>> {
-    let seed = *key.expose_seed();
+    let der = key.to_pkcs8_der().expect("encode key");
+    let seed: [u8; 32] = der[der.len() - 32..].try_into().expect("32-byte seed");
     let mut keypair = seed.to_vec();
     keypair.extend_from_slice(key.public_key().raw_bytes());
     let mut needles: Vec<Vec<u8>> = Vec::new();
