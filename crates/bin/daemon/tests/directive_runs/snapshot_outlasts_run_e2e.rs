@@ -144,7 +144,12 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
         }
         assert!(
             started.elapsed() < Duration::from_secs(120),
-            "the snapshot never reached the head: {log}"
+            "the snapshot never reached the head: {log}\n--- daemon log tail ---\n{}",
+            {
+                let stderr = rig.h.stderr_so_far();
+                let lines: Vec<&str> = stderr.lines().collect();
+                lines[lines.len().saturating_sub(40)..].join("\n")
+            }
         );
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
