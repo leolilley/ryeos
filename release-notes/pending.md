@@ -1419,7 +1419,7 @@ The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the 
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
-The profile's `external_content.limits.max_depth` is 12, up from 11: the real local-inference runtime archive nests eleven directory levels below the root a hand import opens, which the old limit refused. An existing node keeps its policy until its re-init.
+The profile's `external_content.limits.max_depth` is 12, up from 11: the real local-inference runtime archive nests eleven directory levels below the root a hand import opens, which the old limit refused. Its `max_entries` is 4491, up from 4480: the archive holds 4481 entries and an import adds up to ten. An existing node keeps its policy until its re-init.
 
 Detector: D4b
 Operator steps:
