@@ -1,7 +1,7 @@
 //! `scheduler.show_fires` — fire history for a schedule.
 //!
-//! Ownership check: callers can only view fires for
-//! schedules they own.
+//! The service gate judges the caller's capability scope at the schedule's
+//! owner.
 
 use std::sync::Arc;
 
@@ -45,7 +45,7 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
 
-    ctx.require_owner(&state.engine.trust_store, Some(&spec.execution.owner))?;
+    crate::owner_filter::require_seat_owns(&ctx, &state.engine.trust_store, &spec.execution.owner)?;
 
     let limit = req.limit.clamp(1, 500);
     let (fires, total) = db
