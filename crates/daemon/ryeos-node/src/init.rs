@@ -338,6 +338,12 @@ struct InitCompletionBody {
     substrate_identity_digest: String,
     registration_digests: BTreeMap<String, String>,
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    /// The bounds on offline requests this node holds. The profile the owner
+    /// chose fills them at init and only `node.limits.set` changes them; every
+    /// other reseal carries them forward. A completion without them refuses
+    /// every offline request, typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
@@ -626,6 +632,7 @@ pub struct ProspectiveInitCompletionInput {
     pub registration_digests: BTreeMap<String, String>,
     pub substrate_identity: Option<SubstrateIdentity>,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -664,6 +671,7 @@ pub struct InitCompletionReport {
     pub completion_digest: String,
     pub bundles_verified: usize,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2011,6 +2019,15 @@ fn run_init_under_lock_on_storage(
         &node_fp,
         prospective_capacity_policy,
     )?;
+    // The profile the owner chose fills the limits; an init that selects none
+    // keeps what the node already records, which is nothing on a first init.
+    let init_limits = match selected_node_profile
+        .as_ref()
+        .and_then(|profile| profile.offline_limits)
+    {
+        Some(limits) => Some(limits),
+        None => carried_offline_limits(&opts.app_root)?,
+    };
     write_init_completion(
         &opts.app_root,
         signer,
@@ -2019,6 +2036,7 @@ fn run_init_under_lock_on_storage(
         &vault_pubkey_fingerprint,
         prospective_policy.generation_digest(),
         capacity_issuance.binding(),
+        init_limits,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
     // The node is initialized; the journal records from which profile. A
@@ -2251,7 +2269,11 @@ fn write_init_completion(
     vault_fingerprint: &str,
     policy_generation_digest: &str,
     expected_capacity_account: &crate::native_capacity::NativeCapacityAccountBinding,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
+    if let Some(limits) = &offline_limits {
+        limits.validate()?;
+    }
     let substrate_identity = load_substrate_identity_record(app_root)?;
     let trust = TrustStore::load_node_registry(app_root)?;
     let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
@@ -2279,6 +2301,7 @@ fn write_init_completion(
         substrate_identity_digest: substrate_identity.digest()?,
         registration_digests: registration_digests(app_root)?,
         capacity_account,
+        offline_limits,
         authority: signer.authority()?,
         previous_completion_digest: None,
     };
@@ -2343,6 +2366,7 @@ pub fn prepare_prospective_init_completion(
         substrate_identity_digest: substrate_identity.digest()?,
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
+        offline_limits: input.offline_limits,
         authority: crate::apply_authority::Authority::Operator,
         previous_completion_digest: None,
     };
@@ -2411,6 +2435,9 @@ pub fn prepare_bundle_set_init_completion(
             }
         }
     }
+    let verified = verify_init_completion(app_root)?.context(
+        "prospective bundle completion requires original verified capacity issuance",
+    )?;
     prepare_prospective_init_completion(
         signer,
         ProspectiveInitCompletionInput {
@@ -2419,11 +2446,8 @@ pub fn prepare_bundle_set_init_completion(
             policy_generation_digest,
             registration_digests: future,
             substrate_identity: Some(load_verified_substrate_identity(app_root)?),
-            capacity_account: verify_init_completion(app_root)?
-                .context(
-                    "prospective bundle completion requires original verified capacity issuance",
-                )?
-                .capacity_account,
+            capacity_account: verified.capacity_account,
+            offline_limits: verified.offline_limits,
         },
     )
 }
@@ -2449,6 +2473,52 @@ pub(crate) fn seal_current_init_completion(
     expected_policy_generation_digest: Option<&str>,
     signer: crate::apply_authority::DocumentSigner<'_>,
     operator: Option<&str>,
+) -> Result<()> {
+    let limits = carried_offline_limits(app_root)?;
+    seal_current_init_completion_with_limits(
+        app_root,
+        expected_policy_generation_digest,
+        signer,
+        operator,
+        limits,
+    )
+}
+
+/// The offline limits the completion now on disk records, for the reseal that
+/// follows it. The record is read, not verified: the change that makes a
+/// reseal necessary has often already voided it. Whoever can rewrite it can
+/// rewrite the grants beside it, so this adds no authority; the limits are
+/// still validated.
+pub(crate) fn carried_offline_limits(
+    app_root: &Path,
+) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
+    let path = init_completion_path(app_root);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("inspect {}", path.display())),
+        Ok(_) => {}
+    }
+    let bytes = lillux::read_regular_file_bounded_no_follow(&path, INIT_COMPLETION_MAX_BYTES)
+        .context("read the previous init completion's limits")?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).context("previous init completion is not JSON")?;
+    let Some(limits) = value.pointer("/body/offline_limits") else {
+        return Ok(None);
+    };
+    let limits: ryeos_node_runtime::offline_limits::OfflineLimits =
+        serde_json::from_value(limits.clone()).context("previous offline limits do not parse")?;
+    limits.validate()?;
+    Ok(Some(limits))
+}
+
+/// [`seal_current_init_completion`] recording `offline_limits` instead of the
+/// previous completion's.
+pub(crate) fn seal_current_init_completion_with_limits(
+    app_root: &Path,
+    expected_policy_generation_digest: Option<&str>,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    operator: Option<&str>,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
@@ -2501,6 +2571,7 @@ pub(crate) fn seal_current_init_completion(
         &vault_fingerprint,
         generation.digest(),
         &capacity_account,
+        offline_limits,
     )
 }
 
@@ -2804,6 +2875,7 @@ fn verify_init_completion_checking_capacity(
         completion_digest: lillux::sha256_hex(&bytes),
         bundles_verified: registrations.len(),
         capacity_account: document.body.capacity_account,
+        offline_limits: document.body.offline_limits,
     }))
 }
 
