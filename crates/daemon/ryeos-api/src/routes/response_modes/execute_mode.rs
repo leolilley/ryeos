@@ -717,7 +717,6 @@ pub fn resolve_execution_contract_with_posture(
     authorize_terminal_publication(
         policy,
         project_ctx.current_head_destination.as_ref(),
-        acting_principal,
         caller_scopes,
         caller_grant,
         project_ctx.snapshot_hash.as_deref(),
@@ -1172,7 +1171,6 @@ pub fn admission_signer_project(
 pub fn authorize_terminal_publication(
     policy: &ExecutionPolicy,
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
-    acting_principal: &str,
     caller_scopes: &[String],
     caller_grant: Option<&CallerGrant>,
     resolved_snapshot_hash: Option<&str>,

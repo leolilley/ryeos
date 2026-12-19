@@ -507,7 +507,6 @@ impl SchedulerContext for AppSchedulerContext {
                     ryeos_api::routes::response_modes::execute_mode::authorize_terminal_publication(
                         &execution.policy,
                         context.current_head_destination.as_ref(),
-                        execution.principal_id(),
                         &handler_context.scopes,
                         handler_context.caller_grant.as_ref(),
                         context.snapshot_hash.as_deref(),
