@@ -466,31 +466,29 @@ async fn read_only_thread_sources_replay_without_recording_service_threads() {
     );
 
     // A browser cookie is not a key: called outside the compiled dispatch,
-    // the core thread list reads it no thread, and a browser path is no
-    // parameter of it at all.
-    let node_rows = ryeos_app::state::test_support::call_service(
-        &ryeos_api::handlers::threads_list::DESCRIPTOR,
+    // the core thread list's gate finds no grant for its capability, with or
+    // without a browser path, so the cookie reads no thread through it.
+    for params in [
         serde_json::json!({ "limit": 100, "sort": "watch" }),
-        ctx.clone(),
-        state.clone(),
-    )
-    .await
-    .expect("a cookie reads an empty thread list");
-    assert_eq!(node_rows["rows"], serde_json::json!([]));
-
-    let project_rows = ryeos_app::state::test_support::call_service(
-        &ryeos_api::handlers::threads_list::DESCRIPTOR,
         serde_json::json!({
             "project_path": state.config.app_root,
             "limit": 100,
             "sort": "watch"
         }),
-        ctx.clone(),
-        state.clone(),
-    )
-    .await
-    .expect_err("a browser path is not a thread list parameter");
-    assert!(format!("{project_rows:#}").contains("project_path"));
+    ] {
+        let refused = ryeos_app::state::test_support::call_service(
+            &ryeos_api::handlers::threads_list::DESCRIPTOR,
+            params,
+            ctx.clone(),
+            state.clone(),
+        )
+        .await
+        .expect_err("a cookie holds no thread-list capability");
+        assert!(
+            format!("{refused:#}").contains("ryeos.execute.service.threads/list"),
+            "{refused:#}"
+        );
+    }
 
     let listed = ryeos_app::state::test_support::call_service(
         &ryeos_ui::handlers::ui_invocations_dispatch::DESCRIPTOR,
