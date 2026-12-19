@@ -1510,7 +1510,7 @@ fn find_received_acceptance(
     );
     matching
         .pop()
-        .context("the qualified product was not received from this origin by this operator")
+        .ok_or_else(|| ryeos_state::caller_refusal::QUALIFIED_PRODUCT_NOT_RECEIVED.into_error())
 }
 
 fn acceptance_byte_limit(limits: ObjectClosureLimits) -> u64 {

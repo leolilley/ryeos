@@ -85,8 +85,54 @@ pub const PROJECT_SCHEDULES_NEED_SCHEDULER: CallerRefusal = CallerRefusal {
     message: "this project declares schedules but the selected composition has no scheduler service",
 };
 
+/// A remote qualification testimony names a product this node never received
+/// from that origin.
+pub const QUALIFIED_PRODUCT_NOT_RECEIVED: CallerRefusal = CallerRefusal {
+    code: "qualified_product_not_received",
+    class: RefusalClass::Conflict,
+    message: "the qualified product was not received from this origin by this operator",
+};
+
+/// A testimony's attestation hash is not the hash of the attestation it
+/// embeds.
+pub const QUALIFICATION_ATTESTATION_HASH_MISMATCH: CallerRefusal = CallerRefusal {
+    code: "qualification_attestation_hash_mismatch",
+    class: RefusalClass::Caller,
+    message: "remote qualification attestation hash differs from the embedded attestation",
+};
+
+/// An attestation offered as product qualification testimony is not one.
+pub const ATTESTATION_NOT_PRODUCT_QUALIFICATION: CallerRefusal = CallerRefusal {
+    code: "attestation_not_product_qualification",
+    class: RefusalClass::Caller,
+    message: "attestation is not product qualification testimony",
+};
+
+/// An attestation offered as activated-content qualification testimony is not
+/// one.
+pub const ATTESTATION_NOT_CONTENT_QUALIFICATION: CallerRefusal = CallerRefusal {
+    code: "attestation_not_content_qualification",
+    class: RefusalClass::Caller,
+    message: "attestation is not activated-content qualification testimony",
+};
+
+/// A large-object chunk arrives at an offset the staged file does not reach.
+pub const LARGE_OBJECT_CHUNK_OUT_OF_ORDER: CallerRefusal = CallerRefusal {
+    code: "large_object_chunk_out_of_order",
+    class: RefusalClass::Conflict,
+    message: "large-object chunk is out of order",
+};
+
 /// Every declared refusal.
-pub const ALL: &[CallerRefusal] = &[VAULT_STORE_REFUSED, PROJECT_SCHEDULES_NEED_SCHEDULER];
+pub const ALL: &[CallerRefusal] = &[
+    VAULT_STORE_REFUSED,
+    PROJECT_SCHEDULES_NEED_SCHEDULER,
+    QUALIFIED_PRODUCT_NOT_RECEIVED,
+    QUALIFICATION_ATTESTATION_HASH_MISMATCH,
+    ATTESTATION_NOT_PRODUCT_QUALIFICATION,
+    ATTESTATION_NOT_CONTENT_QUALIFICATION,
+    LARGE_OBJECT_CHUNK_OUT_OF_ORDER,
+];
 
 #[cfg(test)]
 mod tests {

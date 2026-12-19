@@ -1069,8 +1069,18 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        &format!("large-object chunk is out of order: expected offset 0, got {out_of_order}"),
+        "large-object chunk is out of order",
         "chunk past the staged length",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_out_of_order",
+        "chunk past the staged length: its code",
+    );
+    assert!(
+        !text.contains(&format!("got {out_of_order}")),
+        "the offsets belong in the node log, not the answer: {text}"
     );
 
     // A manifest the stage does not protect is refused.
