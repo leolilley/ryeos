@@ -229,7 +229,17 @@ impl RuntimeProjectSnapshotService {
                 {
                     std::thread::sleep(std::time::Duration::from_millis(delay));
                 }
-                create(&ctx, params.message, params.allow_empty)
+                let created = create(&ctx, params.message, params.allow_empty);
+                // The caller may have stopped waiting; its answer then goes
+                // nowhere, so a failed write is recorded here.
+                if let Err(error) = &created {
+                    tracing::warn!(
+                        thread_id = %request.thread_id,
+                        error = %format!("{error:#}"),
+                        "project snapshot write failed"
+                    );
+                }
+                created
             }
             ProjectSnapshotOperation::Show => show(
                 &ctx,
