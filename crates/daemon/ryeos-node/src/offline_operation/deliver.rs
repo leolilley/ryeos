@@ -741,7 +741,7 @@ mod tests {
         reconcile_authorized_key_toml_scopes(
             &authorized_keys_dir(fx.path()),
             &fingerprint(&key),
-            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "local wildcard",
                 &["*".to_owned()],
