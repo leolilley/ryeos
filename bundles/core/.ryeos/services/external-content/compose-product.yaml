@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:e4377d7aeb0aa352ec3aa35cb6a747ed905e5ca01a75eba5ef6d8500ed2179db:1WpwNOvpijK8UV9DR7I/BT9BY62BguNes7sBDfDLiCnRXMIjpo5XkAJhOUTimqMO4wl/JJsKu6Hrc3Be8Q1eCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:e4377d7aeb0aa352ec3aa35cb6a747ed905e5ca01a75eba5ef6d8500ed2179db:ed25519.mLE4IPr4v8+W/jBkaMKRt55bw+jEyAas+7yLuVq7rQokHng91aDY+pWbPpJPC8ufPJkTDsXmJTfZHakXJcuWCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.compose-product
 owner:

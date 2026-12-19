@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:9e5934ecf9e533019b4bdcd9e65d270ad8aa3aabe20d1fe4df28d67088c19418:817WQFOFP9xXTCdn0/Ux38PKD1wzGCjLfg4QepspoEd7mLznp3zKcmx7HlG1GDuwuladwsP5pcpMySnvD+G2Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:46Z:9e5934ecf9e533019b4bdcd9e65d270ad8aa3aabe20d1fe4df28d67088c19418:ed25519.tPh7PmokWozuAJ87CiFFbOzLt8bhOTnigbvV+UprAqJFqBk+sZTcICJwUha8Oc7G1+EnX8H1+n1tTMEIlexCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: identity.revoke-delegation
 owner:

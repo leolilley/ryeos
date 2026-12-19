@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T03:52:57Z:ed3f1d0cbb982acb81c3e382c013e27ee8aa20d573741ed8c7b3ec164647613f:+ushW5qgm6KTO8xaCuefyec75TIv7BTtnQI+2K1AoMfsYxBOGKEqv7IhklZ8IB8Id88vP+xIxSiOFQDPaPXcAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:ed3f1d0cbb982acb81c3e382c013e27ee8aa20d573741ed8c7b3ec164647613f:ed25519.7gFpX+KETXGiiScjWR0CK3OS8Vib48xcFJe9D6E0jjFGN7qNC9LcJ+FOtCeAhXMISbhDDIbRa0pfSyuxTpt4Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/kinds
 tags: [kind, picture, ui]

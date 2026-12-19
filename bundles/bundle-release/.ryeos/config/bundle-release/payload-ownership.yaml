@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-14T15:52:43Z:e492dafb0b5306611ffd36cbb9a760314a2f7c0743f11bf26b580514e9650908:bMAaJU0sIcvqf28GhHMGnUq4P+IPSsD2GMvgfCzq0V5poX5/44f9BYD91EelUB6A9jq/bH6R0PswsqkPEzsRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:e492dafb0b5306611ffd36cbb9a760314a2f7c0743f11bf26b580514e9650908:ed25519.okDE+N8hdKiaxLnLX5U7CRBpQr6bU+pd3/b8etM4uP6NoPJ8AqFosyQL5tCDlh6t51hlbLrdb7X2Os3w9U8UCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "2.0.0"
 description: Exact publisher-authored ownership of native payloads, Cargo feature compositions and daemon-linked host features by RyeOS bundle.

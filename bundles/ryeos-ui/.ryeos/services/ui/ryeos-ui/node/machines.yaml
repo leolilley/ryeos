@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-14T16:26:16Z:d0b2b9acb9a7c328e35522a6bda1d7d6891e97cee019f15ff5a566fd2fbbe84f:9e2M1bWTkLDApwcg5H9H4m3CMuVbWYwWtPohUiMHr6WIq9Gq1jxRqvIU6vZudvgvJtsb/8fjAn/J5Ne58V7mBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:d0b2b9acb9a7c328e35522a6bda1d7d6891e97cee019f15ff5a566fd2fbbe84f:ed25519.sVo7uU+x1KRT1zVbu3Fq0JtASArFzzT0dxHZ+Yg50QmlXz1TTw917XLUOCL/Yq9NWCHLZofwP12NVHKFW5I8CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: ryeos-ui/node/machines
 version: "1.0.0"

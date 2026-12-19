@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-05T03:05:23Z:7ff6fa1a56d9c976e75736224f421e80157c932ec2cc6eafd3ab8db971bdeb56:kr9WeXLbCEJc7vGKqLPqRWQiA9CO2NQ8aOqEZprF8qWiN1ZyHDrIE+lyuP6qwIyz3c/IPUkZt6SfbYy43RcOAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:7ff6fa1a56d9c976e75736224f421e80157c932ec2cc6eafd3ab8db971bdeb56:ed25519.GYHbH9Re6/P8B9H7yeelSndqsrvxj93bsSfy93uBnvMnoVZLfnJDwhuNQ7qSO0W0BdcccTDEgsHe73ucfAyiBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Initialise a throwaway node from a worktree's bundles and check it admits them.
 
 External development host tool; it grants no RyeOS authority and spends

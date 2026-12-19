@@ -449,6 +449,8 @@ fn already_signed_for_body(
     let verifying_key = signing_key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,

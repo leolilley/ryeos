@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T23:08:07Z:c9ec2f8c81871e4510d6409de11a7f328baf34fcc1acec8ef3960a17e9e93847:5x/cemrOqA9uOWCzYZnLi5h7qM0hfAgBtt/9soQXlEndWNpfqS3QrR5SHRYKleQgPeX3+vXyx+xcZZQjv/FSBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:56Z:c9ec2f8c81871e4510d6409de11a7f328baf34fcc1acec8ef3960a17e9e93847:ed25519.hanKT4MSdoQVrJ3Y8En7Y3GAGMLHdXkywFYiTKOz+yGYot247C2mtkPIRo+4DK2Sl5Dp442kRe1oFroU5Q49Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Contract fixture only: a 0.6B CPU route that exercises the provider contract; it is not a usable model.
 category: "ryeos-runtime/model-providers"
 family: chat_completions

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T12:27:56Z:174ff9797a80cfc1d270ceba1eddcf0994d65188d9b2d796d232680dd341fa05:xdDKqIqbSGgcD1V6htZF7v3wo0dm2Zaj0ty3T4w3ak3uUxtBfKCezYj1I+j3ue73NCpfrLCJsFB9zyMfrnJiDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:22Z:174ff9797a80cfc1d270ceba1eddcf0994d65188d9b2d796d232680dd341fa05:ed25519.Piohdelehgnwyjy9HRnyGgL84TQqvG/JTa+FiZl1MXA590KsNNZ84yFPjUuGqc++KUWDtfyeVbXrG1qxzbjaBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # placeholder
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
