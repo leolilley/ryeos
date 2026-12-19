@@ -7216,10 +7216,6 @@ impl Runner {
                         return Ok(Self::attach_warnings(runtime_result, &mut warnings));
                     }
 
-                    // The continuation is durable: the successor thread exists
-                    // and this thread is settled `continued`.
-                    block_at_directive_recovery_test_cut(&self.callback, "continuation_requested")
-                        .await;
                     guard.finalized = true;
                     return Ok(Self::attach_warnings(runtime_result, &mut warnings));
                 }

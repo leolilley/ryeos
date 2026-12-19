@@ -435,11 +435,13 @@ async fn a_continuation_committed_before_its_first_request_resumes_once() {
 }
 
 /// A continuation the predecessor requested and the daemon recorded resumes
-/// once: the daemon is killed in the predecessor right after the request
-/// returned, and after the restart the chain holds one successor for each
+/// once: the daemon records the continuation and is killed at its own
+/// boundary where the successor launch is admitted and has not begun, and after
+/// the restart the chain holds one successor for each
 /// continued predecessor and completes.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_continuation_requested_then_the_daemon_lost_resumes_once() {
+async fn a_continuation_requested_then_the_daemon_killed_before_the_successor_launch_resumes_once()
+{
     let script = "steps:\n  - repeat: 40\n    tool_calls:\n      - { id: \"call_{n}\", name: bulk_bulk, arguments: {} }\n  - repeat: 5\n    text: done\n";
     let mut rig = start_rig(
         script,
@@ -448,7 +450,7 @@ async fn a_continuation_requested_then_the_daemon_lost_resumes_once() {
             header_extra: CONTINUING,
             continuation_yaml: Some("category: \"ryeos-runtime\"\n".to_string()),
             limits: Some((300, 300)),
-            phase_cut: Some("continuation_requested"),
+            phase_cut: Some("successor_launch_started"),
             ..RigOptions::default()
         },
     )
