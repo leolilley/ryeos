@@ -26,7 +26,7 @@ pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<St
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
-    if context.has_seat_reader() || !context.gate_reaches_every_owner() {
+    if !context.reaches_every_owner() {
         return Err(crate::handler_error::typed_refusal(
             "scope_any_required",
             403,

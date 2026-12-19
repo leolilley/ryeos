@@ -579,6 +579,15 @@ impl HandlerContext {
         })
     }
 
+    /// Whether this call reaches what every owner holds, and what no
+    /// identity owns: the gate admitted it at scope any for every capability
+    /// it required, and it is not a browser seat's call (the capability names
+    /// a seat was minted with carry no owner scope). The one answer a handler
+    /// asks before it acts beyond the caller's own records.
+    pub fn reaches_every_owner(&self) -> bool {
+        !self.has_seat_reader() && self.gate_reaches_every_owner()
+    }
+
     pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
         ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
     }
