@@ -7581,6 +7581,103 @@ mod tests {
         )
     }
 
+    /// The operator's key on a freshly initialised node and what it asks to
+    /// pass on, judged the offline way.
+    fn offline_pass_on(
+        state: &Path,
+        names: &[&str],
+    ) -> Result<
+        Vec<ryeos_node_runtime::condition::Condition>,
+        ryeos_node_runtime::offline_admission::OfflineRefusal,
+    > {
+        let operator = lillux::crypto::load_signing_key(
+            &ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &state
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .unwrap();
+        ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+            state,
+            &ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).authorized_keys_dir(),
+            &node,
+            lillux::time::unix_secs_now(),
+            &compute_fingerprint(&operator.public_key()),
+            &names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    #[test]
+    fn an_offline_signer_passes_on_what_its_role_gives_and_no_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        // The operator holds its grantable names only through the full role.
+        let carried = offline_pass_on(&state, &["ryeos.execute.service.objects/get"])
+            .expect("a name the role gives is passed on");
+        // The role's custody rule rides on what is passed on.
+        assert!(
+            carried.iter().all(|condition| !matches!(
+                condition,
+                ryeos_node_runtime::condition::Condition::LocalSocket {}
+            )),
+            "{carried:?}"
+        );
+        // A name no entry of the signer gives is refused, live wording.
+        let refused = offline_pass_on(&state, &["unheld.capability/none"]);
+        assert!(
+            matches!(
+                refused,
+                Err(
+                    ryeos_node_runtime::offline_admission::OfflineRefusal::Refused {
+                        code: "issuer_not_holding",
+                        ..
+                    }
+                )
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn an_offline_signer_whose_role_cannot_be_read_holds_nothing_through_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let trust = ryeos_engine::trust::TrustStore::load_node_registry(&state).unwrap();
+        let registrations = ryeos_node_runtime::bundle_bootstrap::BundleBootstrapLoader {
+            app_root: &state,
+            trust_store: &trust,
+        }
+        .load_registrations()
+        .unwrap();
+        let core = registrations
+            .iter()
+            .find(|record| record.name == "core")
+            .expect("the core bundle is registered");
+        // The role item no longer verifies: its bytes changed after signing.
+        let role = core.path.join(".ryeos/node/roles/full.yaml");
+        let mut text = fs::read_to_string(&role).unwrap();
+        text.push_str("# tampered\n");
+        fs::write(&role, text).unwrap();
+        let refused = offline_pass_on(&state, &["ryeos.execute.service.objects/get"]);
+        let Err(ryeos_node_runtime::offline_admission::OfflineRefusal::Refused { code, detail }) =
+            refused
+        else {
+            panic!("a name held only through an unreadable role is refused: {refused:?}");
+        };
+        assert_eq!(code, "issuer_not_holding");
+        assert!(detail.contains("role_refusal"), "{detail}");
+    }
+
     #[test]
     fn a_node_with_a_broken_policy_still_accepts_the_policy_reset() {
         let tmp = tempfile::tempdir().unwrap();

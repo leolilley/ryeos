@@ -75,17 +75,6 @@ impl Engine {
         name: &str,
         node_fingerprint: &str,
     ) -> Result<RoleSource, RoleSourceRefusal> {
-        let unreadable = |reason: String| RoleSourceRefusal::Unreadable {
-            name: name.to_owned(),
-            reason,
-        };
-        let Some(schema) = self.kinds.get(ROLE_KIND) else {
-            return Err(RoleSourceRefusal::Unknown {
-                name: name.to_owned(),
-            });
-        };
-        let reference = CanonicalRef::parse(&format!("{ROLE_KIND}:{name}"))
-            .map_err(|error| unreadable(error.to_string()))?;
         // Roles live in the node's own space as well as in bundles, so the
         // node-config root is added the way launch-config lookup adds it.
         let roots = self
@@ -93,74 +82,97 @@ impl Engine {
                 None,
                 LogicalProject::Absent(LogicalProjectAbsence::Projectless),
             ))
-            .map_err(|error| unreadable(error.to_string()))?;
-        let resolved = match crate::item_resolution::resolve_item_full(&roots, schema, &reference) {
-            Ok(resolved) => resolved,
-            Err(crate::error::EngineError::ItemNotFound { .. }) => {
-                return Err(RoleSourceRefusal::Unknown {
-                    name: name.to_owned(),
-                });
-            }
-            Err(error) => return Err(unreadable(error.to_string())),
-        };
-        if let Some(other) = resolved.shadowed.first() {
-            return Err(RoleSourceRefusal::Ambiguous {
+            .map_err(|error| RoleSourceRefusal::Unreadable {
                 name: name.to_owned(),
-                first: resolved.winner_path.display().to_string(),
-                second: other.path.display().to_string(),
+                reason: error.to_string(),
+            })?;
+        read_role_in(
+            &self.kinds,
+            &roots,
+            &self.trust_store,
+            name,
+            node_fingerprint,
+        )
+    }
+}
+
+/// The one role reader: `name` resolved through `roots` (the node-config
+/// root and the installed bundles, no project), its signer judged against
+/// `trust_store`. The live engine and a stopped node both read through it.
+pub fn read_role_in(
+    kinds: &crate::kind_registry::KindRegistry,
+    roots: &crate::item_resolution::ResolutionRoots,
+    trust_store: &crate::trust::TrustStore,
+    name: &str,
+    node_fingerprint: &str,
+) -> Result<RoleSource, RoleSourceRefusal> {
+    let unreadable = |reason: String| RoleSourceRefusal::Unreadable {
+        name: name.to_owned(),
+        reason,
+    };
+    let Some(schema) = kinds.get(ROLE_KIND) else {
+        return Err(RoleSourceRefusal::Unknown {
+            name: name.to_owned(),
+        });
+    };
+    let reference = CanonicalRef::parse(&format!("{ROLE_KIND}:{name}"))
+        .map_err(|error| unreadable(error.to_string()))?;
+    let resolved = match crate::item_resolution::resolve_item_full(roots, schema, &reference) {
+        Ok(resolved) => resolved,
+        Err(crate::error::EngineError::ItemNotFound { .. }) => {
+            return Err(RoleSourceRefusal::Unknown {
+                name: name.to_owned(),
             });
         }
-        let file = resolved.winner_path.display().to_string();
-        let untrusted = |reason: String| RoleSourceRefusal::Untrusted {
+        Err(error) => return Err(unreadable(error.to_string())),
+    };
+    if let Some(other) = resolved.shadowed.first() {
+        return Err(RoleSourceRefusal::Ambiguous {
             name: name.to_owned(),
-            file: file.clone(),
-            reason,
-        };
-        let content = crate::item_resolution::read_item_source_no_follow(&resolved.winner_path)
-            .map_err(|error| unreadable(error.to_string()))?;
-        let envelope = schema
-            .spec_for(&resolved.matched_ext)
-            .map(|spec| spec.signature.clone())
-            .ok_or_else(|| unreadable(format!("no format for {}", resolved.matched_ext)))?;
-        let header = crate::item_resolution::parse_signature_header(&content, &envelope)
-            .ok_or_else(|| untrusted("it is not signed".to_owned()))?;
-        if resolved.winner_space == ItemSpace::Node && header.signer_fingerprint != node_fingerprint
-        {
-            return Err(untrusted(
-                "a role in the node's own space counts only when the node's key signed it"
-                    .to_owned(),
-            ));
-        }
-        let context = crate::trust::SignerContext::new(
-            resolved.winner_space,
-            ROLE_KIND,
-            roots.signer_project(),
-        );
-        let (class, _) = crate::trust::verify_item_signature(
-            &content,
-            &header,
-            &envelope,
-            &self.trust_store,
-            &context,
-        )
-        .map_err(|error| untrusted(error.to_string()))?;
-        if class != crate::contracts::TrustClass::Trusted {
-            return Err(untrusted(format!(
-                "its signer is {class:?} for kind role here"
-            )));
-        }
-        let body = lillux::signature::strip_signature_lines_with_envelope(
-            &content,
-            &envelope.prefix,
-            envelope.suffix.as_deref(),
-        );
-        let body = serde_yaml::from_str(&body).map_err(|error| unreadable(error.to_string()))?;
-        Ok(RoleSource {
-            path: resolved.winner_path,
-            space: resolved.winner_space,
-            body,
-        })
+            first: resolved.winner_path.display().to_string(),
+            second: other.path.display().to_string(),
+        });
     }
+    let file = resolved.winner_path.display().to_string();
+    let untrusted = |reason: String| RoleSourceRefusal::Untrusted {
+        name: name.to_owned(),
+        file: file.clone(),
+        reason,
+    };
+    let content = crate::item_resolution::read_item_source_no_follow(&resolved.winner_path)
+        .map_err(|error| unreadable(error.to_string()))?;
+    let envelope = schema
+        .spec_for(&resolved.matched_ext)
+        .map(|spec| spec.signature.clone())
+        .ok_or_else(|| unreadable(format!("no format for {}", resolved.matched_ext)))?;
+    let header = crate::item_resolution::parse_signature_header(&content, &envelope)
+        .ok_or_else(|| untrusted("it is not signed".to_owned()))?;
+    if resolved.winner_space == ItemSpace::Node && header.signer_fingerprint != node_fingerprint {
+        return Err(untrusted(
+            "a role in the node's own space counts only when the node's key signed it".to_owned(),
+        ));
+    }
+    let context =
+        crate::trust::SignerContext::new(resolved.winner_space, ROLE_KIND, roots.signer_project());
+    let (class, _) =
+        crate::trust::verify_item_signature(&content, &header, &envelope, trust_store, &context)
+            .map_err(|error| untrusted(error.to_string()))?;
+    if class != crate::contracts::TrustClass::Trusted {
+        return Err(untrusted(format!(
+            "its signer is {class:?} for kind role here"
+        )));
+    }
+    let body = lillux::signature::strip_signature_lines_with_envelope(
+        &content,
+        &envelope.prefix,
+        envelope.suffix.as_deref(),
+    );
+    let body = serde_yaml::from_str(&body).map_err(|error| unreadable(error.to_string()))?;
+    Ok(RoleSource {
+        path: resolved.winner_path,
+        space: resolved.winner_space,
+        body,
+    })
 }
 
 #[cfg(test)]
