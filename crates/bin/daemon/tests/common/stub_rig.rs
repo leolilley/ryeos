@@ -582,6 +582,8 @@ pub struct RigOptions<'a> {
     /// A script for a second stub, routed from the `CHILD_TIER` tier, so a
     /// child directive on that tier has its own model.
     pub child_script: Option<String>,
+    /// Environment values set on the daemon process, for test-support seams.
+    pub daemon_env: Vec<(String, String)>,
 }
 
 impl Default for RigOptions<'_> {
@@ -606,6 +608,7 @@ impl Default for RigOptions<'_> {
             directive_reasoning: None,
             long_service_window: false,
             child_script: None,
+            daemon_env: Vec::new(),
         }
     }
 }
@@ -692,6 +695,7 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
     let (phase_gate, mut phase_child) = make_phase_gate(opts.phase_cut)?;
     let phase_stage = opts.phase_cut;
     let long_service_window = opts.long_service_window;
+    let daemon_env = opts.daemon_env.clone();
     let spawn_cell: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let spawn_cell_tweak = spawn_cell.clone();
     let started_at = Instant::now();
@@ -733,6 +737,9 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
             cmd.env("RUST_LOG", filter);
         }
         configure_phase_child(phase_child.as_mut(), phase_stage, cmd);
+        for (name, value) in &daemon_env {
+            cmd.env(name, value);
+        }
         *spawn_cell_tweak.lock().expect("spawn cell") = Some(Instant::now());
     })
     .await?;
