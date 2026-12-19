@@ -216,6 +216,10 @@ pub struct When {
     /// `[path, [literal, ...]]`: the value at `path` equals one of the literals.
     #[serde(default)]
     pub one_of: Option<(String, Vec<Value>)>,
+    /// `[path, prefix]`: the value at `path` is text that begins with the
+    /// prefix.
+    #[serde(default)]
+    pub starts_with: Option<(String, String)>,
     /// Whether the event's thread is on the spine.
     #[serde(default)]
     pub on_spine: Option<bool>,

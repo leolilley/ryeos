@@ -22,7 +22,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::NodeIdentity;
 use ryeos_node_runtime::state_lock::{StateLock, default_lock_path};
@@ -219,7 +219,7 @@ impl ApplyReport {
 pub fn verify_ledger_with_key(
     app_root: &Path,
     node_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<u64> {
     let store = Store::for_app_root(app_root);
     let tip = crate::signed_chain::Chain::<SignedReceipt>::reader(
@@ -399,6 +399,8 @@ enum Verdict {
 }
 
 struct Candidate {
+    /// Arrived on this node's own machine, as recorded when it was queued.
+    arrived_local: bool,
     name: String,
     bytes: Vec<u8>,
     request: SignedRequest,
@@ -455,12 +457,13 @@ impl<'a> Applier<'a> {
         (self.clock)()
     }
 
-    fn envelope(&self, enforce_clock: bool) -> Envelope<'_> {
+    fn envelope(&self, enforce_clock: bool, arrived_local: bool) -> Envelope<'_> {
         Envelope {
             app_root: self.app_root,
             node: self.node,
             now: self.now(),
             enforce_clock,
+            arrived_local,
         }
     }
 
@@ -679,6 +682,7 @@ impl<'a> Applier<'a> {
                 }
             };
             let candidate = Candidate {
+                arrived_local: pending.arrived_local,
                 name: pending.inbox_name.clone(),
                 bytes,
                 digest: digest.clone(),
@@ -696,7 +700,10 @@ impl<'a> Applier<'a> {
                 self.refuse_candidate(&candidate, &refusal, run, true);
                 continue;
             };
-            match self.envelope(false).check(&candidate.request) {
+            match self
+                .envelope(false, candidate.arrived_local)
+                .check(&candidate.request)
+            {
                 Ok(()) => {}
                 Err(refusal) if refusal.retryable => {
                     match self.bump_once(&digest) {
@@ -882,6 +889,7 @@ impl<'a> Applier<'a> {
         match SignedRequest::parse(&bytes) {
             Ok(request) => match request.digest() {
                 Ok(digest) => Some(Candidate {
+                    arrived_local: self.store.arrived_local(name),
                     name: name.to_owned(),
                     digest,
                     bytes,
@@ -942,7 +950,7 @@ impl<'a> Applier<'a> {
     /// envelope, replay, then the ledger head.
     fn evaluate(&self, state: &LedgerState, candidate: &Candidate) -> Verdict {
         let request = &candidate.request;
-        if let Err(refusal) = self.envelope(true).check(request) {
+        if let Err(refusal) = self.envelope(true, candidate.arrived_local).check(request) {
             return if refusal.retryable {
                 Verdict::Retry(refusal)
             } else {
@@ -1165,6 +1173,7 @@ impl<'a> Applier<'a> {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: lillux::time::iso8601_now(),
+                arrived_local: candidate.arrived_local,
             },
         };
         if persists && let Err(error) = self.store.save_pending(&pending) {
@@ -1457,7 +1466,7 @@ pub struct LocalApplied {
 pub fn apply_local(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
 ) -> Result<LocalApplied> {
     apply_local_with_options(app_root, host, operator, draft, &ApplyOptions::default())
@@ -1466,7 +1475,7 @@ pub fn apply_local(
 pub fn apply_local_with_options(
     app_root: &Path,
     host: &dyn OfflineHost,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
     draft: LocalDraft,
     options: &ApplyOptions,
 ) -> Result<LocalApplied> {
@@ -1543,7 +1552,7 @@ pub fn apply_local_with_options(
         RequestBody {
             schema: REQUEST_SCHEMA.to_owned(),
             node_fingerprint: node.fingerprint().to_owned(),
-            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.verifying_key()),
+            signer_fingerprint: lillux::signature::compute_fingerprint(&operator.public_key()),
             signer_grant_digest: None,
             signer_origin_site_id: None,
             operation: draft.operation,
@@ -1558,6 +1567,8 @@ pub fn apply_local_with_options(
     )?;
     let digest = request.digest()?;
     let candidate = Candidate {
+        // A request this node's own command built and applies on this machine.
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes()?,
         digest,

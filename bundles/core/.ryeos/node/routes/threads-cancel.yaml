@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-19T05:40:59Z:31cbcee73ec88a9ddd5ec471b4026c06d6b6498a4b3dbe380d7602ecf50f7eee:XVracXahLixRXAw6oAGEi5eI+vZSOUjSGC2vVTd8YimBH0xT1ka4F+ZbxvM5wCd32x9Xc87Vj2hajdkcTvokBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:41Z:31cbcee73ec88a9ddd5ec471b4026c06d6b6498a4b3dbe380d7602ecf50f7eee:ed25519.jF2Yy2ja0Kb/YkxOnF5PsNyHTCKhU1vwdzzIKaa/yMPn6QctDuq0G2G4ff51w1CLmi27NnJ6kRCZLkCm+rAiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: threads/cancel
 path: /threads/{thread_id}/cancel
 methods:

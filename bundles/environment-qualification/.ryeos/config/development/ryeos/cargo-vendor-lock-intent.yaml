@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T09:28:45Z:2c90fe9eedc0f745fd7a1631c7dcd21c5937811143fa55dc4cfde4acc7a20777:+JznuOSaf9VdWgcso1h50edIhp9kfnYPImBIhv6FHn3ixbTyAUYQhMHTL4yERIxsEUORET1sB6RHqjhevWNPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:2c90fe9eedc0f745fd7a1631c7dcd21c5937811143fa55dc4cfde4acc7a20777:ed25519.l2HZ4uQ4co/qufIfMCxmXZm2MfHrIurBHFoFzSvP1EKIdMygAYFpFxBaA+kQfCGA9788M8xxBMYLNJVVJ3qGCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 name: cargo-vendor-lock-intent
 version: "1.0.0"

@@ -82,6 +82,12 @@ impl PersistentSessionPool {
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Writers outside the request lease: the paths read for this wait
+            // are the local-stream callbacks (keyed to an attempt and stream
+            // owner, not to an exclusive session) and the qualification
+            // attach check (read only); none writes what GC's retention,
+            // chain or pending reads can lose. A later writer outside the
+            // lease that does must join this wait.
             // A start admitted but not yet bound still owes its durable
             // binding publication, a write outside any request lease, and is
             // not in the exclusive map to be parked. Wait for those starts to

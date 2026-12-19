@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T19:45:36Z:4b996bf13da3b70912085c61cd79b2369ecf82ec98b485e864d41ba85bc32bb1:hzeNVrEJvdGP4nXrtocTYH/0LnzeoWonuR6X/jqjCIYPsW7LLygOA7SDoGyO0+OYV/hW6BcsaPjxKklLqTY4Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:39:52Z:4b996bf13da3b70912085c61cd79b2369ecf82ec98b485e864d41ba85bc32bb1:ed25519.nkT+Gz54MYJintlcvwkLbIBcuVr0ithlh6hZdywOwSIYfXnbLxY/XVWNjasAPa52sGQ0+1/HhEDqzi44mei5CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "show_fires"
 kind: service

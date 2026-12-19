@@ -633,7 +633,7 @@ fn testimony_expiry(qualification: &Attestation, now: &str) -> anyhow::Result<St
 pub fn accept_testimony_for_owner(
     state: &AppState,
     owner_principal: &str,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     testimony: Attestation,
     now: &str,
 ) -> anyhow::Result<TestimonyAcceptance> {
@@ -704,8 +704,8 @@ pub fn accept_testimony_for_owner(
         product_source,
         acceptance_policy_ref: verified.body.acceptance_policy_ref.clone(),
         acceptance_policy_digest: policy.digest()?,
-        attester_verifying_key: grant.key.to_bytes(),
-        origin_node_verifying_key: origin_node_key.to_bytes(),
+        attester_verifying_key: grant.key.raw_bytes().try_into().unwrap(),
+        origin_node_verifying_key: origin_node_key.raw_bytes().try_into().unwrap(),
         accepted_claims: accepted.claims.clone(),
         rederived: verified.lane().rederived(),
         asserted: verified.lane().asserted(),
@@ -722,7 +722,7 @@ pub fn accept_testimony_for_owner(
     )
     .sign(&signer)?;
 
-    let node_key = *state.identity.verifying_key();
+    let node_key = state.identity.verifying_key().clone();
     // A coordinate is accepted once. A testimony signed again for it, or the
     // same testimony under an edited policy, is refused here with the
     // incumbent named; re-qualification is the remedy, not a supersede.
@@ -1294,7 +1294,7 @@ pub(crate) fn verify_retained_remote_content_testimony_guarded(
 }
 
 struct AttesterGrant {
-    key: lillux::crypto::VerifyingKey,
+    key: lillux::crypto::PublicKey,
     origin_site_id: String,
 }
 
@@ -1330,7 +1330,7 @@ fn current_attester_grant(state: &AppState, principal: &str) -> anyhow::Result<A
 /// node-signed `remote_node` grant for the attester's site.
 fn require_current_origin_node_grant(
     state: &AppState,
-    origin_node_key: &lillux::crypto::VerifyingKey,
+    origin_node_key: &lillux::crypto::PublicKey,
     origin_site_id: &str,
 ) -> anyhow::Result<()> {
     let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
@@ -1457,7 +1457,7 @@ fn find_received_acceptance(
     limits: ObjectClosureLimits,
     owner_principal: &str,
     witness_hash: &str,
-    origin_key: &lillux::crypto::VerifyingKey,
+    origin_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<String> {
     authority.ensure_guard(guard)?;
     let namespace = format!("admissions/{RECEIVED_PRODUCT_POLICY}");
@@ -1489,7 +1489,7 @@ fn find_received_acceptance(
         ) else {
             continue;
         };
-        if received.origin_verifying_key != origin_key.to_bytes() {
+        if received.origin_verifying_key != origin_key.raw_bytes() {
             continue;
         }
         let Ok(admission_value) =
@@ -1548,7 +1548,7 @@ struct LoadedAcceptance {
 /// re-verify the testimony it retains with its retained keys.
 fn verify_acceptance_attestation(
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> anyhow::Result<LoadedAcceptance> {
     attestation.verify_with_key(node_key)?;
     ensure!(
@@ -1638,26 +1638,25 @@ mod tests {
     };
     use std::sync::Arc;
 
-    struct KeySigner(lillux::crypto::SigningKey, String);
+    struct KeySigner(lillux::crypto::Ed25519SigningKey, String);
 
     impl KeySigner {
         fn new(seed: u8) -> Self {
-            let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-            let fingerprint = lillux::crypto::fingerprint(&key.verifying_key());
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+            let fingerprint = lillux::crypto::fingerprint(&key.public_key());
             Self(key, fingerprint)
         }
     }
 
     impl Signer for KeySigner {
         fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-            use lillux::crypto::Signer as _;
-            self.0.sign(bytes).to_bytes().to_vec()
+            self.0.sign(bytes).as_bytes().to_vec()
         }
         fn fingerprint(&self) -> &str {
             &self.1
         }
-        fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-            self.0.verifying_key()
+        fn verifying_key(&self) -> lillux::crypto::PublicKey {
+            self.0.public_key()
         }
     }
 
@@ -1719,8 +1718,8 @@ mod tests {
             }),
             acceptance_policy_ref: ACCEPTANCE_REF.into(),
             acceptance_policy_digest: "b".repeat(64),
-            attester_verifying_key: attester.verifying_key().to_bytes(),
-            origin_node_verifying_key: origin_node.verifying_key().to_bytes(),
+            attester_verifying_key: attester.verifying_key().raw_bytes().try_into().unwrap(),
+            origin_node_verifying_key: origin_node.verifying_key().raw_bytes().try_into().unwrap(),
             accepted_claims: body.asserted_claims.clone(),
             rederived: QualificationLane::Product.rederived(),
             asserted: QualificationLane::Product.asserted(),

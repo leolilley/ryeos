@@ -8,6 +8,8 @@ pub mod descriptor_budget;
 pub mod digest;
 pub mod environment;
 pub mod exec;
+#[cfg(unix)]
+pub mod fatal_signal;
 pub mod guest_account;
 pub mod host_floor;
 pub mod host_service;

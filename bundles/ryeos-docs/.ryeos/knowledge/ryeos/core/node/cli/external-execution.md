@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:d7f47a8d8d684ba5ac4f0e13888f1deb99f4a396e1ef1c21198669b3708bae8f:0beubxWZ64/sPd8iR69bER0D3bd+lA+CsRjHmCGR99VIQWMHhekvgwpUzeViB1qkIO/XMQU/9Y3YLUG/F+XtBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:d7f47a8d8d684ba5ac4f0e13888f1deb99f4a396e1ef1c21198669b3708bae8f:ed25519.n62n9ZBv0fJIB3zmHiwpugGt6Sg1PBxgrD71IPbMJ0VTQroZe+HQGDd4hFDWj2TLfK8UsyvAaKJFaiX+98yQAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, external-execution]

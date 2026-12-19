@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:bafa51a0feaba6e8a173a74d462ae8ea4cb3608438b90b4867b251bde43dd12f:JuHCLALid90X9vr5hu0wRKMGXU8UbvsvBU29XeScjY8tQZ8Ly1aPEsHjI7LPaLA6dlcjSCcdGDbXKKiLpjIcDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:bafa51a0feaba6e8a173a74d462ae8ea4cb3608438b90b4867b251bde43dd12f:ed25519.l4Jyx/JNbksEY7Fzu5tuOlX7CPEoxc5ZCb71S6GUQ5M1mc2fyGmDRxMBRbzHjUXJaafh46wM/cqXCFCb4JIIDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: data-driven-provider-lifecycle

@@ -19,12 +19,12 @@ use common::fast_fixture::{
     write_authorized_key_signed_by,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::{Signer, SigningKey};
+use lillux::crypto::Ed25519SigningKey;
 
 fn plant_mock_provider(
     user_space: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -55,7 +55,7 @@ pricing:
     Ok(())
 }
 
-fn plant_model_routing(user_space: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(user_space: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = user_space.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -73,7 +73,7 @@ fn plant_directive(
     user_space: &Path,
     rel_path: &str,
     body_text: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let path = user_space.join(format!(".ryeos/directives/{rel_path}.md"));
     let dir_relative = Path::new(rel_path)
@@ -107,13 +107,13 @@ model:
 }
 
 fn build_ryeos_signed_auth_headers(
-    sk: &SigningKey,
+    sk: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: &[u8],
     audience: &str,
 ) -> Vec<(String, String)> {
-    let fp = lillux::signature::compute_fingerprint(&sk.verifying_key());
+    let fp = lillux::signature::compute_fingerprint(&sk.public_key());
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -132,8 +132,8 @@ fn build_ryeos_signed_auth_headers(
         audience,
     );
     let content_hash = lillux::cas::sha256_hex(string_to_sign.as_bytes());
-    let sig: lillux::crypto::Signature = sk.sign(content_hash.as_bytes());
-    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+    let sig = sk.sign(content_hash.as_bytes());
+    let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.as_bytes());
 
     vec![
         ("x-ryeos-key-id".into(), format!("fp:{fp}")),
@@ -221,12 +221,12 @@ async fn read_until_terminal(mut resp: reqwest::Response, deadline: Duration) ->
 }
 
 async fn boot_and_run_directive_with_extra_keys(
-    extra_keys: &[SigningKey],
+    extra_keys: &[Ed25519SigningKey],
 ) -> (
     // The mock and project come first so they outlive the harness's teardown.
     Box<dyn std::any::Any>,
     DaemonHarness,
-    SigningKey,
+    Ed25519SigningKey,
     String,
     String,
 ) {
@@ -236,7 +236,7 @@ async fn boot_and_run_directive_with_extra_keys(
     ])
     .await;
     let mock_url = mock.base_url.clone();
-    let extra_key_bytes: Vec<[u8; 32]> = extra_keys.iter().map(|sk| sk.to_bytes()).collect();
+    let extra_signing_keys: Vec<Ed25519SigningKey> = extra_keys.to_vec();
 
     let plant =
         move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
@@ -248,9 +248,8 @@ async fn boot_and_run_directive_with_extra_keys(
                 |bundle_root| plant_mock_provider(bundle_root, &mock_url, &fixture.publisher),
             )?;
             write_authorized_key_signed_by(state_path, &fixture.user, &fixture.node)?;
-            for bytes in &extra_key_bytes {
-                let extra = SigningKey::from_bytes(bytes);
-                write_authorized_key_signed_by(state_path, &extra, &fixture.node)?;
+            for extra in &extra_signing_keys {
+                write_authorized_key_signed_by(state_path, extra, &fixture.node)?;
             }
             Ok(())
         };
@@ -350,7 +349,7 @@ async fn chain_tail_tails_root_chain_and_delivers_terminal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn chain_tail_returns_404_for_non_owner() {
-    let other_sk = SigningKey::generate(&mut rand::rngs::OsRng);
+    let other_sk = Ed25519SigningKey::generate();
     let (_keep, h, _user_sk, node_fp, thread_id) =
         boot_and_run_directive_with_extra_keys(std::slice::from_ref(&other_sk)).await;
 

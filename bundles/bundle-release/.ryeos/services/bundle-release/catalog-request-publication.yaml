@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:74d1205d2c49a4e3d2ab910f7c5a3ca5bdca516330208f59e52fc9a86c6f9b24:DLwMqIVlpDVaNfaQGkd0Y1Rr6vKXnbvY2WaF0OWX6hbuv8w1AFbc/botqClrXJfmxpXdsKmV0A9565MtivxvDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:74d1205d2c49a4e3d2ab910f7c5a3ca5bdca516330208f59e52fc9a86c6f9b24:ed25519.FgPMmZzl5ITs875gfRh/0TgMYKb6KDcrMiDimYwvqoYB+mvlApCQSbGcLpwZkfoUIwIjKhddZ2fulJNd0On5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: catalog-request-publication
 version: "1.0.0"

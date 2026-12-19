@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T05:16:24Z:b6d48694c8b6552cb0ec0478b956133933ddb44340b511d8971f8cd710cb01ee:7Q48D0ECuvyOMrfIIeXAIHfGSXnbU78BBM8W0yrV3fycwBmFhnhsffJYYpVj3mk+lEdg49ONfnTMSrFMFstVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:46Z:b6d48694c8b6552cb0ec0478b956133933ddb44340b511d8971f8cd710cb01ee:ed25519.lv6ZNn1MDZfENeRI/NFjlsvu/GYaeEL+/ujavBO/wB/KHEWg0fL0jzNjS9yqQacjv+g8x9VNEaj3z6eUcK56AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: identity.authorize-key

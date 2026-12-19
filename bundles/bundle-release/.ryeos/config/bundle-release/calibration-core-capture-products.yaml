@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-24T08:05:52Z:947f455454c543de55f118e163146052325ee2517c06f362d7f6a7113cca065e:eUKu2q+kYD8qpzXv5IJxMORHXFYtiYqIVQgFC7022Il3m9R+RN8ERGD1FLJYRXv/L+hiqwlww4R8L9JFWHAQBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:24Z:947f455454c543de55f118e163146052325ee2517c06f362d7f6a7113cca065e:ed25519.v5u3VrJ/BaExW6OG4pX7YC6syG3099rSMfHr9wXKs4HDe4VVVZgJcSZFhcs+SDOR5V+AjDWrsa5RsG8obG4HCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.0.0"
 description: Purpose-separated node-signed Core authority-calibration capture.

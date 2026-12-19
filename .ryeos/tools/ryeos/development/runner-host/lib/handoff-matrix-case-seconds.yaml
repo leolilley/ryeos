@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-01T08:42:23Z:d4ce6411d72051f3e7c4bf0eadba5cdbadae8bc0dfe3e3668422ef08eae98081:ZYWDLYTu+F5B6C9w5AJVBPbdyZg42a2cnqO2RePnK89Y6O7JHE1b5eUOTDJwk9D64u4xXcsEgAFBseTW3o7tCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:22Z:d4ce6411d72051f3e7c4bf0eadba5cdbadae8bc0dfe3e3668422ef08eae98081:ed25519.J6Fu/pPPmAvCHeWEgDhiAXmY8DGr9OR6TvPvhymIHOAjdAVj94481WqtpzK/X+R8J1p3TOhWkz5exweh5AB4CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured seconds of each handoff acceptance matrix case on a real-isolation
 # runner, read by handoff-matrix-shards.py plan to balance the shards: the mean
 # of two runs' report-job timings, ci.yml 46537921312 (456847d15) and

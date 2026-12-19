@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:cd076ea6b1fa0800e07d86420b03ea55df8338d4f51b9e982c4f997cd103881c:mSN7ac5U/IS6ZhdR89s2YyjZ27gUKtqmGN9iukyU/DbhPSHLhDq0lM0kOJe4Fv0rxwcMg0G0eg9jbndRH+xaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:cd076ea6b1fa0800e07d86420b03ea55df8338d4f51b9e982c4f997cd103881c:ed25519.284ec1nU/exLneG26UUl+inBhqkpINEw58bV/3Z3gG99TflZRM61uNs1vrfwP62xC/q6hUBXhDLjXl7ThO1QCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/node/capabilities/wording"]
 name: ryeos-ui/node/capabilities/wording

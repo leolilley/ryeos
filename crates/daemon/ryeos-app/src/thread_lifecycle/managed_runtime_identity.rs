@@ -242,7 +242,7 @@ pub fn resolve_current_managed_executor_identity(
                 engine
                     .node_trust_store
                     .get(fingerprint)
-                    .map(|signer| signer.verifying_key)
+                    .map(|signer| signer.verifying_key.clone())
             },
             TrustClass::TrustedBundle,
         )

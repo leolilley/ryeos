@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-20T23:17:59Z:f6215813d8835564684b7b96a83c04d9ba3eb462611e833f485daa2e4be1a92a:pT3WdDM3G+6IGy+Ei8wnaUTsQExr8+Ske2RPgKW/0v9DK5WArYPTcE22uQc2ousjjo7T8POtRZ+O258rMw+hBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:09Z:f6215813d8835564684b7b96a83c04d9ba3eb462611e833f485daa2e4be1a92a:ed25519.LEBxj9+NzBuWATO2clkqCVKrF357k2636cLXUFvGy2X5Dxgmr+kh+iF7aSu4iBBlTL/Ol0Zg8IPcnvj55dduCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The principal's durable work list sits at the left. Inspection is shared by
 # the changes and execution groups through the view-set-scoped selection
 # owner; the conversation keeps its independently explicit input route. No

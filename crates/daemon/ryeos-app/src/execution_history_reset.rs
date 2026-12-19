@@ -2122,7 +2122,7 @@ fn run_execution_history_reset_owned(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let head_trust = Arc::new(head_trust);
     // Capture all required State roots/trust/fences without opening SQLite.
@@ -3779,9 +3779,11 @@ mod tests {
                 &source,
             )
             .unwrap();
-        let trust =
-            ryeos_engine::trust::TrustStore::from_registry(*identity.verifying_key(), Vec::new())
-                .unwrap();
+        let trust = ryeos_engine::trust::TrustStore::from_registry(
+            identity.verifying_key().clone(),
+            Vec::new(),
+        )
+        .unwrap();
         // Validating the quota reads the process-wide native state, which a
         // concurrent host's install or teardown moves through windows that
         // refuse as an inherited process. Hold the serial for the publish;

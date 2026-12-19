@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 use serde_json::{Value, json};
 
@@ -22,7 +22,7 @@ use crate::offline_operation::host::BareHost;
 struct Fixture {
     root: tempfile::TempDir,
     node: NodeIdentity,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     store: Store,
 }
 
@@ -68,7 +68,7 @@ fn full_role_rule() -> ryeos_node_runtime::condition::Condition {
 
 /// The node's genesis naming the operator as its one first holder of the
 /// full role.
-fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
+fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &Ed25519SigningKey) {
     use ryeos_node_runtime::node_genesis::{
         GenesisHolder, GenesisNode, NODE_GENESIS_SCHEMA, NodeGenesis,
     };
@@ -97,20 +97,20 @@ fn write_operator_genesis(app_root: &Path, node: &NodeIdentity, operator: &Signi
 /// its genesis and its first grant name.
 fn operator_identity(
     app_root: &Path,
-    operator: &SigningKey,
+    operator: &Ed25519SigningKey,
 ) -> ryeos_state::principal_id::PrincipalId {
     ryeos_node_runtime::operator_identity::test_support::holder_identity(
         app_root,
-        &operator.verifying_key(),
+        &operator.public_key(),
     )
 }
 
-fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &SigningKey) {
+fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &Ed25519SigningKey) {
     let directory = authorized_keys_dir(app_root);
     std::fs::create_dir_all(&directory).unwrap();
     crate::init::genesis::write_genesis_grant(
         &directory,
-        &operator.verifying_key(),
+        &operator.public_key(),
         &crate::init::genesis::first_holder_content(
             &operator_identity(app_root, operator),
             "full",
@@ -125,8 +125,8 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &S
     .unwrap();
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn stamp(offset_secs: i64) -> String {
@@ -189,6 +189,16 @@ impl Fixture {
 
     fn drop_bytes(&self, bytes: &[u8]) -> String {
         let name = lillux::sha256_hex(bytes);
+        // A request that names no grant digest is a local signer's: the
+        // command wrote it into the inbox on this machine. A remote
+        // operator's request names the grant it was signed under and
+        // arrives over the network.
+        let remote = SignedRequest::parse(bytes)
+            .map(|request| request.body.signer_grant_digest.is_some())
+            .unwrap_or(false);
+        if !remote {
+            self.store.record_local_arrival(&name).unwrap();
+        }
         std::fs::write(self.store.inbox_dir().join(format!("{name}.json")), bytes).unwrap();
         name
     }
@@ -240,7 +250,7 @@ impl Fixture {
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
-    ) -> (SigningKey, String) {
+    ) -> (Ed25519SigningKey, String) {
         let key = lillux::crypto::generate_signing_key();
         let digest = self.write_grant(&key, scopes, site, wildcard);
         (key, digest)
@@ -248,7 +258,7 @@ impl Fixture {
 
     fn write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
@@ -260,9 +270,9 @@ impl Fixture {
         self.local_wildcard_grant_for(&lillux::crypto::generate_signing_key());
     }
 
-    fn local_wildcard_grant_for(&self, key: &SigningKey) {
+    fn local_wildcard_grant_for(&self, key: &Ed25519SigningKey) {
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         reconcile_authorized_key_toml_scopes(
             &authorized_keys_dir(self.path()),
             &fingerprint(key),
@@ -284,21 +294,39 @@ impl Fixture {
 
     fn try_write_grant(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         scopes: &[&str],
         site: &str,
         wildcard: WildcardPolicy,
     ) -> anyhow::Result<String> {
         let fp = fingerprint(key);
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
         let directory = authorized_keys_dir(self.path());
         reconcile_authorized_key_toml_scopes(
             &directory,
             &fp,
             &encoded,
-            &ryeos_node_runtime::identity::GrantContent::for_tests("remote operator", &scopes),
+            &{
+                // As genesis writes them: an operation that needs the machine
+                // is granted only for a request that arrived on it.
+                let mut content = ryeos_node_runtime::identity::GrantContent::for_tests(
+                    "remote operator",
+                    &scopes,
+                );
+                for capability in &mut content.capabilities {
+                    if super::super::table::operations()
+                        .iter()
+                        .any(|spec| spec.local_socket_only && spec.scope() == capability.name)
+                    {
+                        capability
+                            .conditions
+                            .push(ryeos_node_runtime::condition::Condition::LocalSocket {});
+                    }
+                }
+                content
+            },
             "2026-01-01T00:00:00Z",
             &ryeos_node_runtime::identity::GrantTerms::for_tests(),
             &self.node,
@@ -314,7 +342,7 @@ impl Fixture {
 
     fn remote_body(
         &self,
-        key: &SigningKey,
+        key: &Ed25519SigningKey,
         grant_digest: &str,
         site: &str,
         operation: &str,
@@ -640,7 +668,7 @@ fn a_remote_node_grant_may_not_sign() {
     let fx = fixture();
     let key = lillux::crypto::generate_signing_key();
     let fp = fingerprint(&key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
         &authorized_keys_dir(fx.path()),
         &fp,
@@ -713,7 +741,7 @@ fn only_the_local_operator_may_reset_authorization() {
     let body = fx.remote_body(&key, &grant, SITE, "node.reset.authorization");
     fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
 }
 
 // ── Time ─────────────────────────────────────────────────────────────────
@@ -912,11 +940,11 @@ fn a_changed_fact_refuses_the_request() {
 
 /// A `node.trust.pin` body for `key`, pinned to the node's present facts, and
 /// the trust document it names as its `signer` input.
-fn trust_pin_body(fx: &Fixture, key: &SigningKey) -> (RequestBody, Vec<u8>) {
+fn trust_pin_body(fx: &Fixture, key: &Ed25519SigningKey) -> (RequestBody, Vec<u8>) {
     let document = ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         ),
         fingerprint: fingerprint(key),
         owner: "stale-registry-test".to_owned(),
@@ -938,8 +966,8 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
     fx.node
         .write_public_identity(&ryeos_engine::trust::node_public_identity_path(fx.path()))
         .unwrap();
-    let first = SigningKey::generate(&mut rand::rngs::OsRng);
-    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let first = Ed25519SigningKey::generate();
+    let second = Ed25519SigningKey::generate();
     let before = fx.facts()[FACT_TRUST_REGISTRY].clone();
 
     let (body, document) = trust_pin_body(&fx, &first);
@@ -971,7 +999,7 @@ fn a_trust_request_pinned_to_an_older_registry_is_refused() {
 }
 
 /// An Operator-role signer holds no authority to create another: pinning an
-/// Operator signer is `local_signer_only`, so a key that is an active Operator
+/// Operator signer is `local_socket_only`, so a key that is an active Operator
 /// signer and holds a grant naming the pin scope is still refused, and the
 /// registry gains nothing.
 #[test]
@@ -982,7 +1010,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
         .unwrap();
     let scope = "ryeos.offline.node.trust.pin";
     let (signer, grant) = fx.remote_principal(&[scope], SITE, WildcardPolicy::Reject);
-    let operator_pin = |fx: &Fixture, key: &SigningKey| {
+    let operator_pin = |fx: &Fixture, key: &Ed25519SigningKey| {
         let (mut body, document) = trust_pin_body(fx, key);
         body.arguments = json!({ "role": "operator", "spaces": [], "kinds": [], "projects": [] });
         (body, document)
@@ -1004,7 +1032,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     );
 
     // That signer, signing under its own grant, cannot pin a second.
-    let second = SigningKey::generate(&mut rand::rngs::OsRng);
+    let second = Ed25519SigningKey::generate();
     let (mut body, document) = operator_pin(&fx, &second);
     body.signer_fingerprint = fingerprint(&signer);
     body.signer_grant_digest = Some(grant);
@@ -1012,7 +1040,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
     fx.drop_input(&document);
     fx.drop_request(&SignedRequest::sign(body, &signer).unwrap());
     fx.run();
-    assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+    assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
     let registry = ryeos_engine::trust::TrustStore::load_node_registry(fx.path()).unwrap();
     assert!(
         registry.signer(&fingerprint(&second)).is_none(),
@@ -1023,7 +1051,7 @@ fn an_operator_signer_cannot_pin_a_second_one() {
 // ── A stopped signer's grants ────────────────────────────────────────────
 
 /// Pin `key` in the trust registry through `node.trust.pin`.
-fn pin_signer(fx: &Fixture, key: &SigningKey) {
+fn pin_signer(fx: &Fixture, key: &Ed25519SigningKey) {
     let (body, document) = trust_pin_body(fx, key);
     fx.drop_input(&document);
     fx.drop_request(&fx.sign(body));
@@ -1031,9 +1059,9 @@ fn pin_signer(fx: &Fixture, key: &SigningKey) {
 }
 
 /// A grant for `key` recorded as granted by `granter` (a bare fingerprint).
-fn write_grant_granted_by(fx: &Fixture, key: &SigningKey, granter: &str) -> String {
+fn write_grant_granted_by(fx: &Fixture, key: &Ed25519SigningKey, granter: &str) -> String {
     let fp = fingerprint(key);
-    let encoded = base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+    let encoded = base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
     let directory = authorized_keys_dir(fx.path());
     reconcile_authorized_key_toml_scopes(
         &directory,
@@ -1423,6 +1451,7 @@ fn a_node_that_died_inside_a_handler_three_times_is_stuck() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     fx.store
@@ -1483,6 +1512,7 @@ fn a_node_that_died_after_the_effect_writes_the_receipt_without_rerunning_it() {
             result: Some(json!({ "done": true })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1517,6 +1547,7 @@ fn a_node_that_died_after_the_receipt_only_cleans_up() {
             result: Some(json!({})),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1545,6 +1576,7 @@ fn a_node_that_died_inside_the_handler_reruns_it_against_changed_facts() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1669,6 +1701,7 @@ fn the_receipt_is_in_the_ledger_before_the_grants_are_swapped() {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: true,
         })
         .unwrap();
     let report = fx.run();
@@ -1690,6 +1723,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
     let request = reset_request(&fx);
     let digest = request.digest().unwrap();
     let candidate = Candidate {
+        arrived_local: true,
         name: digest.clone(),
         bytes: request.to_bytes().unwrap(),
         digest,
@@ -1896,6 +1930,7 @@ fn pending_for(fx: &Fixture, request: SignedRequest, phase: Phase) -> Pending {
         result: Some(json!({ "done": true })),
         discarded_grant_digests: Vec::new(),
         started_at: "2026-10-28T00:00:00Z".to_owned(),
+        arrived_local: true,
     }
 }
 
@@ -2127,9 +2162,9 @@ fn an_unreadable_grant_leaves_a_signed_request_waiting_until_it_is_stuck() {
 
 // ── Hosted wiring: grants, remote pins and bundle replacement ────────────
 
-fn grant_arguments(key: &SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
+fn grant_arguments(key: &Ed25519SigningKey, scopes: &[&str], class: &str, merge: bool) -> Value {
     json!({
-        "public_key": base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+        "public_key": base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
         "scopes": scopes,
         "label": "origin node",
         "class": class,
@@ -2527,6 +2562,7 @@ fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
         node: &fx.node,
         now: lillux::time::unix_secs_now(),
         enforce_clock: false,
+        arrived_local: false,
     }
     .check(request)
 }
@@ -2586,15 +2622,15 @@ mod principal_pins {
 
     use super::*;
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
     /// A record rooted at `key(1)` that adds each of `added`, in order.
     fn record_adding(added: &[u8]) -> PrincipalRecord {
         let root = key(1);
-        let keys: Vec<SigningKey> = added.iter().map(|byte| key(*byte)).collect();
-        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = keys
+        let keys: Vec<Ed25519SigningKey> = added.iter().map(|byte| key(*byte)).collect();
+        let events: Vec<(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)> = keys
             .iter()
             .map(|subject| (PrincipalEventKind::AddKey, &root, subject))
             .collect();
@@ -2763,7 +2799,7 @@ mod principal_pins {
         assert_eq!(added[0]["subject"], format!("fp:{}", fingerprint(&k2)));
         assert_eq!(added[1]["kind"], "add_key");
         assert_eq!(added[1]["seq"], 3);
-        let state_of = |key: &SigningKey| {
+        let state_of = |key: &Ed25519SigningKey| {
             let fp = format!("fp:{}", fingerprint(key));
             result["keys"]
                 .as_array()
@@ -2863,7 +2899,7 @@ mod principal_pins {
     }
 
     #[test]
-    fn principal_pin_is_local_signer_only() {
+    fn principal_pin_needs_the_local_socket() {
         let fx = fixture();
         let record = record_adding(&[2]);
         let scope = "ryeos.offline.node.principal.pin";
@@ -2876,7 +2912,7 @@ mod principal_pins {
         fx.drop_input(&bytes);
         fx.drop_request(&SignedRequest::sign(body, &remote).unwrap());
         fx.run();
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert!(!principal_pins_dir(fx.path()).exists());
     }
 }
@@ -3116,7 +3152,7 @@ mod apply_staged {
         // The stage is gone and the registration set changed.
         assert!(
             area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
+                .list(&fx.node.signing_key().public_key())
                 .unwrap()
                 .is_empty()
         );
@@ -3149,9 +3185,7 @@ mod apply_staged {
         assert!(fx.inbox_names().is_empty());
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         // The stage stays, and now shows its refusal to an operator.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(
             listed[0].refusal.as_ref().map(|marker| marker.code),
@@ -3276,9 +3310,7 @@ mod apply_staged {
         assert_eq!(result["code"], "admission_refused");
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
         assert_eq!(
-            area(&fx)
-                .list(&fx.node.signing_key().verifying_key())
-                .unwrap()[0]
+            area(&fx).list(&fx.node.signing_key().public_key()).unwrap()[0]
                 .refusal
                 .as_ref()
                 .map(|marker| marker.code),
@@ -3386,7 +3418,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
     }
 
@@ -3529,7 +3561,7 @@ mod apply_staged {
 
     fn stages_left(fx: &Fixture) -> usize {
         area(fx)
-            .list(&fx.node.signing_key().verifying_key())
+            .list(&fx.node.signing_key().public_key())
             .unwrap()
             .len()
     }
@@ -3586,7 +3618,7 @@ mod apply_staged {
         fx.drop_request(&SignedRequest::sign(body, &key).unwrap());
         let host = StagingHost::new(Behaviour::Install);
         run_with(&fx, &host);
-        assert_eq!(fx.only_refusal(), RefusalReason::LocalSignerOnly);
+        assert_eq!(fx.only_refusal(), RefusalReason::ConditionUnmet);
         assert_eq!(host.calls.get(), 0);
         assert_eq!(stages_left(&fx), 2);
     }
@@ -3750,9 +3782,7 @@ mod apply_staged {
         assert_eq!(result["code"], "bundle_set_mismatch");
         assert_eq!(result["marker_written"], false);
         assert!(installed_bundle_names(fx.path()).unwrap().is_empty());
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 2);
         assert!(listed.iter().all(|stage| stage.refusal.is_none()));
     }
@@ -3813,9 +3843,7 @@ mod apply_staged {
             ["base".to_owned()]
         );
         // The applied stage is gone and the refused one stays.
-        let listed = area(&fx)
-            .list(&fx.node.signing_key().verifying_key())
-            .unwrap();
+        let listed = area(&fx).list(&fx.node.signing_key().public_key()).unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].record.bundle_name, "site");
     }
@@ -3882,6 +3910,7 @@ mod apply_staged {
                 result: None,
                 discarded_grant_digests: Vec::new(),
                 started_at: stamp(-10),
+                arrived_local: true,
             })
             .unwrap();
         let host = StagingHost::new(Behaviour::Install);

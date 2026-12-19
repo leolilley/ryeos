@@ -40,12 +40,12 @@ fn a_key_that_is_not_the_operator_opens_nothing() {
     // A key admitted by token, even holding every capability.
     let admitted = ryeos_api::test_support::admit_key(
         &state,
-        &lillux::crypto::SigningKey::from_bytes(&[0x51; 32]),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[0x51; 32]),
         &["*"],
     );
     // A grant the operator issued directly.
-    let key = lillux::crypto::SigningKey::from_bytes(&[0x52; 32]);
-    let fp = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[0x52; 32]);
+    let fp = lillux::signature::compute_fingerprint(&key.public_key());
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
@@ -54,7 +54,7 @@ fn a_key_that_is_not_the_operator_opens_nothing() {
         &fp,
         &base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD,
-            key.verifying_key().as_bytes(),
+            key.public_key().raw_bytes(),
         ),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "direct",
@@ -81,8 +81,8 @@ fn a_key_that_is_not_the_operator_opens_nothing() {
 #[test]
 fn a_device_key_the_record_adds_opens_nothing_and_an_active_signer_opens_any() {
     let (_tmp, _store, mut state) = test_state::build_test_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[55u8; 32]);
-    let retired = lillux::crypto::SigningKey::from_bytes(&[56u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[55u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[56u8; 32]);
     let signer_key = ryeos_api::test_support::add_operator_role_signer(
         &mut state,
         &signer,
@@ -93,7 +93,7 @@ fn a_device_key_the_record_adds_opens_nothing_and_an_active_signer_opens_any() {
         &retired,
         ryeos_engine::trust::SignerStatus::Retired,
     );
-    let added = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[54u8; 32]);
     let device = ryeos_api::test_support::add_key_to_operator_record(&mut state, &added);
 
     // A device key the record adds resolves to the operator's owner but is

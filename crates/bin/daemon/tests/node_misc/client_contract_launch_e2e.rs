@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::client_contract_e2e::signed;
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ fn json_of(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|error| panic!("not JSON ({error}): {text}"))
 }
 
-async fn start() -> (DaemonHarness, SigningKey, tempfile::TempDir) {
+async fn start() -> (DaemonHarness, Ed25519SigningKey, tempfile::TempDir) {
     let (h, fixture) = DaemonHarness::start_fast().await.expect("start a daemon");
     let operator = h.user_key.clone().expect("fast fixture operator key");
     let project = tempfile::tempdir().expect("project tempdir");
@@ -57,7 +57,7 @@ async fn start() -> (DaemonHarness, SigningKey, tempfile::TempDir) {
 /// raw answer's status and body.
 async fn accept(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     project: &std::path::Path,
     tool: &str,
     launch_id: &str,
@@ -80,14 +80,14 @@ async fn accept(
     (status, json_of(&text))
 }
 
-async fn thread_status(h: &DaemonHarness, key: &SigningKey, thread_id: &str) -> Value {
+async fn thread_status(h: &DaemonHarness, key: &Ed25519SigningKey, thread_id: &str) -> Value {
     let (_status, text) = signed(h, key, "GET", &format!("/threads/{thread_id}"), None).await;
     json_of(&text)
 }
 
 async fn wait_for_status(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     thread_id: &str,
     wanted: &[&str],
 ) -> Value {
@@ -207,7 +207,7 @@ async fn reconnect_resume_after_last_event_id() {
 /// of being opened, optionally resumed with `Last-Event-ID`.
 async fn frame_ids(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     chain: &str,
     after: Option<i64>,
 ) -> Vec<i64> {
