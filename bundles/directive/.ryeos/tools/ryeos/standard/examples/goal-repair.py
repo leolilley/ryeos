@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-28T16:39:11Z:03bb52856e45bde0c335edb5a37eb347f418e2c7085e00e1568dba20224ae933:vI6V00ThIV4o/hQ0Q78FI9vNBsnDPObkCfWoT1jjR6WpVatFTrhNuZ6d7c8rpZZwPyi+HoCBr8wrnMgKpssJBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:03bb52856e45bde0c335edb5a37eb347f418e2c7085e00e1568dba20224ae933:ed25519.dheLdFjwngAfm5GKiYz1R2iHKVUebQG4GBNT2q9gf3QQkf6+Q8Yno48/HGL0/DjX101IqncbUmYfsOeY0J2dDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/standard/examples
 #   version: "1.0.0"

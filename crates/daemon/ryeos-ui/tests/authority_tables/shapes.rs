@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{
     AuthorizedBy, AuthorizedKeySubject, GrantExpiry, GrantTerms, WildcardPolicy,
@@ -61,17 +61,17 @@ pub fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-pub fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+pub fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-pub fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+pub fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-pub fn public_b64(key: &SigningKey) -> String {
+pub fn public_b64(key: &Ed25519SigningKey) -> String {
     use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
@@ -88,20 +88,20 @@ pub fn terms(expires_at: GrantExpiry) -> GrantTerms {
 /// The keys of the planted shapes. The operator key is the node's own
 /// fixture operator.
 pub struct Keys {
-    pub operator: SigningKey,
-    pub exact: SigningKey,
-    pub none: SigningKey,
-    pub other: SigningKey,
-    pub second: SigningKey,
-    pub remote_principal: SigningKey,
-    pub remote_node: SigningKey,
-    pub class: SigningKey,
-    pub lapsed: SigningKey,
+    pub operator: Ed25519SigningKey,
+    pub exact: Ed25519SigningKey,
+    pub none: Ed25519SigningKey,
+    pub other: Ed25519SigningKey,
+    pub second: Ed25519SigningKey,
+    pub remote_principal: Ed25519SigningKey,
+    pub remote_node: Ed25519SigningKey,
+    pub class: Ed25519SigningKey,
+    pub lapsed: Ed25519SigningKey,
     /// A remote node of the origin site that forwards g06's requests.
-    pub forwarder: SigningKey,
+    pub forwarder: Ed25519SigningKey,
 }
 
-pub fn remove_grant(state: &AppState, key: &SigningKey) {
+pub fn remove_grant(state: &AppState, key: &Ed25519SigningKey) {
     let path = state
         .config
         .authorized_keys_dir
@@ -113,14 +113,19 @@ pub fn remove_grant(state: &AppState, key: &SigningKey) {
     }
 }
 
-pub fn local_grant(state: &AppState, key: &SigningKey, scopes: &[String], expiry: GrantExpiry) {
+pub fn local_grant(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    scopes: &[String],
+    expiry: GrantExpiry,
+) {
     let content = ryeos_node_runtime::identity::GrantContent::for_tests("answer-table", scopes);
     write_local_grant(state, key, &content, expiry);
 }
 
 /// The operator's full grant, held by the identity that owns the operator
 /// key, so what the operator passes on is judged against it.
-pub fn operator_grant(state: &AppState, key: &SigningKey) {
+pub fn operator_grant(state: &AppState, key: &Ed25519SigningKey) {
     let identity = state
         .engine
         .trust_store
@@ -140,7 +145,7 @@ pub fn operator_grant(state: &AppState, key: &SigningKey) {
 /// that identity.
 pub fn scoped_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     caps: &[String],
     scope: ryeos_node_runtime::identity::GrantScope,
 ) {
@@ -151,7 +156,7 @@ pub fn scoped_grant(
 /// only for the operator reads this one.
 pub fn scoped_grant_until(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     caps: &[String],
     scope: ryeos_node_runtime::identity::GrantScope,
     expiry: GrantExpiry,
@@ -173,6 +178,7 @@ pub fn scoped_grant_until(
                 scope: scope.clone(),
                 resources: None,
                 pass_on: false,
+                conditions: Vec::new(),
             })
             .collect(),
         conditions: Vec::new(),
@@ -182,7 +188,7 @@ pub fn scoped_grant_until(
 
 fn write_local_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     content: &ryeos_node_runtime::identity::GrantContent,
     expiry: GrantExpiry,
 ) {
@@ -201,7 +207,7 @@ fn write_local_grant(
 
 pub fn remote_grant(
     state: &AppState,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     scopes: &[String],
     subject: AuthorizedKeySubject<'_>,
 ) {
@@ -355,7 +361,7 @@ pub fn planted_node() -> Planted {
 }
 
 /// The shapes' signers in [`SHAPES`] order; g10 signs nothing.
-pub fn signers(keys: &Keys) -> [Option<&SigningKey>; 10] {
+pub fn signers(keys: &Keys) -> [Option<&Ed25519SigningKey>; 10] {
     [
         Some(&keys.operator),
         Some(&keys.exact),

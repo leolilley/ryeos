@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:857a3532c13e87cca92eb5934a9ec39dbdc5ba4b84c0b7ea539d83199ea01ee4:Vzlblt+EKGyYOBHDERTVyXNmX/sZsExjOrPu3EtePVtpA+Rgi6QPvIHwz2llR+VF5RP8Hb87R1GvxB8qGGYPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:857a3532c13e87cca92eb5934a9ec39dbdc5ba4b84c0b7ea539d83199ea01ee4:ed25519.jWux0nLS4mnwKsNCexzovGLQVG43nI9MrhTjh8CYhB+6LODh2u6CuHCOhflWUJTYBudg4NPHKJJSH1tL0IYSCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: release-execution
 version: "1.0.0"
 description: Purpose-owned captured output contract for the unsigned substrate Core seed.

@@ -26,7 +26,7 @@ use anyhow::{Context, Result, ensure};
 use common::DaemonHarness;
 use common::build_signed_headers_for_bytes;
 use common::fast_fixture::{FastFixture, write_authorized_key_with_scopes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const OBJECT_NOT_IN_SCOPE: &str = "object_not_in_scope";
@@ -42,14 +42,14 @@ const READER_SCOPES: &[&str] = &[
     "ryeos.execute.service.objects/get-any",
 ];
 
-fn reader_key() -> SigningKey {
-    SigningKey::from_bytes(&[91_u8; 32])
+fn reader_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[91_u8; 32])
 }
 
 /// POST as `key`, an authorized principal of the daemon.
 async fn post_as(
     harness: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     path: &str,
     body: Value,
 ) -> Result<(reqwest::StatusCode, Value)> {

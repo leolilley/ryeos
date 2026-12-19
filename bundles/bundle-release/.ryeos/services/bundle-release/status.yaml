@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:8cc088be30bf575e0fa5849522a0ef0cbb20e44840e2e6cd6add296f4bde71cc:JBP25VI8+n1wfJR5mf0Lnn68w+IWRo1UiIEut7+zXhxlkdZA6zFHHRH4Llpwp8dVx8OPKzd9cifbMJw+/Vs7BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:8cc088be30bf575e0fa5849522a0ef0cbb20e44840e2e6cd6add296f4bde71cc:ed25519.+4JHk+klZDts2ySHf7aDowRo1O/ETb3tOmGsCMrBgXwgzfhbcG8QJ7ly7dxww2Eq053c59rdPcSrJM2mq9aWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: status
 version: "1.0.0"

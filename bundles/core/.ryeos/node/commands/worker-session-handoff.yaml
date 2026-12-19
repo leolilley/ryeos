@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-26T15:16:44Z:0aa5a005f512af2e54fe8c6125905ca6716f930a8d8d6f8e924c1ab9093d4ee1:9YaqhBg5LlgWMBVivfhq+08Y+1r9a46HoieJ3LIbV7IrWjPJ2NAoR9lht0b834DtQ3mFBqVD2yVq4DjqSGtCBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:0aa5a005f512af2e54fe8c6125905ca6716f930a8d8d6f8e924c1ab9093d4ee1:ed25519.Iu1Lj2IlT7t5x9QIVfO+v3p4qRBTkS0XDNktLXg6v/J/JXOGFyFULMe3KyQRlofZKfo6y4rdJlTafOJLq2k+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, handoff]
 description: "Move one frozen portable worker session to a configured remote node"
 forms:

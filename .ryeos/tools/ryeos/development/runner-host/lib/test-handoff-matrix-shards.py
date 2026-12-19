@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-04T16:28:43Z:708b9d69ed8bbaf923349f139e80d3749e606efa02eabf1398792eb1037db136:j/VNPlbk6qX+oLZazzA80loUTYZn+/LH/k9HE7+kUMzkNAgc93AexZ0za9yXbjV9bEOfWjrXiaIFeAaC2MALAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:22Z:708b9d69ed8bbaf923349f139e80d3749e606efa02eabf1398792eb1037db136:ed25519.l8KUlXyzNJtzPzm7F3/oIZD+ng7dtgbGZ3IB58OqeJOVglwwGhHQJWdmoFn6hP47CqE0B31dEIJ/2XNL7UQaCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper test in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.

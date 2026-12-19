@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-17T00:19:46Z:f8b18f9e3cdfe96043b79b8d4518dd1007a580789ddf156584fee11acbbaca97:uJWxY2DoANQcbx+hPb8fbuG7SR9HJPzBPA1QbDUYeueWJ7CaO3GIUujxnsoewfAqyDvv5nwuY68xTuKjrC/GDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:56Z:f8b18f9e3cdfe96043b79b8d4518dd1007a580789ddf156584fee11acbbaca97:ed25519.1BcU7go9FbBP/i1C+JNVtzmrAl6XcVQeBjUCMyXAHJwFw0MfBJ9Dh4ZGrFnuURKX/duQvYOwvhLdlvW8aQdSCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "local-inference"
 version: "1.0.0"
 executor_id: "@subprocess"

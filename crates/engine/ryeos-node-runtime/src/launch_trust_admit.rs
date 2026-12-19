@@ -110,7 +110,7 @@ fn admit_end_for(
     app_root: &Path,
     authorized_keys_dir: &Path,
     operator_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Option<AdmitEnd> {
     settle(tokens_end(app_root))
         .or_else(|| settle(principals_end(app_root, operator_fingerprint, node_key)))
@@ -183,7 +183,7 @@ fn any_foreign_pin(pins: &[PrincipalPinEntry], operator_fingerprint: &str) -> bo
 fn principals_end(
     app_root: &Path,
     operator_fingerprint: &str,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<Option<AdmitEnd>, String> {
     let revoked = principal_pins_dir(app_root).join(PRINCIPAL_PIN_REVOKED_DIR);
     if !entries(&revoked)?.is_empty() {
@@ -232,18 +232,18 @@ fn grants_end(grants: &Path, operator_fingerprint: &str) -> Result<Option<AdmitE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_engine::trust::{
         PrincipalEventKind, principal_record_for_tests, write_principal_pin,
     };
 
-    fn key(byte: u8) -> SigningKey {
-        SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fingerprint_of(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint_of(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn hash(byte: u8) -> String {
@@ -255,13 +255,13 @@ mod tests {
         std::fs::write(directory.join(name), body).unwrap();
     }
 
-    fn check(app_root: &Path, operator: &SigningKey) -> Option<AdmitEnd> {
+    fn check(app_root: &Path, operator: &Ed25519SigningKey) -> Option<AdmitEnd> {
         let grants = RuntimeRoot::new(app_root.to_path_buf()).authorized_keys_dir();
         admit_end_for(
             app_root,
             &grants,
             &fingerprint_of(operator),
-            &key(9).verifying_key(),
+            &key(9).public_key(),
         )
     }
 
@@ -307,7 +307,7 @@ mod tests {
         let operator = key(1);
         let configured = root.path().join("configured-grants");
         let default = RuntimeRoot::new(root.path().to_path_buf()).authorized_keys_dir();
-        let node_key = key(9).verifying_key();
+        let node_key = key(9).public_key();
         let ended = |directory: &Path| {
             admit_end_for(
                 root.path(),
@@ -385,8 +385,8 @@ mod tests {
         ));
     }
 
-    fn pin_record(root: &Path, record_root: &SigningKey, added: &[&SigningKey]) {
-        let events: Vec<(PrincipalEventKind, &SigningKey, &SigningKey)> = added
+    fn pin_record(root: &Path, record_root: &Ed25519SigningKey, added: &[&Ed25519SigningKey]) {
+        let events: Vec<(PrincipalEventKind, &Ed25519SigningKey, &Ed25519SigningKey)> = added
             .iter()
             .map(|subject| (PrincipalEventKind::AddKey, record_root, *subject))
             .collect();

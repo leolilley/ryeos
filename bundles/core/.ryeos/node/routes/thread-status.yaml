@@ -1,4 +1,4 @@
-# ryeos:signed:2026-08-09T05:54:14Z:b585572abeb6cc2bf8b95224f259edb2a233e97075e792506529d012c1ad4f00:bYIMXs7PerfnjyMX2N/DtYLcFORr2SNqoCpTzeziYUUvg9rfgooHmhRZAGIVaDyqbtNwQvZf9+nLt9Yu9bebDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:41Z:b585572abeb6cc2bf8b95224f259edb2a233e97075e792506529d012c1ad4f00:ed25519.fdGIizBU7wnrxVeRcHOldZqUluqB0XhHEK2gIqDfYr69UkV1WxyP+flBeTvH/8g94forFg8zLzMEwi5R0G+1Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: core/thread-status
 path: /threads/{thread_id}
 methods:

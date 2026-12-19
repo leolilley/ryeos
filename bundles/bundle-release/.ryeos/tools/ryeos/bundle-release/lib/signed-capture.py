@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:a23cb84cc1b809bd2f72ff08e5de3617bd8cd956f6f0de730fee771430475178:f2N6oVMkJLxRQDFja43p76gqoOY6XPhx/W0dPJD88bPunqH3Wp+43VvYQP8UHaZchQzefJwCazGQFEQkronuDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:a23cb84cc1b809bd2f72ff08e5de3617bd8cd956f6f0de730fee771430475178:ed25519.k+tvwNEqWAAeXfQ2fTRY0S9ggP338XafKSZ+kUwRr9xHx2I4oCaFa1letCSqvb+voHv/SKfYcBZ3/i2iG8usBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Apply the exact publisher manifest to one admitted unsigned bundle product."""
 import hashlib, json, os, pathlib, re, shutil, stat, sys
 

@@ -62,7 +62,7 @@ pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
             ),
         )
     })?;
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
         refusal(
             format!(
@@ -77,10 +77,10 @@ pub fn require_operator_key(app_root: &Path) -> Result<(), CliError> {
 
 /// Check that a loaded key is an active operator signer under `trust`.
 fn require_active_operator(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     trust: &TrustStore,
 ) -> Result<(), CliError> {
-    let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+    let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
     operator_key_required(&fingerprint, trust)
 }
 
@@ -92,7 +92,9 @@ fn require_active_operator(
 /// key from here and passes it down; no signing code reads a key path of its
 /// own. This is defence in depth and does not hide a readable key file from a
 /// process of the same OS user on a host that does not enclose its jobs.
-pub fn load_operator_signing_key(app_root: &Path) -> Result<lillux::crypto::SigningKey, CliError> {
+pub fn load_operator_signing_key(
+    app_root: &Path,
+) -> Result<lillux::crypto::Ed25519SigningKey, CliError> {
     let path = client_signing_key_path(app_root)?;
     let key = lillux::crypto::load_signing_key(&path).map_err(|error| {
         refusal(
@@ -128,28 +130,28 @@ mod tests {
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
 
     fn store(
-        operator: &lillux::crypto::SigningKey,
-        node: &lillux::crypto::SigningKey,
+        operator: &lillux::crypto::Ed25519SigningKey,
+        node: &lillux::crypto::Ed25519SigningKey,
     ) -> TrustStore {
         let mut record = SignerRecord::new(
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             SignerRole::Operator,
             SignerScope::operator_default(),
             SignerStatus::Active,
         );
         record.event = "e".repeat(64);
-        TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap()
+        TrustStore::from_registry(node.public_key(), vec![record]).unwrap()
     }
 
     #[test]
     fn only_an_active_operator_signer_passes() {
-        let node = lillux::crypto::SigningKey::from_bytes(&[1; 32]);
-        let operator = lillux::crypto::SigningKey::from_bytes(&[2; 32]);
-        let other = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1; 32]);
+        let operator = lillux::crypto::Ed25519SigningKey::from_seed(&[2; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
         let trust = store(&operator, &node);
-        let fp = |key: &lillux::crypto::SigningKey| {
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+        let fp = |key: &lillux::crypto::Ed25519SigningKey| {
+            lillux::signature::compute_fingerprint(&key.public_key())
         };
         operator_key_required(&fp(&operator), &trust).unwrap();
         let refused = operator_key_required(&fp(&other), &trust)
@@ -203,9 +205,9 @@ mod tests {
 
     #[test]
     fn a_signing_key_that_is_not_a_trusted_operator_signer_is_refused() {
-        let node = lillux::crypto::SigningKey::from_bytes(&[1; 32]);
-        let operator = lillux::crypto::SigningKey::from_bytes(&[2; 32]);
-        let other = lillux::crypto::SigningKey::from_bytes(&[3; 32]);
+        let node = lillux::crypto::Ed25519SigningKey::from_seed(&[1; 32]);
+        let operator = lillux::crypto::Ed25519SigningKey::from_seed(&[2; 32]);
+        let other = lillux::crypto::Ed25519SigningKey::from_seed(&[3; 32]);
         let trust = store(&operator, &node);
         require_active_operator(&operator, &trust).unwrap();
         let refused = require_active_operator(&other, &trust)

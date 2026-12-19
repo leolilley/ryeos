@@ -25,7 +25,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_workflow_bundles, write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const REPORT_REF: &str = "service:graph/replay-report";
@@ -33,11 +33,11 @@ const REPORT_CAP: &str = "ryeos.execute.service.graph/replay-report";
 const GRAPH_REF: &str = "graph:replay_probe";
 const REFUSAL_CODE: &str = "missing_required_capability";
 
-fn second_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x41_u8; 32])
+fn second_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x41_u8; 32])
 }
 
-fn plant_echo_tool(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_echo_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let tool_dir = project_dir.join(".ryeos").join("tools").join("echo");
     std::fs::create_dir_all(&tool_dir)?;
     let body = r#"#!/usr/bin/env python3
@@ -59,7 +59,7 @@ print(json.dumps({"msg": "ok"}))
 }
 
 /// A graph with one live node that calls the echo tool.
-fn plant_probe_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_probe_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -111,7 +111,11 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
     (h, fixture, project)
 }
 
-async fn post_as(h: &DaemonHarness, key: &SigningKey, body: Value) -> (reqwest::StatusCode, Value) {
+async fn post_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (reqwest::StatusCode, Value) {
     let path = "/execute";
     let bytes = serde_json::to_vec(&body).expect("encode request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");

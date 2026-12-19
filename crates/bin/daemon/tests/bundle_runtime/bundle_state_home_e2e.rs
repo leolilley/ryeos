@@ -24,7 +24,7 @@ use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_presigned_fixture_bundle, register_workflow_bundles,
     write_authorized_key_with_scopes,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -113,11 +113,11 @@ fn plant_bundle(
 
 /// A caller that may execute any tool and may open exactly the namespaces
 /// named by `use_caps`.
-fn limited_caller(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn limited_caller(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
+async fn start(callers: Vec<(Ed25519SigningKey, Vec<String>)>) -> (DaemonHarness, FastFixture) {
     DaemonHarness::start_fast_with(
         move |state: &Path, _user: &Path, fixture: &FastFixture| {
             register_workflow_bundles(state, fixture)?;
@@ -174,7 +174,7 @@ async fn start(callers: Vec<(SigningKey, Vec<String>)>) -> (DaemonHarness, FastF
 /// parameter.
 async fn execute_as(
     h: &DaemonHarness,
-    caller: &SigningKey,
+    caller: &Ed25519SigningKey,
     item_ref: &str,
     realm: &str,
 ) -> (reqwest::StatusCode, Value) {

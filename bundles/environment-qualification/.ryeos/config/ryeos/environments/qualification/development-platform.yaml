@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:0f580ef788d9340285bd5d93110b6bb0a2d74fb75b156d59f6b56f19bf0c766f:6KcYnI8RGg0wUJSQnw8jqnL/Fa0YaZEGs8tHkAhUAFutAYWNrPBcS/Szcynw7Im7tWGmePOPgjfTsIbjbzjDDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:0f580ef788d9340285bd5d93110b6bb0a2d74fb75b156d59f6b56f19bf0c766f:ed25519.Us//hgrKwc5pX/QwGJA1JV3x5DMqoVnVUyXtAH19jQna6V72FVP7L6wPBrfYB//llkE93CBtYVc0fCzttdwoDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification
 version: "2.0.0"
 description: Independent x86-64 GNU platform conformance to the admitted version profile

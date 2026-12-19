@@ -3092,7 +3092,7 @@ async fn run_node_offline_operation_facts_command(
     let signer = match lillux::crypto::load_signing_key(&key_path) {
         Ok(key) => Some(ryeos_node::offline_operation::deliver::local_signer_report(
             &app_root,
-            &lillux::signature::compute_fingerprint(&key.verifying_key()),
+            &lillux::signature::compute_fingerprint(&key.public_key()),
         )?),
         Err(error) if args.signing_key.is_some() => {
             return Err(error)
@@ -3111,7 +3111,7 @@ async fn run_node_offline_operation_facts_command(
                 "operation": spec.id,
                 "scope": spec.scope(),
                 "authority_bearing": spec.authority_bearing,
-                "local_signer_only": spec.local_signer_only,
+                "local_socket_only": spec.local_socket_only,
                 "pins": ryeos_node::offline_operation::facts::MANDATORY_FACTS
                     .iter()
                     .chain(spec.preconditions)
@@ -5474,16 +5474,33 @@ fn node_journal_check_with(
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     match journal.load() {
-        Ok(state) => check(
-            "node_journal",
-            OK,
-            serde_json::json!({
-                "last_sequence": state.last_sequence,
-                "retained": state.retained,
-                "dropped_records": state.dropped_records,
-                "head": state.head,
-            }),
-        ),
+        Ok(state) => {
+            // The newest recorded end of a run and the cause it holds, so a
+            // person reading doctor after a recovery sees why the last run
+            // stopped. A journal that verified but cannot be read for it
+            // reports that, not a missing cause.
+            let last_stop = match journal.last_exit() {
+                Ok(Some(exit)) => serde_json::json!({
+                    "record": exit.record_type,
+                    "sequence": exit.sequence,
+                    "recorded_at": exit.recorded_at,
+                    "cause": exit.cause,
+                }),
+                Ok(None) => serde_json::Value::Null,
+                Err(error) => serde_json::json!({"error": format!("{error:#}")}),
+            };
+            check(
+                "node_journal",
+                OK,
+                serde_json::json!({
+                    "last_sequence": state.last_sequence,
+                    "retained": state.retained,
+                    "dropped_records": state.dropped_records,
+                    "head": state.head,
+                    "last_stop": last_stop,
+                }),
+            )
+        }
         Err(error) => check(
             "node_journal",
             FAIL,
@@ -7479,7 +7496,7 @@ fn principals_detail(pins: &[ryeos_engine::trust::PrincipalPinEntry]) -> serde_j
 /// that keeps the pin store from loading.
 fn principals_row(
     app_root: &Path,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> ryeos_core_tools::actions::doctor::CheckResult {
     use ryeos_core_tools::actions::doctor::{FAIL, OK};
     match ryeos_engine::trust::load_principal_pins(app_root, node_key) {
@@ -8611,7 +8628,7 @@ mod tests {
         assert!(super::acts_on_node_files(&argv(&["trust", "pin"])));
     }
 
-    fn development_signing_key() -> lillux::crypto::SigningKey {
+    fn development_signing_key() -> lillux::crypto::Ed25519SigningKey {
         lillux::crypto::load_signing_key(
             &Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../../.dev-keys/PUBLISHER_DEV.pem")
@@ -8623,12 +8640,14 @@ mod tests {
 
     /// A node root with one registered bundle signed by `bundle_signer`, with
     /// `bundle_signer` and the development key pinned as bundle publishers.
-    fn node_with_bundle_signed_by(bundle_signer: &lillux::crypto::SigningKey) -> tempfile::TempDir {
+    fn node_with_bundle_signed_by(
+        bundle_signer: &lillux::crypto::Ed25519SigningKey,
+    ) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for key in [bundle_signer.clone(), development_signing_key()] {
             ryeos_engine::test_support::pin_signer(
                 root.path(),
-                &key.verifying_key(),
+                &key.public_key(),
                 "fixture",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -8666,7 +8685,7 @@ mod tests {
         use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerStatus};
         let record = |seed: u8, role: SignerRole, status: SignerStatus| {
             SignerRecord::new(
-                &lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key(),
+                &lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]).public_key(),
                 &format!("signer-{seed}"),
                 role,
                 SignerScope::everywhere(),
@@ -8712,9 +8731,9 @@ mod tests {
 
     #[test]
     fn doctor_names_the_development_key_trusted_beside_an_official_signed_bundle() {
-        let official = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let official = lillux::crypto::Ed25519SigningKey::generate();
         let _official = ryeos_engine::trust::treat_as_official(&lillux::crypto::fingerprint(
-            &official.verifying_key(),
+            &official.public_key(),
         ));
         let root = node_with_bundle_signed_by(&official);
         let row = known_public_row(root.path());
@@ -8729,7 +8748,7 @@ mod tests {
 
     #[test]
     fn doctor_warns_with_the_development_label_beside_a_third_party_bundle() {
-        let third_party = lillux::crypto::SigningKey::generate(&mut rand::rngs::OsRng);
+        let third_party = lillux::crypto::Ed25519SigningKey::generate();
         let root = node_with_bundle_signed_by(&third_party);
         let row = known_public_row(root.path());
         assert_eq!(
@@ -8744,7 +8763,7 @@ mod tests {
         assert!(!row.detail["label"].as_str().unwrap().is_empty(), "{row:?}");
         assert_eq!(
             row.detail["third_party_signer"],
-            lillux::crypto::fingerprint(&third_party.verifying_key())
+            lillux::crypto::fingerprint(&third_party.public_key())
         );
     }
 
@@ -8760,7 +8779,7 @@ mod tests {
         use ryeos_engine::trust::{
             PrincipalEventKind, PrincipalPinEntry, principal_record_for_tests,
         };
-        let key = |byte: u8| lillux::crypto::SigningKey::from_bytes(&[byte; 32]);
+        let key = |byte: u8| lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32]);
         let (root, k2, k3) = (key(1), key(2), key(3));
         let record = principal_record_for_tests(
             &root,
@@ -8787,10 +8806,10 @@ mod tests {
                 .is_some_and(|head| head.starts_with("sha256:")),
             "a printed head is tagged"
         );
-        let fp = |key: &lillux::crypto::SigningKey| {
+        let fp = |key: &lillux::crypto::Ed25519SigningKey| {
             format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
+                lillux::signature::compute_fingerprint(&key.public_key())
             )
         };
         assert_eq!(listed["keys"]["active"].as_array().unwrap().len(), 2);
@@ -9098,12 +9117,12 @@ mod tests {
             NodeHostAccessPolicy,
         };
 
-        fn signer_key() -> lillux::crypto::SigningKey {
-            lillux::crypto::SigningKey::from_bytes(&[7u8; 32])
+        fn signer_key() -> lillux::crypto::Ed25519SigningKey {
+            lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32])
         }
 
         fn pinned() -> (ryeos_engine::trust::TrustStore, String) {
-            let key = signer_key().verifying_key();
+            let key = signer_key().public_key();
             let fingerprint = lillux::signature::compute_fingerprint(&key);
             let trust = ryeos_engine::trust::TrustStore::from_signers(vec![
                 ryeos_engine::trust::TrustedSigner {
@@ -10791,7 +10810,7 @@ mod tests {
             AuthorizedBy, AuthorizedKeyPrincipalClass, GrantFileInspection, GrantFileState,
             VerifiedAuthorizedKeyGrant,
         };
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]).verifying_key();
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]).public_key();
         let fingerprint = lillux::signature::compute_fingerprint(&key);
         let identity: ryeos_node_runtime::identity::PrincipalId =
             format!("pid:v1:{}", "7".repeat(64)).parse().unwrap();

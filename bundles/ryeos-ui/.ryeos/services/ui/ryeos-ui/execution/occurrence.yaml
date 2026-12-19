@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:bd5785dd6a298b4e7574126352167eee826ddbb84e877b63acd290b91ce727a8:q8f4xX08mKr2taXc8aubhjzp1wt3qmmFgyjK8A3aGV3WX771veIkbHoCxCXRTu/o4bOE7mt7BHbU9/7oElJcBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:bd5785dd6a298b4e7574126352167eee826ddbb84e877b63acd290b91ce727a8:ed25519.e21cJ29tQiyByQc/9JiY+SFcOFgF1YuvWuIzJUMwCLTYC4Mj7PDMSNE9CJDVc8thi1L+g8XwtHyOY1HisfXODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/execution/occurrence"]
 name: ryeos-ui/execution/occurrence

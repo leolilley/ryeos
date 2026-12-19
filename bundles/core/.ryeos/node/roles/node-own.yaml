@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T07:06:31Z:0d8de127cc61d2cce90cb9d321875f096345e156694081d8993f1257d65ff4f3:ALu0Rvbnfk/Fm7rR4q8MMgN8jCqjOscgP1NTrYNAx+jWFCpLv2jwaBXR+g/d+7b3/8J9s4yZ2G9B0vf7LYuvDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:0d8de127cc61d2cce90cb9d321875f096345e156694081d8993f1257d65ff4f3:ed25519.46rKWhCI3S+c/dsLBY96oT9+OsoN3xHK4ziSB4fZWglEc2JEPy4KYQgpc8FttDPM9Fc5YZpOF+Nxr9fNHN0TAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The node's own role: the acts the node makes on itself that the one check
 # judges. Today that is the work its own maintenance schedules start, which
 # the shipped node policies name as garbage collection; a node-owned schedule

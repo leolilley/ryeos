@@ -257,7 +257,7 @@ mod tests {
                 .expect("shipped development private key path"),
         )
         .expect("shipped development private key");
-        let from_private_key = crate::trust::compute_fingerprint(&signing.verifying_key());
+        let from_private_key = crate::trust::compute_fingerprint(&signing.public_key());
         assert_eq!(from_private_key, from_public_key);
         assert_eq!(
             KNOWN_PUBLIC_FINGERPRINTS.len(),

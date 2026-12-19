@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:02Z:08c51daaf665813a37d74739770fb46025cb368888a23625a2c4de30c35ff514:z9ae7SNuIcEtnfD9ogYwCh63YkWencKfGZZUuwgnVuvyjIZOcodeWEgY7WOTxMpcPlsDxEyeGh0FYOFsQ7IMAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:08c51daaf665813a37d74739770fb46025cb368888a23625a2c4de30c35ff514:ed25519.CaIpT93YG5sgtCNkpvCIdsmTu7Wfr2ataLQIzDw6bbOfOij9ZjNzdlhjuCp0JFWrLHwxNl2iMx6tD3+vV8lCBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: self-hosted-implementation-campaigns

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-19T05:40:59Z:83fd0fcb00a1900cde81dcbc96f6c48751f1f6fb3ff8840c5b1dfd6bfdb1dfca:T8JkNoEmTvM6KFnan/7gnUT98JBqyz7ixEg84wgFZcztM3eh7Gb2PuAmEk9TGDgrSMzlnlXaPbpaoGN3V2nHBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:04Z:83fd0fcb00a1900cde81dcbc96f6c48751f1f6fb3ff8840c5b1dfd6bfdb1dfca:ed25519.hbPAvwxF1xUL0daaoqBEIvJzXc7gsSxPvkj+REOs9mxGcdklJAhj+cjgN+vOayJLB6gRsWophvhubQRYavYTBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 id: ui/api/session/current
 path: /ui/api/session/current
 methods:
