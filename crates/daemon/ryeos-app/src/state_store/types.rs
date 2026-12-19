@@ -745,12 +745,12 @@ pub struct RunChainRow {
     pub chain_root_id: String,
     /// `None` for the run's root chain.
     pub link: Option<RunChainLink>,
-    /// The chain's root thread was requested by a principal other than the
-    /// one who requested the run's root chain. Such a chain carries no head
-    /// and no spawn event, and the walk does not descend below it.
+    /// The chain's root thread is owned by an identity the reader's scope
+    /// does not reach (or by none, outside scope any). Such a chain carries
+    /// no head and no spawn event, and the walk does not descend below it.
     pub other_owner: bool,
     /// The chain's highest projected event. `None` when the chain has none,
-    /// and always `None` for a chain with another owner.
+    /// and always `None` for a chain outside the reader's scope.
     pub head: Option<ChainEventRef>,
 }
 

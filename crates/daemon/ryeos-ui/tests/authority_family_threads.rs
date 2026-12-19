@@ -1,0 +1,340 @@
+//! The core thread services, judged by capability through the real
+//! `/execute` route. Two identities each hold the services' capabilities at
+//! scope own and have a thread each; a third key holds them at scope any,
+//! and a fourth holds a grant with no capability. The named-owners filter is
+//! proved by the handlers' own tests.
+//!
+//! - A caller with no capability is refused by the service gate with its
+//!   typed refusal before any handler runs, for every thread service.
+//! - A scope-own holder reads its own thread and gets, for the other
+//!   identity's thread, exactly the answer a thread that does not exist gets.
+//! - A scope-any holder reads both identities' threads.
+//! - A scope-own holder lists its own threads only; a scope-any holder lists
+//!   both.
+//! - The node-wide failure reason is read at scope any only.
+//! - A scope-own holder cannot cancel or tag the other identity's thread; a
+//!   scope-any holder is admitted to.
+
+use std::collections::BTreeSet;
+
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_api::api_state::ApiState;
+use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
+use serde_json::{Value, json};
+
+#[path = "authority_tables/route.rs"]
+mod route;
+#[path = "authority_tables/shapes.rs"]
+mod shapes;
+use route::{api_state, call, plant_thread, request_body, send};
+use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+
+const THREAD_OF_A: &str = "T-00000000-0000-4000-8000-0000000000c1";
+const THREAD_OF_B: &str = "T-00000000-0000-4000-8000-0000000000c2";
+const NO_THREAD: &str = "T-00000000-0000-4000-8000-0000000000cf";
+
+/// Reads named by one thread field, with that field. Each is judged at the
+/// owner of the thread the field names.
+const BY_THREAD: [(&str, &str); 9] = [
+    ("threads/attestation", "thread_id"),
+    ("threads/chain", "thread_id"),
+    ("threads/children", "thread_id"),
+    ("threads/get", "thread_id"),
+    ("threads/receipts", "thread_id"),
+    ("threads/result", "thread_id"),
+    ("threads/run_chains", "thread_id"),
+    ("threads/tail", "thread_id"),
+    ("threads/timeline", "chain_root_id"),
+];
+
+/// Every service of the family: the reads above, the listings, the
+/// node-wide read and the acts.
+const ALSO: [&str; 6] = [
+    "threads/list",
+    "threads/tree",
+    "threads/diagnostics",
+    "threads/cancel",
+    "threads/set_facet",
+    "threads/input",
+];
+
+/// Stack for the test's threads: a debug build's handler futures overflow
+/// the default two megabytes.
+const STACK_BYTES: usize = 64 << 20;
+
+/// An expiring grant: the dispatch lane honours a grant without an end only
+/// for the operator.
+const UNTIL: GrantExpiry = GrantExpiry::At(4_102_444_800);
+
+/// The answer a read the gate admitted gets on a planted thread. The planted
+/// node registers no stream route, so the tail descriptor stops there once
+/// the gate has admitted the call; every other read answers.
+fn admitted(service: &str) -> &'static str {
+    if service == "threads/tail" {
+        "stopped:internal"
+    } else {
+        "admit"
+    }
+}
+
+fn cap(service: &str) -> String {
+    format!("ryeos.execute.service.{service}")
+}
+
+fn every_cap() -> Vec<String> {
+    BY_THREAD
+        .iter()
+        .map(|(service, _)| *service)
+        .chain(ALSO)
+        .map(cap)
+        .collect()
+}
+
+struct Family {
+    api: ApiState,
+    own_a: Ed25519SigningKey,
+    own_b: Ed25519SigningKey,
+    any: Ed25519SigningKey,
+    none: Ed25519SigningKey,
+    _owner: ryeos_app::test_support::TestStateStore,
+    _tmp: tempfile::TempDir,
+}
+
+fn plant() -> Family {
+    let caps = every_cap();
+    let Planted {
+        _tmp,
+        _owner,
+        state,
+        ..
+    } = planted_node();
+    let (own_a, own_b, any, none) = (key(0xc1), key(0xc2), key(0xc3), key(0xc5));
+    scoped_grant_until(&state, &own_a, &caps, GrantScope::Own, UNTIL);
+    scoped_grant_until(&state, &own_b, &caps, GrantScope::Own, UNTIL);
+    scoped_grant_until(&state, &any, &caps, GrantScope::Any, UNTIL);
+    local_grant(&state, &none, &[], UNTIL);
+    plant_thread(&state, THREAD_OF_A, &fingerprint(&own_a));
+    plant_thread(&state, THREAD_OF_B, &fingerprint(&own_b));
+    Family {
+        api: api_state(state),
+        own_a,
+        own_b,
+        any,
+        none,
+        _owner,
+        _tmp,
+    }
+}
+
+/// The cell of one call, with the answer printed when it is not admitted.
+async fn cell(family: &Family, signer: &Ed25519SigningKey, service: &str, params: Value) -> String {
+    let body = request_body(service, params, None);
+    let (cell, detail) = call(&family.api, Some(signer), None, &body).await;
+    if cell != "admit" {
+        println!("{service} {}: {cell}: {detail}", fingerprint(signer));
+    }
+    cell
+}
+
+/// The status and body of one call, for comparing two answers whole.
+async fn answer(
+    family: &Family,
+    signer: &Ed25519SigningKey,
+    service: &str,
+    params: Value,
+) -> String {
+    let body = request_body(service, params, None);
+    let (status, body) = send(&family.api, Some(signer), None, &body)
+        .await
+        .expect("the call answers");
+    format!("{status} {body}")
+}
+
+fn naming(field: &str, thread: &str) -> Value {
+    json!({ field: thread })
+}
+
+/// Well-formed input for each service of [`ALSO`], naming `thread`.
+fn params_of(service: &str, thread: &str) -> Value {
+    match service {
+        "threads/list" => json!({}),
+        "threads/set_facet" => json!({"thread_id": thread, "key": "family", "value": "threads"}),
+        "threads/input" => json!({
+            "input": "family",
+            "target": {"kind": "thread", "thread_id": thread},
+        }),
+        _ => naming("thread_id", thread),
+    }
+}
+
+/// Every `thread_id` anywhere in a listing's answer, of the two planted
+/// threads.
+fn listed_threads(value: &Value, out: &mut BTreeSet<String>) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                match (name.as_str(), field) {
+                    ("thread_id", Value::String(id)) if id == THREAD_OF_A || id == THREAD_OF_B => {
+                        out.insert(id.clone());
+                    }
+                    _ => listed_threads(field, out),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| listed_threads(item, out)),
+        _ => {}
+    }
+}
+
+async fn listed(family: &Family, signer: &Ed25519SigningKey) -> BTreeSet<String> {
+    let body = request_body("threads/list", json!({}), None);
+    let (status, answer) = send(&family.api, Some(signer), None, &body)
+        .await
+        .expect("the thread list answers");
+    assert!(status.is_success(), "threads/list: {status}: {answer}");
+    let mut threads = BTreeSet::new();
+    listed_threads(&answer, &mut threads);
+    threads
+}
+
+async fn check_the_family() {
+    let family = plant();
+
+    // No capability: the gate refuses before any handler runs.
+    for (service, field) in BY_THREAD {
+        assert_eq!(
+            cell(&family, &family.none, service, naming(field, THREAD_OF_A)).await,
+            "refuse:missing_required_capability",
+            "{service}: a caller with no capability is refused by the gate",
+        );
+    }
+    for service in ALSO {
+        assert_eq!(
+            cell(
+                &family,
+                &family.none,
+                service,
+                params_of(service, THREAD_OF_A)
+            )
+            .await,
+            "refuse:missing_required_capability",
+            "{service}: a caller with no capability is refused by the gate",
+        );
+    }
+
+    for (service, field) in BY_THREAD {
+        assert_eq!(
+            cell(&family, &family.own_a, service, naming(field, THREAD_OF_A)).await,
+            admitted(service),
+            "{service}: a scope-own holder reads its own thread",
+        );
+        assert_eq!(
+            cell(&family, &family.own_b, service, naming(field, THREAD_OF_B)).await,
+            admitted(service),
+            "{service}: the second identity reads its own thread",
+        );
+        assert_eq!(
+            cell(&family, &family.own_a, service, naming(field, THREAD_OF_B)).await,
+            "stopped:not_found",
+            "{service}: a scope-own holder gets not found for another identity's thread",
+        );
+        assert_eq!(
+            answer(&family, &family.own_a, service, naming(field, THREAD_OF_B))
+                .await
+                .replace(THREAD_OF_B, NO_THREAD),
+            answer(&family, &family.own_a, service, naming(field, NO_THREAD)).await,
+            "{service}: another identity's thread answers as one that does not exist",
+        );
+        for thread in [THREAD_OF_A, THREAD_OF_B] {
+            assert_eq!(
+                cell(&family, &family.any, service, naming(field, thread)).await,
+                admitted(service),
+                "{service}: a scope-any holder reads {thread}",
+            );
+        }
+    }
+
+    let only = |thread: &str| BTreeSet::from([thread.to_owned()]);
+    assert_eq!(listed(&family, &family.own_a).await, only(THREAD_OF_A));
+    assert_eq!(listed(&family, &family.own_b).await, only(THREAD_OF_B));
+    assert_eq!(
+        listed(&family, &family.any).await,
+        BTreeSet::from([THREAD_OF_A.to_owned(), THREAD_OF_B.to_owned()]),
+    );
+
+    // The failure reason is node-wide: the item declares no owner, so only a
+    // scope-any holder reads it.
+    let reason = naming("thread_id", THREAD_OF_A);
+    assert!(
+        cell(
+            &family,
+            &family.own_a,
+            "threads/diagnostics",
+            reason.clone()
+        )
+        .await
+        .starts_with("refuse:"),
+        "a scope-own holder is refused the node-wide failure reason",
+    );
+    assert_eq!(
+        cell(&family, &family.any, "threads/diagnostics", reason).await,
+        "admit",
+        "a scope-any holder reads the failure reason",
+    );
+
+    // Acts: a scope-own holder cannot tag or cancel the other identity's
+    // thread; a scope-any holder is admitted to.
+    assert_eq!(
+        cell(
+            &family,
+            &family.own_a,
+            "threads/set_facet",
+            params_of("threads/set_facet", THREAD_OF_B)
+        )
+        .await,
+        "stopped:not_found",
+        "a scope-own holder cannot tag another identity's thread",
+    );
+    assert_eq!(
+        cell(
+            &family,
+            &family.own_a,
+            "threads/cancel",
+            naming("thread_id", THREAD_OF_B)
+        )
+        .await,
+        "stopped:not_found",
+        "a scope-own holder cannot cancel another identity's thread",
+    );
+    let cancelled = cell(
+        &family,
+        &family.any,
+        "threads/cancel",
+        naming("thread_id", THREAD_OF_B),
+    )
+    .await;
+    assert!(
+        cancelled != "stopped:not_found" && !cancelled.starts_with("refuse:"),
+        "a scope-any holder is admitted to cancel another identity's thread: {cancelled}",
+    );
+}
+
+#[test]
+fn thread_services_answer_by_capability_and_scope() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_the_family())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}

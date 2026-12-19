@@ -1,7 +1,7 @@
 //! `threads.children` — list immediate child threads of a parent.
 //!
-//! Ownership check: callers can only access children of
-//! threads they own.
+//! The service gate judges the caller's scope at the parent thread's owner;
+//! a parent outside that scope answers as one that does not exist.
 
 use std::sync::Arc;
 
@@ -25,7 +25,6 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership check against the parent thread.
     let parent = state
         .state_store
         .get_thread(&req.thread_id)
@@ -33,15 +32,7 @@ pub async fn handle(
 
     match parent {
         Some(detail) => {
-            ctx.require_owner(
-                &state.engine.trust_store,
-                ryeos_app::record_owner::thread_owner(
-                    &state,
-                    &detail.chain_root_id,
-                    &detail.thread_id,
-                )?
-                .as_ref(),
-            )?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
         }
         None => return Err(HandlerError::NotFound),
     }

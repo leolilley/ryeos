@@ -40,6 +40,8 @@ use common::fast_fixture::FastFixture;
 pub(super) const HOSTED_REMOTE: &str = "hosted";
 
 const THREADS_CAP: &str = "ryeos.execute.service.remote/admin";
+/// The hosted node's thread listing, which a delegated threads call reaches.
+const THREADS_LIST: &str = "ryeos.execute.service.threads/list";
 const VAULT_LIST: &str = "ryeos.execute.service.vault/list";
 const VAULT_SET: &str = "ryeos.execute.service.vault/set";
 const VAULT_DELETE: &str = "ryeos.execute.service.vault/delete";
@@ -181,6 +183,7 @@ pub(super) struct Pair {
 
 /// The grants U1 holds on HOSTED in the ordinary pair.
 const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    THREADS_LIST,
     VAULT_LIST,
     VAULT_SET,
     REVOKE_CAP,
@@ -233,6 +236,7 @@ pub(super) async fn start_pair_admitting(
                     // Reading the staged list is a plain principal's view.
                     "ryeos.execute.service.bundle/list",
                     THREADS_CAP,
+                    THREADS_LIST,
                     "ryeos.execute.service.remote/delegation-revoke",
                 ],
             )?;
@@ -272,7 +276,7 @@ pub(super) async fn start_pair_admitting(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
             Ok(())
         },
         |_| {},
@@ -525,7 +529,7 @@ async fn a_delegated_call_is_recorded_on_hosted_as_the_principal_and_revocation_
     let u1 = common::fast_fixture::user_signing_key();
     let u1_principal = format!("fp:{}", fingerprint(&u1));
     let delegation = pair
-        .delegate(&u1, &[THREADS_CAP, VAULT_LIST, REVOKE_CAP])
+        .delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, REVOKE_CAP])
         .await?;
     let digest = delegation.digest()?;
 
@@ -620,7 +624,7 @@ async fn effective_scopes_are_the_grant_intersected_with_the_delegation() -> Res
     let u1 = common::fast_fixture::user_signing_key();
     // U1's grant on HOSTED holds vault/list, vault/set and revoke; the
     // delegation lends vault/list (granted) and vault/delete (not granted).
-    pair.delegate(&u1, &[THREADS_CAP, VAULT_LIST, VAULT_DELETE])
+    pair.delegate(&u1, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_DELETE])
         .await?;
 
     // Granted but not lent.
@@ -676,7 +680,7 @@ async fn a_principal_without_a_delegation_is_refused_on_origin_and_capped_on_hos
 
     // With a delegation that lends more than U2's grant on HOSTED holds, HOSTED
     // still refuses the capability outside the grant.
-    pair.delegate(&u2, &[THREADS_CAP, VAULT_LIST, VAULT_SET])
+    pair.delegate(&u2, &[THREADS_CAP, THREADS_LIST, VAULT_LIST, VAULT_SET])
         .await?;
     let (status, body) = pair
         .origin_service(
