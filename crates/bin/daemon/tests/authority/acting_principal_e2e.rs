@@ -10,7 +10,7 @@ use ryeosd::test_support as common;
 use std::path::Path;
 
 use common::DaemonHarness;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 /// Prints the principal the daemon injected, or a marker when it is absent.
 const ECHO_PRINCIPAL_TOOL: &str = r#"#!/usr/bin/env python3
@@ -25,7 +25,7 @@ import json, os
 print(json.dumps({"acting_principal": os.environ.get("RYEOSD_ACTING_PRINCIPAL", "<absent>")}))
 "#;
 
-fn plant_echo_principal(project: &Path, signer: &SigningKey) {
+fn plant_echo_principal(project: &Path, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/tools/principal");
     std::fs::create_dir_all(&dir).expect("create project tools dir");
     let signed = lillux::signature::sign_content(ECHO_PRINCIPAL_TOOL, signer, "#", None);

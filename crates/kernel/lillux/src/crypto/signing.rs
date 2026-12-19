@@ -9,19 +9,27 @@ use std::fmt;
 use super::key::{Fingerprint, KeySignature, PublicKey};
 
 /// An Ed25519 signing key. No node holds a P-256 private key, so there is no
-/// other algorithm here.
+/// other algorithm here. A copy is the same key and is zeroed on drop too.
+#[derive(Clone)]
 pub struct Ed25519SigningKey(ed25519_dalek::SigningKey);
 
 impl Ed25519SigningKey {
     /// A new key from the platform CSPRNG.
     pub fn generate() -> Self {
-        Ed25519SigningKey(super::generate_signing_key())
+        Ed25519SigningKey(super::generate_raw_signing_key())
     }
 
     /// The key a 32-byte seed names: the same key the library derives from
     /// the same bytes, so stored and fixed-seed keys keep their identity.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         Ed25519SigningKey(ed25519_dalek::SigningKey::from_bytes(seed))
+    }
+
+    /// The 32-byte seed, for the one reader that hands this key to a child
+    /// process it started. The seed is the whole secret: zeroed on drop, and
+    /// every caller is a named secret reader of the X-120b key-reader list.
+    pub fn expose_seed(&self) -> zeroize::Zeroizing<[u8; 32]> {
+        zeroize::Zeroizing::new(self.0.to_bytes())
     }
 
     /// The matching public key.
@@ -116,7 +124,7 @@ mod tests {
         );
         assert_eq!(
             key.fingerprint().to_hex(),
-            super::super::fingerprint(&library.verifying_key())
+            super::super::raw_fingerprint(&library.verifying_key())
         );
     }
 

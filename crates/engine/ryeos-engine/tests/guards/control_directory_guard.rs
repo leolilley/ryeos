@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 /// and this guard.
 const EXEMPT: &[&str] = &[
     "crates/engine/ryeos-engine/src/control_directory.rs",
-    "crates/engine/ryeos-engine/tests/control_directory_guard.rs",
+    "crates/engine/ryeos-engine/tests/guards/control_directory_guard.rs",
 ];
 
 /// Directories that are not the repository's sources or its build outputs.

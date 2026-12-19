@@ -54,7 +54,7 @@ struct AuthoringContext {
     parsers: ParserDispatcher,
     trust_store: TrustStore,
     ignore_matcher: ryeos_state::ignore::IgnoreMatcher,
-    signing_key: lillux::crypto::SigningKey,
+    signing_key: lillux::crypto::Ed25519SigningKey,
 }
 
 /// Run the content-pin transaction in the operator's own process.
@@ -68,7 +68,7 @@ pub fn run_content_pin(
     item_ref: &str,
     project_path: &Path,
     options: &ContentPinOptions,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<ContentPinReport> {
     let project_root = lillux::PinnedDirectory::open(project_path)?
         .ok_or_else(|| anyhow!("project root is unavailable"))?;
@@ -154,7 +154,7 @@ fn run_content_pin_prepared(
     )?;
 
     let signing_key = context.signing_key.clone();
-    let signer_fingerprint = lillux::signature::compute_fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = lillux::signature::compute_fingerprint(&signing_key.public_key());
     if !context.trust_store.is_trusted(&signer_fingerprint) {
         bail!("operator signing key is not trusted for this project");
     }
@@ -272,7 +272,7 @@ fn run_content_pin_prepared(
             &header.signature_b64,
             &header.signer_fingerprint,
             &body,
-            &signing_key.verifying_key(),
+            &signing_key.public_key(),
             &signer_fingerprint,
         )
     });

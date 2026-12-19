@@ -90,9 +90,7 @@ fn node() -> Node {
     std::fs::create_dir_all(operator_path.parent().unwrap()).unwrap();
     std::fs::write(
         &operator_path,
-        lillux::crypto::EncodePrivateKey::to_pkcs8_pem(&operator_key, Default::default())
-            .unwrap()
-            .as_bytes(),
+        operator_key.to_pkcs8_pem().unwrap().as_bytes(),
     )
     .unwrap();
     node
@@ -231,8 +229,8 @@ fn a_manifest_signed_by_another_key_is_refused() {
             return Some(body);
         }
         let mut manifest: BackupManifest = serde_json::from_slice(&body).unwrap();
-        let signature: Signature = other.signing_key().sign(&manifest.payload().unwrap());
-        manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.to_bytes());
+        let signature = other.signing_key().sign(&manifest.payload().unwrap());
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode(signature.as_bytes());
         Some(serde_json::to_vec(&manifest).unwrap())
     });
     assert!(error_text(verify(&forged, None, None)).contains("credential_backup_signature"));

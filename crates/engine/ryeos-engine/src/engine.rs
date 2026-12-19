@@ -4888,7 +4888,7 @@ mod tests {
         EffectivePrincipal, ExecutionHints, ItemSpace, Principal, ProjectContext, TrustClass,
     };
     use crate::trust::{TrustStore, TrustedSigner};
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5000,13 +5000,13 @@ mod tests {
         }
     }
 
-    fn test_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[42u8; 32])
+    fn test_signing_key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[42u8; 32])
     }
 
     fn test_trust_store() -> TrustStore {
         let sk = test_signing_key();
-        let vk = sk.verifying_key();
+        let vk = sk.public_key();
         let fp = crate::trust::compute_fingerprint(&vk);
         TrustStore::from_signers(vec![TrustedSigner {
             fingerprint: fp,
@@ -6213,7 +6213,7 @@ formats:
 
     fn signed_tool_content(
         body: &str,
-        signing_key: &lillux::crypto::SigningKey,
+        signing_key: &lillux::crypto::Ed25519SigningKey,
         fingerprint: &str,
     ) -> String {
         use sha2::{Digest, Sha256};
@@ -6247,8 +6247,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let verifying_key = signing_key.verifying_key();
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let verifying_key = signing_key.public_key();
         let fp = crate::trust::compute_fingerprint(&verifying_key);
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
@@ -6520,8 +6520,8 @@ formats:
 
         let kinds = KindRegistry::load_base(&[kinds_dir], &ts).unwrap();
 
-        let signing_key = lillux::crypto::SigningKey::from_bytes(&[42u8; 32]);
-        let fp = crate::trust::compute_fingerprint(&signing_key.verifying_key());
+        let signing_key = lillux::crypto::Ed25519SigningKey::from_seed(&[42u8; 32]);
+        let fp = crate::trust::compute_fingerprint(&signing_key.public_key());
 
         let body = "# ryeos-tool:\n#   note: hello\nprint('hello')\n";
         let content = signed_tool_content(body, &signing_key, &fp);
@@ -7043,16 +7043,17 @@ formats:
         );
         assert_ne!(foreign_body, worker_body);
 
-        let other_key = SigningKey::from_bytes(&[43u8; 32]);
-        let install = |bundle: &Path, relative: &str, body: &str, key: Option<&SigningKey>| {
-            let path = bundle.join(AI_DIR).join(relative);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let text = match key {
-                Some(key) => lillux::signature::sign_content(body, key, "#", None),
-                None => body.to_owned(),
+        let other_key = Ed25519SigningKey::from_seed(&[43u8; 32]);
+        let install =
+            |bundle: &Path, relative: &str, body: &str, key: Option<&Ed25519SigningKey>| {
+                let path = bundle.join(AI_DIR).join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let text = match key {
+                    Some(key) => lillux::signature::sign_content(body, key, "#", None),
+                    None => body.to_owned(),
+                };
+                fs::write(path, text).unwrap();
             };
-            fs::write(path, text).unwrap();
-        };
         let engine_over = |bundle: &Path| {
             let kinds = crate::test_support::load_live_kind_registry();
             let composers = crate::composers::ComposerRegistry::from_kinds(

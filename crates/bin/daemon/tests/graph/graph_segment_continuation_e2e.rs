@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
 use common::{DaemonHarness, build_signed_headers_for_bytes};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 /// Plant ZEN_API_KEY in the sealed vault so the graph runtime launch preflight
@@ -51,7 +51,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 /// Each gate completion writes a checkpoint whose cursor is the NEXT node and
 /// cuts a machine continuation, so the run walks across four threads with no
 /// tool/LLM dependency — fully deterministic.
-fn plant_segment_chain_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_segment_chain_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test
@@ -90,7 +90,7 @@ config:
 /// the referenced tool is not authorized. Authored retry budgets apply only to
 /// explicitly retryable failures, so this routes directly to `on_error` and the
 /// segment successor terminates cleanly without emitting a retry milestone.
-fn plant_retry_segment_graph(project_dir: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_retry_segment_graph(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let graphs_dir = project_dir.join(".ryeos/graphs");
     std::fs::create_dir_all(&graphs_dir)?;
     let body = r#"category: test

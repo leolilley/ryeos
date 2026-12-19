@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:21Z:58a0cc1fb9e7de507c761b80078f7f083a098393ac70ba3e7e8cbf89147de00c:ed25519.f3WGCv+G7BCSt4T0NXYoekhQdmibkiqF4GvtEymdmjyjBbL7FRQDhGvmGVoYo1Ll54FTjI6go2eeVWhJcInRBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T06:11:21Z:2b20bc30ef32e61115a8f74286d4832e36ffff3eb9476d6d10654e4a8189bb9e:ed25519.p70EWkNw8lcmMZhPt5xyVUsCZD2PgEHXHxmKS84ah6zMPFcGbfkZ5idjfe4dRyhw5Xbn4EQdYgHcXDEshlKNAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Data read by skip-sites-check.py: the rule that recognises a skip-as-pass
 # site, and one entry per Rust file that has any. The rule was written from the
 # sites that exist today (a print macro whose first string, on the macro's line
@@ -45,19 +45,19 @@ sites:
     count: 2
     class: never_proof
     why: the test returns when the first daemon wrote no trace, so a pass can mean the daemon never started; the restart behaviour is not proven by a pass here unless the printed skip line is absent from its log.
-  - file: crates/tools/core-tools/tests/bundle_resign_new_key.rs
+  - file: crates/tools/core-tools/tests/bundles/bundle_resign_new_key.rs
     count: 1
     class: never_proof
     why: the test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the test asserts, and a pass without it proves nothing.
-  - file: crates/tools/core-tools/tests/bundle_sign_selected_key.rs
+  - file: crates/tools/core-tools/tests/bundles/bundle_sign_selected_key.rs
     count: 1
     class: never_proof
     why: the test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the test asserts, and a pass without it proves nothing.
-  - file: crates/tools/core-tools/tests/publish_declarative.rs
+  - file: crates/tools/core-tools/tests/publish/publish_declarative.rs
     count: 5
     class: never_proof
     why: each test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the tests assert, and a pass without it proves nothing.
-  - file: crates/tools/core-tools/tests/publish_idempotency.rs
+  - file: crates/tools/core-tools/tests/publish/publish_idempotency.rs
     count: 3
     class: never_proof
     why: each test returns when bundles/core is not found beside the crate (a packaged crate); in a repository checkout the directory exists and the tests assert, and a pass without it proves nothing.
@@ -65,7 +65,7 @@ sites:
     count: 1
     class: never_proof
     why: the test returns when run as root, because permission bits do not restrict the superuser; the error classification itself is covered without a filesystem, and a root pass is not claimed as a proof of the unreadable-directory walk.
-  - file: crates/tools/core-tools/tests/build_bundle_smoke.rs
+  - file: crates/tools/core-tools/tests/bundles/build_bundle_smoke.rs
     count: 1
     class: never_proof
     why: the test returns when the bundle manifest ref (a build artifact) does not exist in the checkout; a pass without it proves nothing about the ref.

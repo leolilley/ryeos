@@ -26,8 +26,8 @@
 //! stamp area, reserved for a later witness. They are not part of the content
 //! and are excluded from the content hash by rule; any other line is content.
 
+use crate::crypto::{Ed25519SigningKey, PublicKey};
 use base64::Engine as _;
-use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 /// Length of an ed25519 signature field: the tag, a dot and 88 base64 bytes.
@@ -117,7 +117,7 @@ fn digest(text: &str) -> String {
 
 /// Sign a line's payload; returns the signature field `<tag>.<base64>`.
 pub fn sign_field(
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     domain: LineDomain,
     signed_at: &str,
     content_hash: &str,
@@ -130,10 +130,10 @@ pub fn sign_field(
         fingerprint,
         ED25519_TAG,
     ));
-    let signature: ed25519_dalek::Signature = key.sign(signed.as_bytes());
+    let signature = key.sign(signed.as_bytes());
     format!(
         "{ED25519_TAG}.{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
@@ -171,7 +171,7 @@ pub fn ed25519_field_base64(field: &str) -> Result<&str, EnvelopeRefusal> {
 /// Verify a signature field against the payload the verifier builds for
 /// `domain`. Dispatches on the tag, not on the field's length.
 pub fn verify_field(
-    key: &VerifyingKey,
+    key: &PublicKey,
     domain: LineDomain,
     signed_at: &str,
     content_hash: &str,
@@ -219,8 +219,8 @@ pub fn leading_stamp_len(text: &str, prefix: &str) -> usize {
 mod tests {
     use super::*;
 
-    fn key() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
+    fn key() -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[7u8; 32])
     }
 
     const AT: &str = "2026-12-18T00:00:00Z";
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn a_line_verifies_only_under_its_own_domain() {
         let field = sign_field(&key(), LineDomain::Item, AT, HASH, FP);
-        let public = key().verifying_key();
+        let public = key().public_key();
         assert!(verify_field(&public, LineDomain::Item, AT, HASH, FP, &field).is_ok());
         for other in LineDomain::ALL {
             if other == LineDomain::Item {
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn changing_any_covered_field_fails() {
         let field = sign_field(&key(), LineDomain::Item, AT, HASH, FP);
-        let public = key().verifying_key();
+        let public = key().public_key();
         let bad = |at: &str, hash: &str, fp: &str| {
             verify_field(&public, LineDomain::Item, at, hash, fp, &field).is_err()
         };
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn an_unknown_tag_is_refused_with_its_name() {
         let refused = verify_field(
-            &key().verifying_key(),
+            &key().public_key(),
             LineDomain::Item,
             AT,
             HASH,
@@ -289,7 +289,7 @@ mod tests {
     fn an_old_bare_signature_fails_like_any_bad_line() {
         let old = base64::engine::general_purpose::STANDARD.encode([0u8; 64]);
         assert_eq!(
-            verify_field(&key().verifying_key(), LineDomain::Item, AT, HASH, FP, &old),
+            verify_field(&key().public_key(), LineDomain::Item, AT, HASH, FP, &old),
             Err(EnvelopeRefusal::Malformed)
         );
     }
@@ -301,14 +301,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode([1u8; 32])
         );
         assert_eq!(
-            verify_field(
-                &key().verifying_key(),
-                LineDomain::Item,
-                AT,
-                HASH,
-                FP,
-                &short
-            ),
+            verify_field(&key().public_key(), LineDomain::Item, AT, HASH, FP, &short),
             Err(EnvelopeRefusal::Malformed)
         );
     }

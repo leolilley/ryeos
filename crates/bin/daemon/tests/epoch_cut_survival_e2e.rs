@@ -18,7 +18,7 @@ use std::process::Stdio;
 use anyhow::{Context, Result};
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
 use common::{DaemonHarness, ryeos_binary};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_engine::contracts::SignatureEnvelope;
 use ryeos_engine::trust::{
     EndorsedItem, EndorsementBody, SignedEndorsement, TrustStore, compute_fingerprint,
@@ -226,9 +226,9 @@ fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, Strin
     Ok(())
 }
 
-fn project_identity(operator: &SigningKey) -> ProjectIdentity {
+fn project_identity(operator: &Ed25519SigningKey) -> ProjectIdentity {
     let owner = ryeos_engine::trust::SuccessionGraph::default()
-        .ownership_of(&compute_fingerprint(&operator.verifying_key()))
+        .ownership_of(&compute_fingerprint(&operator.public_key()))
         .expect("the operator key owns a principal")
         .principal;
     ProjectIdentity::new(owner, ProjectName::new(PROJECT_NAME).expect("project name"))
@@ -243,7 +243,7 @@ fn envelope() -> SignatureEnvelope {
 }
 
 /// Write a signed knowledge note into `project`; returns its content digest.
-fn plant_note(project: &Path, signer: &SigningKey) -> String {
+fn plant_note(project: &Path, signer: &Ed25519SigningKey) -> String {
     let ai = project.join(".ryeos");
     std::fs::create_dir_all(ai.join("knowledge/acme")).unwrap();
     std::fs::write(ai.join("manifest.yaml"), format!("name: {PROJECT_NAME}\n")).unwrap();
@@ -264,14 +264,14 @@ async fn service(h: &DaemonHarness, service: &str, params: Value) -> (u16, Value
 }
 
 /// What `ryeos endorse` does: read the ledger head, sign here, submit.
-async fn endorse_note(h: &DaemonHarness, operator: &SigningKey, digest: &str) -> Value {
+async fn endorse_note(h: &DaemonHarness, operator: &Ed25519SigningKey, digest: &str) -> Value {
     let (status, facts) = service(h, "service:endorsements/record", json!({})).await;
     assert_eq!(status, 200, "{facts:#}");
     let head = facts["result"]["ledger_head"].as_str().expect("head");
     let nonce: [u8; 16] = rand::random();
     let body = EndorsementBody::for_items(
         &project_identity(operator),
-        &format!("fp:{}", compute_fingerprint(&operator.verifying_key())),
+        &format!("fp:{}", compute_fingerprint(&operator.public_key())),
         vec![EndorsedItem {
             item_ref: KNOWLEDGE_REF.to_owned(),
             kind: "knowledge".to_owned(),
@@ -296,7 +296,7 @@ async fn endorse_note(h: &DaemonHarness, operator: &SigningKey, digest: &str) ->
 }
 
 /// Register `project` as the operator's checkout while the node is stopped.
-async fn register_project(h: &mut DaemonHarness, operator: &SigningKey, project: &Path) {
+async fn register_project(h: &mut DaemonHarness, operator: &Ed25519SigningKey, project: &Path) {
     h.kill_daemon().await.expect("stop the daemon");
     apply_local(
         &h.state_path,

@@ -1108,8 +1108,8 @@ fn build_app_state(
 }
 
 /// The key of the test state's non-operator member.
-pub fn test_member_key() -> lillux::crypto::SigningKey {
-    lillux::crypto::SigningKey::from_bytes(&[0xab; 32])
+pub fn test_member_key() -> lillux::crypto::Ed25519SigningKey {
+    lillux::crypto::Ed25519SigningKey::from_seed(&[0xab; 32])
 }
 
 /// The principal id of the test state's non-operator member: a key admitted
@@ -1117,7 +1117,7 @@ pub fn test_member_key() -> lillux::crypto::SigningKey {
 pub fn test_member_principal() -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&test_member_key().verifying_key())
+        lillux::signature::compute_fingerprint(&test_member_key().public_key())
     )
 }
 
