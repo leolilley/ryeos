@@ -717,7 +717,7 @@ mod tests {
     pub const SCHEMA: &[u8] = include_bytes!("../fixtures/settings.schema.json");
     // The digest the bundle manifest pins for the bundled spec.
     const BUNDLED_SPEC_SHA256: &str =
-        "6db004e147dfac6488f63fbd64c9c58e616e640ebf2a6af50cc68d47c6b00349";
+        "0f2a06374d2634f21b7fc40435ffadf304b37df64d274690959ac12636217a96";
 
     fn schema_digest() -> String {
         lillux::sha256_hex(SCHEMA)
@@ -736,7 +736,7 @@ mod tests {
         let spec = ProviderSpec::parse(FIXTURE, &schema_digest()).unwrap();
         assert_eq!(
             spec.facade().sha256,
-            "2a15ddfced73703774fa4f09eb95be545688caeabb13ec231b08b5d65a69e103"
+            "4203c7730861c52942ed369e3e6fd788d2bec6e78aabf333d564fdc6f012232b"
         );
         assert_eq!(spec.facade().app, "ryeos-lease-facade");
         assert_eq!(spec.facade().lease_app, "ryeos-lease-sandboxes");

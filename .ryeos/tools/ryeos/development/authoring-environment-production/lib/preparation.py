@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:51406f3257b7a995b224bb8ad344c55b85a825d4274ece7b11f43d12f692a327:a/zU+WhE57J3zMHHDSgGO3SqHstkxUM8TeXnlxsbZsqb5SRuk1DfbzhmaUshm0B+p1XkdpHutnjk2/B92sdrBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:15Z:51406f3257b7a995b224bb8ad344c55b85a825d4274ece7b11f43d12f692a327:ed25519.PZDEPf2Bu9Htssu2Twz8eVZPToCqIEzA2ST2v54pIfEICJE9rUCM/SoBxfhhU0/r0K29Y20VDW0EDaAQqMOcDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Select admitted archives into the existing, independently authored input contract.
 
 No downloads, container access, host tool discovery, signing or publication.

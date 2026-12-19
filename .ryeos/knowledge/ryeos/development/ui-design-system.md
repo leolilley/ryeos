@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-22T00:24:06Z:110bf560164bb8fa0da135aad0c9239baf775c2ae47b7869540e3f85ffc5c78f:ADnz1P4gjOINylOjXAD3W6zfZkhuajS9mAjG7i2HLTDEf61LvdZyKVxo9kJpJgX96GHgsfduWx+lBOQ1x8UwDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:110bf560164bb8fa0da135aad0c9239baf775c2ae47b7869540e3f85ffc5c78f:ed25519.5eaWiHkbhCqNfIsjr0jtrXttvybFLcGC7qhUQeRDZ2+PSoSlvLYmKd51BUzSOU/M/2NBo/NxIhDu8SCQ6UCZAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "ui-design-system"

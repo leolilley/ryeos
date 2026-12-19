@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-04T09:32:59Z:f9d047459832d18292fa94952ee463f824c456d14c1d28247fc63eca2260fc6e:IUz7NzJKWpxuo/56Ylpfbw06z9naMw9MapyHSQYr3zjsl7s8vkOPe966oNYVgJdOtI6Z4WOc2QaOdxVtkqWMDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:f9d047459832d18292fa94952ee463f824c456d14c1d28247fc63eca2260fc6e:ed25519.6HXU86cMDystpC3150bbUkOc4KbCiX0gCTm+UOd0tDB9HZW8ZvCuMOAWs15VuSgHYGWOgxTbB2f48OFaedRdDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, tools, execution, subprocess]

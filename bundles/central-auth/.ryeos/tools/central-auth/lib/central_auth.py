@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T00:19:46Z:a436402564a4cbe55f2023a4c77589795b5f269d30bded1dd5394c6d2d6c735d:cU1ATC9YAff5AiglEpcH8eerF09tpt+r3lGDyq+U017EYBdqRSeuCB7XqdyzLH1Fusid42EclIa6oeI//OL0Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:a436402564a4cbe55f2023a4c77589795b5f269d30bded1dd5394c6d2d6c735d:ed25519.1qQ39sZbcMtNowcAGXbW2u27MEjXD9JCKvyqd9FjDABJljCXubXsaHJp0vmtMNsvpMo/Iq2u8c/UG7tVkyMUDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: central-auth/lib
 #   version: "0.1.0"

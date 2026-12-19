@@ -2465,8 +2465,11 @@ pub fn verify_retained_kind_schema_evidence(
             canonical_ref: evidence.canonical_ref.clone(),
             fingerprint: evidence.signer_fingerprint.clone(),
         })?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -2899,8 +2902,11 @@ fn load_and_verify_kind_schema(
                 }
             })?;
 
-            if !lillux::signature::verify_signature(
+            if !lillux::signature::verify_line_signature(
+                lillux::signature::envelope::LineDomain::Item,
+                &header.timestamp,
                 &header.content_hash,
+                &header.signer_fingerprint,
                 &header.signature_b64,
                 &signer.verifying_key,
             ) {

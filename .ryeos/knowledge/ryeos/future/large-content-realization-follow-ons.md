@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:8abfd7b7d92b72d18eef8384e001da836a2c9a8c522d9c57a63487a3381c2f4d:ZYhz24EuCwVajD0rGxHdyghSvrurOcLc9b2ztuZmFF54HMfJsPHM3b2iAQva1Ia0v7rm859LGfBiap/Oe/h9Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:8abfd7b7d92b72d18eef8384e001da836a2c9a8c522d9c57a63487a3381c2f4d:ed25519.vViNScMphHi3KToXoAcofeZFN6LzO6vvSbk9Voc23AhZbEfc4wQ01dWlLmCCMgRQTWhf6ie2QejsKFBQYOz7CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, realization, large-content, storage, inference, training, trace, checkpoint]
 version: "0.2.0"

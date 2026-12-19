@@ -713,7 +713,13 @@ fn calibration_invocation_recipe(
         producer_ref,
         parameters,
     )?;
-    let signed = lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None);
+    let signed = lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Document,
+        &body,
+        state.identity.signing_key(),
+        "#",
+        None,
+    );
     Ok((signed, sha256_bytes(body.as_bytes())))
 }
 
@@ -730,6 +736,8 @@ fn verified_source_recipe_body(source: &str, state: &AppState) -> anyhow::Result
         .context("release source template signer is not trusted")?;
     anyhow::ensure!(
         lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Document,
+            &signature.timestamp,
             &signature.content_hash,
             &signature.signature_b64,
             &signature.signer_fingerprint,

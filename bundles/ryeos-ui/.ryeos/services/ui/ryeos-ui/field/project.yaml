@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:8862d22d56fb83edfcbc80ca341750794b431258bb666cb8aaee53d9da2180ab:rlnsdeby+MPaqKOqK19r3joR/n3f1q3z/Z4eUooRb4bNY5yCZ4JsG/aGQNMjjPkIybfR71ocRvj5qMf/1+FLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:8862d22d56fb83edfcbc80ca341750794b431258bb666cb8aaee53d9da2180ab:ed25519.Jbc+PLqphpUjOKWJlZPY2fDN6B6sj6qGmO4P14Iezda2IXzSl7kIicTZLtB4DBOMmq5G7G1IOvScH2HABczyCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/field/project"]
 name: ryeos-ui/field/project

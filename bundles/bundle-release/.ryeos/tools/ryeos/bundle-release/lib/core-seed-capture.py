@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:29Z:dd5e1aa5aaece31235a7963330cf399a273471634e2c06319c9ba743de60efb3:4dzvLFICs2NQPXwEFg/OZcoT3E1XzRIj5EyzYdclyUyCbdDx7Y3lUN3BjzakWwj69PJg721EdpWmS2z2a89tCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:27Z:dd5e1aa5aaece31235a7963330cf399a273471634e2c06319c9ba743de60efb3:ed25519.4Z/YkhRCmjqS/m2ukN8kco9mPRxZ4NEEsdrYbtOPVv4+4VDKJ3CI6K+uqCz/53jOGP2NGB38l+pwlFLAGyBcBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Apply the exact publisher manifest to one admitted unsigned Core seed."""
 import hashlib
 import json

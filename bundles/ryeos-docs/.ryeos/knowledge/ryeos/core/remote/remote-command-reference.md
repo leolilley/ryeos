@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:f34b77d181fe335eec9bf166d88daa5761e9eaf5a93c05022ac3ad5aedb6f93b:esChBtNNjcZJd9ByZRYkbNg37Cp4t4QzBbL/WQixLg38BTyA2bVxQgjqfGYhs8W9LIuJOufZH1A4coOr9J0gBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:f34b77d181fe335eec9bf166d88daa5761e9eaf5a93c05022ac3ad5aedb6f93b:ed25519.kMhDh0ME8bKnM8cV01A00WdvitPe4lKxtg1eIEBbhCb3Bz34NwBNuIOlwePjJudLWlufKcUYMVvfmfHp6eOAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/remote
 tags: [remote, cli, reference, manpage, capabilities]

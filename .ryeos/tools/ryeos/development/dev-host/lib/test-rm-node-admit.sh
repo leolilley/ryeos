@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:45:36Z:bf12ed9834b4d510abce92265c73d549eea3ac221c546213f6c8ed8392f8884d:ZhlJoN3f0qcAeBIojzUbMo37w+ObJYJQhB7etQzpHiBIwRHe00CFm+pgI7wic3sdLvW6L2JcF6wqFl681eIvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:18Z:bf12ed9834b4d510abce92265c73d549eea3ac221c546213f6c8ed8392f8884d:ed25519.R0Tz56Jrv3+J0H9pd6G6iFJvT+7BAkipr+UeUMUCWJ8SmHwJTxGtbnCvHhdRGGooh3Qd8WjRnRT3s9BUcXlIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Offline cases for rm-node-admit.sh against a stand-in ryeos. The stand-in
 # only shows what the helper calls and when it records; the claim itself is
 # proven on a real node.

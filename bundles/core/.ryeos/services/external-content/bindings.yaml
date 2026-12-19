@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:7c820c2962fe5ef408021a390a18392c8894794cf90c9437b94a9cb93bb7f382:4/64//gd8iys9ryh5Ug9gRnLcqkCgFSFbrb7CchTaQjOqoyV46EdHv6HwYOUg4ydw3lPqWrViLS0u0oD/xV+Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:7c820c2962fe5ef408021a390a18392c8894794cf90c9437b94a9cb93bb7f382:ed25519.fMAcE87M1LrMt/1te765+tuTVQIj+T/dYaObTRcBnNhdHPfCBgGQ4Ew0L8bv2mNs/RGScaSkH6HoyqhNg08TDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bindings
 owner:

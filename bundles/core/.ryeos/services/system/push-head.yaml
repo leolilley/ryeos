@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:e9ed107fbe2460a82efdb4bd8431e08ae79308e6718bd65dec59b8d496fb6461:SlilQzhGP7Y1lNn46BDzSb7ctBrdv71Mvisu+gobPoqjqKuuyiI+XX9pZNXyDbXMFJ8MGH9GqEirclCBRoX5Ag==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:50Z:e9ed107fbe2460a82efdb4bd8431e08ae79308e6718bd65dec59b8d496fb6461:ed25519.xsflDcAyxxijQk+MHlGWDI7uAAUPihLBbe4KlypBJG+QaVq/zwCtDn2mt6+gOUCPnu4ByjSiw7f8rVeV5njLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 ---
 kind: service
 endpoint: system.push-head

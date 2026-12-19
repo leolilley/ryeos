@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-29T03:29:27Z:91675f3e66c03d210896bf263c524a558cbb98146c066b8cb859f316bc969231:fqiwNawefGm1JLAvhGhMBMhSNmTKQIhDQW0Hrykfb2aR/xlEjE5RRuduCzbNoXtHwxWtUS41BZ/tOKQ29dHvAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:10Z:91675f3e66c03d210896bf263c524a558cbb98146c066b8cb859f316bc969231:ed25519.Mf+dgmb0KXQph/QK02CiTCfRrvoZkem5Jo0XP2DyfhMDAVlAmIxphljpDP4oTKpCpRz3g7LHoJ0yRCjGF84kDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "2.0.0"
 description: Named retained supplementary static-link inputs, separate from Stage-0

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:6e619eeab65d7598a215dfe642d3cfaca44462d2d97c8c4ce33918d3821a71c9:VwCB3wf5OJdx4T6EKcwzFGJpy1wQVEBO+3itmDli47d+bQXM5zm9fkMQpu1W+tbmuTTBm2PeYW5M2ALe1dRzAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:6e619eeab65d7598a215dfe642d3cfaca44462d2d97c8c4ce33918d3821a71c9:ed25519.HGklsCez7Ba4pws0EsuWMOTk/QyZy8ogF1BZUMjPIBQBe11P8tHDnLnGsJfLG0IRGGwDsbKlDqiv32VVzKzUBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.candidate-result
 owner:

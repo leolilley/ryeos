@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-30T04:44:55Z:3f26d30fe1d7ee42367efb2e90a23ecfd90f950ae0da956533244835cfd17002:ETfE/sp+2LDq3Op0tsG3BM0wwUiwCPt/xUaHn2skS9jUaCwiDWBfqzmXJiMC8TvPb0aAn2M78xy3e/fXS9RnDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:3f26d30fe1d7ee42367efb2e90a23ecfd90f950ae0da956533244835cfd17002:ed25519.CgdRExVU0WLD9Y7r8zarFsT0TCI19LFOWpMypn0x4Vydt9UgXw3nfv2WReZwEHCDqArGErd9lWHajtfnN0btBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Reuse or run the exact retained authoring-environment producer

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T00:12:00Z:49b0f87aeba55ef7dd23bd5d45e958d10fa19624b8991671db92a1011d1cfb87:VtrVwSC3uisApP45KA4wgVUYoeSn1WrTcCRzDAt+kExsC017WLVGhUQxJlRzfzul6KNzn+R1Z1b9eDaWcwYLCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:49b0f87aeba55ef7dd23bd5d45e958d10fa19624b8991671db92a1011d1cfb87:ed25519.DgvANYrS9LvVfEdEagQeElIIg0f9dZyPmV73LllRaUlS83VdJdMDi6Zw0wdQm25c3kZG+Vve5OWw85FeEavMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The full role: every capability at scope any, including one a bundle
 # installed later adds. An owner may replace the wildcard with a list.
 # The wildcard needs a key not held in a browser's non-extractable store;

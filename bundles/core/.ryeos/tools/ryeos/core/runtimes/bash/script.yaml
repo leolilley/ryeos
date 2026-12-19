@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-13T08:55:14Z:2f92f3d5d4b7d81d398dcfe1cebabb23179afd7a106ebf938aca89f5b13060ca:M0rIZCSe0+16k7Vi2ECuaZUZsbHtwuYiRxu9QsSfWaj2gTCiW0tI0i1pLCQlxCuaYtIuDXIAo9G71c9zZkwBDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:52Z:2f92f3d5d4b7d81d398dcfe1cebabb23179afd7a106ebf938aca89f5b13060ca:ed25519.hu3j+FQRhX6a/QtZQYeoWqfA/nWBl/hTK2H+jKbF1BbQqmDetj3Hc0iV3kZXFVNfOjWT5MYxce1/pMkx4X4xCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos/core/runtimes/bash"
 version: "1.0.0"
 executor_id: "@subprocess"

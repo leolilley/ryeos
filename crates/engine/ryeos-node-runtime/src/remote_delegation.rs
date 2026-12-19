@@ -425,10 +425,15 @@ pub(crate) fn read_node_signed(
     if lillux::sha256_hex(body.as_bytes()) != header.content_hash {
         bail!("record {name} is tampered");
     }
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
-        .context("record signature is not base64")?;
-    node.verify_hash(&header.content_hash, &signature)?;
+    lillux::signature::envelope::verify_field(
+        node.verifying_key(),
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+    )
+    .map_err(|refusal| anyhow::anyhow!("record signature refused: {}", refusal.code()))?;
     Ok(Some(body))
 }
 
