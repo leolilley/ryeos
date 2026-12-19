@@ -1619,7 +1619,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 26);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
     }
 
     #[test]

@@ -7432,6 +7432,79 @@ mod tests {
     }
 
     #[test]
+    fn init_records_the_profiles_offline_limits_and_every_reseal_carries_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let profile_limits = authored_profile("standard")
+            .offline_limits
+            .expect("the shipped profile names offline limits");
+        let recorded = |state: &Path| {
+            verify_init_completion(state)
+                .unwrap()
+                .unwrap()
+                .offline_limits
+        };
+        assert_eq!(recorded(&state), Some(profile_limits));
+
+        // A reseal that changes nothing about the limits keeps them.
+        let node_key = load_node_signing_key(&state).unwrap();
+        seal_current_init_completion(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(profile_limits));
+
+        // The one change path moves them, and a later reseal carries the new
+        // values, not the profile's.
+        let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 3,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 600,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(changed),
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(changed));
+        seal_current_init_completion(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(changed));
+    }
+
+    #[test]
+    fn a_completion_without_limits_carries_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(carried_offline_limits(tmp.path()).unwrap(), None);
+        let path = init_completion_path(tmp.path());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, br#"{"body":{"schema":"x"}}"#).unwrap();
+        assert_eq!(carried_offline_limits(tmp.path()).unwrap(), None);
+        fs::write(
+            &path,
+            br#"{"body":{"offline_limits":{"max_inbox_requests":0,"max_request_lifetime_secs":60,"default_request_lifetime_secs":60}}}"#,
+        )
+        .unwrap();
+        assert!(
+            carried_offline_limits(tmp.path()).is_err(),
+            "a zero inbox bound is refused, not read as unlimited"
+        );
+    }
+
+    #[test]
     fn a_confirmed_substrate_image_move_rewrites_the_record_and_reseals_the_completion() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
