@@ -61,13 +61,14 @@ pub fn admit_live_project_path(
     admit_live_project_path_reaching(state, key, every_owner, &|_| false, requested)
 }
 
-/// [`admit_live_project_path`] that also admits a checkout registered to an
-/// identity `reaches` names: one whose checkouts the call's grant reaches.
+/// [`admit_live_project_path`] that also admits a checkout whose
+/// registration `reaches` admits, given the registering identity and the
+/// checkout's canonical path.
 pub fn admit_live_project_path_reaching(
     state: &AppState,
     key: &str,
     every_owner: bool,
-    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId) -> bool,
+    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId, &Path) -> bool,
     requested: &Path,
 ) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
     use LiveProjectPathRefusal::{BadPath, NodeInternal, NotRegisteredToCaller};
@@ -137,11 +138,11 @@ pub fn admit_live_project_path_reaching(
     })
 }
 
-/// Whether an identity `reaches` names has registered exactly `canonical`.
+/// Whether a registration of exactly `canonical` is one `reaches` admits.
 /// A registry that cannot be read is "no".
 fn registered_to_reached_owner(
     state: &AppState,
-    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId) -> bool,
+    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId, &Path) -> bool,
     canonical: &Path,
 ) -> bool {
     crate::project_registry::load_registrations(
@@ -150,7 +151,7 @@ fn registered_to_reached_owner(
     )
     .is_ok_and(|registrations| {
         registrations.iter().any(|loaded| {
-            reaches(loaded.registration.identity.owner())
+            reaches(loaded.registration.identity.owner(), canonical)
                 && loaded
                     .registration
                     .paths
@@ -326,17 +327,34 @@ pub fn admit_handler_live_path(
     ctx: &crate::handler_context::HandlerContext,
     requested: &Path,
 ) -> Result<AdmittedLiveProject, crate::handler_error::HandlerError> {
-    let caller = state
-        .engine
-        .trust_store
-        .owner_for(&ctx.fingerprint)
-        .ok()
-        .map(|owner| owner.principal);
+    // A checkout registered to another identity is admitted when the one
+    // check admits the call's grant, for the capabilities the gate judged,
+    // at that identity with the checkout's path as the resource. A browser
+    // seat's capability names carry no owner scope, so a seat reaches only
+    // the checkouts its own identity registered.
+    let required = ctx.gate_required();
+    let required: Vec<&str> = required.iter().map(String::as_str).collect();
+    let grant = ctx.grant_at_gate();
+    let reaches = |owner: &ryeos_state::principal_id::PrincipalId, canonical: &Path| {
+        !ctx.has_seat_reader()
+            && !required.is_empty()
+            && state
+                .authorizer
+                .check(
+                    &grant,
+                    &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&required),
+                    &ryeos_runtime::grant_check::Target {
+                        owner: ryeos_runtime::grant_check::Owner::Known(owner.clone()),
+                        resource: Some(canonical.to_string_lossy().into_owned()),
+                    },
+                )
+                .is_ok()
+    };
     admit_live_project_path_reaching(
         state,
         &ctx.fingerprint,
         ctx.reaches_every_owner(),
-        &|owner| ctx.reaches_owner(owner, caller.as_ref()),
+        &reaches,
         requested,
     )
     .map_err(LiveProjectPathRefusal::into_handler_error)

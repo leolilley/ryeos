@@ -1193,18 +1193,12 @@ pub fn authorize_terminal_publication(
         return Ok(());
     };
 
-    // The only head an advance may name is the acting principal's own head
-    // the current-head lookup admitted; nothing is rebuilt from a path.
+    // The only head an advance may name is the one the current-head lookup
+    // admitted; nothing is rebuilt from a path. Whose it may be is the one
+    // check's, at the head's owner, below.
     let destination = current_head_destination.ok_or_else(|| {
         anyhow::anyhow!("advance-head publication requires a current-head project source")
     })?;
-    let acting = state.engine.trust_store.owner_for(acting_principal).ok();
-    if !ryeos_runtime::grant_check::is_own(
-        acting.as_ref().map(|owner| &owner.principal),
-        Some(destination.head.owner()),
-    ) {
-        anyhow::bail!("advance-head destination is not the acting principal's own head");
-    }
     let admitted_head_ref = destination.head.ref_path();
     if head_ref != &admitted_head_ref {
         anyhow::bail!(

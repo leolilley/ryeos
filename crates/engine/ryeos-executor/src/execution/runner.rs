@@ -1964,18 +1964,29 @@ fn post_execution_foldback(
                 unreachable!("advance-head branch is guarded by the publication variant")
             };
             // The sealed ref is the only head this fold-back may advance; it
-            // is never rebuilt. It must still be the acting principal's own.
+            // is never rebuilt. The acting key's live grant must still write
+            // that head's project: the one check at the head's owner, as the
+            // launch judged it.
             let sealed = ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(head_ref)
                 .context("sealed terminal publication ref")?;
-            let acting = state.engine.trust_store.owner_for(acting_principal).ok();
-            if !ryeos_runtime::grant_check::is_own(
-                acting.as_ref().map(|owner| &owner.principal),
-                Some(sealed.owner()),
-            ) {
-                anyhow::bail!(
-                    "sealed terminal publication ref {head_ref:?} is not the acting principal's own head"
-                );
-            }
+            ryeos_app::launch_authority::admit_launch(
+                state,
+                &ryeos_app::launch_authority::LaunchInputs {
+                    acting_principal: acting_principal.to_owned(),
+                    capabilities: vec![
+                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                    ],
+                    owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                        sealed.owner().clone(),
+                    )),
+                    request_facts: None,
+                },
+            )
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "sealed terminal publication ref {head_ref:?}: the acting key may not write its head: {refusal}"
+                )
+            })?;
             Some((head_ref, expected_hash))
         } else {
             None
