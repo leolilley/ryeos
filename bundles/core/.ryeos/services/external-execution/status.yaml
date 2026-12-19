@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:bdd85a8b2ac1a61d8bfc98927fbe24a6bbb39e258aec23ea0ff7067a6b178b58:gCRhERATUA7B6A+0mRDSmRl5q+5se52kyIKIMRnE/a5zxqVOwMBSNW6IRS2r97ds3e764GMywggZ4E5UArZADQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:bdd85a8b2ac1a61d8bfc98927fbe24a6bbb39e258aec23ea0ff7067a6b178b58:ed25519.xzNwgyPAZwFJrghg/xZ08VD9KBplKKTOwMXIVdvVJY7waxoKAwQpBkc9xvTEOAquNWx//AnbZUIDUEIjGv4wBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.status
 owner:

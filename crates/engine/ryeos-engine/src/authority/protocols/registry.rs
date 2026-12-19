@@ -283,8 +283,11 @@ fn load_and_verify_protocol(
             ),
         })?;
 
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &sig_header.timestamp,
         &sig_header.content_hash,
+        &sig_header.signer_fingerprint,
         &sig_header.signature_b64,
         &signer.verifying_key,
     ) {

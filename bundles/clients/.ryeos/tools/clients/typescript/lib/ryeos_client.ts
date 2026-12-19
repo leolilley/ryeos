@@ -1,4 +1,4 @@
-// ryeos:signed:2026-12-14T23:40:09Z:5ce6c403aafc2da521017b05535db96626458bca2ca779543c19203f12d79327:A5daXS7o9L6rY+wxpQFjN1UEnLw5I6grXj3/BqIMYCp3QIgmazBxqOylfBoPLbBQ8SlShDOL0XfCNd67vYYpCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+// ryeos:signed:2026-12-18T16:24:29Z:5ce6c403aafc2da521017b05535db96626458bca2ca779543c19203f12d79327:ed25519.94n2B1RIIPkTtOzefBr23XX+Mhtu2I4aQhEXAl/CeZ/5OUkQ6rhdOUDek5unkFt0gbXfKvqXYWFpWppnO9aDCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 // A TypeScript client for a node's signed HTTP API: signed requests, typed
 // errors, launch cancel, stream reconnect, lost-acknowledgement discovery and
 // exact 64-bit integers. Not directly invokable: a library item, signed with the

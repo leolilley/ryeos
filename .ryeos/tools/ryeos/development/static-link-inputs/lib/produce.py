@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T04:12:04Z:b411de8ceaeab07c3859f9c37ca4dfc3abf26a8eb8383c9edcc61732f37caecd:2Re1vm5biEh42ZUcejP9/3JtOPXD99/r07qRMN6eSN+VQce0bT0qfBy2MZBM06O04n+6hAj8GMrNri8cy+SBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:23Z:b411de8ceaeab07c3859f9c37ca4dfc3abf26a8eb8383c9edcc61732f37caecd:ed25519.UjTtXZt/YoTAT4mY6T/N6/5s1jHfo/f1ozpS2dEsO1E0giAk7p5Ehi3ClxC3MRt3rYWDmvngy65yiIaST1IRDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Offline exact static-input reproduction; no acquisition or authority grant."""
 import hashlib
 import os

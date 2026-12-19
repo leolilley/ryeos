@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:8a2857e01ee05bfe88a2e8547e959de47bd52547ceeeb9a1efce4bc00b35e034:NimTLf8w8IMnzaZQV8q5bdbeY9LU6YXbtqhWHsJzOJya8Qj6pOYWJNbbwIZRH9qbPNO7FeqoyraVZR8HNJEBAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:8a2857e01ee05bfe88a2e8547e959de47bd52547ceeeb9a1efce4bc00b35e034:ed25519.a98ac5gDJtW9BNw/zAiDDxDJBKy9I34+F37JojTP80eEbWK2Zfqo7um+SfNOQcNDy7i5II+3Yx+mIUU5I/dmBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [reference, directory, layout, filesystem]

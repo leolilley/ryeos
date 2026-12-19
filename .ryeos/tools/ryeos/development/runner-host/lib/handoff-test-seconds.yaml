@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:28Z:8d5cb4e1512176df035a987a02eb77016a748e9ef3ab9684a45c7cf617aa1cf7:/FeXs8yocAmH572fQDa04GKlrR8mC2CrJQI+Ti4jbF9YXmUSYQxsupKYsBEODvK1+avBrZJ8T82Dj/n++AF3BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:32:06Z:8d5cb4e1512176df035a987a02eb77016a748e9ef3ab9684a45c7cf617aa1cf7:ed25519.N6lGtMtUaYAVfKaD5u9CD1ogGFQ6biCATUI+KIxcDGhgXWXHaKUFgWlU83teJyl67lyuHRBHA6M3MQqKcPx/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured seconds of each handoff_crash_recovery_e2e test other than the
 # acceptance matrix test, each run alone under real process scopes, read by
 # handoff-matrix-shards.py tests-plan to split them across two shards: ci.yml

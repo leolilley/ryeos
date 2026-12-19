@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T14:36:41Z:948bbf32af1234245bec02c915a7e2694d055a14302b63ad625f1ca8d81b44b6:/nOgkmOGGDS/pD7RCQo9g7jJmPeyvUVhGTNsykXJ9k6WPJbxfQrhYWwduJWdiY0lHN38QMPmrWAzq5H306tmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:948bbf32af1234245bec02c915a7e2694d055a14302b63ad625f1ca8d81b44b6:ed25519.h13ljX3NRCDYtCvJ2noEMBh8c8NQslnHcjkqAbdrHLh1iJNRbwU+C1c/COejI9T+1tpDO3mzvZX4JJ51GGAeBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/graph
 version: "1.0.0"
 description: "When `ryeos node doctor` names a recorded or sealed graph node that never replays: the number of observed runs in a row that must each have published a new durable record and not replayed, and how far back the report looks."

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:1f280d1af490fc5a3f7784745fb3c0b5ec840946cbd2d5bfe2da21d4523b79ec:Xpd/7p/5n3h545sHqJX/MoeF+ywX6ifOE8B1hR1nuSCIYqDSHCx3/S7YtudQmF5B6LjWN4HzcJQ9J1us9HV0CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:1f280d1af490fc5a3f7784745fb3c0b5ec840946cbd2d5bfe2da21d4523b79ec:ed25519.D829p4Ra9cYfjtzIAHStXHXMm13tj4veMbXU+HhXf1TtJQb93qRBrx7xoyfxhD25jOFSM3xV0BmClVRNoO/WBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: release-execution
 version: "1.0.0"
 description: Captured output contract for an admitted non-core binary or data-only bundle producer.

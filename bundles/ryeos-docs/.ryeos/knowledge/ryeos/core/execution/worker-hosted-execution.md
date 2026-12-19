@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:07:05Z:318aa90b8518edf4d101460bb8a9c3b18953fbb7cb10e142fb802cb5e5683377:aSOOLtQwUf54y5FprKo5r2uJj7/uJHF0GD0+TOReabfhtJfhv/zweU0BBBZ7CmurBJyyM6OiCWoklOhRXzbmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:318aa90b8518edf4d101460bb8a9c3b18953fbb7cb10e142fb802cb5e5683377:ed25519.CMkqNlX8DgF7jeWAivaSZ9vXT7WMnaOCy0Aoj/Vc/R4Uzean0QDt//jmXS0xNH8b6d7SZdtYN+Q4KntLwdW0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/core/execution"
 name: "worker-hosted-execution"

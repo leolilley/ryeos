@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:059856551208ce1b93ac3dc186b803a71bd9e903c553d262640b36c47fe532d1:cj/l2wdc5XkECM2rZnkqeI4p/ZfqFOpTONGMsbQKr1Qe7qePCGm143UfXIjgjp2sZ+igjhhDtXxH8Tfnlo81BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:059856551208ce1b93ac3dc186b803a71bd9e903c553d262640b36c47fe532d1:ed25519.aJCIG+LaVknhz+2DRmlXd6QjkmSaGqDyTAe2smDuCP/a3tkyxqt6t+gjp24UxJ3Y1PitVrsG9PlQpO4N4+U+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: authority-measure
 version: "1.0.0"
