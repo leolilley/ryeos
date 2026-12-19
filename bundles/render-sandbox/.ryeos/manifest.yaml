@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-21T16:51:29Z:1b51ed34ecc37e53ba1507d93fd1fc8370172ab0ce6cc7dceda7fe8949cbe16a:TLv4QW6dUPcylViB21Bbl2UuEoRAzUrfPnvilaS3LHIstqzpQKOjWU2xudOomEdHo3jGy4lpNxljhC8lnUncDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:57Z:1b51ed34ecc37e53ba1507d93fd1fc8370172ab0ce6cc7dceda7fe8949cbe16a:ed25519.w4Y1+2QPeZ4QbINg0KtqrVi07OviQiDdpYapvJc5+6qfURf/2NGA1u5xBbIfA7A3MvhH79LfGqQ1fmDVwc5xDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 name: render-sandbox
 version: 0.1.0
 description: Early-access Render Sandbox lifecycle adapter with qualified-guest one-shot startup, retained file relay and a controller-relayed guest channel; reconciliation remains pending

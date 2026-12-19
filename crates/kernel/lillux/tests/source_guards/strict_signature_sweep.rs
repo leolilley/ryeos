@@ -84,17 +84,18 @@ fn key_literals(text: &str) -> Vec<&str> {
     found
 }
 
-/// (content hash, signature base64, signer fingerprint) of a signed line.
-fn signed_line(line: &str) -> Option<(&str, &str, &str)> {
+/// (signed time, content hash, signature field, signer fingerprint) of a signed
+/// line.
+fn signed_line(line: &str) -> Option<(&str, &str, &str, &str)> {
     let at = line.find(SIGNED_MARK)?;
     let payload = line[at + SIGNED_MARK.len()..].split_whitespace().next()?;
     let mut parts = payload.rsplitn(4, ':');
     let fingerprint = parts.next()?;
     let signature = parts.next()?;
     let hash = parts.next()?;
-    parts.next()?;
+    let signed_at = parts.next()?;
     let is_hex64 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    (is_hex64(fingerprint) && is_hex64(hash)).then_some((hash, signature, fingerprint))
+    (is_hex64(fingerprint) && is_hex64(hash)).then_some((signed_at, hash, signature, fingerprint))
 }
 
 /// The base64 forms the item-line verifier accepts today, in its order.
@@ -154,20 +155,36 @@ fn every_signature_in_the_tree_that_verifies_today_verifies_strictly() {
     let mut unpinned: BTreeMap<String, usize> = BTreeMap::new();
     for (relative, text) in &texts {
         for line in text.lines() {
-            let Some((hash, encoded, fingerprint)) = signed_line(line) else {
+            let Some((signed_at, hash, field, fingerprint)) = signed_line(line) else {
                 continue;
             };
             let Some(key) = keys.get(fingerprint) else {
                 *unpinned.entry(fingerprint.to_string()).or_default() += 1;
                 continue;
             };
-            let Some(signature) =
-                decode_signature(encoded).and_then(|b| KeySignature::from_bytes(&b).ok())
+            let Some(signature) = field
+                .strip_prefix("ed25519.")
+                .and_then(decode_signature)
+                .and_then(|b| KeySignature::from_bytes(&b).ok())
             else {
                 invalid.push(format!("{relative}: undecodable signature"));
                 continue;
             };
-            match key.verify(hash.as_bytes(), &signature) {
+            // The line verifies under the one kind of document it was signed for.
+            let mut verdict = Err(VerifyError::Invalid);
+            for domain in lillux::signature::envelope::LineDomain::ALL {
+                let message = lillux::signature::envelope::signed_message(
+                    domain,
+                    signed_at,
+                    hash,
+                    fingerprint,
+                );
+                verdict = key.verify(message.as_bytes(), &signature);
+                if verdict.is_ok() {
+                    break;
+                }
+            }
+            match verdict {
                 Ok(()) => strict += 1,
                 Err(VerifyError::Ed25519NotStrict) => not_strict.push(relative.clone()),
                 Err(error) => invalid.push(format!("{relative}: {}", error.code())),

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-24T09:59:47Z:1e43b0a242cf282d366c82133fad8fdaf65d3ad50c76be47c25b3d934cd66733:pzT9zVGeA9/phAP0zzOyKWgUqHPytM3gP8LNZwZaVoZqKk7lvMQ1+ZvyaLL9a6N880zLoMcRSzNYA8P3EWePAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:1e43b0a242cf282d366c82133fad8fdaf65d3ad50c76be47c25b3d934cd66733:ed25519.iwyFF2LUSuIbbC3EMZm+1qEDT12YvaF6Ogw7m/EaEy/U/d0WnfsIFJK8P1sZ5PCrLau9Od7F5O7Fw+jNX3U3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, qualify]
 description: "Adopt a finished evaluation as the testimony that makes a candidate publish-ready; the daemon derives the evaluator's sealed capsule and digests from the evaluator thread"
 help:

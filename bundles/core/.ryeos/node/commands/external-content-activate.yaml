@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-01T00:15:48Z:6fd39e51e2db57e21974f9dc4faccaf71c8e8b32a8afbaaca7d2633c5de90a46:KsnMVaXy+eWGmtNBKRYaJzk0tx9bms8MGVArd/uov0nv2OdyldrY2NfGx+cvC8vrClgheYevree3UDiwJWCQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:6fd39e51e2db57e21974f9dc4faccaf71c8e8b32a8afbaaca7d2633c5de90a46:ed25519.tgIHyyg1NpV9nfnXthQcS8Y+0rrqDjVU6AeTH8ZgNOFtTehCBeaLFWEtoQo9T0jkWIBdlMS9jGqF+QwnYeLQCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, activate]
 description: Submit durable activation of a trusted installed-bundle external-content acquisition recipe
 help:

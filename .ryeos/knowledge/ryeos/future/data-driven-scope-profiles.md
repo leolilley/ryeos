@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:cd87f4b0d6504a8b3e21d85d7fc7a782cfdb3db8b47e3499602bfa2e6a618155:6C2cN7Ck/JpEUO7F1eihBAnolr4CmqkhUzn7aNHwWAxc5T7v6k9HG6U7ZFu5pvbnF5th443H6m2HuNlKkkBnBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:cd87f4b0d6504a8b3e21d85d7fc7a782cfdb3db8b47e3499602bfa2e6a618155:ed25519.UnCu1d6qvIeXk3yuRIX1+JJJf2WGYB7++BenlNkZdFJht621NJXceGasaj/eE48A3++E4JazXJTy3qzTunMPBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Future: Data-driven scope profiles for authorized-key grants
 
 ## Status

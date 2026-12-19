@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-15T00:40:57Z:4514973aedfab9c8e3bc3c071a88038196eeaa50d1a903aed4bb5ed83ad727e9:ZT5z/679xzQufRtp+vOaj0jhQYaErwqsXfdY4h3e5qDIEHsr0n4i/5gBnvAwYqYXDEmOuCctaWpyFDAYVGQXDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:4514973aedfab9c8e3bc3c071a88038196eeaa50d1a903aed4bb5ed83ad727e9:ed25519.LUgGpuBZYiebc60Bw6UEmZD0FbklLMJzCvBXLMPycPfZh1uB8q8IYldkSpWRhtWz5eK0hvzLH8K8hZh/qXO9DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, client, contract, errors, u64, reconnect]
