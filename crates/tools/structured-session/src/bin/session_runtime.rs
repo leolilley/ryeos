@@ -114,6 +114,11 @@ struct WorkerExecutionConfig {
     /// admission; the runtime only accepts its presence.
     #[allow(dead_code)]
     credential_subject_contract: Option<String>,
+    /// How the item's threads take an interrupt, a follow-up and a decline,
+    /// sealed with the launch and read by the daemon; the runtime only accepts
+    /// its presence.
+    #[allow(dead_code)]
+    thread_acts: Value,
 }
 
 #[derive(Deserialize)]
