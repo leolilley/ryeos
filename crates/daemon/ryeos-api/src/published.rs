@@ -429,7 +429,7 @@ fn reserve(app: &AppState, bytes: u64) -> Result<(), Refused> {
 
 /// The live publication `id`, whose operator key is still active.
 fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let state =
         load_publication(&app.config.app_root, &node_key, id).map_err(Refused::from_refusal)?;
     let stored = state
@@ -443,7 +443,7 @@ fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
 }
 
 fn list(app: &AppState) -> Result<Served, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let ledger =
         PublicationLedger::load(&app.config.app_root, &node_key).map_err(Refused::from_refusal)?;
     let now = lillux::time::unix_secs_now();
@@ -582,7 +582,7 @@ fn frozen_requires(app: &AppState, loaded: &LoadedManifest) -> Result<Requires, 
 /// read from the frozen manifest the record binds, and its requirements from
 /// the bundle manifest that frozen manifest carries.
 fn index(app: &AppState) -> Result<Served, Refused> {
-    let node_key = app.identity.signing_key().verifying_key();
+    let node_key = app.identity.signing_key().public_key();
     let ledger =
         PublicationLedger::load(&app.config.app_root, &node_key).map_err(Refused::from_refusal)?;
     let now = lillux::time::unix_secs_now();

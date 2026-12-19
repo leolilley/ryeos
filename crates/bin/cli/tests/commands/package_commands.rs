@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_cli::error::CliError;
 use ryeos_cli::help_source::{HelpSource, PackageCommands, load_package_commands};
 use ryeos_cli::package_dispatch::{
@@ -18,18 +18,18 @@ use ryeos_cli::package_dispatch::{
 use ryeos_runtime::CommandDef;
 use serde_json::{Value, json};
 
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[7u8; 32])
+fn key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[7u8; 32])
 }
 
-fn trust_text(key: &SigningKey) -> String {
-    let verifying = key.verifying_key();
+fn trust_text(key: &Ed25519SigningKey) -> String {
+    let verifying = key.public_key();
     ryeos_engine::trust::PublisherTrustDoc {
         public_key: format!(
             "ed25519:{}",
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
-                verifying.to_bytes()
+                verifying.raw_bytes()
             )
         ),
         fingerprint: ryeos_engine::trust::compute_fingerprint(&verifying),

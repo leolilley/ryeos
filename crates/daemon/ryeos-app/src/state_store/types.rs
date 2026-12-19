@@ -59,16 +59,15 @@ impl NodeIdentitySigner {
 
 impl Signer for NodeIdentitySigner {
     fn sign(&self, data: &[u8]) -> Vec<u8> {
-        use lillux::crypto::Signer as Ed25519Signer;
-        self.identity.signing_key().sign(data).to_bytes().to_vec()
+        self.identity.signing_key().sign(data).as_bytes().to_vec()
     }
 
     fn fingerprint(&self) -> &str {
         self.identity.fingerprint()
     }
 
-    fn verifying_key(&self) -> lillux::crypto::VerifyingKey {
-        *self.identity.verifying_key()
+    fn verifying_key(&self) -> lillux::crypto::PublicKey {
+        self.identity.verifying_key().clone()
     }
 }
 

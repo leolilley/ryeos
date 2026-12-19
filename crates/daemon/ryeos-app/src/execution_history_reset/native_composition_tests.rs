@@ -35,7 +35,10 @@ fn history_reset_composes_replay_cutover_and_preserves_stable_credentials() {
     super::tests::install_offline_policy(&config, &identity, true);
     let identity_bytes = std::fs::read(&config.node_signing_key_path).unwrap();
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(identity.fingerprint().to_owned(), *identity.verifying_key());
+    trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
     let trust = Arc::new(trust);
     let runtime_state_dir = config.runtime_state_dir();
     // State and a current Runtime store, established the way a first live

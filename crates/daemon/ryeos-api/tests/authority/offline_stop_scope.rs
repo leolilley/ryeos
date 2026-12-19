@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::handler_error::HandlerError;
 use ryeos_api::handlers::offline_operations::{
     OFFLINE_STOP_SCOPE, OFFLINE_STOP_SCOPE_REQUIRED, StopWhen, SubmitRequest, submit,
@@ -36,7 +36,7 @@ const RESTART_SCOPE: &str = "ryeos.offline.node.allow-restart";
 // holds, and the store before the directory it lives in.
 struct Rig {
     state: Arc<AppState>,
-    operator: SigningKey,
+    operator: Ed25519SigningKey,
     stopped: Arc<AtomicBool>,
     _store_owner: ryeos_app::test_support::TestStateStore,
     _dir: tempfile::TempDir,
@@ -62,11 +62,11 @@ fn rig() -> Rig {
         std::fs::create_dir_all(&directory).expect("authorized keys directory");
         ryeos_node::init::genesis::write_genesis_grant(
             &directory,
-            &operator.verifying_key(),
+            &operator.public_key(),
             &ryeos_node::init::genesis::first_holder_content(
                 &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                     &state.config.app_root,
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 "full",
                 None,
@@ -95,8 +95,8 @@ fn rig() -> Rig {
     }
 }
 
-fn fingerprint(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 fn stamp(offset_secs: i64) -> String {
@@ -113,10 +113,10 @@ impl Rig {
     }
 
     /// A remote principal's grant that lets it sign the restart operation.
-    fn grant(&self, key: &SigningKey) -> String {
+    fn grant(&self, key: &Ed25519SigningKey) -> String {
         let fp = fingerprint(key);
         let encoded =
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
         let directory = authorized_keys_dir(self.root());
         reconcile_authorized_key_toml_scopes(
             &directory,
@@ -138,7 +138,7 @@ impl Rig {
         lillux::sha256_hex(&std::fs::read(directory.join(format!("{fp}.toml"))).unwrap())
     }
 
-    fn body(&self, signer: &SigningKey, grant: Option<String>) -> RequestBody {
+    fn body(&self, signer: &Ed25519SigningKey, grant: Option<String>) -> RequestBody {
         let facts = read_facts(self.root()).unwrap();
         let spec = lookup("node.allow-restart").unwrap();
         RequestBody {
@@ -358,7 +358,7 @@ fn only_the_local_operator_can_write_the_stop_scope_into_a_grant() {
     let request = |scopes: &str| -> ryeos_api::handlers::authorize_client::Request {
         serde_json::from_value(json!({
             "public_key": base64::engine::general_purpose::STANDARD
-                .encode(key.verifying_key().as_bytes()),
+                .encode(key.public_key().raw_bytes()),
             "scopes": scopes,
             "origin_site_id": SITE,
         }))

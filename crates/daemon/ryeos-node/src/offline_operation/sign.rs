@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -73,12 +73,12 @@ impl Delivery {
 }
 
 /// Sign `draft` as of the current wall clock.
-pub fn sign_request_now(draft: SignDraft, key: &SigningKey) -> Result<Delivery> {
+pub fn sign_request_now(draft: SignDraft, key: &Ed25519SigningKey) -> Result<Delivery> {
     sign_request(draft, key, lillux::time::unix_secs_now())
 }
 
 /// Sign `draft` as of `now_secs`, Unix seconds.
-pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result<Delivery> {
+pub fn sign_request(draft: SignDraft, key: &Ed25519SigningKey, now_secs: u64) -> Result<Delivery> {
     let lifetime = match draft.lifetime_minutes {
         None => DEFAULT_REQUEST_LIFETIME_SECS,
         Some(minutes) => u64::from(minutes) * 60,
@@ -128,7 +128,7 @@ pub fn sign_request(draft: SignDraft, key: &SigningKey, now_secs: u64) -> Result
     let body = RequestBody {
         schema: REQUEST_SCHEMA.to_owned(),
         node_fingerprint: draft.node_fingerprint,
-        signer_fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
+        signer_fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
         signer_grant_digest,
         signer_origin_site_id,
         operation: draft.operation,
@@ -188,7 +188,7 @@ mod tests {
         );
         delivery
             .request
-            .verify_signature(&key.verifying_key())
+            .verify_signature(&key.public_key())
             .unwrap();
     }
 

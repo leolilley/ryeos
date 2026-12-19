@@ -18,7 +18,7 @@ use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
 };
 use common::mock_provider::{MockProvider, MockResponse};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 /// Plant ZEN_API_KEY in the sealed vault so the graph runtime preflight passes
 /// (mirrors `graph_spawn_smoke`).
@@ -44,7 +44,7 @@ fn plant_vault_with_zen_key(state_path: &Path) -> anyhow::Result<()> {
 fn plant_mock_provider(
     root: &Path,
     mock_base_url: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime/model-providers");
     std::fs::create_dir_all(&dir)?;
@@ -80,7 +80,7 @@ pricing:
 }
 
 /// Map the `general` tier to the mock provider.
-fn plant_model_routing(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_model_routing(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/config/ryeos-runtime");
     std::fs::create_dir_all(&dir)?;
     let body = r#"tiers:
@@ -99,7 +99,7 @@ fn plant_tool(
     root: &Path,
     name: &str,
     reads_argument: Option<&str>,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let dir = root.join(format!(".ryeos/tools/{name}"));
     std::fs::create_dir_all(&dir)?;
@@ -114,7 +114,7 @@ fn plant_tool(
     Ok(())
 }
 
-fn plant_reader_directive(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_reader_directive(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/directives");
     std::fs::create_dir_all(&dir)?;
     let body = r#"---
@@ -135,7 +135,7 @@ Read the notes.
     Ok(())
 }
 
-fn plant_parent_graph(root: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_parent_graph(root: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let dir = root.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir)?;
     let body = r#"category: test

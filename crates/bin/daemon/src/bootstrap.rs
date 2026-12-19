@@ -629,7 +629,7 @@ fn load_node_config_two_phase_with_socket(
             provider_environment: provider_environment.environment().as_ref(),
             publications: ryeos_node::capability_report::PublicationsReport::observe(
                 app_root,
-                &node_identity.signing_key().verifying_key(),
+                &node_identity.signing_key().public_key(),
                 node_policy
                     .require::<ryeos_node_runtime::node_policy::sections::publication::PublicationPolicy>()?
                     .daily_bytes,
@@ -804,7 +804,7 @@ mod runtime_socket_pin_tests {
 pub fn record_installed_recording_depths(
     engine: &Engine,
     app_root: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) {
     let depths = match engine.installed_recording_depths() {
         Ok(depths) => depths,
