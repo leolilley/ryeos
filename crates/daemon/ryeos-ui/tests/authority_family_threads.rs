@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
@@ -98,10 +98,10 @@ fn every_cap() -> Vec<String> {
 
 struct Family {
     api: ApiState,
-    own_a: SigningKey,
-    own_b: SigningKey,
-    any: SigningKey,
-    none: SigningKey,
+    own_a: Ed25519SigningKey,
+    own_b: Ed25519SigningKey,
+    any: Ed25519SigningKey,
+    none: Ed25519SigningKey,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
@@ -133,7 +133,7 @@ fn plant() -> Family {
 }
 
 /// The cell of one call, with the answer printed when it is not admitted.
-async fn cell(family: &Family, signer: &SigningKey, service: &str, params: Value) -> String {
+async fn cell(family: &Family, signer: &Ed25519SigningKey, service: &str, params: Value) -> String {
     let body = request_body(service, params, None);
     let (cell, detail) = call(&family.api, Some(signer), None, &body).await;
     if cell != "admit" {
@@ -143,7 +143,12 @@ async fn cell(family: &Family, signer: &SigningKey, service: &str, params: Value
 }
 
 /// The status and body of one call, for comparing two answers whole.
-async fn answer(family: &Family, signer: &SigningKey, service: &str, params: Value) -> String {
+async fn answer(
+    family: &Family,
+    signer: &Ed25519SigningKey,
+    service: &str,
+    params: Value,
+) -> String {
     let body = request_body(service, params, None);
     let (status, body) = send(&family.api, Some(signer), None, &body)
         .await
@@ -189,7 +194,7 @@ fn listed_threads(value: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-async fn listed(family: &Family, signer: &SigningKey) -> BTreeSet<String> {
+async fn listed(family: &Family, signer: &Ed25519SigningKey) -> BTreeSet<String> {
     let body = request_body("threads/list", json!({}), None);
     let (status, answer) = send(&family.api, Some(signer), None, &body)
         .await

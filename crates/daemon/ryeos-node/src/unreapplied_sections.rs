@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -218,7 +218,7 @@ fn canonical_body<T: Serialize>(body: &T) -> Result<String> {
     Ok(lillux::canonical_json(&serde_json::to_value(body)?)?)
 }
 
-fn write_signed<T: Serialize>(path: &Path, node_key: &SigningKey, body: T) -> Result<()> {
+fn write_signed<T: Serialize>(path: &Path, node_key: &Ed25519SigningKey, body: T) -> Result<()> {
     let signature = encode_signature(&node_key.sign(canonical_body(&body)?.as_bytes()));
     let bytes = serde_json::to_vec_pretty(&SignedDocument { body, signature })?;
     if let Some(parent) = path.parent() {
@@ -241,7 +241,7 @@ fn record_present(path: &Path) -> Result<bool> {
 
 fn read_signed<T: DeserializeOwned + Serialize>(
     path: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<T>> {
     let bytes = match lillux::read_regular_file_bounded_no_follow(path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
@@ -252,19 +252,13 @@ fn read_signed<T: DeserializeOwned + Serialize>(
         serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))?;
     let signature = decode_signature(&document.signature)
         .with_context(|| format!("the signature of {} is not readable", path.display()))?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .with_context(|| format!("{} is not signed by this node", path.display()))?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .with_context(|| format!("{} is not signed by this node", path.display()))?;
     Ok(Some(document.body))
 }
 
-fn read_not_reapplied_at(
-    path: &Path,
-    node_key: &VerifyingKey,
-) -> Result<Option<NotReappliedRecord>> {
+fn read_not_reapplied_at(path: &Path, node_key: &PublicKey) -> Result<Option<NotReappliedRecord>> {
     let record: Option<NotReappliedRecord> = read_signed(path, node_key)?;
     if let Some(record) = &record {
         validate_not_reapplied(record)?;
@@ -272,7 +266,7 @@ fn read_not_reapplied_at(
     Ok(record)
 }
 
-fn read_acceptances_at(path: &Path, node_key: &VerifyingKey) -> Result<Option<AcceptanceRecord>> {
+fn read_acceptances_at(path: &Path, node_key: &PublicKey) -> Result<Option<AcceptanceRecord>> {
     let record: Option<AcceptanceRecord> = read_signed(path, node_key)?;
     if let Some(record) = &record {
         validate_acceptances(record)?;
@@ -305,7 +299,7 @@ pub fn load_acceptances(app_root: &Path) -> Result<Option<AcceptanceRecord>> {
 }
 
 /// The node's own signing key, read from its volume.
-pub fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
+pub fn load_node_signing_key(app_root: &Path) -> Result<Ed25519SigningKey> {
     let path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).node_signing_key_path();
     let identity = ryeos_node_runtime::identity::NodeIdentity::load(&path)
@@ -320,13 +314,13 @@ pub fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
 /// state lock.
 pub fn record_not_reapplied(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     entries: Vec<NotReappliedSection>,
 ) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let mut by_section: BTreeMap<String, NotReappliedSection> =
         read_not_reapplied_at(&not_reapplied_path(app_root), &verifying)?
             .into_iter()
@@ -399,11 +393,11 @@ pub fn plan_acceptances(
 /// state lock.
 pub fn write_acceptances(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     accepted: &[AcceptedSection],
     request_digest: &str,
 ) -> Result<Vec<ShippedAcceptance>> {
-    let verifying = node_key.verifying_key();
+    let verifying = node_key.public_key();
     let recorded: BTreeSet<String> =
         read_not_reapplied_at(&not_reapplied_path(app_root), &verifying)?
             .into_iter()
@@ -530,8 +524,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn values(pairs: &[(&str, Value)]) -> BTreeMap<String, Value> {
@@ -555,7 +549,7 @@ mod tests {
 
     /// A node whose generation was replaced: `isolation` was the operator's
     /// and now holds the shipped value.
-    fn node_with_record(shipped: &Value) -> (tempfile::TempDir, SigningKey) {
+    fn node_with_record(shipped: &Value) -> (tempfile::TempDir, Ed25519SigningKey) {
         let root = tempfile::tempdir().unwrap();
         let node = key(1);
         record_not_reapplied(root.path(), &node, vec![entry("isolation", shipped)]).unwrap();
@@ -565,11 +559,11 @@ mod tests {
     /// What the CLI plans and the handler writes for one signed request.
     fn accept(
         root: &Path,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         sections: &[&str],
         shipped: &BTreeMap<String, Value>,
     ) -> Result<Vec<ShippedAcceptance>> {
-        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.verifying_key())?;
+        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.public_key())?;
         let names: Vec<String> = sections.iter().map(|name| (*name).to_owned()).collect();
         let plan = plan_acceptances(record.as_ref(), &names, shipped)?;
         write_acceptances(root, node, &plan, &format!("sha256:{}", "7".repeat(64)))
@@ -577,16 +571,15 @@ mod tests {
 
     fn pending_now(
         root: &Path,
-        node: &SigningKey,
+        node: &Ed25519SigningKey,
         installed: &BTreeMap<String, Value>,
         operator: &BTreeSet<String>,
         shipped: &BTreeMap<String, Value>,
     ) -> Vec<String> {
-        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.verifying_key())
+        let record = read_not_reapplied_at(&not_reapplied_path(root), &node.public_key())
             .unwrap()
             .unwrap();
-        let acceptances =
-            read_acceptances_at(&acceptances_path(root), &node.verifying_key()).unwrap();
+        let acceptances = read_acceptances_at(&acceptances_path(root), &node.public_key()).unwrap();
         pending_sections(
             &record,
             acceptances.as_ref(),
@@ -695,7 +688,7 @@ mod tests {
             pending_now(root.path(), &node, &shipped_now, &none, &shipped_now),
             ["isolation"]
         );
-        let record = read_not_reapplied_at(&not_reapplied_path(root.path()), &node.verifying_key())
+        let record = read_not_reapplied_at(&not_reapplied_path(root.path()), &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(record.sections.len(), 2);
@@ -732,7 +725,7 @@ mod tests {
         let (root, node) = node_with_record(&shipped);
         let shipped_now = values(&[("isolation", shipped)]);
         accept(root.path(), &node, &["isolation"], &shipped_now).unwrap();
-        let record = read_acceptances_at(&acceptances_path(root.path()), &node.verifying_key())
+        let record = read_acceptances_at(&acceptances_path(root.path()), &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -781,9 +774,9 @@ mod tests {
         let shipped = json!({ "lane": "enforced" });
         let (root, node) = node_with_record(&shipped);
         let path = not_reapplied_path(root.path());
-        assert!(read_not_reapplied_at(&path, &key(2).verifying_key()).is_err());
+        assert!(read_not_reapplied_at(&path, &key(2).public_key()).is_err());
         let text = std::fs::read_to_string(&path).unwrap();
         std::fs::write(&path, text.replace("isolation", "isolatioN")).unwrap();
-        assert!(read_not_reapplied_at(&path, &node.verifying_key()).is_err());
+        assert!(read_not_reapplied_at(&path, &node.public_key()).is_err());
     }
 }

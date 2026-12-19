@@ -1902,7 +1902,7 @@ impl AdmittedLaunchCapsule {
         &self,
         cas: &lillux::CasStore,
         large_store: &crate::large_object_store::LargeObjectStore,
-        verifying_key: &lillux::crypto::VerifyingKey,
+        verifying_key: &lillux::crypto::PublicKey,
     ) -> anyhow::Result<super::AdmittedExecutionRealization> {
         self.verify_retained_execution_realization_by(cas, large_store, |attestation| {
             attestation.verify_with_key(verifying_key)
@@ -3087,7 +3087,7 @@ mod tests {
     };
 
     fn signed_descriptor(body: &str, seed: u8) -> (String, String, String) {
-        let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
         // A fixed signing time keeps two fixtures built in different seconds
         // byte-identical, so comparisons of their descriptors are stable.
         let document =

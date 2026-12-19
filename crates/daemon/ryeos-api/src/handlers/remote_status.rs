@@ -65,10 +65,9 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         &pubkey.vault_fingerprint,
         &remote_cfg.vault_fingerprint,
     );
-    let local_public_key = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(state.identity.verifying_key().as_bytes())
-    );
+    let local_public_key = state.identity.verifying_key().to_tagged_string();
+    let local_public_key_b64 = base64::engine::general_purpose::STANDARD
+        .encode(state.identity.verifying_key().raw_bytes());
     let local_fingerprint = state.identity.fingerprint().to_string();
     let local_principal_id = state.identity.principal_id();
     let auth_probe = if configured_identity_matches {
@@ -115,7 +114,7 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     ];
     let authorize_command = format!(
         "ryeos-core-tools authorize-client --app-root <remote-app-root> --public-key '{}' --scopes '{}' --label local-operator-{}",
-        local_public_key.trim_start_matches("ed25519:"),
+        local_public_key_b64,
         bootstrap_scopes.join(","),
         local_fingerprint.chars().take(12).collect::<String>(),
     );

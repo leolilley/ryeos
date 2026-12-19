@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{
     ChildProjectPolicy, ExecutionEnvironmentPolicy, ExecutionPolicy, ExecutionResponse,
     PinnedRealization, PinnedSource, ProjectExecutionPolicy,
@@ -84,7 +84,7 @@ pub struct EndpointInputs<'a> {
     pub provider_state_root: &'a Path,
 }
 
-fn write_signed_new(path: &Path, value: &Value, signer: &SigningKey) -> Result<()> {
+fn write_signed_new(path: &Path, value: &Value, signer: &Ed25519SigningKey) -> Result<()> {
     ensure!(
         !path.exists(),
         "fixture refuses to replace {}",

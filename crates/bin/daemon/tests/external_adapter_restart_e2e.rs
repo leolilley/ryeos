@@ -1962,7 +1962,7 @@ async fn host_backed_signed_direct_codex_diagnostic() -> anyhow::Result<()> {
         bind_independent_verifier_tree(
             &host,
             imported,
-            &lillux::signature::compute_fingerprint(&fixture_publisher.verifying_key()),
+            &lillux::signature::compute_fingerprint(&fixture_publisher.public_key()),
         )
         .await?;
     }

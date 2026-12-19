@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 
 use super::{SignerRole, SignerStatus, TrustStore};
 
@@ -81,7 +81,7 @@ pub fn acting_operator_key_path_from(
 /// Load the acting operator key for `app_root`. A selected key must be an
 /// active operator signer in the node's signer registry; the volume key is
 /// the node's own operator key by where it lives.
-pub fn load_acting_operator_key(app_root: &Path) -> Result<SigningKey> {
+pub fn load_acting_operator_key(app_root: &Path) -> Result<Ed25519SigningKey> {
     load_acting_operator_key_from(std::env::var_os(ACTING_KEY_ENV).as_deref(), app_root)
 }
 
@@ -90,7 +90,7 @@ pub fn load_acting_operator_key(app_root: &Path) -> Result<SigningKey> {
 pub fn load_acting_operator_key_from(
     selected: Option<&std::ffi::OsStr>,
     app_root: &Path,
-) -> Result<SigningKey> {
+) -> Result<Ed25519SigningKey> {
     let acting = acting_operator_key_path_from(selected, app_root)?;
     // One no-follow read, and the bytes it returned are what is parsed: no
     // second open of the path after the inspection.
@@ -130,8 +130,8 @@ pub fn is_active_operator(fingerprint: &str, trust: &TrustStore) -> bool {
 }
 
 /// Refuse unless `key` is an active operator signer in `trust`.
-pub fn require_active_operator(key: &SigningKey, trust: &TrustStore) -> Result<()> {
-    let fingerprint = super::compute_fingerprint(&key.verifying_key());
+pub fn require_active_operator(key: &Ed25519SigningKey, trust: &TrustStore) -> Result<()> {
+    let fingerprint = super::compute_fingerprint(&key.public_key());
     ensure!(
         is_active_operator(&fingerprint, trust),
         "operator_key_required: the selected key {fingerprint} is not an active operator \
@@ -215,18 +215,18 @@ mod tests {
     #[test]
     fn only_an_active_operator_signer_is_accepted_as_the_acting_key() {
         use super::super::{SignerRecord, SignerScope};
-        let node = SigningKey::from_bytes(&[1; 32]);
-        let operator = SigningKey::from_bytes(&[2; 32]);
-        let stranger = SigningKey::from_bytes(&[3; 32]);
+        let node = Ed25519SigningKey::from_seed(&[1; 32]);
+        let operator = Ed25519SigningKey::from_seed(&[2; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[3; 32]);
         let mut record = SignerRecord::new(
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             SignerRole::Operator,
             SignerScope::operator_default(),
             SignerStatus::Active,
         );
         record.event = "e".repeat(64);
-        let trust = TrustStore::from_registry(node.verifying_key(), vec![record]).unwrap();
+        let trust = TrustStore::from_registry(node.public_key(), vec![record]).unwrap();
         require_active_operator(&operator, &trust).unwrap();
         let refused = require_active_operator(&stranger, &trust).unwrap_err();
         assert!(

@@ -563,7 +563,7 @@ impl ProductCaptureEvidence {
     /// application. This does not authorize capture, binding or publication.
     pub fn verify_attestation_for_owner(
         attestation: &Attestation,
-        node_key: &lillux::crypto::VerifyingKey,
+        node_key: &lillux::crypto::PublicKey,
         owner_principal: &str,
     ) -> anyhow::Result<Self> {
         attestation.verify_with_key(node_key)?;
