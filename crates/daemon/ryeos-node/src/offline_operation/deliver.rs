@@ -1049,6 +1049,59 @@ mod tests {
     }
 
     #[test]
+    fn the_inbox_bound_is_the_recorded_limit() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 2,
+            ..test_limits::FIXTURE
+        }));
+        let store = Store::for_app_root(fx.path());
+        store.create_layout().unwrap();
+        for index in 0..2 {
+            std::fs::write(store.inbox_dir().join(format!("{index:064x}.json")), b"{}").unwrap();
+        }
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InboxFull);
+    }
+
+    #[test]
+    fn a_request_over_the_recorded_maximum_lifetime_is_refused_at_delivery() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(Some(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+            ..test_limits::FIXTURE
+        }));
+        let request = fx.signed(fx.body());
+        assert_eq!(refused(fx.submit(&request)), RefusalReason::InvalidLifetime);
+    }
+
+    #[test]
+    fn a_node_that_records_no_limits_refuses_every_request_typed() {
+        use crate::offline_operation::limits::test_limits;
+        let fx = fixture();
+        test_limits::set(None);
+        let request = fx.signed(fx.body());
+        let reason = refused(fx.submit(&request));
+        assert_eq!(reason, RefusalReason::OfflineLimitsUnconfigured);
+        assert_eq!(reason.code(), "offline_limits_unconfigured");
+        assert!(fx.inbox().is_empty());
+    }
+
+    #[test]
+    fn the_facts_report_carries_the_recorded_limits_and_omits_them_when_none() {
+        use crate::offline_operation::limits::{self, test_limits};
+        let fx = fixture();
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert_eq!(limits::from_report(&report).unwrap(), test_limits::FIXTURE);
+        test_limits::set(None);
+        let report = facts_report(fx.path(), &fx.node, None).unwrap();
+        assert!(limits::from_report(&report).is_err());
+    }
+
+    #[test]
     fn the_status_report_lists_what_waits_and_what_was_applied() {
         let fx = fixture();
         let request = fx.signed(fx.body());

@@ -214,6 +214,33 @@ mod tests {
     }
 
     #[test]
+    fn the_signer_reads_its_lifetimes_from_the_node_limits() {
+        let key = lillux::crypto::generate_signing_key();
+        let mut short = draft();
+        short.limits = OfflineLimits {
+            max_inbox_requests: 4,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        };
+        let delivery = sign_request(
+            SignDraft {
+                limits: short.limits,
+                ..draft()
+            },
+            &key,
+            NOW,
+        )
+        .unwrap();
+        let body = &delivery.request.body;
+        assert_eq!(
+            body.not_after().unwrap().unix_secs() - body.issued_at().unwrap().unix_secs(),
+            300
+        );
+        short.lifetime_minutes = Some(11);
+        assert!(sign_request(short, &key, NOW).is_err());
+    }
+
+    #[test]
     fn the_pins_must_be_exactly_the_facts_the_operation_names() {
         let key = lillux::crypto::generate_signing_key();
         let mut missing = draft();
