@@ -104,6 +104,25 @@ pub fn require_seat_reaches_thread(
         .map(|_| ())
 }
 
+/// Refuse, as not found, a browser seat's call on a record its own identity
+/// does not own. As with a thread, the gate judged the seat's minted names at
+/// no owner, so a seat reaches only its own identity's records; every other
+/// caller was judged at the record's owner by the gate alone.
+pub fn require_seat_owns(
+    ctx: &HandlerContext,
+    trust: &ryeos_engine::trust::TrustStore,
+    owner: &PrincipalId,
+) -> Result<(), HandlerError> {
+    if !ctx.has_seat_reader() {
+        return Ok(());
+    }
+    if ctx.acting_identity(trust).as_ref() == Some(owner) {
+        Ok(())
+    } else {
+        Err(HandlerError::NotFound)
+    }
+}
+
 #[cfg(test)]
 #[path = "owner_filter_tests.rs"]
 mod tests;
