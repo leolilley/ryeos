@@ -209,7 +209,48 @@ struct SeedCaller {
 
 /// Every production call that builds a signing key from raw seed bytes
 /// outside Lillux.
-const PINNED_SEED_CALLERS: &[SeedCaller] = &[];
+const PINNED_SEED_CALLERS: &[SeedCaller] = &[
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "composed_test_fixture_with_settings_and_timeout",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "test_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/persistent_session_admission/factory_controls.rs",
+        function: "populate_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/state_store/external_test_fixtures.rs",
+        function: "external_fixture_launch_metadata",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/vault/external_channel.rs",
+        function: "test_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-node/src/init.rs",
+        function: "load_or_create_operator_key",
+        reason: "the operator key is derived from an HKDF over fresh OS randomness and the contribution digest, so the seed is a derivation output and is never stored; the key is written through to_pkcs8_pem into the 0600 store",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
+        function: "operator_reissue_anchor_opens_only_with_its_present_verified_document",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SeedCaller {
+        path: "crates/state/ryeos-state/src/signer.rs",
+        function: "new",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+];
 
 /// The name of the last `fn` declared before `offset`.
 fn enclosing_function(text: &str, offset: usize) -> String {
