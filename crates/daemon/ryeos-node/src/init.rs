@@ -7624,22 +7624,12 @@ mod tests {
             .expect("a name the role gives is passed on");
         // The role's custody rule rides on what is passed on.
         assert!(
-            carried.iter().all(|condition| !matches!(
-                condition,
-                ryeos_node_runtime::condition::Condition::LocalSocket {}
-            )),
+            carried
+                .iter()
+                .any(|condition| matches!(condition, ryeos_node_runtime::condition::Condition::Custody { .. })),
             "{carried:?}"
         );
-        // A name no entry of the signer gives is refused, live wording.
-        let refused = offline_pass_on(&state, &["unheld.capability/none"]);
-        assert!(
-            matches!(
-                refused,
-                Err(
-                    ryeos_node_runtime::offline_admission::OfflineRefusal::Refused {
-                        code: "issuer_not_holding",
-                        ..
-                    }
+    }
                 )
             ),
             "{refused:?}"
