@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-02T05:15:11Z:a0b1c034cf349f6d238bdd3da8090854e0edb13185ba74d4c3fc1f0a57c71755:1RN9fNWBG8jNgRJpN0hxuRBQn91Tyx++685YJEeBUiLVtK+Ihsl3EE1uRHKva2eUXwhc1WHYpRDvOF/OEcRoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:a0b1c034cf349f6d238bdd3da8090854e0edb13185ba74d4c3fc1f0a57c71755:ed25519.e9D9mflkbDj1lS5vOHICrn3x8INGU8wLkp/oIF3r0rMn2gwdBlG0iSvM3ZPG4bib4d9n7cqzfu2QuV7KAb7qCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.0.0"
 description: The sentence and tone the node moment shows for each fact the node capability service reports.

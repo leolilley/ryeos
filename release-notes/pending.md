@@ -4,7 +4,14 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## Cuts` here, in the
+any cut since the last release has no entry under `## Signature envelope
+
+A signed item line now carries a signature over a domain-framed payload (the kind of document, the signed time, the content hash, the signer's fingerprint and the algorithm tag) instead of over the bare content hash, and the signature field names its algorithm (`ed25519.` then the base64). A signature made for one kind of document, item, document record or evidence record, is refused as another kind, and the signing time shown on a line is the signer's own claim. Stamp lines (`ryeos:stamp:`) directly after the signature line are outside the content hash so a stamp can be added without a new signature; any other added line changes the hash. Items signed in the old shape stop verifying.
+
+Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
+Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
+
+## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
 
@@ -104,6 +111,10 @@ Known gaps in this release: the start failure for old bundles does not name this
 ## Signature wording
 
 Every sentence a client draws about a signature now comes from one signed entry, `config:ryeos/ui/signature-wording`, served with the node capability wording under `signature`. The provenance line reads `signed by a key this node labels <label> (<key>)` for a key the node's trust registry labels, and `signed by key <key>` for one it does not; the label is the node's own, not a name the key's holder chose. A guard test fails a client or UI source that carries its own signature sentence.
+
+## Answered corrections in the timeline
+
+The thread timeline now draws a run's empty-reply correction as one entry that reads `carried` until the run records that it stopped carrying it, then `answered`. The record is new in this release, so a thread recorded before it shows its answered corrections as `carried`; there is no backfill.
 
 ## Node status exit
 
@@ -237,6 +248,10 @@ The seven operations that write a document recording the operator's consent
 document names it: a second genesis holder is refused there with
 `consent_signer_not_operator`. A node set up before first grants came from
 genesis is set up again (clean cut).
+
+## Offline operations that need the machine are judged by their grant entry
+
+An offline operation that only a request from the node's own machine may ask for (the `node.reset.*` operations, policy apply and acceptance, bundle apply, trust revoke, and the others the operations table marks) now counts only when the signer's grant entry for it carries the `local_socket` condition and the request arrived on the node's operator socket. The grants a node writes at first run and at an authorization reset carry that condition on those entries; the old rule that refused a remote operator's grant for them by its class is gone, so a grant entry written without the condition admits a remote request (a grant that holds the entry for an operation the profile delegates). Where the inbox's writer records the arrival: delivery through the operator socket and requests the command line writes into a stopped node's inbox count as arriving on the machine; delivery over HTTP, loopback included, does not, and is refused `condition_unmet` naming `local_socket` for these operations. `ryeos node offline` delivery to the node on this machine now goes over its operator socket, and a signed request sent over the operator socket has 30 seconds, not the probe's 750 ms, to be answered. A grant entry may carry its own `conditions` list. Node-key unlock is named as the grant entry `ryeos.offline.node.keys.unlock` with the same condition; nothing reads it yet.
 
 ## The UI's pages refuse to be framed
 
@@ -433,6 +448,10 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 
 Operator steps:
 - None: grants keep their names; a key that relied on being the operator for these reads needs the capabilities at scope any.
+
+## A stopped daemon leaves its cause
+
+A daemon now keeps a `last-stop-cause` file in its state directory: a panic or a fatal signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE) writes one line to it, and the next start copies that line into the `node.exit_inferred_unclean` journal record as a `cause` field, then removes the file. A stop no handler can see (SIGKILL, the kernel's out-of-memory kill, power loss) records the statement that no in-process cause was recorded. `ryeos node doctor` shows the newest recorded end of a run and its cause under `node_journal.last_stop`. Journal records written before this release have no `cause`; they read as "no cause recorded". An older daemon on the same node reads a journal with `cause` fields without trouble, since detail keys are open.
 
 ## Cuts
 

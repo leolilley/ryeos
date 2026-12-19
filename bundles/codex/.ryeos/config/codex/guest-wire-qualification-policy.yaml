@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-19T02:22:53Z:9b81fe6171c3b1cec6b1c5354b9da65889e54f8304de6afbb9e251fbe4e01da4:Zz/7C6PKEXcRx/jBeoh/HDgfR7uJWW+FSuo+7fQ5BC1LDMi1vDvIemK63j1dW0Cfum/b4NANeksDdN54S3S2BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:30Z:9b81fe6171c3b1cec6b1c5354b9da65889e54f8304de6afbb9e251fbe4e01da4:ed25519.Ddi2QtMatlbRLP2LH9YnMd6QHgnrIitfZ6B8frXfSMUgmfYPf1j80r75gGAf2Wgw54TnwNXbjYRLNUiv/5IYCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: 1.0.0
 description: Restored-guest qualification of the guest owner wire; the claim binds the subject's owner executable digest and manifest hash, proved under an ephemeral key in a restored guest. The measured owner, supervisor and launcher executables performed the exchange under an ephemeral controller key and test configuration; operation under the real controller key, connection and credentials is proved by a live session, not by this claim.

@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Method, Request};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
 use ryeos_api::routes::dispatcher::route_dispatcher;
 use ryeos_api::routes::response_modes::ResponseModeRegistry;
@@ -135,8 +135,8 @@ pub fn placeholder_params(schema: &Value) -> Value {
 /// value is the start of the answer's body, for reading a stopped call.
 pub async fn call(
     api: &ApiState,
-    signer: Option<&SigningKey>,
-    forwarder: Option<&SigningKey>,
+    signer: Option<&Ed25519SigningKey>,
+    forwarder: Option<&Ed25519SigningKey>,
     body: &[u8],
 ) -> (String, String) {
     let Some((status, body)) = send(api, signer, forwarder, body).await else {
@@ -245,8 +245,8 @@ pub fn api_state(state: AppState) -> ApiState {
 /// proof of a forwarded request.
 pub async fn send(
     api: &ApiState,
-    signer: Option<&SigningKey>,
-    forwarder: Option<&SigningKey>,
+    signer: Option<&Ed25519SigningKey>,
+    forwarder: Option<&Ed25519SigningKey>,
     body: &[u8],
 ) -> Option<(axum::http::StatusCode, Value)> {
     let mut builder = Request::builder()

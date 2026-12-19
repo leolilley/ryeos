@@ -22,14 +22,14 @@ fn state() -> (
 /// fingerprint.
 fn grant(state: &AppState, seed: u8, content: &GrantContent, terms: &GrantTerms) -> String {
     use base64::Engine as _;
-    let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    let verifying_key = key.verifying_key();
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let verifying_key = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
         content,
         "2026-01-01T00:00:00Z",
         terms,
@@ -90,7 +90,7 @@ fn a_key_holding_the_capability_is_admitted_and_one_without_it_is_refused() {
 fn a_key_with_no_grant_is_refused() {
     let (_root, _store, state) = state();
     let fingerprint = lillux::signature::compute_fingerprint(
-        &lillux::crypto::SigningKey::from_bytes(&[13; 32]).verifying_key(),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[13; 32]).public_key(),
     );
     assert_eq!(
         code(admit_launch(
@@ -404,7 +404,7 @@ fn a_callback_start_is_judged_as_the_jobs_own_key() {
     );
 
     let lapsed = lillux::signature::compute_fingerprint(
-        &lillux::crypto::SigningKey::from_bytes(&[23; 32]).verifying_key(),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[23; 32]).public_key(),
     );
     state
         .state_store
@@ -455,7 +455,7 @@ fn an_identity_holds_what_one_of_its_own_live_grants_admits() {
     assert!(!identity_holds(&state, &identity, &wanted, Some(&holder)).unwrap());
     // Not another identity's grant.
     let stranger = lillux::signature::compute_fingerprint(
-        &lillux::crypto::SigningKey::from_bytes(&[22; 32]).verifying_key(),
+        &lillux::crypto::Ed25519SigningKey::from_seed(&[22; 32]).public_key(),
     );
     let stranger = state
         .engine

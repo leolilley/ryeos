@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:48290c6d15bd052242ce40a45c507f672a8a7e1ea66dbd59bf3a4bae341e85f8:YLifiW2W2PotIUfQ7gPtmmGYFFWeu7/WUTVp3szczo64V6h6eQ2EDvbl4Ii1TVLY78Y+zLgqqEDpuqzVKbqfCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:48290c6d15bd052242ce40a45c507f672a8a7e1ea66dbd59bf3a4bae341e85f8:ed25519.smrmgDCyBtMo+yNwOboZwNCweiMWpiWRqm0vv+lrb4ytj4mmFSz4INrbdSFysaSbvVEb8Gp+9DbnC5jSJqbOBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-build
 version: "1.0.0"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-03T22:28:33Z:ef72e9ba15f30cd8c2cf8c837ce25f00933a17f9f01b1d97a6668f75fdd5c9bb:GXiH+L3dP2HqBQFJAXOt1HwPlcmPTC2MtAL6PXBaidne2UNTdqIedAIBCtg60BKQBoGWMRjrbEmeHoYO3MfEDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:19Z:ef72e9ba15f30cd8c2cf8c837ce25f00933a17f9f01b1d97a6668f75fdd5c9bb:ed25519.59M93aQUvSCS/DksO7N2lI69FODrDObZcXBmp18yuQ+VDUkYc+A5h5iR3mkZKNY6AyrvsKYEb+wxCEnP/QktAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle, for node proofs; it
 # grants no RyeOS authority.
 #

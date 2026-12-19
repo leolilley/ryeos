@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-01T05:17:39Z:6c0c2a8a965a7ed55a31ca915cce7a34e565f5566f8c29cef6c3fc2c616b3061:s6TQYoQIQqSniqyC0S2bAbxclC+1lgE9BbMC9ibLk5L05MQPrXwn22pRak/x81u3AbhItEL1Zn/KW0P9+UT8DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:6c0c2a8a965a7ed55a31ca915cce7a34e565f5566f8c29cef6c3fc2c616b3061:ed25519.kmUuDZjU1VYspBdylzAZZn2bvAVZZbjWZumnXSV1wW3rdu8B3Q8bajH7UksUJPy8AkKyUS9M3/e/T2koMYH0Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [fundamentals, addressing, refs]

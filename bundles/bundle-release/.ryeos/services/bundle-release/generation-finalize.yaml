@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:feb56aefbcd70e6572fd53f753a047f31816483092cf46bdd8a1db731b00eb91:LNKbRn2hZwNanVYF6pCHdTqi/NuNY/zip7EItpcV2BFoKZuXm4ySoTKSZqNXhU0Puky9LQvxM50hA6pxMepbDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:feb56aefbcd70e6572fd53f753a047f31816483092cf46bdd8a1db731b00eb91:ed25519.n2Jjm9FqXDzeIRkM9qUvqwz5N6GgnvdbfOSeTs3FhBdXLn+gpCsHPMBZQmwg+S8Mhn7btt333xEWZIz5lEyAAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: generation-finalize
 version: "1.0.0"

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-29T22:48:38Z:74f4b3ae4d1b67b5ef6dd35dd6e24c04793a5a668a653cff265f5f605ae7364a:U3PIKvN5U1QcBsg9AzpR5OFzQAwET309B+lXe3xpaMKwXU+XxEvE+g5kkbAt6bt7DDutZyxpn+wVeW5yp5BPBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:00Z:74f4b3ae4d1b67b5ef6dd35dd6e24c04793a5a668a653cff265f5f605ae7364a:ed25519.hhILfPM1dnohC57T7lNHVvEnt8mtpCh0cjcYisk5neSKtapqa1xK4cbkgPWVKUWDyTzFrsuX2V/wu7R3yqCpAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/protocols
 tags: [callbacks, auth, uds, runtime, tokens, capabilities, audit, boundary]

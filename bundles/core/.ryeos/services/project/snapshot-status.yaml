@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T00:36:17Z:a2e4d802e5baf08e315eb16be203a386e19ede07a9a55128f223c5f529f34295:ZD9ic6qRdoYqbhXyx4TbrLPERDdKu3lkunfeVKCpAmsPRP1t4sMMzZWiPNDPDwvNWlstbsAPHeu+7jpXGOmlCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:41:08Z:a2e4d802e5baf08e315eb16be203a386e19ede07a9a55128f223c5f529f34295:ed25519.sz4USyIlwV2mKfPWREohYlUq+vRYvxnHo/y+9k8iCnJuN+X/aEsOgzs+sB96O4KI26dALo8t7x0RsJh3RUT+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.snapshot-status
 owner:

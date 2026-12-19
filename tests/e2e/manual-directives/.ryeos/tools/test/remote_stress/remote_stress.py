@@ -1,4 +1,4 @@
-# ryeos:signed:2026-06-07T05:42:18Z:dcb747dfabd2a00f574629a343e7cb15e46d0388ddf444709e5473d48ca4a581:6L6vlOraNwQN3jDVpTt455BH+i7rQlyBzU/85rYz/DWpbpmE+nU7ofEb8pwtVZG1+3OldPD+rDtFLpr5VciODw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:13Z:dcb747dfabd2a00f574629a343e7cb15e46d0388ddf444709e5473d48ca4a581:ed25519.CqETyIeQZgo3EBOkQv28+y4S6pXW39VJLTDmTMUtOoJKKDWJ4OwPWNKHMf5ei8RsBjuTOvI2HgaHplqVxoAjDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: test/remote_stress
 #   version: "1.0.0"

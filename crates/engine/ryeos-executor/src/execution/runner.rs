@@ -6294,8 +6294,11 @@ fn recovered_direct_protocol(
         .node_trust_store
         .get(protocol_signer_fingerprint)
         .ok_or_else(|| anyhow::anyhow!("admitted direct protocol signer was revoked"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         protocol_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &protocol_signer.verifying_key,
     ) {
@@ -13267,13 +13270,13 @@ mod member_recovery_tests {
                 "T-unstamped",
             );
         let launched = ryeos_engine::canonical_ref::CanonicalRef::parse(&record.item_ref).unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[73; 32]);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[73; 32]);
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         std::fs::create_dir_all(&state.config.authorized_keys_dir).unwrap();
         ryeos_node_runtime::identity::create_authorized_key_toml(
             &state.config.authorized_keys_dir,
             &fingerprint,
-            &base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests(
                 "recovering key",
                 &[ryeos_runtime::authorizer::canonical_cap(
@@ -13468,7 +13471,7 @@ recording_depth: {depth}\n"
     /// `key` and requires `required`, retaining `depths` as the executor's
     /// declarations. Only the fields recovery reads for the protocol are real.
     fn direct_capsule(
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
         required: &str,
         depths: &[(&str, &str)],
     ) -> ryeos_state::objects::AdmittedLaunchCapsule {
@@ -13479,7 +13482,7 @@ recording_depth: {depth}\n"
         };
         let body = depth_body(required);
         let document = lillux::signature::sign_content(&body, key, "#", None);
-        let fingerprint = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let fingerprint = lillux::signature::compute_fingerprint(&key.public_key());
         ryeos_state::objects::AdmittedLaunchCapsule {
             schema: ryeos_state::objects::ADMITTED_LAUNCH_CAPSULE_SCHEMA_VERSION,
             kind: "admitted_launch_capsule".to_owned(),
@@ -13539,12 +13542,12 @@ recording_depth: {depth}\n"
 
     fn engine_trusting(
         state: &AppState,
-        key: Option<&lillux::crypto::SigningKey>,
+        key: Option<&lillux::crypto::Ed25519SigningKey>,
     ) -> ryeos_engine::engine::Engine {
         let signers = key
             .map(|key| ryeos_engine::trust::TrustedSigner {
-                fingerprint: lillux::signature::compute_fingerprint(&key.verifying_key()),
-                verifying_key: key.verifying_key(),
+                fingerprint: lillux::signature::compute_fingerprint(&key.public_key()),
+                verifying_key: key.public_key(),
                 label: None,
             })
             .into_iter()
@@ -13569,7 +13572,7 @@ recording_depth: {depth}\n"
     /// passes the same judgement; and the signer refusals still come first.
     #[test]
     fn a_recovered_direct_item_without_the_required_depth_ends_with_the_typed_code() {
-        let key = lillux::crypto::SigningKey::from_bytes(&[91u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[91u8; 32]);
         let root = tempfile::tempdir().unwrap();
         let (_store, state) = ryeos_app::state::test_support::build(root.path()).unwrap();
         let engine = engine_trusting(&state, Some(&key));

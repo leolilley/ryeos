@@ -271,7 +271,7 @@ pub fn reconcile_projects(
 /// attested revisions for.
 pub fn reconcile_published_heads(
     app_root: &Path,
-    node_key: lillux::crypto::VerifyingKey,
+    node_key: lillux::crypto::PublicKey,
     hub: &ItemRevisedHub,
     identity_of: &dyn Fn(&Path) -> Option<ProjectIdentity>,
 ) -> Result<ReconcileReport> {
@@ -414,7 +414,7 @@ mod tests {
         let item = ChainItem::parse("directive:greet").unwrap();
         append(
             project.path(),
-            &lillux::crypto::SigningKey::from_bytes(&[11; 32]),
+            &lillux::crypto::Ed25519SigningKey::from_seed(&[11; 32]),
             ActorRole::Authoring,
             Change {
                 item: &item,

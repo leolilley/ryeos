@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use lillux::crypto::{Signer as _, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 
 use crate::offline_operation::contract::{decode_signature, encode_signature};
@@ -83,7 +83,7 @@ fn canonical_body(identity: &PolicyProfileIdentity) -> Result<String> {
 /// node key, replacing any earlier record.
 pub fn write_policy_profile_identity(
     app_root: &Path,
-    node_key: &SigningKey,
+    node_key: &Ed25519SigningKey,
     node_profile: &str,
     profile_digest: &str,
 ) -> Result<()> {
@@ -135,7 +135,7 @@ pub fn load_policy_profile_identity(app_root: &Path) -> Result<Option<PolicyProf
 
 fn read_policy_profile_identity(
     path: &Path,
-    node_key: &VerifyingKey,
+    node_key: &PublicKey,
 ) -> Result<Option<PolicyProfileIdentity>> {
     let bytes = match lillux::read_regular_file_bounded_no_follow(path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
@@ -152,12 +152,9 @@ fn read_policy_profile_identity(
     validate(&document.body)?;
     let signature = decode_signature(&document.signature)
         .context("the policy profile identity signature is not readable")?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .context("the policy profile identity is not signed by this node")?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .context("the policy profile identity is not signed by this node")?;
     Ok(Some(document.body))
 }
 
@@ -165,15 +162,15 @@ fn read_policy_profile_identity(
 mod tests {
     use super::*;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
     fn digest() -> String {
         profile_file_digest(b"a profile")
     }
 
-    fn app_root_with_record(signer: &SigningKey) -> tempfile::TempDir {
+    fn app_root_with_record(signer: &Ed25519SigningKey) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         write_policy_profile_identity(root.path(), signer, "standard", &digest()).unwrap();
         root
@@ -184,7 +181,7 @@ mod tests {
         let node = key(1);
         let root = app_root_with_record(&node);
         let path = policy_profile_identity_path(root.path());
-        let read = read_policy_profile_identity(&path, &node.verifying_key())
+        let read = read_policy_profile_identity(&path, &node.public_key())
             .unwrap()
             .unwrap();
         assert_eq!(read.node_profile, "standard");
@@ -201,13 +198,13 @@ mod tests {
         let forged = tempfile::tempdir().unwrap();
         write_policy_profile_identity(forged.path(), &key(2), "standard", &digest()).unwrap();
         std::fs::copy(policy_profile_identity_path(forged.path()), &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
 
         write_policy_profile_identity(root.path(), &node, "standard", &digest()).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let other = profile_file_digest(b"another profile");
         std::fs::write(&path, text.replace(&digest(), &other)).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
     }
 
     #[test]
@@ -216,7 +213,7 @@ mod tests {
         let root = app_root_with_record(&node);
         let path = policy_profile_identity_path(root.path());
         std::fs::write(&path, b"not json").unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
     }
 
     #[test]
@@ -226,7 +223,7 @@ mod tests {
         let path = policy_profile_identity_path(root.path());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
-            read_policy_profile_identity(&path, &node.verifying_key()).unwrap(),
+            read_policy_profile_identity(&path, &node.public_key()).unwrap(),
             None
         );
         assert_eq!(load_policy_profile_identity(root.path()).unwrap(), None);
@@ -242,14 +239,14 @@ mod tests {
 
         // A link to a real record is not followed.
         lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
         assert!(load_policy_profile_identity(root.path()).is_err());
 
         // A dangling link is present, not absent.
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_file(&real).unwrap();
         lillux::tree_entry::test_support::make_symlink(&real, &path).unwrap();
-        assert!(read_policy_profile_identity(&path, &node.verifying_key()).is_err());
+        assert!(read_policy_profile_identity(&path, &node.public_key()).is_err());
         assert!(load_policy_profile_identity(root.path()).is_err());
     }
 }

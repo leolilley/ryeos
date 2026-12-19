@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T02:04:38Z:2b59249f3d5c4788a6096228ed69731a1da0ffdeeff5dde72796d648d1a2e05b:fP/bpvdjHpedn9CBKEwfSXM5atyIUpirc0VP+VKfdDNsfTS48yu3x6RO2IkdBDYlU2wagu8IC1siuRGkGtEeBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:21Z:9c8caf674a3e16ac3a7df3fbf1c0514d473d67442aea207e20b9c58a287730c4:ed25519.y8ojfF/ILsucfE1sWBd31MRiLqK3rRcFfUvLCpXTJHT1WdpC6Ogs+2IUljQ8Mc3yBNlG+kryx3vOuTVAnln+Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -50,7 +50,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-HEADER = re.compile(r"# ryeos:signed:.+:([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
+HEADER = re.compile(r"# ryeos:signed:(.+):([0-9a-f]{64}):([^:]+):([0-9a-f]{64})")
 FP_CONST = re.compile(r'OFFICIAL_PUBLISHER_FP\s*:\s*&str\s*=\s*"([0-9a-f]{64})"\s*;')
 KEY_CONST = re.compile(r"OFFICIAL_PUBLISHER_PUBKEY\s*:\s*\[\s*u8\s*;\s*32\s*\]\s*=\s*\[([^\]]*)\]\s*;")
 INIT_RS = "crates/daemon/ryeos-node/src/init.rs"
@@ -163,14 +163,20 @@ def verify(path: Path, fingerprint: str, public: bytes) -> None:
     match = HEADER.fullmatch(header)
     if not match:
         raise Refusal(f"{path}: signature envelope line is malformed")
-    claimed_hash, encoded_signature, signer = match.groups()
+    signed_at, claimed_hash, signature_field, signer = match.groups()
     if hashlib.sha256(b"".join(lines[1:])).hexdigest() != claimed_hash:
         raise Refusal(f"{path}: body hash does not match its signature envelope")
     if signer != fingerprint:
         raise Refusal(f"{path}: signer {signer} is not the official publisher {fingerprint}")
     try:
+        tag, _, encoded_signature = signature_field.partition(".")
+        if tag != "ed25519":
+            raise Refusal(f"{path}: signature algorithm {tag!r} is not verified here")
         signature = base64.b64decode(encoded_signature, validate=True)
-        Ed25519PublicKey.from_public_bytes(public).verify(signature, claimed_hash.encode("ascii"))
+        # The signature covers the digest of a domain-framed payload.
+        payload = f"ryeos-item-line-v1\n{signed_at}\n{claimed_hash}\n{signer}\ned25519\n"
+        message = hashlib.sha256(payload.encode()).hexdigest()
+        Ed25519PublicKey.from_public_bytes(public).verify(signature, message.encode("ascii"))
     except (binascii.Error, ValueError, InvalidSignature):
         raise Refusal(f"{path}: signature does not verify under the official publisher key")
 

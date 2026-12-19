@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use lillux::crypto::{Signer, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use ryeos_engine::roots::RuntimeRoot;
 use ryeos_node_runtime::identity::NodeIdentity;
 use serde::{Deserialize, Serialize};
@@ -180,7 +180,7 @@ pub struct SignedJournalRecord {
 }
 
 impl SignedJournalRecord {
-    pub fn sign(body: JournalBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: JournalBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         body.validate_shape()?;
         let signature = node_key.sign(&canonical_bytes(&body)?);
         let record = Self {
@@ -198,14 +198,14 @@ impl SignedJournalRecord {
         digest_of(&self.body)
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
         self.body.validate_shape()?;
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("journal record signature does not verify")
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("journal record signature does not verify")
     }
 }
 
@@ -252,7 +252,7 @@ impl ChainEntry for SignedJournalRecord {
         SignedJournalRecord::digest(self)
     }
 
-    fn verify(&self, key: &VerifyingKey) -> Result<()> {
+    fn verify(&self, key: &PublicKey) -> Result<()> {
         SignedJournalRecord::verify(self, key)
     }
 }
@@ -266,6 +266,16 @@ pub struct JournalState {
     pub retained: usize,
     pub dropped_records: u64,
     pub oldest_recorded_at: Option<String>,
+}
+
+/// How the newest recorded run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastExit {
+    pub sequence: u64,
+    pub recorded_at: String,
+    pub record_type: &'static str,
+    /// The stop's recorded cause, when the record holds one.
+    pub cause: Option<String>,
 }
 
 /// The retained records and where the history they hold starts.
@@ -384,6 +394,36 @@ impl NodeJournal {
         })
     }
 
+    /// The newest record of how a run ended (handled, inferred unclean or
+    /// unknown), with the cause it holds when it holds one. `None` when the
+    /// journal holds no such record.
+    pub fn last_exit(&self) -> Result<Option<LastExit>> {
+        let read = self.read()?;
+        Ok(read
+            .records
+            .iter()
+            .rev()
+            .find(|record| {
+                matches!(
+                    record.body.record_type,
+                    JournalType::NodeExited
+                        | JournalType::NodeExitInferredUnclean
+                        | JournalType::NodeExitUnknown
+                )
+            })
+            .map(|record| LastExit {
+                sequence: record.body.sequence,
+                recorded_at: record.body.recorded_at.clone(),
+                record_type: record.body.record_type.as_str(),
+                cause: record
+                    .body
+                    .detail
+                    .get(CAUSE_KEY)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }))
+    }
+
     fn create_dir(&self) -> Result<()> {
         lillux::PinnedDirectory::open_or_create(&self.dir)?.tighten_owner_private_directory()
     }
@@ -459,7 +499,7 @@ impl NodeJournal {
             .walk(|record, _| {
                 if let Some(draft) = &inferred_draft
                     && record.body.record_type == draft.record_type
-                    && record.body.detail == draft.detail
+                    && without_cause(&record.body.detail) == without_cause(&draft.detail)
                 {
                     already = true;
                 }
@@ -710,6 +750,17 @@ fn with_identity(
         .with("pid_namespace", bounded(&identity.pid_namespace))
 }
 
+/// The detail key a stop's recorded cause is written under. It is left out
+/// when two records of one lost run are compared: the cause file is removed
+/// once journaled, so a later start sees the same run without it.
+const CAUSE_KEY: &str = "cause";
+
+fn without_cause(detail: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    let mut detail = detail.clone();
+    detail.remove(CAUSE_KEY);
+    detail
+}
+
 fn unclean_draft(unclean: &UncleanExit) -> JournalDraft {
     let mut draft = with_identity(
         JournalDraft::new(JournalType::NodeExitInferredUnclean),
@@ -718,6 +769,9 @@ fn unclean_draft(unclean: &UncleanExit) -> JournalDraft {
     .with("started_at", unclean.started_at.as_str());
     if let Some(route) = unclean.launch_route {
         draft = draft.with("launch_route", launch_route_name(route));
+    }
+    if let Some(cause) = &unclean.cause {
+        draft = draft.with(CAUSE_KEY, bounded(cause));
     }
     draft
 }
