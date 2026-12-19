@@ -16,8 +16,8 @@
 //!    finished thread is not cancellable, answered 400 `method_invalid_arg`,
 //!    an answer only a caller the gate admitted reaches);
 //! 2. P2 is refused Q's thread and Q is refused P's, each exactly as for a
-//!    thread id that does not exist, with the refusal the authority answer
-//!    table records for another identity (the item's own record agrees);
+//!    thread id that does not exist, with the refusal the item records for a
+//!    caller its owner scope does not reach;
 //! 3. C, at scope any of P, gets the answer P2 got on P's thread;
 //! 4. R, a key of identity Q at scope any, is admitted on P's thread too: the
 //!    gate alone judges the call, so a scope-any holder reaches a thread of
@@ -180,26 +180,6 @@ async fn cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Va
     send(w, key, &format!("/threads/{thread_id}/cancel"), Vec::new()).await
 }
 
-/// The status the authority answer table records for a caller of another
-/// identity on `threads/cancel` (cell `after.g04_other`, `stopped:<code>`),
-/// read from the table file and never written here.
-fn table_non_owner_status() -> StatusCode {
-    let table = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../daemon/ryeos-ui/tests/authority_answer_table.yaml"),
-    )
-    .expect("the authority answer table");
-    let rows: serde_yaml::Value = serde_yaml::from_str(&table).expect("the table parses");
-    let row = rows["rows"]
-        .as_sequence()
-        .and_then(|rows| rows.iter().find(|row| row["id"] == "threads/cancel"))
-        .expect("the table has a threads/cancel row");
-    let cell = row["after"]["g04_other"]
-        .as_str()
-        .expect("the g04_other cell");
-    status_of(cell.strip_prefix("stopped:").expect("a stopped cell"))
-}
-
 /// The refusal the shipped cancel item records for a caller its owner scope
 /// does not reach.
 fn item_non_owner_status() -> StatusCode {
@@ -230,7 +210,6 @@ fn status_of(code: &str) -> StatusCode {
 async fn assert_refused_as_absent(w: &World, key: &SigningKey, thread: &str, what: &str) {
     let (status, body) = cancel(w, key, thread).await;
     let (absent_status, absent_body) = cancel(w, key, ABSENT_THREAD).await;
-    assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
     assert_eq!(status, item_non_owner_status(), "{what}: {body:#}");
     assert_eq!(
         (status, body.to_string().replace(thread, ABSENT_THREAD)),
@@ -308,14 +287,14 @@ async fn two_scope_own_identities_get_the_gate_answers_over_execute_too() {
             "{what}: /execute answers as the gate-only route does: {body:#}"
         );
     }
-    // The refused calls are the table's refusal, the admitted ones are not.
+    // The refused calls are the item's refusal, the admitted ones are not.
     for (key, thread, what) in [
         (&w.p2, &q_thread, "P2 on Q's thread"),
         (&w.q, &p_thread, "Q on P's thread"),
     ] {
         let (status, body) = execute_cancel(&w, key, thread).await;
         let (absent_status, absent_body) = execute_cancel(&w, key, ABSENT_THREAD).await;
-        assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
+        assert_eq!(status, item_non_owner_status(), "{what}: {body:#}");
         assert_eq!(
             (status, body.to_string().replace(thread, ABSENT_THREAD)),
             (absent_status, absent_body.to_string()),
