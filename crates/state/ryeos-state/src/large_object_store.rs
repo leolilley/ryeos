@@ -1171,7 +1171,9 @@ impl LargeObjectStore {
                 if declared != Some(&actual) {
                     staged.set_len(start)?;
                     staged.sync_data()?;
-                    bail!("chunk {index} of the large object failed its hash");
+                    return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_HASH_MISMATCH
+                        .into_error()
+                        .context(format!("chunk {index} of the large object failed its hash")));
                 }
             }
             index += 1;

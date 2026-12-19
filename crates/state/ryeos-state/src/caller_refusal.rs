@@ -123,6 +123,41 @@ pub const LARGE_OBJECT_CHUNK_OUT_OF_ORDER: CallerRefusal = CallerRefusal {
     message: "large-object chunk is out of order",
 };
 
+/// A publication root is named that the staging capability did not upload.
+pub const PUBLICATION_ROOT_NOT_STAGED: CallerRefusal = CallerRefusal {
+    code: "publication_root_not_staged",
+    class: RefusalClass::Caller,
+    message: "publication root was not uploaded under this staging capability",
+};
+
+/// A staging capability is used by a principal other than its owner.
+pub const UPLOAD_CAPABILITY_OTHER_PRINCIPAL: CallerRefusal = CallerRefusal {
+    code: "upload_capability_other_principal",
+    class: RefusalClass::Caller,
+    message: "durable CAS upload capability belongs to another principal",
+};
+
+/// A staged chunk does not hash to what the manifest declares.
+pub const LARGE_OBJECT_CHUNK_HASH_MISMATCH: CallerRefusal = CallerRefusal {
+    code: "large_object_chunk_hash_mismatch",
+    class: RefusalClass::Caller,
+    message: "a chunk of the large object failed its hash",
+};
+
+/// A product transfer is offered by an operator other than the configured one.
+pub const PRODUCT_TRANSFER_OTHER_OPERATOR: CallerRefusal = CallerRefusal {
+    code: "product_transfer_other_operator",
+    class: RefusalClass::Caller,
+    message: "product transfer requires the same configured operator",
+};
+
+/// A remote admission attestation was issued by a key other than the one pinned.
+pub const ADMISSION_ISSUER_MISMATCH: CallerRefusal = CallerRefusal {
+    code: "admission_issuer_mismatch",
+    class: RefusalClass::Caller,
+    message: "remote admission attestation issuer mismatch",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -132,6 +167,11 @@ pub const ALL: &[CallerRefusal] = &[
     ATTESTATION_NOT_PRODUCT_QUALIFICATION,
     ATTESTATION_NOT_CONTENT_QUALIFICATION,
     LARGE_OBJECT_CHUNK_OUT_OF_ORDER,
+    PUBLICATION_ROOT_NOT_STAGED,
+    UPLOAD_CAPABILITY_OTHER_PRINCIPAL,
+    LARGE_OBJECT_CHUNK_HASH_MISMATCH,
+    PRODUCT_TRANSFER_OTHER_OPERATOR,
+    ADMISSION_ISSUER_MISMATCH,
 ];
 
 #[cfg(test)]
