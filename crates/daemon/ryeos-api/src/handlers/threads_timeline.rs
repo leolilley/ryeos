@@ -1,10 +1,13 @@
 //! `threads.timeline` — a chain's events folded into timeline items by the
 //! installed timeline definition.
 //!
-//! Authorised like `events.chain_replay`: the caller must own the chain's root
-//! thread, and sees only the entries of threads they own (the admitted operator
-//! sees the whole chain). The fold itself is the shared host in [`crate::timeline_host`]; the
-//! UI endpoint serves the same response under a browser-seat authorisation.
+//! The service gate judges the caller's scope at the named root thread's
+//! owner. The named thread must be the chain's root, and each entry is shown
+//! only when the caller's scope reaches the owner of the thread it belongs
+//! to: a scope-any holder sees the whole chain, a scope-own holder its
+//! identity's threads. The fold itself is the shared host in
+//! [`crate::timeline_host`]; the UI endpoint serves the same response under a
+//! browser-seat authorisation.
 
 use std::sync::Arc;
 
@@ -13,48 +16,49 @@ use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
+use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 use crate::timeline_host::{ThreadFilter, TimelineParams, timeline_response};
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 
-/// The caller owns the thread, and the thread is the chain's root. Anything
-/// else is indistinguishable from a missing chain.
-fn authorize_chain_root(
-    trust: &ryeos_engine::trust::TrustStore,
-    ctx: &HandlerContext,
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.threads/timeline";
+
+/// The named thread is the chain's root. Anything else is indistinguishable
+/// from a missing chain.
+fn require_chain_root(
     wanted_chain_root_id: &str,
     thread_chain_root_id: &str,
-    owner: Option<&ryeos_state::principal_id::PrincipalId>,
 ) -> Result<(), HandlerError> {
-    ctx.require_owner(trust, owner)?;
     if thread_chain_root_id != wanted_chain_root_id {
         return Err(HandlerError::NotFound);
     }
     Ok(())
 }
 
-pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(
+    params: Value,
+    ctx: HandlerContext,
+    proof: &Proof,
+    state: Arc<AppState>,
+) -> Result<Value> {
     let params = TimelineParams::parse(params)?;
     let root = state
         .state_store
         .get_thread(&params.chain_root_id)
         .map_err(|error| HandlerError::Internal(format!("{error:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    authorize_chain_root(
-        &state.engine.trust_store,
-        &ctx,
-        &params.chain_root_id,
-        &root.chain_root_id,
-        ryeos_app::record_owner::thread_owner(&state, &root.chain_root_id, &root.thread_id)?
-            .as_ref(),
-    )?;
-    // The chain can hold threads other principals requested; only the admitted
-    // operator sees those entries.
-    if ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_ok() {
+    require_chain_root(&params.chain_root_id, &root.chain_root_id)?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &root.thread_id)?;
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    if scope == OwnerFilter::Every {
         return timeline_response(&state, &params, &root.status, &root.item_ref, None);
     }
-    let owns = |thread_id: &str| {
+    // The chain can hold threads of other owners; each entry is judged by the
+    // owner of its own thread.
+    let reaches = |thread_id: &str| {
         state
             .state_store
             .get_thread(thread_id)
@@ -68,9 +72,9 @@ pub async fn handle(params: Value, ctx: HandlerContext, state: Arc<AppState>) ->
                 )
                 .ok()
             })
-            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
+            .is_some_and(|owner| scope.admits(owner.as_ref()))
     };
-    let filter = ThreadFilter { admits: &owns };
+    let filter = ThreadFilter { admits: &reaches };
     timeline_response(&state, &params, &root.status, &root.item_ref, Some(&filter))
 }
 
@@ -78,7 +82,9 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/timeline",
     endpoint: "threads.timeline",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| Box::pin(async move { handle(params, ctx, state).await }),
+    handler: |params, ctx, proof, state| {
+        Box::pin(async move { handle(params, ctx, &proof, state).await })
+    },
 };
 
 #[cfg(test)]
@@ -86,72 +92,14 @@ mod tests {
     use super::*;
     use crate::test_support::build_test_state;
 
-    fn pid(digit: char) -> ryeos_state::principal_id::PrincipalId {
-        format!("pid:v1:{}", digit.to_string().repeat(64))
-            .parse()
-            .unwrap()
-    }
-
-    fn owner() -> ryeos_state::principal_id::PrincipalId {
-        pid('a')
-    }
-
-    /// A verified caller acting for the identity `digit` names.
-    fn ctx(digit: char) -> HandlerContext {
-        HandlerContext::new("fp:caller".to_string(), Vec::new(), true)
-            .with_identity(Some(pid(digit)))
-    }
-
     #[test]
-    fn the_owner_of_the_chain_root_is_allowed() {
-        authorize_chain_root(
-            &ryeos_engine::trust::TrustStore::empty(),
-            &ctx('a'),
-            "T-1",
-            "T-1",
-            Some(&owner()),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_non_owner_is_refused_as_not_found() {
-        let refused = authorize_chain_root(
-            &ryeos_engine::trust::TrustStore::empty(),
-            &ctx('b'),
-            "T-1",
-            "T-1",
-            Some(&owner()),
-        );
-        assert!(matches!(refused, Err(HandlerError::NotFound)));
-        let unowned = authorize_chain_root(
-            &ryeos_engine::trust::TrustStore::empty(),
-            &ctx('a'),
-            "T-1",
-            "T-1",
-            None,
-        );
-        assert!(matches!(unowned, Err(HandlerError::NotFound)));
-        let unverified = HandlerContext::new("fp:caller".to_string(), Vec::new(), false);
-        let refused = authorize_chain_root(
-            &ryeos_engine::trust::TrustStore::empty(),
-            &unverified,
-            "T-1",
-            "T-1",
-            Some(&owner()),
-        );
-        assert!(matches!(refused, Err(HandlerError::NotFound)));
+    fn the_chain_root_is_allowed() {
+        require_chain_root("T-1", "T-1").unwrap();
     }
 
     #[test]
     fn a_thread_that_is_not_the_chain_root_is_refused() {
-        let refused = authorize_chain_root(
-            &ryeos_engine::trust::TrustStore::empty(),
-            &ctx('a'),
-            "T-2",
-            "T-1",
-            Some(&owner()),
-        );
+        let refused = require_chain_root("T-2", "T-1");
         assert!(matches!(refused, Err(HandlerError::NotFound)));
     }
 
