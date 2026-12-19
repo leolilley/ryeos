@@ -115,15 +115,8 @@ pub async fn handle(
         .get_thread(&req.parent_event_ref.thread_id)
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(
-            &state,
-            &parent_thread.chain_root_id,
-            &parent_thread.thread_id,
-        )?
-        .as_ref(),
-    )?;
+    // The service gate judged the caller's scope at the parent thread's owner.
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &parent_thread.thread_id)?;
     if parent_thread.chain_root_id != req.parent_event_ref.chain_root_id {
         return Err(HandlerError::BadRequest(
             "parent_event_ref chain_root_id does not match parent thread".to_string(),

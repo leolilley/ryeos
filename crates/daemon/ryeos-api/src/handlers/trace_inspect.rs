@@ -2,6 +2,11 @@
 //!
 //! Every normalized row carries a verifiable event reference, and the raw
 //! persisted event remains available for domain-specific consumers.
+//!
+//! The service gate judges the caller's capability scope at the owner of the
+//! thread or chain root the request names. A chain-wide trace shows the
+//! events of the chain's threads that scope reaches; a scope-any holder sees
+//! the whole chain.
 
 use std::sync::Arc;
 
@@ -11,13 +16,18 @@ use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
+use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::event_store_service::EventReplayParams;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 
 use super::default_replay_limit;
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.trace/inspect";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,8 +105,11 @@ fn state_anchor_payload(event: &PersistedEventRecord) -> Option<Result<Value, St
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
+    // The service gate judged the caller's scope at the owner of the thread
+    // the request names.
     match (&req.thread_id, &req.chain_root_id) {
         (Some(_), Some(_)) | (None, None) => {
             return Err(HandlerError::BadRequest(
@@ -113,14 +126,10 @@ pub async fn handle(
                 .get_thread(chain_root_id)
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
             match root {
-                Some(detail) => ctx.require_owner(
-                    &state.engine.trust_store,
-                    ryeos_app::record_owner::thread_owner(
-                        &state,
-                        &detail.chain_root_id,
-                        &detail.thread_id,
-                    )?
-                    .as_ref(),
+                Some(detail) => crate::owner_filter::require_seat_reaches_thread(
+                    &ctx,
+                    &state,
+                    &detail.thread_id,
                 )?,
                 None => return Err(HandlerError::NotFound),
             }
@@ -133,15 +142,7 @@ pub async fn handle(
                 .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
             match thread {
                 Some(detail) => {
-                    ctx.require_owner(
-                        &state.engine.trust_store,
-                        ryeos_app::record_owner::thread_owner(
-                            &state,
-                            &detail.chain_root_id,
-                            &detail.thread_id,
-                        )?
-                        .as_ref(),
-                    )?;
+                    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, thread_id)?;
                     (detail.chain_root_id, Some(thread_id.clone()))
                 }
                 None => return Err(HandlerError::NotFound),
@@ -161,10 +162,19 @@ pub async fn handle(
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
-    let mut events = Vec::with_capacity(result.events.len());
+    // A chain-wide trace keeps the events of the chain's threads the caller's
+    // scope reaches; `next_cursor` comes from the unfiltered page, so the
+    // cursor advances over events the caller may not see.
+    let raw_events = if thread_id.is_none() {
+        OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY)
+            .retain_events(&state, result.events)?
+    } else {
+        result.events
+    };
+    let mut events = Vec::with_capacity(raw_events.len());
     let mut state_anchors = Vec::new();
     let mut warnings = Vec::new();
-    for raw_event in result.events {
+    for raw_event in raw_events {
         let reference = event_ref(&raw_event)?;
         let anchor = match state_anchor_payload(&raw_event) {
             Some(Ok(anchor)) => Some(anchor),
@@ -209,10 +219,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:trace/inspect",
     endpoint: "trace.inspect",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

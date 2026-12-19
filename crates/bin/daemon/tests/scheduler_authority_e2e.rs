@@ -686,11 +686,12 @@ async fn revoke_pauses_schedule_before_next_boundary() {
     );
 }
 
-/// `scheduler.explain_fire` follows `scheduler.explain`'s ownership: the owner
-/// reads their own fire, and a caller who may not see the schedule is refused
-/// with the same answer whether or not the fire exists.
+/// `scheduler.explain_fire` is judged as `scheduler.explain` is, at the owner
+/// of the fire's schedule: the owner reads their own fire, and so does the
+/// operator, whose grant reaches every owner; a fire id that was never
+/// recorded is not found.
 #[tokio::test(flavor = "multi_thread")]
-async fn explain_fire_is_owner_filtered_and_hides_whether_a_fire_exists() {
+async fn explain_fire_is_judged_at_the_schedule_owner() {
     let (h, _fixture) = DaemonHarness::start_fast_core_scheduling()
         .await
         .expect("start Core+Scheduling daemon");
@@ -741,24 +742,28 @@ async fn explain_fire_is_owner_filtered_and_hides_whether_a_fire_exists() {
     assert_eq!(explained["fire_id"], fire_id.as_str());
     assert_eq!(explained["path_class"], "normal_dispatch", "{explained:#}");
 
-    // The operator holds no node-owned right over another principal's
-    // schedule: the recorded fire and an id that was never recorded are
-    // refused identically.
-    let (existing_status, existing_body) = exec(
+    // The operator's grant reaches every owner, so it reads the fire of
+    // another principal's schedule; an id that was never recorded is not
+    // found.
+    let (status, body) = exec(
         &h,
         "service:scheduler/explain_fire",
         json!({"fire_id": fire_id}),
     )
     .await;
+    let explained = result(status, &body, "the operator explains the owner's fire");
+    assert_eq!(explained["fire_id"], fire_id.as_str());
     let (missing_status, missing_body) = exec(
         &h,
         "service:scheduler/explain_fire",
         json!({"fire_id": missing_id}),
     )
     .await;
-    assert!(!existing_status.is_success(), "{existing_body:#}");
-    assert_eq!(existing_status, missing_status);
-    assert_eq!(existing_body, missing_body);
+    assert_eq!(
+        missing_status,
+        reqwest::StatusCode::NOT_FOUND,
+        "{missing_body:#}"
+    );
 }
 
 /// Poll `scheduler.explain` as `owner` until `done` accepts it.
