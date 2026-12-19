@@ -9,10 +9,13 @@
 //! count or a cursor is built from it, so what a caller cannot reach never
 //! shapes the answer; a chain-wide read judges each member with it.
 
+use std::collections::HashMap;
+
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::handler_error::HandlerError;
 use ryeos_app::seat_authority::ThreadReader;
 use ryeos_app::state::AppState;
+use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_runtime::grant_check::{Proof, Scope};
 use ryeos_state::principal_id::PrincipalId;
 
@@ -66,6 +69,52 @@ impl OwnerFilter {
             Self::Own(caller) => owner.is_some_and(|owner| caller.as_ref() == Some(owner)),
             Self::Named(owners) => owner.is_some_and(|owner| owners.contains(owner)),
         }
+    }
+
+    /// Whether this filter reaches the thread `thread_id`, judged at the
+    /// owner its record names. A thread that is not stored reaches nothing.
+    pub fn reaches_thread(&self, state: &AppState, thread_id: &str) -> Result<bool, HandlerError> {
+        if *self == Self::Every {
+            return Ok(true);
+        }
+        let Some(detail) = state
+            .state_store
+            .get_thread(thread_id)
+            .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
+        else {
+            return Ok(false);
+        };
+        let owner =
+            ryeos_app::record_owner::thread_owner(state, &detail.chain_root_id, &detail.thread_id)?;
+        Ok(self.admits(owner.as_ref()))
+    }
+
+    /// The events of a chain-wide read that this filter reaches: each event
+    /// belongs to the thread that wrote it, and each thread is judged once.
+    pub fn retain_events(
+        &self,
+        state: &AppState,
+        events: Vec<PersistedEventRecord>,
+    ) -> Result<Vec<PersistedEventRecord>, HandlerError> {
+        if *self == Self::Every {
+            return Ok(events);
+        }
+        let mut reached: HashMap<String, bool> = HashMap::new();
+        let mut kept = Vec::with_capacity(events.len());
+        for event in events {
+            let keep = match reached.get(&event.thread_id) {
+                Some(keep) => *keep,
+                None => {
+                    let keep = self.reaches_thread(state, &event.thread_id)?;
+                    reached.insert(event.thread_id.clone(), keep);
+                    keep
+                }
+            };
+            if keep {
+                kept.push(event);
+            }
+        }
+        Ok(kept)
     }
 
     /// The thread reader a signed key reads a listing as under this filter.

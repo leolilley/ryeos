@@ -139,12 +139,12 @@ pub fn classify(
     })
 }
 
-/// Every active project-product binding head. Operator only.
+/// Every active project-product binding head, read only at scope any.
 pub fn active_project_bindings(
     state: &AppState,
     context: &HandlerContext,
 ) -> anyhow::Result<Vec<ProjectBinding>> {
-    crate::operator_authority::require_local_configured_operator(state, context)?;
+    super::require_every_owner(context)?;
     let node = state.identity.fingerprint();
     let authority = state.state_store.pinned_state_authority()?;
     let _guard = authority.acquire_shared_guard()?;
