@@ -11,16 +11,19 @@ use ryeos_state::source_verification::VerifiedAdmittedSourceRecords;
 use serde_json::json;
 
 fn signed(body: &str) -> (String, lillux::signature::SignatureHeader) {
-    let key = lillux::crypto::SigningKey::from_bytes(&[57; 32]);
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[57; 32]);
     let document =
         lillux::signature::sign_content_at(body, &key, "#", None, "2026-09-23T00:00:00Z");
     let header =
         lillux::signature::parse_signature_line(document.lines().next().unwrap(), "#", None)
             .unwrap();
-    assert!(lillux::signature::verify_signature(
+    assert!(lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
-        &key.verifying_key()
+        &key.public_key()
     ));
     (document, header)
 }

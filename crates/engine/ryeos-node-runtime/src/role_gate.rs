@@ -127,7 +127,7 @@ pub fn caller_grant_from(
             capability: capability.name.clone(),
             scope: capability.scope.for_check(),
             resources: capability.resources.clone(),
-            conditions: Judged::Met,
+            conditions: judged(judge_all(&capability.conditions, facts)),
             source: EntrySource::Direct,
         })
         .collect();

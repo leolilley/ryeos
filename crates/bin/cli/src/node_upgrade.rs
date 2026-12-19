@@ -5851,7 +5851,7 @@ mod tests {
 
     /// A signed kind schema for `kind` that a launch may admit
     /// `untrusted_project` for, written to `<bundle>/.ryeos/<kind schemas>`.
-    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::SigningKey) {
+    fn write_admitting_kind(bundle: &Path, kind: &str, key: &lillux::crypto::Ed25519SigningKey) {
         let dir = bundle
             .join(ryeos_engine::AI_DIR)
             .join(ryeos_engine::KIND_SCHEMAS_DIR)
@@ -5878,8 +5878,8 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
         std::fs::write(ai.join("manifest.yaml"), "").unwrap();
     }
 
-    fn trust_of(key: &lillux::crypto::SigningKey) -> ryeos_engine::trust::TrustStore {
-        let vk = key.verifying_key();
+    fn trust_of(key: &lillux::crypto::Ed25519SigningKey) -> ryeos_engine::trust::TrustStore {
+        let vk = key.public_key();
         ryeos_engine::trust::TrustStore::from_signers(vec![ryeos_engine::trust::TrustedSigner {
             fingerprint: ryeos_engine::trust::compute_fingerprint(&vk),
             verifying_key: vk,
@@ -5898,7 +5898,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
 
     fn kind_tree() -> KindTree {
         let dir = tempfile::tempdir().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
         let app = dir.path().join("app");
         let source = dir.path().join("source");
         for (name, kind) in [("core", "directive"), ("extra", "gadget")] {
@@ -5945,7 +5945,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
                 .contains("unknown kind `gadget`")
         );
         // A signature that does not verify makes the kinds unreadable.
-        let stranger = trust_of(&lillux::crypto::SigningKey::from_bytes(&[9u8; 32]));
+        let stranger = trust_of(&lillux::crypto::Ed25519SigningKey::from_seed(&[9u8; 32]));
         assert!(kind_check_of(&roots, &stranger, &[("launch_trust", &fit)]).is_err());
     }
 
@@ -6041,7 +6041,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
     impl SignedNode {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[7u8; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[7u8; 32]);
             let app = dir.path().join("app");
             let source = dir.path().join("source");
             let core = source.join("core");
@@ -6055,7 +6055,7 @@ formats:\n  - extensions: [\".md\"]\n    parser: parser:ryeos/core/markdown/dire
             // Pinning creates the node key and its public identity.
             ryeos_engine::test_support::pin_signer(
                 &app,
-                &key.verifying_key(),
+                &key.public_key(),
                 "publisher",
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),

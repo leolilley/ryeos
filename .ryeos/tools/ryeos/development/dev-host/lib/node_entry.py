@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T06:25:04Z:7e14d1a5cb20da5ca566d8d5e7a0516bbaa89e6e49778c43c876d3b3ea79447d:kJVWCAFLSyYvJt/WlhP2OUiuvD23GKJqhYvlHRAn/YodJfaIcHvdJsPxsZCaJAexJLAOKhSqhq0kfpmW/dBUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:7e14d1a5cb20da5ca566d8d5e7a0516bbaa89e6e49778c43c876d3b3ea79447d:ed25519.rC304DFEIQmtJJIrVUoIfU2ZXZJdSJYFkvCL5sZAqnVTYoN/SoKcuu87hEppDflTO8YRky5dRthWG6QVcgi9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Bridge from one RyeOS Tool request to a development helper's command line.
 
 The node delivers one JSON request on stdin: the schema-validated parameters,

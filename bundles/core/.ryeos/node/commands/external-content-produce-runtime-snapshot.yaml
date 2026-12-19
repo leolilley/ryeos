@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T09:59:46Z:2a5eb0aec621df9d9486b0918b7ffc68bfb5309b611d6fbb51552e4b5cbed5dc:TBaN1M54FQFaXjLvyZeR11UVlgLD3H1l/+7TF6VwHF1dAqZhyD5bTILlLzolGIiDcaGeG5PvKU7o7JTFNTBLBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:2a5eb0aec621df9d9486b0918b7ffc68bfb5309b611d6fbb51552e4b5cbed5dc:ed25519.rebLVmXX/ezdzt33MlZpwbwvFoqdqEgwmS3xwWtHn+T97mZaCuddrcnCu6dGYHfV3JNvyzGxrIXPx97BxMvjBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, produce-runtime-snapshot]
 description: Produce one unqualified runtime snapshot locator from an exact retained product
 parameter_binding:

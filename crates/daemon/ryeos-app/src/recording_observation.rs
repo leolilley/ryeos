@@ -245,6 +245,25 @@ mod tests {
         }
     }
 
+    /// The timeline names the empty-reply correction by the prefix of its
+    /// recorded kind; the runtime owns that prefix, so a change to either one
+    /// fails here until the other follows.
+    #[test]
+    fn the_timeline_names_the_empty_reply_prefix_the_runtime_writes() {
+        let timeline = std::fs::read_to_string(
+            repository().join("bundles/ryeos-ui/.ryeos/config/ryeos/ui/timeline/thread.yaml"),
+        )
+        .expect("read the timeline vocabulary");
+        let literal = format!(
+            "starts_with: [payload.kind, {}]",
+            ryeos_runtime::cognition::KIND_EMPTY_REPLY_PREFIX
+        );
+        assert!(
+            timeline.contains(&literal),
+            "the timeline does not carry `{literal}`"
+        );
+    }
+
     #[test]
     fn every_event_type_the_timeline_reads_is_counted_or_excluded() {
         let known = classified();

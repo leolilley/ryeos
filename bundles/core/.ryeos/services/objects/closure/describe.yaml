@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:029ebdb03709b6dee86d55ae7af8737fedde2f3db42d25802acbd003f09d159e:MKJLD+mabRUit8uWLuVxVR4Tu4oTclY3T6g5241BuvIoRsCAEc7XZZXD6bur7L/I3S1MSqYzzJIMLCFPdCvEBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:47Z:029ebdb03709b6dee86d55ae7af8737fedde2f3db42d25802acbd003f09d159e:ed25519.Yl4bN0Sr0n2+zlcyo6sHCxKCvlDs+rVFyu/2rAZZKdPvWjwyv97/C1uhJXQ98G7pYWI7KGFZKfVP47ExShylAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.closure.describe
 owner:

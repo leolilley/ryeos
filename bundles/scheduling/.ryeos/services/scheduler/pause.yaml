@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:13Z:8a8e95028c1fe72cfd87ad62c34eeb418f1eaecabeaea3a43043f7b5f22950c6:Tw57WcKYnrjhJ7YtQpYfaVnsZUuX1Jh4+rgnU4TAoljqRybfs0xxYGp4qhDJsvWRXnpd06P2uu6Ni7lwXoRMCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:12Z:8a8e95028c1fe72cfd87ad62c34eeb418f1eaecabeaea3a43043f7b5f22950c6:ed25519.5MdD5DEsErCSUA8eFHOm1eBg0ED1+D8dU/Ar5LopW8SO8S6mUVIUuEcgpmfCJ5VLhEc3FU4/bX7SoD9bIr3ZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "pause"
 kind: service

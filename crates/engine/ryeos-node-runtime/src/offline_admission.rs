@@ -38,7 +38,8 @@ pub enum OfflineRefusal {
 
 /// Judge the signer holding `grant` for the offline operation whose exact
 /// scope is `scope`. `authorized_keys_dir` is where the node's grants live;
-/// `now` is unix seconds.
+/// `now` is unix seconds; `local_socket` is whether the request arrived on
+/// this node's own machine.
 pub fn judge_offline_signer(
     app_root: &Path,
     authorized_keys_dir: &Path,
@@ -46,6 +47,7 @@ pub fn judge_offline_signer(
     now: u64,
     grant: &VerifiedAuthorizedKeyGrant,
     scope: &str,
+    local_socket: bool,
 ) -> Result<(), OfflineRefusal> {
     // Offline operations repair the registry too, so one that does not read
     // stops nothing here: it gives no stated facts and resolves no identity,
@@ -87,6 +89,9 @@ pub fn judge_offline_signer(
             })
             .flatten(),
         algorithm: Some(lillux::crypto::KeyAlgorithm::Ed25519.tag().to_owned()),
+        // Whether the request arrived on this node's own machine, as the
+        // inbox's writer recorded it: the one source of the fact offline.
+        local_socket,
         ..RequestFacts::default()
     };
     judge_all(&grant.content.conditions, &facts).map_err(OfflineRefusal::Condition)?;

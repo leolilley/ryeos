@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:bf477336e9d83c9f304e89d154988cf1b37f8c6c722e94a36bafe00e7330f7b9:kSIIMeBJQ2pep6eRsIh6vq5r8BllieDOW2Y3lb+q06TnBDXCbraiEhPGjGlhGw3p/vEqOoJRDemPSQfVyQm8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:11Z:bf477336e9d83c9f304e89d154988cf1b37f8c6c722e94a36bafe00e7330f7b9:ed25519.4Ak6yRlxAZH+euyczWymPmr6V+3kxDXcRxg6cfqC2uKx76pejJ9BQ9Xcc4AG/iuIRp7WfTT2/TEidpo2/chCCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "admitted-execution-recovery"

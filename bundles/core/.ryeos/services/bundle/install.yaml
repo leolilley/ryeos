@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:496df48df30e82df84fdbec21e38726b930333fcaad24b807b7c3be6056f8626:YmuGc/yjmy9KGQQgB3SN/RWZvMr0mWioUxPBVCdO9qQot2GTz/54xZ6pwm3jISfyQYTqMfSBbUzll9EBVzGXBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:496df48df30e82df84fdbec21e38726b930333fcaad24b807b7c3be6056f8626:ed25519.3luoYTteT9ow3MMy50CrhOR9oG/hDgMDAoDSvz/t4m5gf3YqkZY17w5f6PvsSboT1I6PAPwfeoqW9hwMUieBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.install
 owner:

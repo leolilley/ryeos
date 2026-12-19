@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-16T13:01:11Z:c1c0b71a2d9d3f82261542a5e46de1d3c35f378438508edcde2611247c589919:eEST+ZAG1kCOiQxC0PcvUvoaWKUl2QuLUEa4GYVK8mzppwQCcjC0npuVnlM1rJuEddNLN7RbkbtlfO+FwPYyCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:22Z:c1c0b71a2d9d3f82261542a5e46de1d3c35f378438508edcde2611247c589919:ed25519.D6zu8iVHrPBDfmgcZOElf1MUz1yV2E6TthuhLGzztuXKN7iwSUPhWHo/U/wLOQo+xLeQMRg3cE4OzL+GpbzhBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Read-only repository validation shared by signed Tools and external CI.
 
 The resolved project Config owns rules and input selection. This module owns

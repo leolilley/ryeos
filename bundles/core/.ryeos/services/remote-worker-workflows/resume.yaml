@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:562b94913bd51f4faf1fc39e42f6900bcd13348c2af9839fd8f7d125636aa378:PNBtAVi7GQasadwPKf2W4JPV45YfVeR5x6i5jbggxsiksgkHCFy9btjAvZ+h6IH9xdlNNfG8sAPZ/jpOgYPfDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:48Z:562b94913bd51f4faf1fc39e42f6900bcd13348c2af9839fd8f7d125636aa378:ed25519.RQMkoAewPitdlMBAAh50GAixp/O4wY9ZOFm1mL6RyrKlsDIp0G0lgGr5fNz9uChS+qPPGgLZMq6MU2xhaSPkCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.resume
 owner:

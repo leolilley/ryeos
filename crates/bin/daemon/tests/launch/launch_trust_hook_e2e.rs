@@ -13,7 +13,7 @@ use std::path::Path;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 /// The audit's gap-B tool from `launch_trust_floor_e2e.rs`, left unsigned.
@@ -35,7 +35,7 @@ fn plant_unsigned_gap_echo(project: &Path) {
 /// tool. The graph declares the tool's execute capability, so the hook's
 /// captured grants cover it and `enforce_callback_caps` lets the dispatch
 /// through to preflight: only the trust gate is left to refuse it.
-fn plant_hooked_graph(project: &Path, signer: &SigningKey) {
+fn plant_hooked_graph(project: &Path, signer: &Ed25519SigningKey) {
     let dir = project.join(".ryeos/graphs");
     std::fs::create_dir_all(&dir).expect("create project graphs dir");
     let body = r#"category: test

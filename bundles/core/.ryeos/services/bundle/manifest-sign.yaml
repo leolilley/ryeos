@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:f5da134944f740fe7aa95b101477a5b67ef5c2acad07aee108362ac11137356a:udSdONEcLFnQyaWIyq8gXjUSR7cNhNe/u0qBKaM5PErOY6R3gIf4Gc7M+//FZmqEnQjmY2PkCtfvXce4nrwuBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:f5da134944f740fe7aa95b101477a5b67ef5c2acad07aee108362ac11137356a:ed25519.RehhKs4IivBgvo73v3c8BNq/RqwP8kvv1l4UeDgU+VJIdO+8dFSYyU0z11wRDsebbWIoO5KZTdH/W9xleU9hBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.manifest-sign
 owner:

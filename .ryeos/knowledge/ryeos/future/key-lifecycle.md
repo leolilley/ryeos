@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:47d7797d106a617cedbb3c221d5804b1cec5a125a0347e558218b06716a0781a:IhTpfe9yIWfXOFyWvrN2iMEp+ijuFp3I0WBaxUcUdSMrGsLNPW2RrEyDbrMzlWm+NshpAczmT8AP+jUlv03WAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:47d7797d106a617cedbb3c221d5804b1cec5a125a0347e558218b06716a0781a:ed25519.TLHHETWo9cd3iGD4UjkRKu8tUhao+Ys2L2oIbyy5meMumpbYQEpSFLHF8AvoUu1JLs9aPBKg1lgVuBEVKaerAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [future, signing, trust, keys, revocation, recovery]
 version: "0.1.1"

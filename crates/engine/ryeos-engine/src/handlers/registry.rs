@@ -403,8 +403,11 @@ fn load_and_verify_handler(
             ),
         })?;
 
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &sig_header.timestamp,
         &sig_header.content_hash,
+        &sig_header.signer_fingerprint,
         &sig_header.signature_b64,
         &signer.verifying_key,
     ) {
@@ -434,7 +437,11 @@ fn load_and_verify_handler(
     let resolved = resolve_bundle_binary_ref(
         &descriptor.binary_ref,
         bundle_root,
-        |fp| trust_store.get(fp).map(|signer| signer.verifying_key),
+        |fp| {
+            trust_store
+                .get(fp)
+                .map(|signer| signer.verifying_key.clone())
+        },
         trust_class,
     );
 

@@ -21,7 +21,8 @@ use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosure
 /// The key a call on node-wide external content acts as. Such a call reaches
 /// every owner's content, so the gate must have admitted every capability
 /// the service required at scope any. A browser seat never does: the
-/// capability names it was minted with carry no owner scope.
+/// capability names it was minted with carry no owner scope. The answer is
+/// the calling key's bare fingerprint, the form upload stages are owned by.
 pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
     context
         .require_verified()
@@ -34,7 +35,7 @@ pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<St
         )
         .into());
     }
-    Ok(context.fingerprint.clone())
+    crate::operator_authority::canonical_key_fingerprint(&context.fingerprint)
 }
 
 pub mod candidate_program;
@@ -2319,6 +2320,25 @@ fn open_file_parent<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scope_any_call_acts_as_the_bare_key_fingerprint() {
+        let fingerprint = "a".repeat(64);
+        let capability = "ryeos.execute.service.external-content/import";
+        let scopes = vec![capability.to_string()];
+        let proof = ryeos_runtime::authorizer::Authorizer::new()
+            .check(
+                &ryeos_runtime::grant_check::CallerGrant::at_gate(None, &scopes),
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &ryeos_runtime::grant_check::Target::undeclared(),
+            )
+            .unwrap();
+        let context =
+            HandlerContext::new(format!("fp:{fingerprint}"), scopes, true).with_gate_proof(proof);
+        assert_eq!(require_every_owner(&context).unwrap(), fingerprint);
+        let unproved = HandlerContext::new(format!("fp:{fingerprint}"), Vec::new(), true);
+        assert!(require_every_owner(&unproved).is_err());
+    }
 
     #[test]
     fn synchronous_import_roots_completed_manifest_not_each_blob() {

@@ -54,7 +54,7 @@ pub fn run(action: KeypairAction) -> serde_json::Value {
 fn signing_fingerprint(pem: &str) -> Result<String, String> {
     let key = crate::crypto::VerifyingKey::from_public_key_pem(pem)
         .map_err(|e| format!("public key is not an Ed25519 SPKI PEM: {e}"))?;
-    Ok(crate::crypto::fingerprint(&key))
+    Ok(crate::crypto::raw_fingerprint(&key))
 }
 
 /// The vault's fingerprint of an X25519 public key: the full sha256 of the
@@ -112,7 +112,7 @@ fn do_generate(key_dir: &str) -> serde_json::Value {
     }
 
     serde_json::json!({
-        "fingerprint": crate::crypto::fingerprint(&verifying_key),
+        "fingerprint": crate::crypto::raw_fingerprint(&verifying_key),
         "key_dir": key_dir,
         "box_pub": box_public_b64,
     })
@@ -177,7 +177,7 @@ mod tests {
         let generated = generated(&dir);
         let pem = fs::read_to_string(dir.path().join("keys/public_key.pem")).unwrap();
         let key = crate::crypto::VerifyingKey::from_public_key_pem(&pem).unwrap();
-        let expected = crate::crypto::fingerprint(&key);
+        let expected = crate::crypto::raw_fingerprint(&key);
         assert_eq!(expected.len(), 64);
         assert_eq!(generated["fingerprint"], expected);
         assert_eq!(
