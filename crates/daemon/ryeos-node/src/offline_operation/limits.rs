@@ -8,18 +8,20 @@ use ryeos_node_runtime::offline_limits::OfflineLimits;
 
 use super::contract::{Refusal, RefusalReason};
 
-/// The limits the node's verified init completion records. `None` is a node
-/// whose completion records none (or has no completion): it judges no
-/// offline request. A completion that cannot be verified is an error, which
-/// callers treat as a failed read, not as a refusal.
+/// The limits the node's init completion records, read from a document whose
+/// integrity is proven (signed by this node's operator, for this node) and
+/// whose match with the live policy, bundles and capacity is not asked: the
+/// operations that repair a drifted node are requests judged by these limits.
+/// `None` is a node whose completion records none (or has none): it judges no
+/// offline request. A record that cannot be proven is an error, which callers
+/// treat as a failed read, not as a refusal.
 pub fn read(app_root: &Path) -> Result<Option<OfflineLimits>> {
     #[cfg(test)]
     if let Some(limits) = test_limits::get() {
         return Ok(limits);
     }
-    Ok(crate::init::verify_init_completion(app_root)
-        .context("verify the init completion that records the offline limits")?
-        .and_then(|report| report.offline_limits))
+    crate::init::sealed_offline_limits(app_root)
+        .context("prove the init completion that records the offline limits")
 }
 
 /// The refusal for a node with no recorded limits, with its cure.

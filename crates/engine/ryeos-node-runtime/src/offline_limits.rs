@@ -6,12 +6,6 @@
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-/// The longest lifetime any limit may name, so a typo cannot make a request
-/// outlive the node's signing keys.
-const CEILING_LIFETIME_SECS: u64 = 30 * 24 * 60 * 60;
-/// The most requests an inbox may be allowed to hold.
-const CEILING_INBOX_REQUESTS: u32 = 1024;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OfflineLimits {
@@ -31,20 +25,12 @@ impl OfflineLimits {
             "offline limits: max_inbox_requests must be at least 1"
         );
         ensure!(
-            self.max_inbox_requests <= CEILING_INBOX_REQUESTS,
-            "offline limits: max_inbox_requests exceeds {CEILING_INBOX_REQUESTS}"
-        );
-        ensure!(
             self.default_request_lifetime_secs > 0,
             "offline limits: default_request_lifetime_secs must be positive"
         );
         ensure!(
             self.default_request_lifetime_secs <= self.max_request_lifetime_secs,
             "offline limits: default_request_lifetime_secs exceeds max_request_lifetime_secs"
-        );
-        ensure!(
-            self.max_request_lifetime_secs <= CEILING_LIFETIME_SECS,
-            "offline limits: max_request_lifetime_secs exceeds {CEILING_LIFETIME_SECS}"
         );
         Ok(())
     }
