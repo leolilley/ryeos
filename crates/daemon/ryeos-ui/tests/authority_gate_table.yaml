@@ -1085,12 +1085,6 @@ sites:
   callee: HandlerContext::is_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/objects_read_scope.rs
-  function: ThreadRecordGate::for_caller
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/objects_read_scope.rs
   function: resolve_placement
   term: ctx.is_owner(
   calls: 1
