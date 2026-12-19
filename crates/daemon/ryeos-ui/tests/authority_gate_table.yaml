@@ -910,12 +910,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/records.rs
-  function: holds_unverified_cap
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/remote_bind_project.rs
   function: handle
   term: require_local_configured_operator(
@@ -1054,59 +1048,11 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_deregister.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_explain_fire.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_list.rs
-  function: operator_sees_node_owned
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/scheduler_reauthorize.rs
   function: handle
   term: delegated_capabilities(
   calls: 1
   callee: launch_authority::delegated_capabilities
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_register.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/scheduler_show_fires.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/sync_jobs_inspect.rs
   function: handle_for_operator
@@ -1126,26 +1072,8 @@ sites:
   calls: 2
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/trace_branch.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/trace_inspect.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 2
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/trust_list.rs
   function: <item>
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/usage_window.rs
-  function: handle_at
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
@@ -1503,24 +1431,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_result.rs
-  function: import
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/retained_result.rs
-  function: import_product
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/stranded.rs
-  function: active_project_bindings
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_guest_runtime_materialization.rs
   function: prepare_current_guest_owner_runtime

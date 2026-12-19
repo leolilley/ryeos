@@ -321,7 +321,7 @@ fn require_operator_key(state: &AppState, key: &str, message: &str) -> anyhow::R
     Err(not_operator("operator_key_required", message))
 }
 
-fn canonical_key_fingerprint(key: &str) -> anyhow::Result<String> {
+pub(crate) fn canonical_key_fingerprint(key: &str) -> anyhow::Result<String> {
     let fingerprint = key
         .strip_prefix("fp:")
         .ok_or_else(|| anyhow::anyhow!("operator principal is not canonical"))?;
