@@ -2191,7 +2191,7 @@ mod tests {
         // The epochs that held the signing key as a base64 seed are refused.
         assert!(schema_for(7).is_err());
         assert!(schema_for(8).is_err());
-        assert!(schema_for(9).is_err());
+        assert!(schema_for(11).is_err());
     }
 
     #[test]
