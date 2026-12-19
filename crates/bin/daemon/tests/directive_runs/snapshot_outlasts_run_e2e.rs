@@ -85,8 +85,15 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
             }
         }
     }
-    let in_progress =
-        named.unwrap_or_else(|| panic!("no snapshot_in_progress in the outcome: {detail}"));
+    let mut events = String::new();
+    for (thread, kind, payload) in chain_event_list(&rig.h, &id).await {
+        events.push_str(&format!(
+            "\n  {thread} {kind} {}",
+            trunc(&payload.to_string(), 300)
+        ));
+    }
+    let in_progress = named
+        .unwrap_or_else(|| panic!("no snapshot_in_progress in the outcome: {detail}\n{events}"));
     assert_eq!(in_progress["code"], "snapshot_in_progress", "{in_progress}");
     assert!(
         in_progress["how_to_read"]
