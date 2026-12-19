@@ -2897,7 +2897,7 @@ fn verify_init_completion_checking_capacity(
         )?;
     }
     Ok(Some(InitCompletionReport {
-        operator_fingerprint,
+        operator_fingerprint: document.body.operator_fingerprint,
         node_fingerprint: document.body.node_fingerprint,
         vault_fingerprint,
         policy_generation_digest: document.body.policy_generation_digest,
