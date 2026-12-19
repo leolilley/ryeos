@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T08:14:40Z:b1bda0fb0acb01193782ec5780255e8d6ffbfebaace68d2b57d878dc964a020a:4jDJj9wytyiUkBQ9PqD9obJBxOjEaVLbeMwNgisIfxP8ub8Qhgeyoquv3Ddab9ldnqqrWSLChK4BBKgTNIpVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T09:18:10Z:e64eb9271a5c7fd5bc65b92c9815c7a09c1cfcb36d811d79ba34560cce6b2e88:ZA8HfuZi8MLt8IICeIUqi1gVCxPO+/HVsBKWyDGoUQzSHcZNUrbCfJBle5rtp9lz3be0Eupmd0ZM9NZCC0tbAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -110,7 +110,6 @@ execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
 workspace_access: immutable_current_generation
 filesystem_authority: captured_execution
-network_authority: isolated
 config:
   command: /bin/sh
   args: ['-c', 'echo "large-tree-held bytes=$(du -sb tree | cut -f1) cwd=$(pwd -P)"']
@@ -154,7 +153,8 @@ for n in $(seq 1 "$runs"); do
     fi
     after="$(daemon_identity)"
     if [[ "$after" == "$before" ]]; then
-        note "PASS run $n/$runs: exit $rc, the tool child: $held, the daemon is the same process ($after)"
+        if [[ "$held" == yes* ]]; then verdict=PASS; else verdict=FAIL; fi
+        note "$verdict run $n/$runs: exit $rc, the tool child: $held, the daemon is the same process ($after)"
     else
         stops=$((stops + 1))
         note "STOP run $n/$runs: exit $rc, the tool child: $held, the daemon changed ($before -> $after)"
