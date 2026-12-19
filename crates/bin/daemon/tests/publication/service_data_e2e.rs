@@ -1070,7 +1070,7 @@ async fn run_chains_refuses_another_owner() {
     let plant_key = second.clone();
     let (h, _fixture) = DaemonHarness::start_fast_with(
         move |state, _, fixture| {
-            common::fast_fixture::write_authorized_key_with_scopes(
+            common::fast_fixture::write_authorized_key_with_own_scopes(
                 state,
                 &plant_key,
                 &fixture.node,

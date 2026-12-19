@@ -1,7 +1,10 @@
 //! `scheduler.list` — list registered schedules.
 //!
-//! Supports owner filtering: verified callers see only their schedules, and
-//! anonymous/unverified callers see none.
+//! The scope the service gate admitted the caller at decides whose schedules
+//! are listed: a scope-own caller sees its own identity's schedules, a
+//! named-owners caller those identities', and a scope-any caller every
+//! schedule, node-owned ones included. Anonymous or unverified callers see
+//! none.
 
 use std::sync::Arc;
 
@@ -12,7 +15,13 @@ use serde_json::Value;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use ryeos_scheduler::planning;
+
+use crate::owner_filter::OwnerFilter;
+
+/// The capability the gate judges a listing by.
+const CAPABILITY: &str = "ryeos.execute.service.scheduler/list";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +35,7 @@ pub struct Request {
 pub async fn handle(
     req: Request,
     ctx: crate::handler_context::HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let Some(filter_requester) = ctx.is_present().then_some(ctx.fingerprint.as_str()) else {
@@ -45,11 +55,12 @@ pub async fn handle(
     let scheduler = crate::api_state::selected_scheduler(state.as_ref())?;
     let _read_guard = scheduler.acquire_read().await?;
     let db = scheduler.scheduler_db();
-    let sees_node_owned = operator_sees_node_owned(state.as_ref(), &ctx);
-    // A schedule is listed to every key of the identity that owns it.
-    let identity = ctx.acting_identity(&state.engine.trust_store);
+    // A schedule is listed to every key the caller's scope reaches its
+    // owner with, before any count or fire is read for it.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    let every_owner = scope == OwnerFilter::Every;
     let mut specs = db.list_specs_filtered(req.enabled_only, req.schedule_type.as_deref(), None)?;
-    specs.retain(|spec| visible_to(&spec.execution, identity.as_ref(), sees_node_owned));
+    specs.retain(|spec| scope.admits(Some(&spec.execution.owner)));
 
     // Batch-load last fires to avoid N+1 queries
     let schedule_ids: Vec<String> = specs.iter().map(|s| s.schedule_id.clone()).collect();
@@ -112,8 +123,8 @@ pub async fn handle(
     // "nothing scheduled" when it really means "nothing owned by you".
     let mut response = serde_json::json!({
         "schedules": schedules,
-        "identity_filtered": true,
-        "node_owned_included": sees_node_owned,
+        "identity_filtered": !every_owner,
+        "node_owned_included": every_owner,
         "your_fingerprint": filter_requester,
     });
     if response["schedules"]
@@ -121,47 +132,23 @@ pub async fn handle(
         .is_some_and(|a| a.is_empty())
     {
         response["note"] = serde_json::Value::String(format!(
-            "no schedules owned by your fingerprint ({filter_requester}); results are \
-             scoped to the calling principal. An empty list does NOT mean nothing is \
-             scheduled — node-owned schedules belong to whatever principal their signed \
-             execution block names. Query as that principal to see them."
+            "no schedules reached by your fingerprint ({filter_requester}); results are \
+             scoped to the owners your grant reaches with this capability. An empty \
+             list does NOT mean nothing is scheduled — a node-owned schedule belongs \
+             to the node's identity, which only a scope-any grant reaches."
         ));
     }
     Ok(response)
-}
-
-/// The configured local operator may read node-owned schedules (read-only:
-/// every mutating handler keeps its own owner check).
-pub(super) fn operator_sees_node_owned(
-    state: &AppState,
-    ctx: &crate::handler_context::HandlerContext,
-) -> bool {
-    ryeos_app::operator_authority::require_local_configured_operator(state, ctx).is_ok()
-}
-
-/// Whether a schedule is visible to a caller acting for `requester`: its
-/// owner, or, when `sees_node_owned`, any caller for a node-owned schedule.
-pub(super) fn visible_to(
-    execution: &ryeos_scheduler_contract::ScheduleExecution,
-    requester: Option<&ryeos_state::principal_id::PrincipalId>,
-    sees_node_owned: bool,
-) -> bool {
-    requester == Some(&execution.owner)
-        || (sees_node_owned
-            && matches!(
-                execution.authority,
-                ryeos_scheduler_contract::ScheduleExecutionAuthority::Node { .. }
-            ))
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:scheduler/list",
     endpoint: "scheduler.list",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, ctx, &proof, state).await
         })
     },
 };
@@ -181,37 +168,6 @@ fn load_fire_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn identity(byte: &str) -> ryeos_state::principal_id::PrincipalId {
-        format!("pid:v1:{}", byte.repeat(32)).parse().unwrap()
-    }
-
-    fn node_owned() -> ryeos_scheduler_contract::ScheduleExecution {
-        ryeos_scheduler_contract::ScheduleExecution {
-            authority: ryeos_scheduler_contract::ScheduleExecutionAuthority::Node {
-                principal_id: format!("fp:{}", "11".repeat(32)),
-                effective_origin_site_id: "site:local".to_owned(),
-            },
-            owner: identity("aa"),
-            capabilities: vec!["ryeos.execute.tool.test/job".to_owned()],
-            policy: ryeos_engine::execution_contract::ExecutionPolicy::projectless(
-                ryeos_engine::execution_contract::ExecutionResponse::Accepted,
-            ),
-            limits: None,
-            max_fires: None,
-            expires_at: None,
-            sealed_project: None,
-        }
-    }
-
-    #[test]
-    fn a_schedule_is_visible_to_its_owner_and_node_owned_ones_to_the_operator() {
-        let execution = node_owned();
-        assert!(visible_to(&execution, Some(&identity("bb")), true));
-        assert!(!visible_to(&execution, Some(&identity("bb")), false));
-        assert!(!visible_to(&execution, None, false));
-        assert!(visible_to(&execution, Some(&identity("aa")), false));
-    }
 
     #[test]
     fn fire_counts_are_loaded_for_every_schedule() {

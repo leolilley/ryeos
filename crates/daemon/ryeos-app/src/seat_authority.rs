@@ -237,6 +237,9 @@ pub struct ThreadReader {
     project_authored_source: bool,
     /// The read was admitted at scope any: it reaches threads of every owner.
     every_owner: bool,
+    /// The read was admitted at scope named owners: it reaches the threads
+    /// these identities own and nothing else.
+    named_owners: Option<Vec<ryeos_state::principal_id::PrincipalId>>,
 }
 
 impl ThreadReader {
@@ -254,6 +257,7 @@ impl ThreadReader {
             seat_project: SeatProjectState::Projectless,
             project_authored_source: false,
             every_owner: false,
+            named_owners: None,
         }
     }
 
@@ -262,6 +266,19 @@ impl ThreadReader {
     pub fn for_signed_key_at_scope_any(fingerprint: &str) -> Self {
         Self {
             every_owner: true,
+            ..Self::for_signed_key(fingerprint)
+        }
+    }
+
+    /// [`Self::for_signed_key`] for a read the service gate admitted at scope
+    /// named owners: it reads the threads those identities own, and nothing
+    /// of any other owner, while its key is active.
+    pub fn for_signed_key_at_named_owners(
+        fingerprint: &str,
+        owners: Vec<ryeos_state::principal_id::PrincipalId>,
+    ) -> Self {
+        Self {
+            named_owners: Some(owners),
             ..Self::for_signed_key(fingerprint)
         }
     }
@@ -280,6 +297,7 @@ impl ThreadReader {
             seat_project: SeatProjectState::from_sealed(bound_to_checkout, signer_project),
             project_authored_source,
             every_owner: false,
+            named_owners: None,
         }
     }
 
@@ -305,6 +323,10 @@ impl ThreadReader {
         if self.every_owner {
             text["every_owner"] = serde_json::Value::Bool(true);
         }
+        if let Some(owners) = &self.named_owners {
+            text["named_owners"] =
+                serde_json::json!(owners.iter().map(ToString::to_string).collect::<Vec<_>>());
+        }
         text.to_string()
     }
 
@@ -318,6 +340,12 @@ impl ThreadReader {
         };
         if self.every_owner {
             return true;
+        }
+        if let Some(owners) = &self.named_owners {
+            return subject
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owners.contains(owner));
         }
         // The identity the thread was stamped with at its birth, never the
         // key that launched it.
