@@ -1095,6 +1095,25 @@ pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_bod
         .collect()
 }
 
+/// Like [`write_authorized_key_with_scopes`], each capability held at scope
+/// own: the key reaches only what its own identity owns, as a member's key
+/// does. `signer_sk` MUST be the node identity.
+pub fn write_authorized_key_with_own_scopes(
+    state_path: &Path,
+    subject_sk: &SigningKey,
+    signer_sk: &SigningKey,
+    scopes: &[&str],
+) -> Result<()> {
+    let capabilities = scopes
+        .iter()
+        .map(|scope| ryeos_node_runtime::grant_body::GrantCapability {
+            scope: ryeos_node_runtime::grant_body::GrantScope::Own,
+            ..ryeos_node_runtime::grant_body::GrantCapability::any(*scope)
+        })
+        .collect::<Vec<_>>();
+    write_authorized_key_with_capabilities(state_path, subject_sk, signer_sk, &capabilities)
+}
+
 /// Like [`write_authorized_key_signed_by`] but with explicit `scopes`, for
 /// tests that need a capability-restricted principal (e.g. asserting a
 /// runtime-cap rejection). `signer_sk` MUST be the node identity.
