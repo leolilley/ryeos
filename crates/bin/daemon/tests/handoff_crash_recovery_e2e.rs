@@ -8290,9 +8290,7 @@ async fn a_staged_candidate_is_published_once_after_a_crash_on_qualified_host() 
                 "candidate_snapshot_hash":candidate_snapshot_hash,
                 "candidate_validation_hash":candidate_validation_hash,
                 "evaluator_item_ref":PUBLICATION_EVALUATOR_REF,
-                "evaluator_parameters":{
-                    "base_snapshot_hash":base_snapshot_hash,
-                },
+                "evaluator_parameters":{},
                 "evaluator_ref_bindings":{},
                 "launch_id":evaluator_launch_id,
             }),
