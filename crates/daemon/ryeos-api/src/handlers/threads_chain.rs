@@ -1,7 +1,7 @@
 //! `threads.chain` — return the chain rooted at the given thread.
 //!
-//! Ownership check: callers can only access chains rooted
-//! at a thread they own.
+//! The service gate judges the caller's scope at the named thread's owner;
+//! a thread outside that scope answers as one that does not exist.
 
 use std::sync::Arc;
 
@@ -25,7 +25,6 @@ pub async fn handle(
     ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership check against the chain root thread.
     let root = state
         .state_store
         .get_thread(&req.thread_id)
@@ -33,15 +32,7 @@ pub async fn handle(
 
     match root {
         Some(detail) => {
-            ctx.require_owner(
-                &state.engine.trust_store,
-                ryeos_app::record_owner::thread_owner(
-                    &state,
-                    &detail.chain_root_id,
-                    &detail.thread_id,
-                )?
-                .as_ref(),
-            )?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
         }
         None => return Err(HandlerError::NotFound),
     }
