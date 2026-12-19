@@ -13,8 +13,8 @@ const OPERATOR_ONLY_CAP: &str = "ryeos.execute.service.system/routes";
 const LIFETIME_SECS: u64 = 3_600;
 const RENEW_BEFORE_SECS: u64 = 600;
 
-fn fingerprint(key: &lillux::crypto::SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn fingerprint(key: &lillux::crypto::Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
 /// The operator's owner, as the node's registry resolves it before the daemon

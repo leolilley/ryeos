@@ -105,6 +105,10 @@ Known gaps in this release: the start failure for old bundles does not name this
 
 Every sentence a client draws about a signature now comes from one signed entry, `config:ryeos/ui/signature-wording`, served with the node capability wording under `signature`. The provenance line reads `signed by a key this node labels <label> (<key>)` for a key the node's trust registry labels, and `signed by key <key>` for one it does not; the label is the node's own, not a name the key's holder chose. A guard test fails a client or UI source that carries its own signature sentence.
 
+## Answered corrections in the timeline
+
+The thread timeline now draws a run's empty-reply correction as one entry that reads `carried` until the run records that it stopped carrying it, then `answered`. The record is new in this release, so a thread recorded before it shows its answered corrections as `carried`; there is no backfill.
+
 ## Node status exit
 
 `ryeos node status` now exits non-zero in two states, each with a stable `code` in `--json`: an uninitialized node (`node_not_initialized`) and a daemon that could not start (`daemon_start_failed`). Every other state, a stopped or starting node included, still exits zero. A script that treated every exit as success reads the code instead. Existing nodes need no step.
@@ -237,6 +241,10 @@ The seven operations that write a document recording the operator's consent
 document names it: a second genesis holder is refused there with
 `consent_signer_not_operator`. A node set up before first grants came from
 genesis is set up again (clean cut).
+
+## Offline operations that need the machine are judged by their grant entry
+
+An offline operation that only a request from the node's own machine may ask for (the `node.reset.*` operations, policy apply and acceptance, bundle apply, trust revoke, and the others the operations table marks) now counts only when the signer's grant entry for it carries the `local_socket` condition and the request arrived on the node's operator socket. The grants a node writes at first run and at an authorization reset carry that condition on those entries; the old rule that refused a remote operator's grant for them by its class is gone, so a grant entry written without the condition admits a remote request (a grant that holds the entry for an operation the profile delegates). Where the inbox's writer records the arrival: delivery through the operator socket and requests the command line writes into a stopped node's inbox count as arriving on the machine; delivery over HTTP, loopback included, does not, and is refused `condition_unmet` naming `local_socket` for these operations. `ryeos node offline` delivery to the node on this machine now goes over its operator socket, and a signed request sent over the operator socket has 30 seconds, not the probe's 750 ms, to be answered. A grant entry may carry its own `conditions` list. Node-key unlock is named as the grant entry `ryeos.offline.node.keys.unlock` with the same condition; nothing reads it yet.
 
 ## The UI's pages refuse to be framed
 
@@ -412,6 +420,10 @@ A directive run now records a `cognition_input_dropped` event, naming the record
 ## Thread services are judged by capability scope
 
 Every core thread service now requires its own capability, `ryeos.execute.service.threads/<name>`, and the node judges it at the owner of the thread the request names. The reads that needed none before (`threads/attestation`, `chain`, `children`, `get`, `list`, `receipts`, `result`, `run_chains`, `tail`, `timeline` and `tree`) now refuse a caller without it (`missing_required_capability`). A grant at scope own reaches the threads of its own identity, at scope named owners the threads of those identities, and at scope any every thread; a thread outside the caller's scope answers exactly as one that does not exist. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged. Three answers move: the attestation and timeline reads no longer give the configured operator key every thread by key alone (its scope-any grant does), `threads/diagnostics` is read by any holder of its capability at scope any instead of the configured operator key only, and a scope-any holder may now cancel, tag or send input to a thread of another identity. A client key that read its own threads without a grant entry for these reads needs one; re-issue its grant with the capabilities it uses. A browser seat still reads only the threads its own reader admits. The live event stream of one thread (`/threads/{thread_id}/events/stream`) judges the `threads/tail` capability the same way.
+
+## A stopped daemon leaves its cause
+
+A daemon now keeps a `last-stop-cause` file in its state directory: a panic or a fatal signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE) writes one line to it, and the next start copies that line into the `node.exit_inferred_unclean` journal record as a `cause` field, then removes the file. A stop no handler can see (SIGKILL, the kernel's out-of-memory kill, power loss) records the statement that no in-process cause was recorded. `ryeos node doctor` shows the newest recorded end of a run and its cause under `node_journal.last_stop`. Journal records written before this release have no `cause`; they read as "no cause recorded". An older daemon on the same node reads a journal with `cause` fields without trouble, since detail keys are open.
 
 ## Cuts
 

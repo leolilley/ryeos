@@ -210,7 +210,7 @@ fn build_fixture_with_remote_owner(
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("product test operator", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
@@ -916,7 +916,7 @@ fn remote_owned_product_binding_requires_unchanged_current_grant() {
     let (grant_path, _, _) = ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &fixture.state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "narrowed remote operator",
             &["ryeos.execute.service.external-content/product".into()],

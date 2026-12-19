@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T04:09:05Z:a04c75d0d53e158db754a0337debd62c41eccfa07d99de129591d6ef2ecf82b5:7fG8ZR0X0Kye8zNPHGjveHltrbx/kq6F5CEi1lUoC+O7/HB0ppseiruTjHohPOgTFshmm8DQvhbOzjXO4pFwBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T20:04:22Z:ee3ecd69ed5152fd0fcd593d1aefb824d091027d770a36a55104393a60cc99f5:NtHHnVNarrKBjmCQFHnxX8q1+F5w6WsDj32yZR0vBMjf8WQx8gg5rANMzENsSwyI/bTAYfTBKt6qZGxFh2c/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -140,6 +140,16 @@ events:
       emit:
         - type: marker
           project: {headline: {join: [{path: payload.origin, prefix: "context "}]}}
+    # The correction a malformed empty reply earns. Its entry is keyed by its
+    # recorded kind and stays carried until the run records that it stopped
+    # carrying it (cognition_input_dropped).
+    - when: {eq: [payload.origin, harness], starts_with: [payload.kind, empty_reply_turn_]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: carried
+          tone: [{default: warn}]
+          project: {headline: {join: [payload.origin, payload.kind]}}
     - when: {has: payload.origin}
       emit:
         - type: marker
@@ -179,9 +189,16 @@ events:
         - type: marker
           project: {headline: {join: [{path: payload.reason, prefix: "context compacted · "}]}}
 
-  # The run stopped carrying one of its recorded inputs. Drawn by the history
-  # view's own fold; the timeline itself shows nothing for it.
-  cognition_input_dropped: [{drop: true}]
+  # The run stopped carrying one of its recorded inputs: the entry the input
+  # opened, keyed by its recorded kind, is answered and no longer carried.
+  cognition_input_dropped:
+    - when: {eq: [payload.reason, answered]}
+      emit:
+        - type: activity
+          key: [thread_id, payload.kind]
+          state: answered
+          tone: [{default: good}]
+    - drop: true
 
   # What the launch prepared the run with: the model and provider it was bound
   # to. A quiet row; a run with no model binding draws nothing.

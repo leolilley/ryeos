@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
-use lillux::crypto::{Signature, VerifyingKey};
+use lillux::crypto::PublicKey;
 use serde::{Deserialize, Serialize};
 
 use crate::condition::KeyCustody;
@@ -136,7 +136,7 @@ pub fn record_present(path: &Path) -> Result<bool> {
 }
 
 /// The recorded genesis, verified under `node_key`; `None` when none exists.
-pub fn read_node_genesis(app_root: &Path, node_key: &VerifyingKey) -> Result<Option<NodeGenesis>> {
+pub fn read_node_genesis(app_root: &Path, node_key: &PublicKey) -> Result<Option<NodeGenesis>> {
     let path = node_genesis_path(app_root);
     if !record_present(&path)? {
         return Ok(None);
@@ -148,31 +148,23 @@ pub fn read_node_genesis(app_root: &Path, node_key: &VerifyingKey) -> Result<Opt
     document.body.validate()?;
     let signature = decode_signature(&document.signature)
         .context("genesis_invalid: the genesis signature is not readable")?;
-    lillux::crypto::verify_ed25519(
-        node_key,
-        canonical_body(&document.body)?.as_bytes(),
-        &signature,
-    )
-    .context("genesis_invalid: the genesis is not signed by this node")?;
+    node_key
+        .verify(canonical_body(&document.body)?.as_bytes(), &signature)
+        .context("genesis_invalid: the genesis is not signed by this node")?;
     Ok(Some(document.body))
 }
 
 /// `ed25519:<base64>` of `signature`.
-pub fn encode_signature(signature: &Signature) -> String {
+pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
-fn decode_signature(encoded: &str) -> Result<Signature> {
-    let encoded = encoded
-        .strip_prefix("ed25519:")
-        .context("signature is not `ed25519:<base64>`")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("signature is not base64")?;
-    Signature::from_slice(&bytes).context("signature is not an Ed25519 signature")
+fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded)
+        .context("signature is not `ed25519:<base64>` of an Ed25519 signature")
 }
 
 /// The custody genesis states for the key `fingerprint` (bare hex), when
