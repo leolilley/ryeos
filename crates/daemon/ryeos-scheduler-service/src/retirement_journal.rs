@@ -3943,6 +3943,28 @@ mod terminal_scanner_controls {
     use super::*;
     use ryeos_scheduler_contract::SchedulerRetirementPhase as Phase;
 
+    /// Run `attempt` again while its only refusal is a native admission check
+    /// another test thread held for a moment. That refusal says nothing about
+    /// the records the call reads, so a control that expects a fact refusal
+    /// must not take it for one.
+    fn until_not_contended<T>(mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+        let mut tries = 0;
+        loop {
+            match attempt() {
+                Err(error)
+                    if tries < 200
+                        && error
+                            .chain()
+                            .any(|cause| cause.is::<lillux_sqlite::NativeCheckContended>()) =>
+                {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                other => return other,
+            }
+        }
+    }
+
     fn completed_recovery_fixture(
         runtime: &lillux::PinnedDirectory,
         identity: &NodeIdentity,
@@ -4733,11 +4755,16 @@ mod terminal_scanner_controls {
             std::fs::create_dir(&runtime_path)?;
             let runtime = lillux::PinnedDirectory::open(&runtime_path)?
                 .context("test runtime directory is absent")?;
-            let child = completed_recovery_fixture(&runtime, &identity)?;
-            let evidence = RetirementJournal::scan_interrupted_evidence(&runtime, &identity)?;
+            let child = until_not_contended(|| completed_recovery_fixture(&runtime, &identity))?;
+            let evidence = until_not_contended(|| {
+                RetirementJournal::scan_interrupted_evidence(&runtime, &identity)
+            })?;
             assert_eq!(evidence.len(), 1);
             assert_eq!(evidence[0].generation_intent.generation, "33".repeat(16));
-            assert!(RetirementJournal::validate_admission(&runtime, &identity).is_err());
+            assert!(
+                until_not_contended(|| RetirementJournal::validate_admission(&runtime, &identity))
+                    .is_err()
+            );
             let name = match residue {
                 "orphan-r" => format!("scheduler-retirement.resolve.{child}.main.00.quarantine"),
                 "orphan-outcome" => {
@@ -4761,7 +4788,10 @@ mod terminal_scanner_controls {
                     .is_some()
             );
             assert!(
-                RetirementJournal::scan_interrupted_evidence(&runtime, &identity).is_err(),
+                until_not_contended(|| {
+                    RetirementJournal::scan_interrupted_evidence(&runtime, &identity)
+                })
+                .is_err(),
                 "terminal child suppressed {residue}"
             );
         }

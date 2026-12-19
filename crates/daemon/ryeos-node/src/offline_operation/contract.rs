@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{Signature, Signer, SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -62,21 +62,16 @@ pub fn digest_of<T: Serialize>(value: &T) -> Result<String> {
     Ok(lillux::sha256_hex(&canonical_bytes(value)?))
 }
 
-pub fn encode_signature(signature: &Signature) -> String {
+pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
     format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     )
 }
 
-pub fn decode_signature(encoded: &str) -> Result<Signature> {
-    let encoded = encoded
-        .strip_prefix("ed25519:")
-        .context("signature is not `ed25519:<base64>`")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("signature is not base64")?;
-    Signature::from_slice(&bytes).context("signature is not an Ed25519 signature")
+pub fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded)
+        .context("signature is not `ed25519:<base64>` of an Ed25519 signature")
 }
 
 /// An instant in the one encoding Lillux emits, `YYYY-MM-DDTHH:MM:SSZ`.
@@ -224,7 +219,7 @@ pub struct SignedRequest {
 }
 
 impl SignedRequest {
-    pub fn sign(body: RequestBody, key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RequestBody, key: &Ed25519SigningKey) -> Result<Self> {
         let signature = key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -258,9 +253,8 @@ impl SignedRequest {
         Ok(request)
     }
 
-    pub fn verify_signature(&self, key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            key,
+    pub fn verify_signature(&self, key: &PublicKey) -> Result<()> {
+        key.verify(
             &canonical_bytes(&self.body)?,
             &decode_signature(&self.signature)?,
         )
@@ -301,7 +295,7 @@ pub struct SignedReceipt {
 }
 
 impl SignedReceipt {
-    pub fn sign(body: ReceiptBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: ReceiptBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         let receipt = Self {
             body,
@@ -318,13 +312,13 @@ impl SignedReceipt {
         digest_of(&self.body)
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("receipt signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("receipt signature does not verify")
     }
 }
 
@@ -351,7 +345,7 @@ pub struct SignedCheckpoint {
 }
 
 impl SignedCheckpoint {
-    pub fn sign(body: CheckpointBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: CheckpointBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -359,13 +353,13 @@ impl SignedCheckpoint {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("checkpoint signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("checkpoint signature does not verify")
     }
 }
 
@@ -392,8 +386,6 @@ pub enum RefusalReason {
     ScopeNotGranted,
     /// A condition of the signer's grant is not met.
     ConditionUnmet,
-    /// Only the local operator may sign this operation.
-    LocalSignerOnly,
     /// Authority-bearing, and the node's signed profile does not delegate it.
     NotDelegable,
     Expired,
@@ -430,7 +422,6 @@ impl RefusalReason {
             Self::UnknownOperation => "unknown_operation",
             Self::ScopeNotGranted => "scope_not_granted",
             Self::ConditionUnmet => "condition_unmet",
-            Self::LocalSignerOnly => "local_signer_only",
             Self::NotDelegable => "not_delegable",
             Self::Expired => "expired",
             Self::FromTheFuture => "from_the_future",
@@ -537,7 +528,7 @@ pub struct SignedRefusal {
 }
 
 impl SignedRefusal {
-    pub fn sign(body: RefusalBody, node_key: &SigningKey) -> Result<Self> {
+    pub fn sign(body: RefusalBody, node_key: &Ed25519SigningKey) -> Result<Self> {
         let signature = node_key.sign(&canonical_bytes(&body)?);
         Ok(Self {
             body,
@@ -545,13 +536,13 @@ impl SignedRefusal {
         })
     }
 
-    pub fn verify(&self, node_key: &VerifyingKey) -> Result<()> {
-        lillux::crypto::verify_ed25519(
-            node_key,
-            &canonical_bytes(&self.body)?,
-            &decode_signature(&self.signature)?,
-        )
-        .context("refusal signature does not verify")
+    pub fn verify(&self, node_key: &PublicKey) -> Result<()> {
+        node_key
+            .verify(
+                &canonical_bytes(&self.body)?,
+                &decode_signature(&self.signature)?,
+            )
+            .context("refusal signature does not verify")
     }
 }
 
@@ -583,7 +574,7 @@ mod tests {
         let pretty = serde_json::to_vec_pretty(&request).unwrap();
         let reparsed = SignedRequest::parse(&pretty).unwrap();
         assert_eq!(request.digest().unwrap(), reparsed.digest().unwrap());
-        reparsed.verify_signature(&key.verifying_key()).unwrap();
+        reparsed.verify_signature(&key.public_key()).unwrap();
     }
 
     #[test]
@@ -591,7 +582,7 @@ mod tests {
         let key = lillux::crypto::generate_signing_key();
         let mut request = SignedRequest::sign(body(), &key).unwrap();
         request.body.operation = "node.reset.authorization".to_owned();
-        assert!(request.verify_signature(&key.verifying_key()).is_err());
+        assert!(request.verify_signature(&key.public_key()).is_err());
     }
 
     #[test]

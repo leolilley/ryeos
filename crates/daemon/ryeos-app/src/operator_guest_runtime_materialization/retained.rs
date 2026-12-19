@@ -100,7 +100,7 @@ pub(super) struct VerifiedMaterializationTestimony {
 pub(super) fn verify_testimony(
     cas: &lillux::CasStore,
     attestation: &Attestation,
-    node_key: &lillux::crypto::VerifyingKey,
+    node_key: &lillux::crypto::PublicKey,
 ) -> Result<VerifiedMaterializationTestimony> {
     ensure!(
         lillux::canonical_json(&attestation.to_value())?.len() as u64 <= 64 * 1024,

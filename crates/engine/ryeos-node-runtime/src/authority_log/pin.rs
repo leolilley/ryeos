@@ -71,7 +71,7 @@ impl PinCheck {
 }
 
 /// Check `fetched` against `pin` under the node key.
-pub fn check(pin: &Pin, fetched: &Fetched, node_key: &lillux::crypto::VerifyingKey) -> PinCheck {
+pub fn check(pin: &Pin, fetched: &Fetched, node_key: &lillux::crypto::PublicKey) -> PinCheck {
     let unverifiable = |reason: &str| PinCheck::Unverifiable(reason.to_owned());
     if fetched.head.verify(node_key).is_err() {
         return unverifiable("the head is not signed by the node");
