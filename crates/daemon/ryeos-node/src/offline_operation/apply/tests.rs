@@ -27,6 +27,9 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    crate::offline_operation::limits::test_limits::set(Some(
+        crate::offline_operation::limits::test_limits::FIXTURE,
+    ));
     let root = tempfile::tempdir().unwrap();
     let runtime = RuntimeRoot::new(root.path().to_path_buf());
     let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
@@ -2563,6 +2566,7 @@ fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
         now: lillux::time::unix_secs_now(),
         enforce_clock: false,
         arrived_local: false,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
     }
     .check(request)
 }

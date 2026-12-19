@@ -2695,11 +2695,22 @@ pub fn seal_test_fixture_init_completion(
         node.fingerprint(),
         snapshot.require::<ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy>()?,
     )?;
-    seal_current_init_completion(
+    // A fixture node has no profile to name limits; it records the ones a
+    // test needs unless an earlier completion already records some.
+    let offline_limits = match carried_offline_limits(app_root)? {
+        Some(limits) => limits,
+        None => ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 16,
+            max_request_lifetime_secs: 24 * 60 * 60,
+            default_request_lifetime_secs: 60 * 60,
+        },
+    };
+    seal_current_init_completion_with_limits(
         app_root,
         Some(snapshot.generation_digest()),
         crate::apply_authority::DocumentSigner::Operator(operator_key),
         None,
+        Some(offline_limits),
     )
     .map_err(|error| issuance.retain_error(error))
 }
