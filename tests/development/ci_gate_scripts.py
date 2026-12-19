@@ -367,10 +367,29 @@ class E2ESelection(unittest.TestCase):
         for path in (
             "crates/engine/ryeos-node-runtime/src/node_policy/sections/authority_log.rs",
             "crates/engine/ryeos-node-runtime/src/node_policy/mod.rs",
-            "crates/engine/ryeos-executor/src/execution/persistent_session/guest_relay_loopback_tests.rs",
         ):
             selected = classify_mod.select_full_ci_suites(str(TOP), [path])
             self.assertTrue(selected["process_scope"][0], path)
+
+    def test_the_shipped_map_selects_process_scope_for_a_file_naming_a_test_isolation_constructor(self):
+        # The guest relay loopback test is no longer a listed path: it names
+        # the constructor, and so does a fixture file nobody has listed.
+        loopback = "crates/engine/ryeos-executor/src/execution/persistent_session/guest_relay_loopback_tests.rs"
+        selected = classify_mod.select_full_ci_suites(str(TOP), [loopback])
+        self.assertTrue(selected["process_scope"][0])
+        self.assertIn("names load_test", selected["process_scope"][1])
+        root, paths = self.repo({
+            "crates/k/src/fixture_new.rs": "fn f() { load_test_execution_isolation(a, b, c, d); }\n",
+        })
+        coverage = Path(root) / "crates/bin/daemon/tests/e2e-coverage.toml"
+        text = coverage.read_text().replace(
+            '[full_ci.process_scope]\nreason = "isolation"\n',
+            '[full_ci.process_scope]\nreason = "isolation"\ntokens = ["load_test_execution_isolation"]\n')
+        coverage.write_text(text)
+        chosen = classify_mod.select_full_ci_suites(root, paths)
+        self.assertTrue(chosen["process_scope"][0])
+        plain = classify_mod.select_full_ci_suites(str(TOP), ["crates/engine/ryeos-engine/src/lib.rs"])
+        self.assertFalse(plain["process_scope"][0])
 
     def test_full_ci_suites_with_no_changed_path_are_selected(self):
         root, _ = self.repo({})

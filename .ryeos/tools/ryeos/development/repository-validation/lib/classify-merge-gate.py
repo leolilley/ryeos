@@ -795,15 +795,28 @@ def load_full_ci(root: Path) -> dict[str, dict]:
         raise ValueError(f"{E2E_COVERAGE} needs exactly [full_ci.{'], [full_ci.'.join(FULL_CI_SUITES)}]")
     out: dict[str, dict] = {}
     for name, entry in table.items():
-        if not isinstance(entry, dict) or set(entry) != {"reason", "paths"}:
-            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, nothing else")
+        if not isinstance(entry, dict) or not {"reason", "paths"} <= set(entry) or not set(entry) <= {"reason", "paths", "tokens"}:
+            raise ValueError(f"[full_ci.{name}] needs `reason` and `paths`, and may hold `tokens`, nothing else")
         if not isinstance(entry["reason"], str) or not entry["reason"]:
             raise ValueError(f"[full_ci.{name}].reason must be a non-empty string")
         paths = entry["paths"]
         if not isinstance(paths, list) or not paths or not all(isinstance(v, str) and v for v in paths):
             raise ValueError(f"[full_ci.{name}].paths must be a non-empty list of strings")
-        out[name] = {"reason": entry["reason"], "paths": paths}
+        tokens = entry.get("tokens", [])
+        if not isinstance(tokens, list) or not all(isinstance(v, str) and v for v in tokens):
+            raise ValueError(f"[full_ci.{name}].tokens must be a list of non-empty strings")
+        out[name] = {"reason": entry["reason"], "paths": paths, "tokens": tokens}
     return out
+
+
+def names_token(root: str, path: str, token: str) -> bool:
+    """Whether the changed Rust file at `path` names `token` anywhere in its text."""
+    if not path.endswith(".rs"):
+        return False
+    try:
+        return token in (Path(root) / path).read_text(errors="replace")
+    except OSError:
+        return False
 
 
 def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, str]]:
@@ -811,6 +824,9 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
 
     A suite is selected when a changed path matches one of its globs. No
     changed path at all is doubt and selects both; a fault in the map raises.
+    A suite also selects when a changed Rust file's text names one of its
+    `tokens` (the constructors a test fixture builds a policy through), so a
+    new fixture needs no hand entry in `paths`.
     """
     coverage = load_full_ci(Path(root).resolve())
     out: dict[str, tuple[bool, str]] = {}
@@ -820,7 +836,11 @@ def select_full_ci_suites(root: str, paths: list[str]) -> dict[str, tuple[bool, 
             out[name] = (True, "no changed paths")
             continue
         hit = next(((p, g) for p in paths for g, r in patterns if r.match(p)), None)
-        out[name] = (True, f"{hit[0]} matches {hit[1]}") if hit else (False, "no changed path matches its declared paths")
+        if hit:
+            out[name] = (True, f"{hit[0]} matches {hit[1]}")
+            continue
+        named = next(((p, t) for p in paths for t in coverage[name]["tokens"] if names_token(root, p, t)), None)
+        out[name] = (True, f"{named[0]} names {named[1]}") if named else (False, "no changed path matches its declared paths")
     return out
 
 

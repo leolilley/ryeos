@@ -907,6 +907,9 @@ paths = [
 
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
+# A Rust file that builds its execution isolation through one of these test
+# constructors is a fixture the native probe runs, wherever it lives.
+tokens = ["load_test_execution_isolation", "load_test_daemon_execution_isolation"]
 paths = [
     "crates/bin/daemon/src/handoff_gates.rs",
     "crates/bin/daemon/src/reconcile.rs",
@@ -930,7 +933,6 @@ paths = [
     "crates/engine/ryeos-engine/src/authority/isolation.rs",
     "crates/engine/ryeos-engine/src/authority/isolation/**",
     "crates/engine/ryeos-engine/tests/project_mount_native.rs",
-    "crates/engine/ryeos-executor/src/execution/persistent_session/guest_relay_loopback_tests.rs",
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
