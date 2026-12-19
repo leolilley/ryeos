@@ -11,6 +11,10 @@ A signed item line now carries a signature over a domain-framed payload (the kin
 Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
 Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
 
+## A worker execution item declares how its threads take an interrupt, a follow-up and a decline
+
+Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
