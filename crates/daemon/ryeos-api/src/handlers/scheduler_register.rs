@@ -167,14 +167,17 @@ pub async fn handle(
     // Check if schedule already exists (for preserving registered_at on update)
     let existing_spec = scheduler_db.get_spec(&req.schedule_id)?;
 
-    // The schedule is owned by the identity the registering key acts for.
-    // On update the caller must act for the existing owner; on create the
-    // caller's identity becomes the owner. A key that acts for no identity
-    // registers nothing.
+    // The schedule is owned by the identity the registering key acts for,
+    // and registration seals that identity as its owner. So an update is made
+    // only by a key acting for the existing owner, whatever its scope: a
+    // wider scope never moves another identity's schedule to the caller. On
+    // create the caller's identity becomes the owner. A key that acts for no
+    // identity registers nothing.
     let owner = crate::schedule_admission::registering_owner(&ctx, &state.engine.trust_store)?;
-    if let Some(ref existing) = existing_spec {
-        ctx.require_owner(&state.engine.trust_store, Some(&existing.execution.owner))
-            .map_err(|e| -> anyhow::Error { e.into() })?;
+    if let Some(ref existing) = existing_spec
+        && existing.execution.owner != owner
+    {
+        return Err(crate::handler_error::HandlerError::NotFound.into());
     }
 
     // Disallow schedule_id reuse if fire history exists from a previous schedule.
@@ -276,12 +279,17 @@ pub async fn handle(
             serde_json::json!({ "capabilities": requested_capabilities }),
         ));
     }
+    // Each capability the schedule will fire with is judged by the one check,
+    // at the schedule's owner: the caller's own identity.
     let authorizer = ryeos_runtime::authorizer::Authorizer::new();
+    let grant = ctx.grant_at_gate();
+    let target = ryeos_runtime::grant_check::Target::caller_owned(Some(&grant));
     for capability in &capabilities {
         authorizer
-            .authorize(
-                &ctx.scopes,
+            .check(
+                &grant,
                 &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &target,
             )
             .map_err(|_| {
                 typed_refusal(

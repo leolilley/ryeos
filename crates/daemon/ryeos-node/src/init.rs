@@ -322,6 +322,7 @@ const COMPLETION_OPERATIONS: &[&str] = &[
     "node.reset.policy-generation",
     "node.capacity.reanchor",
     "node.operator.rotate",
+    "node.limits.set",
 ];
 const SUBSTRATE_IDENTITY_SCHEMA: &str = "ryeos/substrate-identity/v2";
 const INIT_COMPLETION_MAX_BYTES: u64 = 384 * 1024;
@@ -338,6 +339,12 @@ struct InitCompletionBody {
     substrate_identity_digest: String,
     registration_digests: BTreeMap<String, String>,
     capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    /// The bounds on offline requests this node holds. The profile the owner
+    /// chose fills them at init and only `node.limits.set` changes them; every
+    /// other reseal carries them forward. A completion without them refuses
+    /// every offline request, typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
     /// Which key signed the completion and what vouches for the operator.
     authority: crate::apply_authority::Authority,
     /// The digest (`sha256:<hex>`) of the completion this one succeeds, or
@@ -626,6 +633,7 @@ pub struct ProspectiveInitCompletionInput {
     pub registration_digests: BTreeMap<String, String>,
     pub substrate_identity: Option<SubstrateIdentity>,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 /// Operator authority supplied by the stopped-node caller.  Keeping the key
@@ -664,6 +672,7 @@ pub struct InitCompletionReport {
     pub completion_digest: String,
     pub bundles_verified: usize,
     pub capacity_account: crate::native_capacity::NativeCapacityAccountBinding,
+    pub offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2011,6 +2020,15 @@ fn run_init_under_lock_on_storage(
         &node_fp,
         prospective_capacity_policy,
     )?;
+    // The profile the owner chose fills the limits; an init that selects none
+    // keeps what the node already records, which is nothing on a first init.
+    let init_limits = match selected_node_profile
+        .as_ref()
+        .and_then(|profile| profile.offline_limits)
+    {
+        Some(limits) => Some(limits),
+        None => sealed_offline_limits(&opts.app_root)?,
+    };
     write_init_completion(
         &opts.app_root,
         signer,
@@ -2019,6 +2037,7 @@ fn run_init_under_lock_on_storage(
         &vault_pubkey_fingerprint,
         prospective_policy.generation_digest(),
         capacity_issuance.binding(),
+        init_limits,
     )
     .map_err(|error| capacity_issuance.retain_error(error))?;
     // The node is initialized; the journal records from which profile. A
@@ -2251,7 +2270,11 @@ fn write_init_completion(
     vault_fingerprint: &str,
     policy_generation_digest: &str,
     expected_capacity_account: &crate::native_capacity::NativeCapacityAccountBinding,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
+    if let Some(limits) = &offline_limits {
+        limits.validate()?;
+    }
     let substrate_identity = load_substrate_identity_record(app_root)?;
     let trust = TrustStore::load_node_registry(app_root)?;
     let snapshot = ryeos_node_runtime::node_policy::load_snapshot(
@@ -2279,6 +2302,7 @@ fn write_init_completion(
         substrate_identity_digest: substrate_identity.digest()?,
         registration_digests: registration_digests(app_root)?,
         capacity_account,
+        offline_limits,
         authority: signer.authority()?,
         previous_completion_digest: None,
     };
@@ -2343,6 +2367,7 @@ pub fn prepare_prospective_init_completion(
         substrate_identity_digest: substrate_identity.digest()?,
         registration_digests: input.registration_digests,
         capacity_account: input.capacity_account,
+        offline_limits: input.offline_limits,
         authority: crate::apply_authority::Authority::Operator,
         previous_completion_digest: None,
     };
@@ -2411,6 +2436,8 @@ pub fn prepare_bundle_set_init_completion(
             }
         }
     }
+    let verified = verify_init_completion(app_root)?
+        .context("prospective bundle completion requires original verified capacity issuance")?;
     prepare_prospective_init_completion(
         signer,
         ProspectiveInitCompletionInput {
@@ -2419,11 +2446,8 @@ pub fn prepare_bundle_set_init_completion(
             policy_generation_digest,
             registration_digests: future,
             substrate_identity: Some(load_verified_substrate_identity(app_root)?),
-            capacity_account: verify_init_completion(app_root)?
-                .context(
-                    "prospective bundle completion requires original verified capacity issuance",
-                )?
-                .capacity_account,
+            capacity_account: verified.capacity_account,
+            offline_limits: verified.offline_limits,
         },
     )
 }
@@ -2449,6 +2473,25 @@ pub(crate) fn seal_current_init_completion(
     expected_policy_generation_digest: Option<&str>,
     signer: crate::apply_authority::DocumentSigner<'_>,
     operator: Option<&str>,
+) -> Result<()> {
+    let limits = sealed_offline_limits(app_root)?;
+    seal_current_init_completion_with_limits(
+        app_root,
+        expected_policy_generation_digest,
+        signer,
+        operator,
+        limits,
+    )
+}
+
+/// [`seal_current_init_completion`] recording `offline_limits` instead of the
+/// previous completion's.
+pub(crate) fn seal_current_init_completion_with_limits(
+    app_root: &Path,
+    expected_policy_generation_digest: Option<&str>,
+    signer: crate::apply_authority::DocumentSigner<'_>,
+    operator: Option<&str>,
+    offline_limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 ) -> Result<()> {
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
@@ -2501,6 +2544,7 @@ pub(crate) fn seal_current_init_completion(
         &vault_fingerprint,
         generation.digest(),
         &capacity_account,
+        offline_limits,
     )
 }
 
@@ -2625,11 +2669,22 @@ pub fn seal_test_fixture_init_completion(
         node.fingerprint(),
         snapshot.require::<ryeos_node_runtime::node_policy::sections::native_capacity::NodeNativeCapacityPolicy>()?,
     )?;
-    seal_current_init_completion(
+    // A fixture node has no profile to name limits; it records the ones a
+    // test needs unless an earlier completion already records some.
+    let offline_limits = match sealed_offline_limits(app_root).ok().flatten() {
+        Some(limits) => limits,
+        None => ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 16,
+            max_request_lifetime_secs: 24 * 60 * 60,
+            default_request_lifetime_secs: 60 * 60,
+        },
+    };
+    seal_current_init_completion_with_limits(
         app_root,
         Some(snapshot.generation_digest()),
         crate::apply_authority::DocumentSigner::Operator(operator_key),
         None,
+        Some(offline_limits),
     )
     .map_err(|error| issuance.retain_error(error))
 }
@@ -2648,10 +2703,19 @@ pub(crate) fn verify_init_completion_before_capacity_install(
     verify_init_completion_checking_capacity(app_root, false)
 }
 
-fn verify_init_completion_checking_capacity(
-    app_root: &Path,
-    require_capacity_installed: bool,
-) -> Result<Option<InitCompletionReport>> {
+/// A completion document whose integrity is proven and nothing else: read
+/// without following links within its size bound, of the current schema,
+/// signed by this node's pinned operator (or by the node under that
+/// operator's request), and for this node's identity. Whether the node's live
+/// registrations, policy generation, substrate or capacity still match what
+/// it records is [`verify_init_completion`]'s question, not this one's.
+struct SealedCompletion {
+    document: InitCompletionDocument,
+    trust_store: TrustStore,
+    bytes: Vec<u8>,
+}
+
+fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
     let path = init_completion_path(app_root);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -2746,6 +2810,43 @@ fn verify_init_completion_checking_capacity(
     if node_identity.verified_fingerprint()? != document.body.node_fingerprint {
         bail!("init completion node fingerprint does not match the current key");
     }
+    Ok(Some(SealedCompletion {
+        document,
+        trust_store,
+        bytes,
+    }))
+}
+
+/// The offline limits the node's init completion records, read from a
+/// document whose integrity is proven and whose live-state match is not
+/// asked. A node whose policy, bundles or capacity have drifted from the
+/// record still has limits: the operations that repair that drift are offline
+/// requests judged by them. `None` is a node that has no completion or whose
+/// completion records none.
+pub fn sealed_offline_limits(
+    app_root: &Path,
+) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
+    let Some(sealed) = read_sealed_completion(app_root)? else {
+        return Ok(None);
+    };
+    if let Some(limits) = &sealed.document.body.offline_limits {
+        limits.validate()?;
+    }
+    Ok(sealed.document.body.offline_limits)
+}
+
+fn verify_init_completion_checking_capacity(
+    app_root: &Path,
+    require_capacity_installed: bool,
+) -> Result<Option<InitCompletionReport>> {
+    let Some(SealedCompletion {
+        document,
+        trust_store,
+        bytes,
+    }) = read_sealed_completion(app_root)?
+    else {
+        return Ok(None);
+    };
     let vault_path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/vault/public_key.pem");
@@ -2796,7 +2897,7 @@ fn verify_init_completion_checking_capacity(
         )?;
     }
     Ok(Some(InitCompletionReport {
-        operator_fingerprint,
+        operator_fingerprint: document.body.operator_fingerprint,
         node_fingerprint: document.body.node_fingerprint,
         vault_fingerprint,
         policy_generation_digest: document.body.policy_generation_digest,
@@ -2804,6 +2905,7 @@ fn verify_init_completion_checking_capacity(
         completion_digest: lillux::sha256_hex(&bytes),
         bundles_verified: registrations.len(),
         capacity_account: document.body.capacity_account,
+        offline_limits: document.body.offline_limits,
     }))
 }
 
@@ -7338,6 +7440,224 @@ mod tests {
             "{message}"
         );
         assert_eq!(fs::read(substrate_identity_path(&state)).unwrap(), before);
+    }
+
+    #[test]
+    fn init_records_the_profiles_offline_limits_and_every_reseal_carries_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let profile_limits = authored_profile("standard")
+            .offline_limits
+            .expect("the shipped profile names offline limits");
+        let recorded = |state: &Path| {
+            verify_init_completion(state)
+                .unwrap()
+                .unwrap()
+                .offline_limits
+        };
+        assert_eq!(recorded(&state), Some(profile_limits));
+
+        // A reseal that changes nothing about the limits keeps them.
+        let node_key = load_node_signing_key(&state).unwrap();
+        seal_current_init_completion(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(profile_limits));
+
+        // The one change path moves them, and a later reseal carries the new
+        // values, not the profile's.
+        let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 3,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 600,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(changed),
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(changed));
+        seal_current_init_completion(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+        )
+        .unwrap();
+        assert_eq!(recorded(&state), Some(changed));
+    }
+
+    #[test]
+    fn the_limits_reader_proves_the_record_and_nothing_about_live_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(sealed_offline_limits(tmp.path()).unwrap(), None);
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let recorded = sealed_offline_limits(&state).unwrap();
+        assert!(recorded.is_some());
+
+        // The policy generation no longer matches the record, so the full
+        // verification refuses; the limits are still read.
+        let generation = ryeos_node_runtime::node_policy::generation::policy_directory(&state);
+        fs::remove_dir_all(&generation).unwrap();
+        assert!(verify_init_completion(&state).is_err());
+        assert_eq!(sealed_offline_limits(&state).unwrap(), recorded);
+
+        // A record whose limits were edited no longer verifies, so the limits
+        // are refused, never read.
+        let path = init_completion_path(&state);
+        let text = fs::read_to_string(&path).unwrap();
+        let edited = text.replace("\"max_inbox_requests\": 16", "\"max_inbox_requests\": 900");
+        assert_ne!(text, edited);
+        fs::write(&path, edited).unwrap();
+        assert!(sealed_offline_limits(&state).is_err());
+    }
+
+    /// A request for `operation` signed by the node's own operator and
+    /// delivered the way the operator socket delivers it.
+    fn deliver_as_operator(
+        state: &Path,
+        operation: &str,
+        arguments: serde_json::Value,
+        expected_result: BTreeMap<String, String>,
+        lifetime_secs: i64,
+    ) -> Result<
+        crate::offline_operation::deliver::Accepted,
+        crate::offline_operation::deliver::DeliveryError,
+    > {
+        use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
+        let operator = lillux::crypto::load_signing_key(
+            &ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let node = ryeos_node_runtime::identity::NodeIdentity::load(
+            &state
+                .join(ryeos_engine::AI_DIR)
+                .join("node/identity/private_key.pem"),
+        )
+        .unwrap();
+        let facts = crate::offline_operation::read_facts(state).unwrap();
+        let spec = crate::offline_operation::table::lookup(operation).unwrap();
+        let now = lillux::time::unix_secs_now();
+        let body = RequestBody {
+            schema: REQUEST_SCHEMA.to_owned(),
+            node_fingerprint: node.fingerprint().to_owned(),
+            signer_fingerprint: compute_fingerprint(&operator.public_key()),
+            signer_grant_digest: None,
+            signer_origin_site_id: None,
+            operation: operation.to_owned(),
+            arguments,
+            inputs: BTreeMap::new(),
+            expected_result,
+            precondition: crate::offline_operation::facts::MANDATORY_FACTS
+                .iter()
+                .chain(spec.preconditions)
+                .map(|fact| ((*fact).to_owned(), facts[*fact].clone()))
+                .collect(),
+            issued_at: lillux::time::iso8601_from_unix_secs(now - 30),
+            not_after: lillux::time::iso8601_from_unix_secs(
+                now.checked_add_signed(lifetime_secs).unwrap(),
+            ),
+        };
+        let request = SignedRequest::sign(body, &operator).unwrap();
+        crate::offline_operation::deliver::accept(
+            state,
+            &node,
+            &compute_fingerprint(&operator.public_key()),
+            &request,
+            &BTreeMap::new(),
+            now,
+            true,
+        )
+    }
+
+    #[test]
+    fn a_node_with_a_broken_policy_still_accepts_the_policy_reset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        // The policy generation the completion records is gone: the full
+        // verification refuses, and the repair is an offline request.
+        fs::remove_dir_all(ryeos_node_runtime::node_policy::generation::policy_directory(&state))
+            .unwrap();
+        assert!(verify_init_completion(&state).is_err());
+        let image_digest = ["sha256:", "1".repeat(64).as_str()].concat();
+        let arguments = serde_json::json!({
+            "seed_digest": "a".repeat(64),
+            "node_profile": "standard",
+            "host_class": "local",
+            "substrate_image_digest": image_digest,
+            "trust_documents": [],
+        });
+        let accepted = deliver_as_operator(
+            &state,
+            "node.reset.policy-generation",
+            arguments,
+            BTreeMap::from([("policy_generation".to_owned(), "b".repeat(64))]),
+            3600,
+        )
+        .expect("the reset is judged by the recorded limits, not refused for the drift");
+        assert_eq!(accepted.operation, "node.reset.policy-generation");
+    }
+
+    #[test]
+    fn the_new_link_set_by_limits_is_what_the_next_delivery_judges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let set = |limits| {
+            seal_current_init_completion_with_limits(
+                &state,
+                None,
+                crate::apply_authority::DocumentSigner::Node(&node_key),
+                None,
+                Some(limits),
+            )
+            .unwrap()
+        };
+        set(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 4,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        });
+        let too_long = deliver_as_operator(
+            &state,
+            "node.allow-restart",
+            serde_json::json!({}),
+            BTreeMap::new(),
+            3600,
+        );
+        assert!(matches!(
+            too_long,
+            Err(crate::offline_operation::deliver::DeliveryError::Refused(ref refusal))
+                if refusal.reason == crate::offline_operation::contract::RefusalReason::InvalidLifetime
+        ));
+        set(ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 4,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 300,
+        });
+        deliver_as_operator(
+            &state,
+            "node.allow-restart",
+            serde_json::json!({}),
+            BTreeMap::new(),
+            3600,
+        )
+        .expect("the next delivery is judged by the new link");
     }
 
     #[test]

@@ -1495,6 +1495,8 @@ fn deliver_to_inbox(
                 .collect(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::read(hosted_state)?
+                .context("the hosted node records offline limits")?,
             lifetime_minutes: None,
             remote: Some(ryeos_node::offline_operation::sign::RemoteSigner {
                 grant_digest: lillux::sha256_hex(&grant),
