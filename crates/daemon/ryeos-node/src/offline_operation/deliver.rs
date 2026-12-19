@@ -78,6 +78,11 @@ pub struct Accepted {
 /// `submitted_by` is the fingerprint of the key that authenticated the
 /// delivery. It must be the request's signer: a delivery cannot launder
 /// another key's request through its own authority.
+///
+/// `arrived_local` is whether the delivery reached this node on its own
+/// machine: the operator socket, or the command writing the inbox itself.
+/// The delivery's writer says so; it is recorded beside the queued request
+/// and is never read from the signed request.
 pub fn accept(
     app_root: &Path,
     node: &NodeIdentity,
@@ -85,6 +90,7 @@ pub fn accept(
     request: &SignedRequest,
     inputs: &BTreeMap<String, Vec<u8>>,
     now_secs: u64,
+    arrived_local: bool,
 ) -> Result<Accepted, DeliveryError> {
     let bytes = request.to_bytes().map_err(|error| {
         DeliveryError::Refused(Refusal::new(RefusalReason::Malformed, format!("{error:#}")))
@@ -106,6 +112,7 @@ pub fn accept(
         node,
         now: now_secs,
         enforce_clock: true,
+        arrived_local,
     }
     .check(&request)?;
     let request_digest = request
@@ -217,8 +224,13 @@ pub fn accept(
         )
         .into());
     }
-    queue_with_cleanup(&store, inputs, || store.queue_request(&name, &bytes))
-        .map_err(DeliveryError::Failed)?;
+    queue_with_cleanup(&store, inputs, || {
+        if arrived_local {
+            store.record_local_arrival(&name)?;
+        }
+        store.queue_request(&name, &bytes)
+    })
+    .map_err(DeliveryError::Failed)?;
     Ok(accepted)
 }
 
@@ -238,6 +250,8 @@ pub fn accept_local(
         request,
         inputs,
         lillux::time::unix_secs_now(),
+        // The command writes the node's own inbox on this machine.
+        true,
     )
 }
 
@@ -574,6 +588,7 @@ mod tests {
                 request,
                 &BTreeMap::new(),
                 lillux::time::unix_secs_now(),
+                true,
             )
         }
 
@@ -624,6 +639,161 @@ mod tests {
             Err(DeliveryError::Refused(refusal)) => refusal.reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
+    }
+
+    fn machine_only_operation() -> &'static crate::offline_operation::table::OperationSpec {
+        crate::offline_operation::table::operations()
+            .iter()
+            .find(|spec| spec.local_socket_only)
+            .expect("the table has an operation that needs the machine")
+    }
+
+    fn signed_for_machine_only(fx: &Fixture) -> SignedRequest {
+        let mut body = fx.body();
+        body.operation = machine_only_operation().id.to_owned();
+        fx.signed(body)
+    }
+
+    #[test]
+    fn a_genesis_grant_signs_a_machine_only_operation_only_for_a_local_arrival() {
+        let fx = fixture();
+        let request = signed_for_machine_only(&fx);
+        let over_http = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        );
+        let detail = match over_http {
+            Err(DeliveryError::Refused(refusal)) => {
+                assert_eq!(refusal.reason, RefusalReason::ConditionUnmet);
+                refusal.detail
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(detail.contains("local_socket"), "{detail}");
+        let over_socket = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+        );
+        if let Err(DeliveryError::Refused(refusal)) = over_socket {
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ConditionUnmet,
+                "the socket arrival meets the condition: {}",
+                refusal.detail
+            );
+        }
+    }
+
+    #[test]
+    fn an_exact_entry_without_the_condition_admits_a_remote_request() {
+        let fx = fixture();
+        let operation = machine_only_operation();
+        let key = lillux::crypto::generate_signing_key();
+        let scope = operation.scope();
+        let grant = fx.grant(&key, &[scope.as_str()], WildcardPolicy::Reject);
+        let mut body = fx.body();
+        body.operation = operation.id.to_owned();
+        body.signer_fingerprint = fingerprint(&key);
+        body.signer_grant_digest = Some(grant);
+        body.signer_origin_site_id = Some(SITE.to_owned());
+        let request = SignedRequest::sign(body, &key).unwrap();
+        let result = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        );
+        if let Err(DeliveryError::Refused(refusal)) = result {
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ConditionUnmet,
+                "{}",
+                refusal.detail
+            );
+            assert_ne!(
+                refusal.reason,
+                RefusalReason::ScopeNotGranted,
+                "{}",
+                refusal.detail
+            );
+        }
+    }
+
+    #[test]
+    fn a_wildcard_holder_without_the_exact_entry_is_refused_a_machine_only_operation() {
+        let fx = fixture();
+        let operation = machine_only_operation();
+        let key = lillux::crypto::generate_signing_key();
+        // A signer on this machine holding `*` and no exact entry.
+        reconcile_authorized_key_toml_scopes(
+            &authorized_keys_dir(fx.path()),
+            &fingerprint(&key),
+            &base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes()),
+            &ryeos_node_runtime::identity::GrantContent::for_tests(
+                "local wildcard",
+                &["*".to_owned()],
+            ),
+            "2026-01-01T00:00:00Z",
+            &ryeos_node_runtime::identity::GrantTerms::for_tests(),
+            &fx.node,
+            WildcardPolicy::AllowBootstrap,
+            false,
+            None,
+            true,
+        )
+        .unwrap();
+        let mut body = fx.body();
+        body.operation = operation.id.to_owned();
+        body.signer_fingerprint = fingerprint(&key);
+        let request = SignedRequest::sign(body, &key).unwrap();
+        let result = accept(
+            fx.path(),
+            &fx.node,
+            &request.body.signer_fingerprint,
+            &request,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            true,
+        );
+        assert_eq!(refused(result), RefusalReason::ScopeNotGranted);
+    }
+
+    #[test]
+    fn only_a_local_delivery_leaves_a_local_arrival_record() {
+        let fx = fixture();
+        let request = fx.signed(fx.body());
+        let name = lillux::sha256_hex(&request.to_bytes().unwrap());
+        fx.submit(&request).unwrap();
+        let store = Store::for_app_root(fx.path());
+        assert!(store.arrived_local(&name));
+        store.remove_request(&name).unwrap();
+        assert!(!store.arrived_local(&name), "removed with its request");
+        let network = fx.signed(fx.body());
+        let network_name = lillux::sha256_hex(&network.to_bytes().unwrap());
+        accept(
+            fx.path(),
+            &fx.node,
+            &network.body.signer_fingerprint,
+            &network,
+            &BTreeMap::new(),
+            lillux::time::unix_secs_now(),
+            false,
+        )
+        .unwrap();
+        assert!(!store.arrived_local(&network_name));
     }
 
     #[test]
@@ -807,6 +977,7 @@ mod tests {
             &request,
             &BTreeMap::new(),
             lillux::time::unix_secs_now(),
+            true,
         );
         assert_eq!(refused(result), RefusalReason::UnknownSigner);
     }
@@ -823,6 +994,7 @@ mod tests {
             &request,
             &BTreeMap::from([(lillux::sha256_hex(&stray), stray)]),
             lillux::time::unix_secs_now(),
+            true,
         );
         assert_eq!(refused(result), RefusalReason::InvalidInputs);
         assert!(fx.inbox().is_empty());

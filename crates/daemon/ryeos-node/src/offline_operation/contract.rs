@@ -392,8 +392,6 @@ pub enum RefusalReason {
     ScopeNotGranted,
     /// A condition of the signer's grant is not met.
     ConditionUnmet,
-    /// Only the local operator may sign this operation.
-    LocalSignerOnly,
     /// Authority-bearing, and the node's signed profile does not delegate it.
     NotDelegable,
     Expired,
@@ -430,7 +428,6 @@ impl RefusalReason {
             Self::UnknownOperation => "unknown_operation",
             Self::ScopeNotGranted => "scope_not_granted",
             Self::ConditionUnmet => "condition_unmet",
-            Self::LocalSignerOnly => "local_signer_only",
             Self::NotDelegable => "not_delegable",
             Self::Expired => "expired",
             Self::FromTheFuture => "from_the_future",
