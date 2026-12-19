@@ -5,6 +5,7 @@
 //! share a process; a test that does stays its own binary with its reason in
 //! `Cargo.toml`.
 
+mod crypto_library_types_guard;
 mod dumpable_writes_guard;
 mod hash_sites_guard;
 mod key_role_writers_guard;
