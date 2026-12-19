@@ -125,8 +125,8 @@ fn a_remote_principal_that_is_not_an_operator_key_is_refused_with_a_typed_code()
 fn the_two_disclosure_judges_agree_on_record_signer_and_retired_keys() {
     use ryeos_app::operator_authority::disclosure_class_for_key;
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[61u8; 32]);
-    let retired = lillux::crypto::SigningKey::from_bytes(&[62u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[61u8; 32]);
+    let retired = lillux::crypto::Ed25519SigningKey::from_seed(&[62u8; 32]);
     let signer_id = test_state::add_operator_role_signer(
         &mut state,
         &signer,
@@ -137,7 +137,7 @@ fn the_two_disclosure_judges_agree_on_record_signer_and_retired_keys() {
         &retired,
         ryeos_engine::trust::SignerStatus::Retired,
     );
-    let added = lillux::crypto::SigningKey::from_bytes(&[63u8; 32]);
+    let added = lillux::crypto::Ed25519SigningKey::from_seed(&[63u8; 32]);
     let added_id = test_state::add_key_to_operator_record(&mut state, &added);
     let operator_id =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)

@@ -14,7 +14,7 @@ struct Node {
     _dir: tempfile::TempDir,
     root: PathBuf,
     lock: StateLock,
-    key: lillux::crypto::SigningKey,
+    key: lillux::crypto::Ed25519SigningKey,
 }
 
 fn node() -> Node {
@@ -70,8 +70,8 @@ impl Node {
         authority_log_dir(&self.root).join("log.jsonl")
     }
 
-    fn vk(&self) -> lillux::crypto::VerifyingKey {
-        self.key.verifying_key()
+    fn vk(&self) -> lillux::crypto::PublicKey {
+        self.key.public_key()
     }
 }
 
@@ -131,7 +131,11 @@ fn a_truncated_log_is_a_rollback_to_a_client_that_pinned_later() {
     assert_eq!(answer.code(), "authority_log_rollback");
 }
 
-fn other_with_key(other: &Node, key: &lillux::crypto::SigningKey, times: &[u64]) -> AuthorityLog {
+fn other_with_key(
+    other: &Node,
+    key: &lillux::crypto::Ed25519SigningKey,
+    times: &[u64],
+) -> AuthorityLog {
     let mut log = AuthorityLog::open(&other.root, &other.lock, key, &RETENTION, 0).unwrap();
     for (index, time) in times.iter().enumerate() {
         log.append(
@@ -180,7 +184,7 @@ fn a_head_another_key_signed_does_not_verify() {
     let pin = Pin::of(log.head().unwrap());
     let stranger = lillux::crypto::signing_key_from_seed(&[9; 32]);
     assert!(matches!(
-        check(&pin, &log.fetch_from(1).unwrap(), &stranger.verifying_key()),
+        check(&pin, &log.fetch_from(1).unwrap(), &stranger.public_key()),
         PinCheck::Unverifiable(_)
     ));
 }

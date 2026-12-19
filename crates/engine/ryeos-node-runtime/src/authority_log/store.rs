@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 
 use super::pin::Fetched;
 use super::{
@@ -36,13 +36,13 @@ impl AuthorityLog {
     pub fn open(
         app_root: &Path,
         held: &dyn HeldStateLock,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         retention: &super::trim::Retention,
         now: u64,
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
         let dir = authority_log_dir(app_root);
-        let mut log = Self::load(app_root, &dir, &node_key.verifying_key(), true)?;
+        let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         if log.last_seq() > head_seq {
             log.write_head(node_key, retention.envelope_retention_secs, now)?;
@@ -52,7 +52,7 @@ impl AuthorityLog {
 
     /// Open the log to read it: entries past the head are not shown, and
     /// nothing is repaired.
-    pub fn open_read(app_root: &Path, node_key: &VerifyingKey) -> Result<Self> {
+    pub fn open_read(app_root: &Path, node_key: &PublicKey) -> Result<Self> {
         let dir = authority_log_dir(app_root);
         let mut log = Self::load(app_root, &dir, node_key, false)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
@@ -60,7 +60,7 @@ impl AuthorityLog {
         Ok(log)
     }
 
-    fn load(app_root: &Path, dir: &Path, node_key: &VerifyingKey, repair: bool) -> Result<Self> {
+    fn load(app_root: &Path, dir: &Path, node_key: &PublicKey, repair: bool) -> Result<Self> {
         let log_path = dir.join(LOG_FILE);
         let text = match std::fs::read(&log_path) {
             Ok(bytes) => bytes,
@@ -145,7 +145,7 @@ impl AuthorityLog {
     pub fn append(
         &mut self,
         held: &dyn HeldStateLock,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         retention: &super::trim::Retention,
         now: u64,
         kind: &str,
@@ -192,7 +192,7 @@ impl AuthorityLog {
     /// the head. Used by a trim.
     pub(super) fn rewrite(
         &mut self,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         entries: Vec<Entry>,
         envelope_window_secs: u64,
         now: u64,
@@ -212,7 +212,7 @@ impl AuthorityLog {
 
     fn write_head(
         &mut self,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         envelope_window_secs: u64,
         now: u64,
     ) -> Result<()> {

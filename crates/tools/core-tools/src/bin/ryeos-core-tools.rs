@@ -1129,11 +1129,11 @@ impl DoctorParams {
 
 fn resolve_publish_owner(
     explicit_owner: Option<String>,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
     trust_store: &ryeos_engine::trust::TrustStore,
 ) -> String {
     explicit_owner.unwrap_or_else(|| {
-        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.verifying_key());
+        let fp = ryeos_engine::trust::compute_fingerprint(&signing_key.public_key());
         trust_store
             .get(&fp)
             .and_then(|signer| signer.label.clone())
@@ -1587,17 +1587,16 @@ fn read_stdin_json() -> anyhow::Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
-    use rand::rngs::OsRng;
+    use lillux::crypto::Ed25519SigningKey;
 
     /// An initialised node's app root (a node key and its signer registry)
     /// and a bundle source with no registry roots named.
     fn node_and_source() -> (tempfile::TempDir, tempfile::TempDir) {
         let node = tempfile::tempdir().unwrap();
-        let operator = SigningKey::generate(&mut OsRng);
+        let operator = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &operator.verifying_key(),
+            &operator.public_key(),
             "operator",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1683,10 +1682,10 @@ mod tests {
     #[test]
     fn bundle_verify_excludes_a_laned_bundle_that_boot_skips_from_dependency_roots() {
         let (node, source) = node_and_source();
-        let publisher = SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             node.path(),
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -1826,17 +1825,17 @@ mod tests {
         _tmp: tempfile::TempDir,
         system: PathBuf,
         /// The node's own key: registrations are written only with it.
-        node_key: SigningKey,
+        node_key: Ed25519SigningKey,
     }
 
     impl InstalledFixture {
         fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let system = tmp.path().join("system");
-            let key = SigningKey::generate(&mut OsRng);
+            let key = Ed25519SigningKey::generate();
             ryeos_engine::test_support::pin_signer(
                 &system,
-                &key.verifying_key(),
+                &key.public_key(),
                 "test",
                 ryeos_engine::trust::SignerRole::Operator,
                 ryeos_engine::trust::SignerScope::everywhere(),
@@ -1964,10 +1963,10 @@ mod tests {
 
         // One installed bundle, `dep`: a publisher-signed manifest, registered
         // by the node.
-        let publisher = SigningKey::generate(&mut OsRng);
+        let publisher = Ed25519SigningKey::generate();
         ryeos_engine::test_support::pin_signer(
             &fixture.system,
-            &publisher.verifying_key(),
+            &publisher.public_key(),
             "publisher",
             ryeos_engine::trust::SignerRole::Operator,
             ryeos_engine::trust::SignerScope::everywhere(),
@@ -2015,12 +2014,12 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_pinned_signer_label() {
-        let key = SigningKey::generate(&mut OsRng);
-        let fp = ryeos_engine::trust::compute_fingerprint(&key.verifying_key());
+        let key = Ed25519SigningKey::generate();
+        let fp = ryeos_engine::trust::compute_fingerprint(&key.public_key());
         let trust_store = ryeos_engine::trust::TrustStore::from_signers(vec![
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: fp,
-                verifying_key: key.verifying_key(),
+                verifying_key: key.public_key(),
                 label: Some("user".to_string()),
             },
         ]);
@@ -2030,7 +2029,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_defaults_to_local_dev_when_unpinned() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(resolve_publish_owner(None, &key, &trust_store), "local-dev");
@@ -2038,7 +2037,7 @@ mod tests {
 
     #[test]
     fn bundle_publish_owner_explicit_value_wins() {
-        let key = SigningKey::generate(&mut OsRng);
+        let key = Ed25519SigningKey::generate();
         let trust_store = ryeos_engine::trust::TrustStore::empty();
 
         assert_eq!(
