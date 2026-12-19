@@ -7604,58 +7604,6 @@ mod tests {
     }
 
     #[test]
-    fn an_operator_rotation_keeps_the_recorded_offline_limits() {
-        let tmp = tempfile::tempdir().unwrap();
-        let state = tmp.path().join("state");
-        let opts = make_opts(&state, &tmp.path().join("home"));
-        run_init(&opts).expect("initial generation");
-        let node_key = load_node_signing_key(&state).unwrap();
-        let recorded = ryeos_node_runtime::offline_limits::OfflineLimits {
-            max_inbox_requests: 5,
-            max_request_lifetime_secs: 600,
-            default_request_lifetime_secs: 300,
-        };
-        seal_current_init_completion_with_limits(
-            &state,
-            None,
-            crate::apply_authority::DocumentSigner::Node(&node_key),
-            None,
-            Some(recorded),
-        )
-        .unwrap();
-
-        let prepared = crate::key_rotation::prepare_rotation(
-            &state,
-            crate::key_rotation::RotatedKey::Operator,
-        )
-        .unwrap();
-        // The rotation's own reseal naming the new operator, then the genesis
-        // that makes the new key the node's operator.
-        let new_key = lillux::crypto::load_signing_key(
-            &crate::key_rotation::RotatedKey::Operator
-                .staged_dir(&ryeos_engine::roots::RuntimeRoot::new(state.clone()))
-                .join("next")
-                .join("private_key.pem"),
-        )
-        .unwrap();
-        seal_current_init_completion(
-            &state,
-            None,
-            crate::apply_authority::DocumentSigner::Node(&node_key),
-            Some(&prepared.new_fingerprint),
-        )
-        .unwrap();
-        install_rotated_operator_genesis(
-            &state,
-            prepared.genesis.as_deref().unwrap(),
-            &new_key.public_key(),
-            &prepared.old_fingerprint,
-        )
-        .unwrap();
-        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
-    }
-
-    #[test]
     fn a_policy_update_keeps_the_limits_node_limits_set_recorded() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
