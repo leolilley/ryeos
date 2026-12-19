@@ -48,6 +48,23 @@ pub fn capture_ai_only_snapshot(
     source_root: &Path,
     parent: Option<&str>,
 ) -> Result<CapturedSnapshot> {
+    capture_snapshot(source_root, parent, ProjectSyncScope::AiOnly)
+}
+
+/// Capture every regular file below `source_root` as one full-project
+/// snapshot, the kind a mutable pinned run can be backed by.
+pub fn capture_full_project_snapshot(
+    source_root: &Path,
+    parent: Option<&str>,
+) -> Result<CapturedSnapshot> {
+    capture_snapshot(source_root, parent, ProjectSyncScope::FullProject)
+}
+
+fn capture_snapshot(
+    source_root: &Path,
+    parent: Option<&str>,
+    scope: ProjectSyncScope,
+) -> Result<CapturedSnapshot> {
     let pinned = lillux::PinnedDirectory::open(source_root)?
         .with_context(|| format!("source project {} is absent", source_root.display()))?;
     let no_node_patterns = IgnoreMatcher::from_config(&IgnoreConfig {
@@ -56,7 +73,7 @@ pub fn capture_ai_only_snapshot(
     let policy = ryeos_state::project_sync::capture_snapshot_policy_from_pinned(
         &pinned,
         &no_node_patterns,
-        ProjectSyncScope::AiOnly,
+        scope,
     )?;
 
     let mut files = BTreeMap::new();

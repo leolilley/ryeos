@@ -8163,7 +8163,7 @@ async fn a_staged_candidate_is_published_once_after_a_crash_on_qualified_host() 
 
     // Base B is the owner's pushed HEAD; the session is pinned to it with
     // HEAD as its admitted publication destination.
-    let captured = project_push::capture_ai_only_snapshot(project.path(), None)?;
+    let captured = project_push::capture_full_project_snapshot(project.path(), None)?;
     let base_snapshot_hash = project_push::push_snapshot(&daemon, &project_path, &captured)
         .await?
         .snapshot_hash;
