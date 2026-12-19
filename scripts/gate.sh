@@ -348,7 +348,8 @@ gate_unpack_extras() {
 crash_features="scheduling,model-provider-setup,crash-qualification-test-support,handoff-test-support"
 crash_phase_test() {
     case "$1" in
-        directive) echo directive_crash_recovery_e2e directive_compaction_crash_e2e ;;
+        directive) echo directive_crash_recovery_e2e ;;
+        compaction) echo directive_compaction_crash_e2e ;;
         handoff) echo handoff_crash_recovery_e2e ;;
         schedule-deploy) echo project_schedule_deploy_e2e ;;
         reset-scheduler) echo execution_history_reset_scheduler_e2e ;;
@@ -360,7 +361,7 @@ crash_phase_test() {
 
 if [[ -n "$crash_archive" ]]; then
     crash_tests=()
-    for phase in directive handoff schedule-deploy reset-scheduler child-lineage pending-removal; do
+    for phase in directive compaction handoff schedule-deploy reset-scheduler child-lineage pending-removal; do
         for crash_binary in $(crash_phase_test "$phase"); do
             crash_tests+=(--test "$crash_binary")
         done
@@ -398,7 +399,7 @@ if [[ -n "$crash_run_archive" ]]; then
         -E "$phase_filter" "${partition_args[@]}" --test-threads 1)
     gate_info "qualifying crash phase $crash_phase${crash_partition:+ (partition $crash_partition)}"
     case "$crash_phase" in
-        directive|child-lineage|pending-removal)
+        directive|compaction|child-lineage|pending-removal)
             "${run_phase[@]}"
             ;;
         schedule-deploy|reset-scheduler)

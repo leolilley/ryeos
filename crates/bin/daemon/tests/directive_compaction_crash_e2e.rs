@@ -397,7 +397,7 @@ async fn a_continuation_committed_before_its_first_request_resumes_once() {
     let mut rig = start_rig(
         script,
         RigOptions {
-            context_window: 2000,
+            context_window: 1000,
             header_extra: CONTINUING,
             continuation_yaml: Some("category: \"ryeos-runtime\"\n".to_string()),
             limits: Some((300, 300)),
@@ -446,7 +446,7 @@ async fn a_continuation_requested_then_the_daemon_killed_before_the_successor_la
     let mut rig = start_rig(
         script,
         RigOptions {
-            context_window: 2000,
+            context_window: 1000,
             header_extra: CONTINUING,
             continuation_yaml: Some("category: \"ryeos-runtime\"\n".to_string()),
             limits: Some((300, 300)),
