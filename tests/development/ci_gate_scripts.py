@@ -361,6 +361,17 @@ class E2ESelection(unittest.TestCase):
         self.assertEqual(self.suites({"crates/b/src/lib.rs": "pub fn f() { }\n"}), {"process_scope": False, "crash": False})
         self.assertEqual(self.suites({"crates/bin/daemon/tests/two_e2e.rs": "// changed\n"})["process_scope"], True)
 
+    def test_the_shipped_map_selects_process_scope_for_a_node_policy_change_alone(self):
+        # A node policy schema change can break a fixture the process-scope
+        # native probe builds, so a diff of only that source selects the job.
+        for path in (
+            "crates/engine/ryeos-node-runtime/src/node_policy/sections/authority_log.rs",
+            "crates/engine/ryeos-node-runtime/src/node_policy/mod.rs",
+            "crates/engine/ryeos-executor/src/execution/persistent_session/guest_relay_loopback_tests.rs",
+        ):
+            selected = classify_mod.select_full_ci_suites(str(TOP), [path])
+            self.assertTrue(selected["process_scope"][0], path)
+
     def test_full_ci_suites_with_no_changed_path_are_selected(self):
         root, _ = self.repo({})
         result = classify_mod.select_full_ci_suites(root, [])
