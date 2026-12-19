@@ -20,6 +20,12 @@
 //      `Signature::from_slice`. Keys go through `PublicKey::parse` or
 //      `parse_ed25519`, signatures through `TaggedSignature::parse` or
 //      `parse_ed25519`.
+//   e. in production text only: every call of `Ed25519SigningKey::from_seed`
+//      or `signing_key_from_seed` (the only ways to build a key from raw seed
+//      bytes) is on the pinned list below by file, enclosing function and
+//      reason. A call not on the list is refused; a listed call that is gone
+//      is reported stale. A signing key leaves its type only through
+//      `to_pkcs8_pem` or `to_pkcs8_der` (there is no seed getter).
 
 use std::path::{Path, PathBuf};
 
@@ -193,6 +199,74 @@ fn hand_parses(relative: &str, production: &str) -> Vec<String> {
     found
 }
 
+/// One pinned seed constructor: a production call of `from_seed` or
+/// `signing_key_from_seed` in `function` of `path`, and why it may exist.
+struct SeedCaller {
+    path: &'static str,
+    function: &'static str,
+    reason: &'static str,
+}
+
+/// Every production call that builds a signing key from raw seed bytes
+/// outside Lillux.
+const PINNED_SEED_CALLERS: &[SeedCaller] = &[];
+
+/// The name of the last `fn` declared before `offset`.
+fn enclosing_function(text: &str, offset: usize) -> String {
+    let before = &text[..offset];
+    let Some(at) = before.rfind("fn ") else {
+        return String::from("<no function>");
+    };
+    before[at + 3..]
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// Rule e over one Rust source's production text: (path, function) of every
+/// seed-constructor call.
+fn seed_calls(relative: &str, production: &str) -> Vec<(String, String)> {
+    if relative.starts_with(LILLUX_DIR) || is_test_file(relative) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for name in ["::from_seed(", "signing_key_from_seed("] {
+        for (offset, _) in production.match_indices(name) {
+            if name == "signing_key_from_seed(" && production[..offset].trim_end().ends_with("fn") {
+                continue;
+            }
+            found.push((relative.to_owned(), enclosing_function(production, offset)));
+        }
+    }
+    found
+}
+
+fn scan_seed_callers(root: &Path) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for sub in SCANNED_ROOTS {
+        files(&root.join(sub), &mut all);
+    }
+    let mut found = Vec::new();
+    for path in all {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let text = std::fs::read_to_string(&path).expect("read source");
+        if text.contains("from_seed(") {
+            let production = rust_source_text::production_text(&relative, &text);
+            found.extend(seed_calls(&relative, &production));
+        }
+    }
+    found.sort();
+    found
+}
+
 fn scan(root: &Path) -> Vec<String> {
     let mut all = Vec::new();
     for sub in SCANNED_ROOTS {
@@ -321,4 +395,39 @@ fn a_planted_hand_parse_in_production_is_refused_and_in_a_test_is_not() {
     assert!(hand_parses("crates/x/tests/it.rs", tag).is_empty());
     assert!(hand_parses("crates/x/src/tests.rs", tag).is_empty());
     assert!(hand_parses("crates/kernel/lillux/src/crypto/key.rs", tag).is_empty());
+}
+
+#[test]
+fn every_production_seed_constructor_call_is_pinned_by_name_and_reason() {
+    let found = scan_seed_callers(&repository_root());
+    let mut pinned: Vec<(String, String)> = PINNED_SEED_CALLERS
+        .iter()
+        .map(|caller| {
+            assert!(!caller.reason.is_empty(), "{} has no reason", caller.path);
+            (caller.path.to_owned(), caller.function.to_owned())
+        })
+        .collect();
+    pinned.sort();
+    let unlisted: Vec<_> = found.iter().filter(|c| !pinned.contains(c)).collect();
+    let stale: Vec<_> = pinned.iter().filter(|c| !found.contains(c)).collect();
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "seed-constructor calls changed.\n  unlisted (pin them with a reason, or build the key \
+         from a Lillux-owned form): {unlisted:#?}\n  listed but gone: {stale:#?}"
+    );
+}
+
+#[test]
+fn a_planted_seed_constructor_call_is_found_and_a_definition_is_not() {
+    let planted = "fn make() {\n    let k = Ed25519SigningKey::from_seed(&[1; 32]);\n}\n";
+    assert_eq!(
+        seed_calls("crates/x/src/lib.rs", planted),
+        vec![("crates/x/src/lib.rs".to_owned(), "make".to_owned())]
+    );
+    let via_function = "fn make2() { signing_key_from_seed(&s); }\n";
+    assert_eq!(seed_calls("crates/x/src/lib.rs", via_function).len(), 1);
+    let definition = "pub fn signing_key_from_seed(seed: &[u8; 32]) {}\n";
+    assert!(seed_calls("crates/x/src/lib.rs", definition).is_empty());
+    assert!(seed_calls("crates/x/tests/it.rs", planted).is_empty());
+    assert!(seed_calls("crates/kernel/lillux/src/crypto.rs", planted).is_empty());
 }
