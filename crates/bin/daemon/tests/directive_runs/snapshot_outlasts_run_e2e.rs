@@ -84,7 +84,7 @@ async fn snapshot_log(h: &DaemonHarness, project: &str) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_the_head() {
     let script = format!(
-        "steps:\n  - tool_calls:\n      - {{ id: \"call_snap\", name: core_snapshot_create, arguments: {{ message: \"{MESSAGE}\", allow_empty: true }} }}\n  - repeat: 300\n    delay_ms: 1000\n    tool_calls:\n      - {{ id: \"call_{{n}}\", name: noop_noop, arguments: {{}} }}\n"
+        "steps:\n  - tool_calls:\n      - {{ id: \"call_snap\", name: core_snapshot_create, arguments: {{ project_path: \"{{PROJECT_PATH}}\", message: \"{MESSAGE}\", allow_empty: true }} }}\n  - repeat: 300\n    delay_ms: 1000\n    tool_calls:\n      - {{ id: \"call_{{n}}\", name: noop_noop, arguments: {{}} }}\n"
     );
     let rig = start_rig(
         &script,

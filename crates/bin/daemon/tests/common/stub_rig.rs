@@ -679,7 +679,14 @@ pub fn lengthen_short_service_window(state_path: &Path, node: &SigningKey) -> an
 }
 
 pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Result<Rig> {
-    let stub = StubServer::start(Script::from_yaml_str(script_yaml)?).await;
+    // The project is made first so a script can name it: `{PROJECT_PATH}` in
+    // the script is replaced with the project's path.
+    let project = tempfile::tempdir()?;
+    let script_yaml = script_yaml.replace(
+        "{PROJECT_PATH}",
+        project.path().to_str().expect("utf-8 path"),
+    );
+    let stub = StubServer::start(Script::from_yaml_str(&script_yaml)?).await;
     let url = stub.base_url.clone();
     let child_stub = match opts.child_script.as_deref() {
         Some(script) => Some(StubServer::start(Script::from_yaml_str(script)?).await),
@@ -745,7 +752,6 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
     .await?;
     let spawn_at = spawn_cell.lock().expect("spawn cell").unwrap_or(started_at);
 
-    let project = tempfile::tempdir()?;
     let aux = tempfile::tempdir()?;
     let root = project.path();
     plant_routing(
