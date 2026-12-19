@@ -499,19 +499,8 @@ pub fn rotate(key: RotatedKey, request: RotationRequest<'_>) -> Result<Value> {
 }
 
 fn decode_public_key(encoded: &str) -> Result<lillux::crypto::PublicKey> {
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(
-            encoded
-                .strip_prefix("ed25519:")
-                .context("the succession statement's new key is not `ed25519:<base64>`")?,
-        )
-        .context("the succession statement's new key is not base64")?;
-    let array: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("the succession statement's new key is not 32 bytes"))?;
-    lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &array)
-        .context("the succession statement's new key is not an Ed25519 key")
+    lillux::crypto::PublicKey::parse_ed25519(encoded)
+        .context("the succession statement's new key is not `ed25519:<base64>` of an Ed25519 key")
 }
 
 /// Install the staged new key at the key's canonical path, which destroys the
