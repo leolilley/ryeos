@@ -21,7 +21,7 @@ use base64::Engine;
 use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
-    write_authorized_key_signed_by, write_authorized_key_with_own_scopes,
+    write_authorized_key_signed_by, write_member_key,
 };
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::{Signer, SigningKey};
@@ -216,7 +216,13 @@ async fn boot_and_run_directive(
             for bytes in &extra_key_bytes {
                 let extra = SigningKey::from_bytes(bytes);
                 // Another identity's member key: its own threads only.
-                write_authorized_key_with_own_scopes(state_path, &extra, &fixture.node, &["*"])?;
+                write_member_key(
+                    state_path,
+                    &extra,
+                    &fixture.node,
+                    &["*"],
+                    &["ryeos.use.vault.operator"],
+                )?;
             }
             Ok(())
         };
