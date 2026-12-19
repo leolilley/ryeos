@@ -183,6 +183,7 @@ pub(super) struct Pair {
 
 /// The grants U1 holds on HOSTED in the ordinary pair.
 const DEFAULT_U1_HOSTED_SCOPES: &[&str] = &[
+    THREADS_LIST,
     VAULT_LIST,
     VAULT_SET,
     REVOKE_CAP,
@@ -275,7 +276,7 @@ pub(super) async fn start_pair_admitting(
                 fixture,
                 |_| Ok(()),
             )?;
-            authorize_remote_principal(state_path, &u2, &origin_site, &[VAULT_LIST])?;
+            authorize_remote_principal(state_path, &u2, &origin_site, &[THREADS_LIST, VAULT_LIST])?;
             Ok(())
         },
         |_| {},
