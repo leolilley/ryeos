@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:25:12Z:a20acdf53cd80a74b8cc8c3ab0a6990b325dd28f4f052bffc9fc3e39c8f81a3f:ed25519.vrbRvYCWPh2AMAmcVYAYGt4YdVjTEhQuQdS7fF0O4Fc98b/U/yN6KbWw+3V8jrvKgLPVslqU23EjC78oqHaoBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:36:42Z:9420ef8435cc9f972a6f41893d434702fa2f8fb88240777e556e9d1f94a6c8a5:ed25519.mEIc43nLOTUn39sYabiI42zs3ebAQPcozVFIhUR1N33AlW5hkg+LwmcgnMRhi6vESPi71g97RPIeZqy7L+kUCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "scheduler"
 name: "list"
 kind: service
@@ -10,7 +10,7 @@ issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.scheduler/list"]
 description: "List all registered schedules"
 disclosure:
   principal:
