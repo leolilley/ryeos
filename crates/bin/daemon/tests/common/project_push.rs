@@ -57,6 +57,10 @@ pub fn capture_ai_only_snapshot(
 
 /// Capture every regular file below `source_root` as one full-project
 /// snapshot, the kind a mutable pinned run can be backed by.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries that capture full-project snapshots; not every binary does"
+)]
 pub fn capture_full_project_snapshot(
     source_root: &Path,
     parent: Option<&str>,
