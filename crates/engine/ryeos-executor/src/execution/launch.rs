@@ -6499,7 +6499,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::Internal(anyhow::anyhow!("vault read refused: {error}"))
         }
         VaultReadError::Internal(error) => {
-            BuildAndLaunchError::Internal(anyhow::anyhow!("vault read failed: {error:#}"))
+            let failed = anyhow::anyhow!("vault read failed: {error:#}");
+            // A refusal declared below (a sealed store holding a blocked name)
+            // stays in the chain so the dispatch layer answers it by its code.
+            match ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error) {
+                Some(refusal) => {
+                    BuildAndLaunchError::Internal(refusal.into_error().context(failed))
+                }
+                None => BuildAndLaunchError::Internal(failed),
+            }
         }
     })
 }
