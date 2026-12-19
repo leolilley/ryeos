@@ -1820,7 +1820,13 @@ impl DaemonHarness {
             "body": base64::engine::general_purpose::STANDARD.encode(&body_bytes),
         });
         let env = ryeos_node::LocalLifecycleEnv::load(Some(self.state_path.clone()))?;
-        let answer = env.call_operator_socket("service.request", params).await?;
+        let answer = env
+            .call_operator_socket_within(
+                "service.request",
+                params,
+                std::time::Duration::from_secs(30),
+            )
+            .await?;
         let status = answer
             .get("status")
             .and_then(serde_json::Value::as_u64)
