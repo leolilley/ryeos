@@ -62,7 +62,8 @@ impl Fixture {
 /// keypair, each raw, hex, standard and URL-safe base64, plus a PEM marker.
 fn forbidden_needles(key: &Ed25519SigningKey) -> Vec<Vec<u8>> {
     let der = key.to_pkcs8_der().expect("encode key");
-    let seed: [u8; 32] = der[der.len() - 32..].try_into().expect("32-byte seed");
+    assert_eq!(&der[14..16], &[0x04, 0x20], "PKCS#8 Ed25519 seed header");
+    let seed: [u8; 32] = der[16..48].try_into().expect("32-byte seed");
     let mut keypair = seed.to_vec();
     keypair.extend_from_slice(key.public_key().raw_bytes());
     let mut needles: Vec<Vec<u8>> = Vec::new();

@@ -21,11 +21,13 @@ use common::fast_fixture::write_authorized_key_with_scopes;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::json;
 
-/// The 32-byte seed of `key` as hex, read from its PKCS#8 form (the seed is
-/// the last 32 bytes), for the client driver's config.
+/// The 32-byte seed of `key` as hex, read from its PKCS#8 form (the octet
+/// string `04 20` ends the 16-byte header and the seed follows), for the
+/// client driver's config.
 fn seed_hex(key: &lillux::crypto::Ed25519SigningKey) -> String {
     let der = key.to_pkcs8_der().expect("encode key");
-    hex(&der[der.len() - 32..])
+    assert_eq!(&der[14..16], &[0x04, 0x20], "PKCS#8 Ed25519 seed header");
+    hex(&der[16..48])
 }
 
 fn hex(bytes: &[u8]) -> String {
