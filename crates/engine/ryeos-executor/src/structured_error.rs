@@ -175,8 +175,21 @@ pub fn dispatch_error_value(error: &crate::dispatch_error::DispatchError) -> ser
 impl From<&crate::dispatch_error::DispatchError> for StructuredErrorPayload {
     fn from(e: &crate::dispatch_error::DispatchError) -> Self {
         use crate::dispatch_error::DispatchError;
+        use ryeos_engine::caller_refusal::CallerRefusal;
         let public_error = e.public_error();
         let mut payload = match public_error {
+            // A declared refusal born below the dispatch layer answers its
+            // own code with its fixed text; its cause went to the node log
+            // where it was raised.
+            DispatchError::Internal(cause) if CallerRefusal::in_chain(cause).is_some() => {
+                let refusal = CallerRefusal::in_chain(cause).expect("checked above");
+                tracing::error!(
+                    code = refusal.code,
+                    error = %format!("{cause:#}"),
+                    "failure answered with its declared refusal and no cause"
+                );
+                Self::generic(refusal.code, refusal.message)
+            }
             DispatchError::RequiredSecretMissing {
                 env_var,
                 source_kind,

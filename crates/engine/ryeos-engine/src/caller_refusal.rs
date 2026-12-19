@@ -1,0 +1,128 @@
+//! Refusals a caller can act on, born below the dispatch layer.
+//!
+//! A refusal that sits in an `anyhow` chain would reach the caller as an
+//! internal error. A [`CallerRefusal`] in the chain is recovered by the
+//! dispatch layer instead: the caller gets its stable code and its fixed text.
+//! The text is `&'static str`, so no node path, key name or cause can be
+//! formatted into it; whatever helps the operator goes to the node log at the
+//! site that raises the refusal.
+//!
+//! Every code is declared here, once, with its class. The class decides the
+//! HTTP status, in one place ([`RefusalClass::status`]).
+
+use std::fmt;
+
+/// How a refusal is answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalClass {
+    /// The request asks for something this node cannot do as asked; the
+    /// caller changes the request.
+    Caller,
+    /// The request is well formed but the node's configuration does not
+    /// serve it.
+    Configuration,
+    /// The request conflicts with the current state of the node.
+    Conflict,
+    /// A condition of the node, not of the request: the operator acts. The
+    /// answer is still typed so the operator knows which condition.
+    NodeFault,
+}
+
+impl RefusalClass {
+    /// The HTTP status of the class.
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::Caller => 400,
+            Self::Configuration => 422,
+            Self::Conflict => 409,
+            Self::NodeFault => 500,
+        }
+    }
+}
+
+/// A refusal with a stable code and a fixed text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CallerRefusal {
+    pub code: &'static str,
+    pub class: RefusalClass,
+    pub message: &'static str,
+}
+
+impl fmt::Display for CallerRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+impl std::error::Error for CallerRefusal {}
+
+impl CallerRefusal {
+    /// This refusal as an `anyhow` error, for a site that returns `anyhow`.
+    pub fn into_error(self) -> anyhow::Error {
+        anyhow::Error::new(self)
+    }
+
+    /// The refusal in an `anyhow` chain, if there is one.
+    pub fn in_chain(error: &anyhow::Error) -> Option<&CallerRefusal> {
+        error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<CallerRefusal>())
+    }
+}
+
+/// The node's vault holds a name its policy blocks.
+pub const VAULT_STORE_REFUSED: CallerRefusal = CallerRefusal {
+    code: "vault_store_refused",
+    class: RefusalClass::NodeFault,
+    message: "the node's vault holds a name its policy blocks; the node's operator must remove it",
+};
+
+/// A push declares schedules and the node's composition has no scheduler
+/// service.
+pub const PROJECT_SCHEDULES_NEED_SCHEDULER: CallerRefusal = CallerRefusal {
+    code: "project_schedules_need_scheduler",
+    class: RefusalClass::Configuration,
+    message: "this project declares schedules but the selected composition has no scheduler service",
+};
+
+/// Every declared refusal.
+pub const ALL: &[CallerRefusal] = &[VAULT_STORE_REFUSED, PROJECT_SCHEDULES_NEED_SCHEDULER];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_is_declared_once_with_a_fixed_text() {
+        let mut codes: Vec<&str> = ALL.iter().map(|refusal| refusal.code).collect();
+        codes.sort_unstable();
+        let before = codes.len();
+        codes.dedup();
+        assert_eq!(before, codes.len(), "two refusals share a code");
+        for refusal in ALL {
+            assert!(!refusal.message.is_empty(), "{}", refusal.code);
+            assert!(
+                !refusal.message.contains('/'),
+                "{} names a path",
+                refusal.code
+            );
+        }
+    }
+
+    #[test]
+    fn each_class_has_one_status() {
+        assert_eq!(RefusalClass::Caller.status(), 400);
+        assert_eq!(RefusalClass::Configuration.status(), 422);
+        assert_eq!(RefusalClass::Conflict.status(), 409);
+        assert_eq!(RefusalClass::NodeFault.status(), 500);
+    }
+
+    #[test]
+    fn a_refusal_is_found_under_context() {
+        let error = VAULT_STORE_REFUSED
+            .into_error()
+            .context("a private detail for the log");
+        assert_eq!(CallerRefusal::in_chain(&error), Some(&VAULT_STORE_REFUSED));
+        assert!(CallerRefusal::in_chain(&anyhow::anyhow!("plain")).is_none());
+    }
+}

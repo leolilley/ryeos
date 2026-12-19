@@ -180,6 +180,7 @@ async fn stopped_node_service_errors_when_daemon_up() {
         !status.is_success(),
         "expected stopped-node service failure in live mode, got {status}: {body}"
     );
+    assert_eq!(body["code"], "service_requires_stopped_node", "{body}");
     let body_str = body.to_string().to_lowercase();
     assert!(
         body_str.contains("stopped-node") || body_str.contains("standalone"),

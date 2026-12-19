@@ -709,11 +709,17 @@ async fn vault_blocked_name_fails_request_loud() {
         status.is_server_error(),
         "poisoned vault must fail the request (5xx); got status={status} body={body:#}"
     );
+    // The caller is told which fault, in fixed text; the key and the store
+    // path stay in the node log, so the answer cannot leak them.
     let body_str = body.to_string();
+    assert_eq!(body["code"], "vault_store_refused", "{body_str}");
     assert!(
-        body_str.contains("vault") && body_str.contains("PATH") && body_str.contains("blocked"),
-        "5xx response should name the vault, the offending key, and the blocked-list \
-         policy; got: {body_str}"
+        body_str.contains("vault") && body_str.contains("policy blocks"),
+        "5xx response should name the vault and its policy; got: {body_str}"
+    );
+    assert!(
+        !body_str.contains("PATH") && !body_str.contains("/evil"),
+        "the answer must not carry the offending key or its value: {body_str}"
     );
 
     drop(project);
