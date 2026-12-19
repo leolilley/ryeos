@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T12:31:32Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:6sPTT7VCFNpxiqnJ2DQUMJio6h/nH4zvqujK/3hh5NfyXnsGpJiCKCoo/7F4X0rMBaR5u2eLrq+/6xjhZCD0Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:47dcd48a6fe21361834b772ed2672f41f1ba664afbcc16b61654f0db4b1fc702:ed25519.iXPVjgzk2+9n7TtpbLUiwtTVDklxvaBQHz6+qUC/CUOjfj6y0Msy+ftZOuX6MCy+wk3Pz8QFz7u6ch3vYQQwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, scheduler, cron, scheduling]
 version: "1.0.0"

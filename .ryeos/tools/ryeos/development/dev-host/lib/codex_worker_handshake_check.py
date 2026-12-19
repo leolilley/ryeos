@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-30T09:22:28Z:1bb7a0cd846a2589688ac559d8d9551856553700334361cac667b3ae3ded7185:ifb+64g510lKPlMhh3cBIlvr2MNForGIn82FHjSQrrlh6uul581Eqpze70BwHU0meDRyvexA2o7khUgRXYIFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:1bb7a0cd846a2589688ac559d8d9551856553700334361cac667b3ae3ded7185:ed25519.BaPKc/okxst377c9ZHDg903r1jJ15uSWPBMxXc4BpFMhzgaPK+qA+GgxhksbdDSEFJFNijbLpRJ9VfTAbq72Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Hold a Codex binary's startup to a signed Codex Worker profile, with no credential.
 
 External development host tool; it grants no RyeOS authority, reaches no

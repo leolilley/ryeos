@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:e9f6e1b2ea15f34778eb5f7bd94b361061eb8cbb988c0670c2f3442d1a9514d6:+kMKBERoe5NfRF9ucr+FBz9oMCFgK37yj9czyGuWN/40+0oRt2FPwQ/D/IfHtogruyUS80E7mPeUOqnl4CqHBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:48Z:e9f6e1b2ea15f34778eb5f7bd94b361061eb8cbb988c0670c2f3442d1a9514d6:ed25519.tREwR5zsvRQhA565dEloi3oBoDxpZV0nODbDdTc8hZuKWLYOQZM0twX9qRcFXa54hmYDwt0LV9L5Nbeza8sZBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.bind-project
 owner:

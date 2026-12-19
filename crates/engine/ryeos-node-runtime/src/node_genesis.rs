@@ -163,14 +163,8 @@ pub fn encode_signature(signature: &lillux::crypto::KeySignature) -> String {
 }
 
 fn decode_signature(encoded: &str) -> Result<lillux::crypto::KeySignature> {
-    let encoded = encoded
-        .strip_prefix("ed25519:")
-        .context("signature is not `ed25519:<base64>`")?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .context("signature is not base64")?;
-    lillux::crypto::KeySignature::from_bytes(&bytes)
-        .context("signature is not an Ed25519 signature")
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded)
+        .context("signature is not `ed25519:<base64>` of an Ed25519 signature")
 }
 
 /// The custody genesis states for the key `fingerprint` (bare hex), when

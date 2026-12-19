@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T07:36:07Z:7f05a4d29832125668d74e165e0200c0aa579c7e6d773e0aa24e176baa472ef0:ZALQfa/gS51p5NvG2I/Q1adWta+ZVl/LCaQW5iL7lEQIzDNMbFAXF6r6hSV4oi1+lQ70ta4JJtbb6CsX9Tt3AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:7f05a4d29832125668d74e165e0200c0aa579c7e6d773e0aa24e176baa472ef0:ed25519.yxMqgy8octsWCy4Xlkjl7EkHiiFHOmjEOL21a1UV+X0GkcASueavwtektvYP1D1UPFtMgNfywMR1fN5k5uvZDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification
 name: gnu-python
 version: "1.0.0"

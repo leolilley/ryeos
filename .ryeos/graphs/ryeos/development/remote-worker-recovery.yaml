@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-16T23:32:50Z:a0fa42374dc801f096267d8297d5f8ade9ec1989967038781eb5ade6be030b86:V92DTvbFh9wat1N98LKs6CYu60O28HGSm/UgA8CmY5n8tgJ962vcexuN1EQzh/grh2ow1NL/ZdGLhJyVrnGdBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:a0fa42374dc801f096267d8297d5f8ade9ec1989967038781eb5ade6be030b86:ed25519.wzREn7hYYr1hmnVQJ705F/5SdNApvGGTJx3xzSyfnICf7Gc3MAYucsJQopf5qpg70bOhMUtoeGvoQBz69+L+Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Run one bounded Codex development turn across a required recovery boundary and return its exact terminal candidate coordinate

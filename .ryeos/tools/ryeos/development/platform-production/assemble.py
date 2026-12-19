@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-22T00:24:35Z:66d7b8432bd8062edc6712703e9e728af00c0a2627643b3535847f8df76f15cf:nykzVSrH5revd0IGp6WTWk8/nvzGMooafO0rwnjee/DILA1urMbK8K4aQBZ4J/SGJBBEZisOAWzDrJLSoDmxAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:20Z:66d7b8432bd8062edc6712703e9e728af00c0a2627643b3535847f8df76f15cf:ed25519.+s8/LOZ5TDcPzzFch9nnW40z1RCJtshcYer2XChVhwhA1JcAZGdGmDiqYOHc1qxvbDTl3dYyINx8LY59WLk6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/platform-production
 #   version: "1.0.1"

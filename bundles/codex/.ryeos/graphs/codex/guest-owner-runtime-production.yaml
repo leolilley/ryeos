@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-11T23:13:09Z:7b96bfc36d7e7cd0bbb35014c1f88e2ed62652dfcdb506b88b7ea6f67f813ac5:kpjn/kttFUM2FC1od6Bq/EynJwxraPRIeio2IkagIaM3UCVnMoBLXxQ7rZmJjHHjPT7Cqsyg/cLV2zS1Ppr9BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:30Z:7b96bfc36d7e7cd0bbb35014c1f88e2ed62652dfcdb506b88b7ea6f67f813ac5:ed25519.ii3s3eABP9u7RNt5R+cYXu/vNq6fttDbCI7ik7c4bS8NBkbSo1XNA8bjkDbQRGaW2YegmD/fHiZJDxAHwLDTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex
 version: "1.0.0"
 description: Produce a credential-free, controller-independent owner runtime from signed bundle bytes

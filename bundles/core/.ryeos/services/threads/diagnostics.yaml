@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:1d4a7960cf2e58b1cc59d2b741614d9524423538f0384019476d2b587bc9014f:/b3weo6LvtcP0meX1uxEv8crSV4UORS1FDp7GfZi0URVQySYpNUsI8m0owSSK7SKZNZCZIH7ypW9uI3jiUv/AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:13Z:a15e11a6a66d23c9b9f996c02f7673a20e620f2e56896e950efa172c8c38536f:ed25519.Xrq34TSCHMSe0ttOfrBw8xmsfHpUSTdxt1ANkuOT51uGeZycV9XwFRMmKdMW9TMMIMBUD57v0bxkqlg7C9fvDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.diagnostics
 owner:
@@ -7,6 +7,6 @@ issues_authority: false
 required_caps: ["ryeos.execute.service.threads/diagnostics"]
 schema:
   thread_id: string
-description: "Why a launch failed: the redacted, bounded reason a thread's launch ended in `engine_error` at spawn, kept beside the thread's runtime record. The thread itself carries only the code and the step. Only the node's admitted operator may read it, whatever capability another key holds. The answer names the thread and carries `diagnostics` (schema version, step, reason), or null when none was recorded; a thread that does not exist is not found."
-# Reading a failure reason is an operator act; a principal or unauthenticated caller is shaped to an empty answer.
+description: "Why a launch failed: the redacted, bounded reason a thread's launch ended in `engine_error` at spawn, kept beside the thread's runtime record. The thread itself carries only the code and the step. Only a caller holding this service's capability at scope any may read it. The answer names the thread and carries `diagnostics` (schema version, step, reason), or null when none was recorded; a thread that does not exist is not found."
+# Reading a failure reason is a node-wide act: the item declares no owner, so only a scope-any holder is admitted; a principal or unauthenticated caller is shaped to an empty answer.
 disclosure: {}

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:1f84948f2dd0fa59f2e6224f021a47290dcacdb0b29a867381cfc26468114743:USf6YbJ2/3TX2qZo0l4qgvmXrSUFNqi4lzuGKzUW4Ug7PhMc/xTK7vgfUDGY+u+SUPSFKSKd14ZbqFkfifHlCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:1f6e5e27d83a1c7bd24252b63af99d5af55ccd6bd6bde1844842c850d9ae3c69:ed25519.PX3GGx8kJmrQUj9OT5R/ogts89fKOo/YQDPsBJFh4dywc3e7OYAwi7Po4DdRmr7Ao2/HmrVhRYXLv87ZvPVfBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "set_facet"
 kind: service
@@ -13,7 +13,7 @@ schema:
   thread_id: string
   key: string
   value: string
-description: "Set an event-backed metadata facet on an owned thread"
+description: "Set an event-backed metadata facet on a thread the caller's scope reaches"
 disclosure:
   principal:
     - "/event_id"

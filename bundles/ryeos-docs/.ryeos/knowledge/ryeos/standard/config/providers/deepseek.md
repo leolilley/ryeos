@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-17T17:48:41Z:c6cae8f1534e1981b119d572af6afec10900b163b2fba955af3587f732edc590:L29CBHqyLbi+JyyliH8dmQtAgs4/dboVNVs0FZbFjBlcPepVZ0Fh6/zdVTDwLK8D7BtwYtXhzvEl4N3aeaboDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:c6cae8f1534e1981b119d572af6afec10900b163b2fba955af3587f732edc590:ed25519.hiBtzKgxB8QSvpM/vyzZAdXVHnygDaJkyarRNTNmaQ8oO/SQuaM+OEdB34Tp1L4vck9LnDr4wgkneuDLZ0kNDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, deepseek, v4, models]

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:cd8e2df9b4dbb5efd3f12e7a809aeb19310b40b347762b731f09d4fadc4894ab:Ll6qEN98AEgXSNvPYEAApMfy5LeeRGulaT4jNBaL/j9Hb7gLIYXQK4qVTEyMjbFvDHuX0Rx9H/8spcoVE8MtAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:cd8e2df9b4dbb5efd3f12e7a809aeb19310b40b347762b731f09d4fadc4894ab:ed25519.fAkYCOpT7fJTclVU3HxrYFOUyrRn1kAYKdLKvE0c0J/gqUJ6kJcvV6ls+V1+ER44wYW57olYVgVSbGBVm6qHAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-capture
 version: "1.0.0"

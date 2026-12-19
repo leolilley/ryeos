@@ -4,7 +4,14 @@ Notes for the next release. At release this file's content moves to
 `release-notes/v<version>.md` and this file starts again from this header.
 
 The release workflow (publish-ryeosd, job `qualify`) refuses a release while
-any cut since the last release has no entry under `## Cuts` here, in the
+any cut since the last release has no entry under `## Signature envelope
+
+A signed item line now carries a signature over a domain-framed payload (the kind of document, the signed time, the content hash, the signer's fingerprint and the algorithm tag) instead of over the bare content hash, and the signature field names its algorithm (`ed25519.` then the base64). A signature made for one kind of document, item, document record or evidence record, is refused as another kind, and the signing time shown on a line is the signer's own claim. Stamp lines (`ryeos:stamp:`) directly after the signature line are outside the content hash so a stamp can be added without a new signature; any other added line changes the hash. Items signed in the old shape stop verifying.
+
+Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
+Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
+
+## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
 
@@ -416,6 +423,12 @@ A signed direct call to a UI seat service that names a project by path (such as 
 ## An answered empty-reply correction is recorded as no longer carried
 
 A directive run now records a `cognition_input_dropped` event, naming the recorded kind of the correction and the reason `answered`, when a later reply answers an empty-reply correction and the conversation stops carrying it. Threads recorded before this release have no such event, so an answered correction in an old thread reads as carried in any view that depends on it. That is not true of the old thread: the run did drop it. Nothing is backfilled and nothing reads the old shape.
+
+## Thread services are judged by capability scope
+
+Every core thread service now requires its own capability, `ryeos.execute.service.threads/<name>`, and the node judges it at the owner of the thread the request names. The reads that needed none before (`threads/attestation`, `chain`, `children`, `get`, `list`, `receipts`, `result`, `run_chains`, `tail`, `timeline` and `tree`) now refuse a caller without it (`missing_required_capability`). A grant at scope own reaches the threads of its own identity, at scope named owners the threads of those identities, and at scope any every thread; a thread outside the caller's scope answers exactly as one that does not exist. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged. Three answers move: the attestation and timeline reads no longer give the configured operator key every thread by key alone (its scope-any grant does), `threads/diagnostics` is read by any holder of its capability at scope any instead of the configured operator key only, and a scope-any holder may now cancel, tag or send input to a thread of another identity. A client key that read its own threads without a grant entry for these reads needs one; re-issue its grant with the capabilities it uses. A browser seat still reads only the threads its own reader admits. The live event stream of one thread (`/threads/{thread_id}/events/stream`) judges the `threads/tail` capability the same way.
+
+The event and command services follow the same rule. `events/replay`, `events/chain_replay` and `commands/list` now require their capabilities; `events/chain_replay` gives each thread of the chain only to a caller whose scope reaches that thread's owner (a scope-any holder reads the whole chain, where before only the configured operator key did), `commands/get`, `commands/submit` and `commands/wait` are judged at the owner of the command's thread, and `commands/wait` now admits a scope-own holder for its own identity's commands.
 
 ## A stopped daemon leaves its cause
 

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-05T01:37:56Z:4ac41f1c64f4a47ba7c1563cf00d42a98a4464c5ab70e79df26a1b939cbb2ae7:7am/1ugHWwoy1H6rWCjzAxNhNouqucJdmU7xXmA+zjWpl5Ru9NAk+quCbe5yx6t05+eaL4KZH4maRTjLTFgWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:53Z:4ac41f1c64f4a47ba7c1563cf00d42a98a4464c5ab70e79df26a1b939cbb2ae7:ed25519.rYn+hV0KTTNvNffsTTKlkRIe3n9fJEWGEEr/MaOt8TejhMLXAFzYC5N15iR5nf5dVH5GkT/NNo99/+Q/iytHCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "ryeos-runtime/model-providers"
 # Google Generative Language API, native streaming endpoint, for hosted Gemma 4.
 # The request body carries no thinkingConfig: Google rejects thinking settings

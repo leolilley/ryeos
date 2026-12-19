@@ -878,7 +878,14 @@ pub fn verify_node_signed_text(
             reason: "does not match its signed content hash".to_string(),
         });
     }
-    if !lillux::signature::verify_signature(&header.content_hash, &header.signature_b64, node_key) {
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
+        &header.content_hash,
+        &header.signer_fingerprint,
+        &header.signature_b64,
+        node_key,
+    ) {
         return Err(TrustError::RecordTampered {
             path: path.to_path_buf(),
             reason: "carries an invalid node signature".to_string(),
@@ -1377,8 +1384,11 @@ impl SuccessionStatement {
         if actual != header.content_hash {
             return Err("succession statement was edited after signing".to_string());
         }
-        if !lillux::signature::verify_signature(
+        if !lillux::signature::verify_line_signature(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
+            &header.signer_fingerprint,
             &header.signature_b64,
             &old_key,
         ) {
