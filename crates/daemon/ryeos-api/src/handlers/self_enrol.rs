@@ -202,8 +202,9 @@ fn eligibility(
     let key_bytes: [u8; 32] = key_bytes
         .try_into()
         .map_err(|_| HandlerError::BadRequest("an ed25519 public key is 32 bytes".into()))?;
-    let public_key = lillux::crypto::VerifyingKey::from_bytes(&key_bytes)
-        .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
+    let public_key =
+        lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &key_bytes)
+            .map_err(|_| HandlerError::BadRequest("public_key is not an ed25519 key".into()))?;
     let fingerprint = lillux::signature::compute_fingerprint(&public_key);
     // The signer must be the key being enrolled: one key cannot enrol another.
     if ctx
@@ -537,18 +538,18 @@ mod tests {
     use super::*;
     use ryeos_node_runtime::node_policy::sections::self_enrolment::SelfEnrolmentPolicy;
 
-    fn key(byte: u8) -> lillux::crypto::SigningKey {
-        lillux::crypto::SigningKey::from_bytes(&[byte; 32])
+    fn key(byte: u8) -> lillux::crypto::Ed25519SigningKey {
+        lillux::crypto::Ed25519SigningKey::from_seed(&[byte; 32])
     }
 
-    fn fingerprint(key: &lillux::crypto::SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &lillux::crypto::Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
-    fn public_key_text(key: &lillux::crypto::SigningKey) -> String {
+    fn public_key_text(key: &lillux::crypto::Ed25519SigningKey) -> String {
         format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+            base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
         )
     }
 
@@ -565,9 +566,9 @@ mod tests {
         operator: ryeos_node_runtime::identity::NodeIdentity,
         owner: String,
         /// Keys added to the operator's pinned principal record, in order.
-        added: Vec<lillux::crypto::SigningKey>,
+        added: Vec<lillux::crypto::Ed25519SigningKey>,
         /// Keys the record then retired, in order.
-        retired: Vec<lillux::crypto::SigningKey>,
+        retired: Vec<lillux::crypto::Ed25519SigningKey>,
         _store: ryeos_app::test_support::TestStateStore,
         _tmp: tempfile::TempDir,
     }
@@ -579,7 +580,7 @@ mod tests {
         )
         .unwrap();
         let operator_b64 =
-            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes());
+            base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes());
         let owner_principal = state
             .engine
             .trust_store
@@ -657,7 +658,7 @@ mod tests {
     /// Add `added` to the operator's principal record (an inception and one
     /// `add_key` event per added key), pin the record, and rebuild the state's
     /// owner graph from the pins.
-    fn add_to_record(node: &mut Node, added: &lillux::crypto::SigningKey) {
+    fn add_to_record(node: &mut Node, added: &lillux::crypto::Ed25519SigningKey) {
         node.added.push(added.clone());
         pin_record(node);
     }
@@ -690,12 +691,12 @@ mod tests {
         engine.trust_store = engine.trust_store.clone().with_principal_records(pins);
     }
 
-    fn caller(key: &lillux::crypto::SigningKey) -> HandlerContext {
+    fn caller(key: &lillux::crypto::Ed25519SigningKey) -> HandlerContext {
         HandlerContext::new(format!("fp:{}", fingerprint(key)), Vec::new(), true)
             .with_signed_request_digest(Some("b".repeat(64)))
     }
 
-    fn request(key: &lillux::crypto::SigningKey) -> Request {
+    fn request(key: &lillux::crypto::Ed25519SigningKey) -> Request {
         Request {
             public_key: public_key_text(key),
         }
@@ -710,7 +711,7 @@ mod tests {
 
     fn grant_of(
         node: &Node,
-        key: &lillux::crypto::SigningKey,
+        key: &lillux::crypto::Ed25519SigningKey,
     ) -> Option<ryeos_node_runtime::identity::VerifiedAuthorizedKeyGrant> {
         ryeos_node_runtime::identity::load_verified_authorized_key_unjudged(
             &fingerprint(key),
@@ -871,14 +872,14 @@ mod tests {
             let engine = Arc::make_mut(&mut state.engine);
             let records = vec![
                 ryeos_engine::trust::SignerRecord::new(
-                    &authoring.verifying_key(),
+                    &authoring.public_key(),
                     "authoring",
                     ryeos_engine::trust::SignerRole::Authoring,
                     ryeos_engine::trust::SignerScope::authoring_default(),
                     ryeos_engine::trust::SignerStatus::Active,
                 ),
                 ryeos_engine::trust::SignerRecord::new(
-                    &retired.verifying_key(),
+                    &retired.public_key(),
                     "retired",
                     ryeos_engine::trust::SignerRole::Operator,
                     ryeos_engine::trust::SignerScope::operator_default(),
@@ -886,7 +887,7 @@ mod tests {
                 ),
             ];
             engine.trust_store = ryeos_engine::trust::TrustStore::from_registry(
-                *state.identity.verifying_key(),
+                state.identity.verifying_key().clone(),
                 records,
             )
             .unwrap()

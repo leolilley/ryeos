@@ -86,10 +86,10 @@ pub(crate) async fn run_driver_case(driver: &Driver, case: &str) {
         "base_url": format!("http://{}", h.bind),
         "audience": format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&node_key.verifying_key())
+            lillux::signature::compute_fingerprint(&node_key.public_key())
         ),
-        "operator_seed": hex(&operator.to_bytes()),
-        "limited_seed": hex(&limited.to_bytes()),
+        "operator_seed": hex(&*operator.expose_seed()),
+        "limited_seed": hex(&*limited.expose_seed()),
         "project_path": project.path(),
         "quick_ref": "tool:clientlaunch/quick",
         "slow_ref": "tool:clientlaunch/slow",

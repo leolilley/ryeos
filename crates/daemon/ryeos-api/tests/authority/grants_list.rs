@@ -7,7 +7,7 @@ use ryeos_api::test_support as test_state;
 use std::sync::Arc;
 
 use base64::Engine as _;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::handler_context::HandlerContext;
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::disclosure::{DisclosureClass, ServiceDisclosure};
@@ -18,23 +18,23 @@ const LIST_CAP: &str = "ryeos.execute.service.identity/grants/list";
 const SERVICE_ITEM: &str =
     include_str!("../../../../../bundles/core/.ryeos/services/identity/grants/list.yaml");
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
-fn typed(key: &SigningKey) -> String {
+fn typed(key: &Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
-fn bare(key: &SigningKey) -> String {
-    lillux::signature::compute_fingerprint(&key.verifying_key())
+fn bare(key: &Ed25519SigningKey) -> String {
+    lillux::signature::compute_fingerprint(&key.public_key())
 }
 
-fn encoded(key: &SigningKey) -> String {
-    base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes())
+fn encoded(key: &Ed25519SigningKey) -> String {
+    base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes())
 }
 
 fn site() -> String {
@@ -42,7 +42,7 @@ fn site() -> String {
 }
 
 /// Write a local-client grant for `subject`.
-fn grant(state: &AppState, subject: &SigningKey, label: &str) {
+fn grant(state: &AppState, subject: &Ed25519SigningKey, label: &str) {
     ryeos_node_runtime::identity::create_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &bare(subject),
@@ -70,7 +70,7 @@ fn passed_on() -> GrantTerms {
 }
 
 /// Write a remote-node grant for `subject`.
-fn remote_node_grant(state: &AppState, subject: &SigningKey, label: &str) {
+fn remote_node_grant(state: &AppState, subject: &Ed25519SigningKey, label: &str) {
     let origin = site();
     ryeos_node_runtime::identity::create_authorized_key_toml_for_subject(
         &state.config.authorized_keys_dir,
@@ -92,7 +92,11 @@ fn remote_node_grant(state: &AppState, subject: &SigningKey, label: &str) {
 
 /// Pin a principal record rooted at `owner_key` that adds `added`, so
 /// `added` resolves to the same owner by the record.
-fn add_to_record_of(state: &mut AppState, owner_key: &SigningKey, added: &SigningKey) {
+fn add_to_record_of(
+    state: &mut AppState,
+    owner_key: &Ed25519SigningKey,
+    added: &Ed25519SigningKey,
+) {
     let engine = Arc::make_mut(&mut state.engine);
     if engine.trust_store.succession().is_none() {
         engine.trust_store = engine.trust_store.clone().with_succession_chain(&[]);
@@ -115,7 +119,7 @@ fn operator_context(state: &AppState) -> HandlerContext {
     )
 }
 
-fn member_context(subject: &SigningKey) -> HandlerContext {
+fn member_context(subject: &Ed25519SigningKey) -> HandlerContext {
     HandlerContext::new_with_authority(
         typed(subject),
         vec![LIST_CAP.to_owned()],
@@ -138,7 +142,7 @@ fn fingerprints(answer: &Value) -> Vec<String> {
         .collect()
 }
 
-fn row<'a>(answer: &'a Value, subject: &SigningKey) -> &'a Value {
+fn row<'a>(answer: &'a Value, subject: &Ed25519SigningKey) -> &'a Value {
     answer["rows"]
         .as_array()
         .expect("rows")

@@ -1594,7 +1594,7 @@ pub(crate) async fn thread_verify_attestation(
     Ok(rendered)
 }
 
-fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliError> {
+fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::PublicKey, CliError> {
     let encoded = text
         .strip_prefix("ed25519:")
         .ok_or_else(|| node_bug("the node's signing key is not ed25519:<base64>"))?;
@@ -1603,7 +1603,7 @@ fn decode_ed25519_key(text: &str) -> Result<lillux::crypto::VerifyingKey, CliErr
         .map_err(|error| node_bug(format!("the node's signing key is not base64: {error}")))?
         .try_into()
         .map_err(|_| node_bug("the node's signing key is not 32 bytes"))?;
-    lillux::crypto::VerifyingKey::from_bytes(&bytes)
+    lillux::crypto::PublicKey::from_raw(lillux::crypto::KeyAlgorithm::Ed25519, &bytes)
         .map_err(|error| node_bug(format!("the node's signing key is invalid: {error}")))
 }
 

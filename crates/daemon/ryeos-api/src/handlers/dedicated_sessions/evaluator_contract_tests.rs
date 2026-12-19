@@ -25,7 +25,7 @@ impl Fixture {
         let root = tempfile::tempdir()?;
         let (store_owner, mut state) = ryeos_app::state::test_support::build(root.path())?;
         let bundle = root.path().join("evaluator-bundle");
-        let key = lillux::crypto::SigningKey::from_bytes(&[71; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[71; 32]);
         let write = |path: &str, body: &str| -> Result<()> {
             let path = bundle.join(path);
             std::fs::create_dir_all(path.parent().unwrap())?;
@@ -134,7 +134,7 @@ config:
         let mut roots = vec![core.clone()];
         roots.extend(workflow.iter().cloned());
         roots.push(bundle);
-        let trusted_signer = |verifying_key: lillux::crypto::VerifyingKey, label: &str| {
+        let trusted_signer = |verifying_key: lillux::crypto::PublicKey, label: &str| {
             ryeos_engine::trust::TrustedSigner {
                 fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
                 verifying_key,
@@ -150,7 +150,7 @@ config:
                 ryeos_engine::test_support::dev_publisher_verifying_key(),
                 "dev publisher",
             ),
-            trusted_signer(key.verifying_key(), "evaluator fixture"),
+            trusted_signer(key.public_key(), "evaluator fixture"),
         ])
         .with_succession_chain(&[]);
         let mut kind_roots = vec![core.join(".ryeos/node/engine/kinds")];

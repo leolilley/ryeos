@@ -10,7 +10,7 @@ fn regrant_operator(fx: &Fixture, content: &ryeos_node_runtime::identity::GrantC
     std::fs::remove_file(directory.join(format!("{}.toml", fingerprint(&fx.operator)))).unwrap();
     crate::init::genesis::write_genesis_grant(
         &directory,
-        &fx.operator.verifying_key(),
+        &fx.operator.public_key(),
         content,
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
