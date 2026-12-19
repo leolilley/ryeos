@@ -11,12 +11,17 @@ use ryeos_app::state::AppState;
 use ryeos_runtime::grant_check::Proof;
 
 /// Refuse as not found unless every capability the gate judged reaches the
-/// caller's own identity under the proof's scope.
+/// caller's own identity under the proof's scope. A browser seat's call is
+/// already bound to the seat's own records, whatever its minted capability
+/// names say of scope, so only a key's call is judged here.
 pub(crate) fn require_reaches_caller(
     ctx: &HandlerContext,
     proof: &Proof,
     state: &AppState,
 ) -> Result<(), HandlerError> {
+    if ctx.has_seat_reader() {
+        return Ok(());
+    }
     let trust = &state.engine.trust_store;
     let caller = ctx.acting_identity(trust);
     let reached = proof.clauses().iter().all(|clause| {
