@@ -37,6 +37,7 @@ mod scheduler_e2e;
 mod scheduler_owner_identity_e2e;
 mod state_span_tree;
 mod state_store_integration;
+mod stop_cause_e2e;
 mod thread_projection_authority;
 mod thread_tail_descriptor_e2e;
 mod threads_tree_read_e2e;

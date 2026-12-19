@@ -4338,6 +4338,7 @@ async fn run(
     // Fatal before any native debit: a start without its own running record
     // could not bind the previous stop's unapplied facts.
     let lifecycle_started_at = lifecycle_marker::record_running(&state_dir, launch_route)?;
+    let stop_cause_state_dir = state_dir.clone();
     composition.lifecycle_exit = Some(LifecycleExitGuard::new(
         state_dir,
         lifecycle_started_at,
@@ -4565,7 +4566,10 @@ async fn run(
                     .lifecycle_exit
                     .as_mut()
                     .context("daemon lifecycle owner is absent")?;
-                let inferred = lifecycle_marker::inferred_exit(previous_exit.as_ref());
+                let inferred = ryeos_node::stop_cause::with_cause(
+                    lifecycle_marker::inferred_exit(previous_exit.as_ref()),
+                    &stop_cause_state_dir,
+                );
                 let version = build.version.to_string();
                 let revision = build.revision.to_string();
                 let profile = build.profile.to_string();
@@ -4578,7 +4582,17 @@ async fn run(
                     launch_route: guard.launch_route,
                 };
                 match journal.record_start(inferred.as_ref(), &started) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        // The cause is journaled (or there was none to give):
+                        // this incarnation starts its own cause file.
+                        ryeos_node::stop_cause::remove(&stop_cause_state_dir);
+                        if let Err(error) = ryeos_node::stop_cause::install(
+                            &stop_cause_state_dir,
+                            &guard.started_at,
+                        ) {
+                            tracing::warn!(error = %format!("{error:#}"), "failed to start the stop-cause recorder");
+                        }
+                    }
                     Err(JournalError::Integrity(error)) => {
                         return Err(error).context(
                             "node journal does not verify; start refused and the journal left in place",
