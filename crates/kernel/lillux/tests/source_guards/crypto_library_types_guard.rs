@@ -8,8 +8,8 @@
 //   a. `ed25519_dalek` in any Rust source outside Lillux (src, tests,
 //      build.rs, examples, benches of every crate, and the top-level trees);
 //   b. `ed25519-dalek` in any Cargo.toml (dependency tables, renamed
-//      packages, dev-dependencies) but Lillux's, the workspace manifest's
-//      shared declaration and the two counted exceptions below;
+//      packages, dev-dependencies) but Lillux's and the workspace manifest's
+//      shared declaration; there is no exception list;
 //   c. the library's names imported from `lillux::crypto` (which no longer
 //      exports them), directly, in a use list, nested, or by glob, and the
 //      library's signature and pkcs8 traits by any path;
@@ -34,15 +34,6 @@ const LILLUX_MANIFEST: &str = "crates/kernel/lillux/Cargo.toml";
 /// The workspace manifest declares the shared dependency version and its build
 /// profile overrides; no crate gets the library from it by itself.
 const WORKSPACE_MANIFEST: &str = "Cargo.toml";
-
-/// The manifests, besides Lillux's, that keep an `ed25519-dalek` line. Their
-/// source does not use the library (rule a checks that). The list is exact: a
-/// manifest that gains the line fails the scan, and one that loses it must
-/// leave this list.
-const MANIFEST_EXCEPTIONS: &[&str] = &[
-    "crates/clients/terminal/Cargo.toml",
-    "crates/engine/ryeos-runtime/Cargo.toml",
-];
 
 /// Names `lillux::crypto` no longer exports, and the library's traits.
 const REMOVED_NAMES: &[&str] = &[
@@ -137,9 +128,7 @@ fn library_named(relative: &str, text: &str) -> Vec<String> {
 
 /// Rule b over one manifest.
 fn manifest_names_library(relative: &str, text: &str) -> Option<String> {
-    let allowed = relative == LILLUX_MANIFEST
-        || relative == WORKSPACE_MANIFEST
-        || MANIFEST_EXCEPTIONS.contains(&relative);
+    let allowed = relative == LILLUX_MANIFEST || relative == WORKSPACE_MANIFEST;
     (!allowed && text.contains("ed25519-dalek"))
         .then(|| format!("{relative}: depends on ed25519-dalek"))
 }
@@ -250,18 +239,6 @@ fn the_ed25519_library_stays_inside_lillux_and_no_tag_is_read_by_hand() {
 }
 
 #[test]
-fn the_manifest_exceptions_are_exact() {
-    let root = repository_root();
-    for relative in MANIFEST_EXCEPTIONS {
-        let text = std::fs::read_to_string(root.join(relative)).expect("exception manifest");
-        assert!(
-            text.contains("ed25519-dalek"),
-            "{relative} no longer declares ed25519-dalek; remove it from MANIFEST_EXCEPTIONS"
-        );
-    }
-}
-
-#[test]
 fn a_planted_library_use_outside_lillux_is_refused() {
     let planted = "use ed25519_dalek::SigningKey;\n";
     assert_eq!(library_named("crates/x/src/lib.rs", planted).len(), 1);
@@ -284,7 +261,7 @@ fn a_planted_manifest_dependency_is_refused() {
     let renamed = "[dependencies]\ndalek = { package = \"ed25519-dalek\", version = \"2\" }\n";
     assert!(manifest_names_library("crates/x/Cargo.toml", renamed).is_some());
     assert!(manifest_names_library(LILLUX_MANIFEST, planted).is_none());
-    assert!(manifest_names_library("crates/clients/terminal/Cargo.toml", planted).is_none());
+    assert!(manifest_names_library("crates/clients/terminal/Cargo.toml", planted).is_some());
 }
 
 #[test]

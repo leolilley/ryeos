@@ -2921,7 +2921,6 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "dirs",
- "ed25519-dalek",
  "futures-util",
  "lillux",
  "notify",
@@ -3638,7 +3637,6 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "ed25519-dalek",
  "libc",
  "lillux",
  "regex",
