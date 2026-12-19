@@ -257,7 +257,7 @@ fn eligibility(
 
     Ok(Eligible {
         fingerprint,
-        public_key_b64: key_b64.to_owned(),
+        public_key_b64: base64::engine::general_purpose::STANDARD.encode(public_key.raw_bytes()),
         evidence: EnrolmentEvidence {
             owner: principal,
             policy_generation: state.node_policy.generation_digest().to_owned(),
