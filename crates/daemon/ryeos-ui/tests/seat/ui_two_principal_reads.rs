@@ -767,12 +767,12 @@ async fn a_dedicated_session_is_not_found_to_a_reader_of_another_identity() {
 
 #[tokio::test]
 async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys_session() {
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = |key: &SigningKey, status| {
+    let signer = |key: &Ed25519SigningKey, status| {
         let mut record = SignerRecord::new(
-            &key.verifying_key(),
+            &key.public_key(),
             "identity-test-signer",
             SignerRole::Operator,
             SignerScope {
@@ -785,12 +785,12 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
         record.event = "e".repeat(64);
         record
     };
-    let root = SigningKey::from_bytes(&[128u8; 32]);
-    let successor = SigningKey::from_bytes(&[129u8; 32]);
-    let fp_of = |key: &SigningKey| {
+    let root = Ed25519SigningKey::from_seed(&[128u8; 32]);
+    let successor = Ed25519SigningKey::from_seed(&[129u8; 32]);
+    let fp_of = |key: &Ed25519SigningKey| {
         format!(
             "fp:{}",
-            lillux::signature::compute_fingerprint(&key.verifying_key())
+            lillux::signature::compute_fingerprint(&key.public_key())
         )
     };
     let (root_fp, successor_fp) = (fp_of(&root), fp_of(&successor));
@@ -809,10 +809,12 @@ async fn a_second_key_of_the_same_identity_reads_the_candidate_of_the_first_keys
     let mut records = records;
     records.push(signer(&root, SignerStatus::Retired));
     records.push(signer(&successor, SignerStatus::Active));
-    Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[succeeded]);
+    Arc::make_mut(&mut state.engine).trust_store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .unwrap()
+    .with_succession_chain(&[succeeded]);
 
     let checkout = tempfile::TempDir::new().unwrap();
     let root_dir = checkout.path().canonicalize().unwrap();

@@ -9,8 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 /// The one production call, as `(file, enclosing function)`.
 const THE_CALLER: (&str, &str) = (

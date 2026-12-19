@@ -33,7 +33,7 @@ use common::DaemonHarness;
 use common::fast_fixture::{
     FAST_FIXTURE_TIME, FastFixture, register_fixture_bundle, write_authorized_key_with_capabilities,
 };
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use ryeos_node_runtime::grant_body::{GrantCapability, GrantScope};
@@ -56,8 +56,8 @@ config:
   args: [\"two-identities\"]
 ";
 
-fn key_of(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key_of(seed: u8) -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[seed; 32])
 }
 
 fn plant_bundle(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> {
@@ -79,11 +79,11 @@ fn plant_bundle(state_path: &Path, fixture: &FastFixture) -> anyhow::Result<()> 
 
 struct World {
     h: DaemonHarness,
-    p1: SigningKey,
-    p2: SigningKey,
-    c: SigningKey,
-    q: SigningKey,
-    r: SigningKey,
+    p1: Ed25519SigningKey,
+    p2: Ed25519SigningKey,
+    c: Ed25519SigningKey,
+    q: Ed25519SigningKey,
+    r: Ed25519SigningKey,
 }
 
 async fn start() -> World {
@@ -135,7 +135,12 @@ async fn start() -> World {
     World { h, p1, p2, c, q, r }
 }
 
-async fn send(w: &World, key: &SigningKey, path: &str, bytes: Vec<u8>) -> (StatusCode, Value) {
+async fn send(
+    w: &World,
+    key: &Ed25519SigningKey,
+    path: &str,
+    bytes: Vec<u8>,
+) -> (StatusCode, Value) {
     let node_key = w.h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
         .post(format!("http://{}{path}", w.h.bind))
@@ -155,7 +160,7 @@ async fn send(w: &World, key: &SigningKey, path: &str, bytes: Vec<u8>) -> (Statu
 }
 
 /// `key` launches the echo tool outside any project and waits for it.
-async fn launch_as(w: &World, key: &SigningKey) -> String {
+async fn launch_as(w: &World, key: &Ed25519SigningKey) -> String {
     let (status, body) = send(
         w,
         key,
@@ -177,7 +182,7 @@ async fn launch_as(w: &World, key: &SigningKey) -> String {
         .to_owned()
 }
 
-async fn cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
+async fn cancel(w: &World, key: &Ed25519SigningKey, thread_id: &str) -> (StatusCode, Value) {
     send(w, key, &format!("/threads/{thread_id}/cancel"), Vec::new()).await
 }
 
@@ -228,7 +233,7 @@ fn status_of(code: &str) -> StatusCode {
 
 /// `key`'s call on another identity's thread answers as its call on a thread
 /// that does not exist.
-async fn assert_refused_as_absent(w: &World, key: &SigningKey, thread: &str, what: &str) {
+async fn assert_refused_as_absent(w: &World, key: &Ed25519SigningKey, thread: &str, what: &str) {
     let (status, body) = cancel(w, key, thread).await;
     let (absent_status, absent_body) = cancel(w, key, ABSENT_THREAD).await;
     assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
@@ -240,7 +245,7 @@ async fn assert_refused_as_absent(w: &World, key: &SigningKey, thread: &str, wha
     );
 }
 
-async fn assert_admitted(w: &World, key: &SigningKey, thread: &str, what: &str) -> String {
+async fn assert_admitted(w: &World, key: &Ed25519SigningKey, thread: &str, what: &str) -> String {
     let (status, body) = cancel(w, key, thread).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {body:#}");
     assert_eq!(body["code"], "method_invalid_arg", "{what}: {body:#}");
@@ -265,7 +270,11 @@ async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_other
 }
 
 /// `service:threads/cancel` through `/execute` as `key`.
-async fn execute_cancel(w: &World, key: &SigningKey, thread_id: &str) -> (StatusCode, Value) {
+async fn execute_cancel(
+    w: &World,
+    key: &Ed25519SigningKey,
+    thread_id: &str,
+) -> (StatusCode, Value) {
     send(
         w,
         key,

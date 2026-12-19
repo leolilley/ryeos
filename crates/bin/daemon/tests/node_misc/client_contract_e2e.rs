@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::write_authorized_key_with_scopes;
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use reqwest::StatusCode;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
@@ -31,14 +31,14 @@ print(sys.stdin.read())
 
 /// A key whose grant holds only the status read, so it holds neither the
 /// execute capability of any tool nor the capability of the event services.
-pub(crate) fn limited_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x7a_u8; 32])
+pub(crate) fn limited_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x7a_u8; 32])
 }
 
 /// Send one signed request and return its status and its raw body text.
 pub(crate) async fn signed(
     h: &DaemonHarness,
-    key: &SigningKey,
+    key: &Ed25519SigningKey,
     method: &str,
     path: &str,
     body: Option<Value>,

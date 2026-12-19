@@ -450,7 +450,7 @@ fn exact_owner_node_lookup_survives_reopen_without_historical_objects() {
         )
         .is_err()
     );
-    let other_node = lillux::crypto::SigningKey::from_bytes(&[7; 32]).verifying_key();
+    let other_node = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]).public_key();
     assert!(
         lookup_product_witness(
             &authority,

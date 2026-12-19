@@ -15,14 +15,14 @@ use ryeos_engine::trust::{
     SignerStatus, TrustStore,
 };
 
-fn key_id(key: &lillux::crypto::SigningKey) -> String {
+fn key_id(key: &lillux::crypto::Ed25519SigningKey) -> String {
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
-fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
+fn operator_signing_key(state: &AppState) -> lillux::crypto::Ed25519SigningKey {
     ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
         .unwrap()
         .signing_key()
@@ -32,7 +32,7 @@ fn operator_signing_key(state: &AppState) -> lillux::crypto::SigningKey {
 fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<PrincipalPinEntry>) {
     let mut records: Vec<SignerRecord> = state.engine.trust_store.records().cloned().collect();
     records.extend(extra);
-    let store = TrustStore::from_registry(*state.identity.verifying_key(), records)
+    let store = TrustStore::from_registry(state.identity.verifying_key().clone(), records)
         .unwrap()
         .with_succession_chain(&[])
         .with_principal_records(pins);
@@ -40,12 +40,12 @@ fn rebuild_store(state: &mut AppState, extra: Vec<SignerRecord>, pins: Vec<Princ
 }
 
 fn signer_record(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     role: SignerRole,
     status: SignerStatus,
 ) -> SignerRecord {
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "node-secret-test-key",
         role,
         SignerScope {
@@ -72,7 +72,7 @@ fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secret
         "the configured operator"
     );
 
-    let signer = lillux::crypto::SigningKey::from_bytes(&[51u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[51u8; 32]);
     rebuild_store(
         &mut state,
         vec![signer_record(
@@ -91,7 +91,7 @@ fn the_configured_operator_key_and_an_active_operator_signer_receive_node_secret
 #[test]
 fn a_retired_or_revoked_operator_signer_and_a_non_operator_signer_are_refused() {
     let (_tmp, _owner, mut state) = test_state::build_test_state();
-    let signer = lillux::crypto::SigningKey::from_bytes(&[52u8; 32]);
+    let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[52u8; 32]);
     for (role, status) in [
         (SignerRole::Operator, SignerStatus::Retired),
         (SignerRole::Operator, SignerStatus::Revoked),
@@ -116,7 +116,7 @@ fn a_key_the_operators_pinned_record_holds_is_refused_node_secrets() {
     let operator = operator_signing_key(&state);
 
     // A key the operator's pinned record holds active, with no signer entry.
-    let pinned = lillux::crypto::SigningKey::from_bytes(&[54u8; 32]);
+    let pinned = lillux::crypto::Ed25519SigningKey::from_seed(&[54u8; 32]);
     let record = ryeos_engine::trust::principal_record_for_tests(
         &operator,
         &[(PrincipalEventKind::AddKey, &operator, &pinned)],
