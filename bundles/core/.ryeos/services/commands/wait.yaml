@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:37:06Z:dba121dbe7bc20cb0558f0ced02d7c4ec44ed5070279275c88cd74652565a66b:ed25519.+uFGbaL7xlicmIRbabP/OTgLQ/xO69f3N+F1JTPYhH80ey4uHO96F0nrXwiWmbXeW9r2wqpUkGS3JEo/HqhcCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:36:17Z:dba121dbe7bc20cb0558f0ced02d7c4ec44ed5070279275c88cd74652565a66b:ed25519.cUbUMFlmn+Te4EiBPdCebCfD1NX2YUYz2aQQ/ecjlpiRLONt23WaBZOjIONoFv2SzIQwEhzjVeLEBrvDucJfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "commands"
 name: "wait"
 kind: service
