@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T03:58:57Z:44b10726e03bd9ac0047fb23620594c96755acd80ed77b38ca1de4a2773b1ef6:mRtpc9gJZdS9qUcoHpch/x7mo3tLYUG98BFt13XbgNyy7mgEaVD53CfVp8e2eDRr8YYY5bx2N8pUki065cRiBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T05:02:34Z:d3126a1db8d8822f8f5d653270f9534cc5fb312a71c5b1be5f670fe94bbd4b65:ebtT9RRoqJJJOLuZeqdINoq0GjsiVr6xvMK61WGOAKubqrwtpmENt64oOJJsi/f/UYz03DTpngttmuB6j5LbBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -67,7 +67,7 @@ PY
 # The last recorded stop from doctor's node_journal check, or what could not
 # be read.
 last_stop() {
-    run node doctor --app-root "$app_root" >"$work/doctor.out" 2>/dev/null || true
+    run node doctor --json --no-bundles --app-root "$app_root" >"$work/doctor.out" 2>/dev/null || true
     python3 -I - "$work/doctor.out" <<'PY'
 import json, sys
 text = open(sys.argv[1]).read()
