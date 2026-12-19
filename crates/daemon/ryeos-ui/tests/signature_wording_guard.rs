@@ -329,42 +329,6 @@ fn whole_word_phrases(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Engine and state strings that name a check, not a person, and still
-/// contain a phrase of the list as a word. Each says what the phrase names.
-/// An entry no string uses any more fails the scan, so the list cannot rot.
-const ENGINE_STRINGS_NAMING_A_CHECK: &[(&str, &str, &str)] = &[
-    (
-        "verified identity",
-        "differ from verified identity",
-        "the content identity (digest) a recipe was admitted under, not a person",
-    ),
-    (
-        "verified identity",
-        "contradicts its verified identity",
-        "the descriptor document's admitted identity (digest), not a person",
-    ),
-    (
-        "verified identity",
-        "admitted verified identity",
-        "a command's admitted identity (digest), not a person",
-    ),
-    (
-        "endorsed as",
-        "cannot be endorsed as a standing",
-        "a refusal that an endorsement kind is not a standing grant, not a claim about a person",
-    ),
-    (
-        "certified",
-        "exceeds the certified",
-        "a provider spend ceiling the spend verifier derived, not a person",
-    ),
-    (
-        "is safe",
-        "if it is safe",
-        "a retry-idempotence instruction to a graph author, not a claim about a signer",
-    ),
-];
-
 #[test]
 fn the_phrase_scan_reads_whole_words_and_string_literals_only() {
     assert_eq!(
@@ -385,32 +349,16 @@ fn no_crate_ships_a_string_that_overclaims_a_signature() {
     let mut files = Vec::new();
     rust_files(&root.join("crates"), &mut files);
     assert!(files.len() > 500, "the scan found {} files", files.len());
-    let mut used = vec![false; ENGINE_STRINGS_NAMING_A_CHECK.len()];
     for file in files {
         let shipped = shipped_rust(&std::fs::read_to_string(&file).unwrap());
         for literal in string_literals(&shipped) {
-            for phrase in whole_word_phrases(&literal) {
-                let allowed =
-                    ENGINE_STRINGS_NAMING_A_CHECK
-                        .iter()
-                        .position(|(allowed, fragment, _)| {
-                            *allowed == phrase && literal.to_lowercase().contains(fragment)
-                        });
-                match allowed {
-                    Some(at) => used[at] = true,
-                    None => panic!(
-                        "{} has a string saying `{phrase}`: {literal:?}",
-                        file.display()
-                    ),
-                }
-            }
+            let hits = whole_word_phrases(&literal);
+            assert!(
+                hits.is_empty(),
+                "{} has a string saying {hits:?}: {literal:?}",
+                file.display()
+            );
         }
-    }
-    for (at, (phrase, fragment, _)) in ENGINE_STRINGS_NAMING_A_CHECK.iter().enumerate() {
-        assert!(
-            used[at],
-            "no string uses the allowance for `{phrase}` near `{fragment}`"
-        );
     }
 }
 
@@ -423,9 +371,39 @@ fn a_planted_overclaim_in_a_daemon_crate_string_fails_the_whole_tree_scan() {
         .flat_map(|l| whole_word_phrases(l))
         .collect();
     assert_eq!(hits, ["verified author"]);
-    assert!(
-        !ENGINE_STRINGS_NAMING_A_CHECK
-            .iter()
-            .any(|(phrase, _, _)| *phrase == "verified author")
+}
+
+#[test]
+fn a_changed_entry_changes_the_refusal_and_signed_by_sentences_it_draws() {
+    use ryeos_client_base::signature_wording::SignatureWording;
+    let root = ryeos_engine::test_support::workspace_root();
+    let text = std::fs::read_to_string(
+        root.join("bundles/ryeos-ui/.ryeos/config")
+            .join(WORDING_ENTRY),
+    )
+    .unwrap();
+    let config: serde_json::Value = serde_yaml::from_str(&text).unwrap();
+    let shipped = SignatureWording::from_config(config.clone()).unwrap();
+    let mut changed = config;
+    changed["signer_not_trusted"]["label"] =
+        serde_json::json!("key {fingerprint} is not on this node's list");
+    changed["verification_failed"]["label"] = serde_json::json!("the check refused: {reason}");
+    changed["signed_by_key"]["label"] = serde_json::json!("signed with key {fingerprint}");
+    let changed = SignatureWording::from_config(changed).unwrap();
+    assert_ne!(
+        changed.signer_not_trusted_line("0123"),
+        shipped.signer_not_trusted_line("0123")
+    );
+    assert_eq!(
+        changed.signer_not_trusted_line("0123"),
+        "key 0123 is not on this node's list"
+    );
+    assert_eq!(
+        changed.verification_failed_line("signer_revoked"),
+        "the check refused: signer_revoked"
+    );
+    assert_eq!(
+        changed.signed_by_line(None, "0123", ""),
+        "signed with key 0123"
     );
 }

@@ -230,7 +230,7 @@ fn signed_recipe_source_set_digest(sources: &[CapturedSignedBundleItemSource]) -
     for source in sources {
         ensure!(
             lillux::sha256_hex(&source.signed_bytes) == source.source_content_digest,
-            "materialization signed recipe source bytes differ from verified identity"
+            "materialization signed recipe source bytes differ from the admitted content digest"
         );
         let ItemSourceRoot::Bundle { name: bundle_name } = &source.source_root else {
             anyhow::bail!("materialization signed recipe source is not Bundle content");
