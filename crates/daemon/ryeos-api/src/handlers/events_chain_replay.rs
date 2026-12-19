@@ -17,8 +17,9 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::event_store_service::{EventReplayParams, MAX_REPLAY_SERIALIZED_BYTES};
 use ryeos_app::state::AppState;
+use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::grant_check::Proof;
 
@@ -72,26 +73,11 @@ pub async fn handle(
     let totals = chain_usage_for(&state, &req.chain_root_id, (!every).then_some(&filter))
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
-    let result = state
-        .events
-        .replay(&EventReplayParams {
-            thread_id: None,
-            chain_root_id: Some(req.chain_root_id),
-            after_chain_seq: req.after_chain_seq,
-            limit: req.limit,
-            event_types: None,
-        })
-        .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-
-    // Each event belongs to the thread that wrote it, and is kept when the
-    // caller's scope reaches that thread's owner. `next_cursor` comes from the
-    // unfiltered page, so the cursor advances over events the caller may not
-    // see.
-    let events = scope.retain_events(&state, result.events)?;
+    let (events, next_cursor) = kept_page(&state, &scope, &req)?;
 
     Ok(serde_json::json!({
         "events": events,
-        "next_cursor": result.next_cursor,
+        "next_cursor": next_cursor,
         "summary": {
             "status": status,
             "input_tokens": totals.input_tokens,
@@ -100,6 +86,57 @@ pub async fn handle(
             "turns": totals.completed_turns,
         },
     }))
+}
+
+/// One page of the chain's events the caller's scope reaches, and the cursor
+/// after it. Each event belongs to the thread that wrote it, and is kept when
+/// the scope reaches that thread's owner. The page and its cursor are built
+/// from the kept events alone: the read goes on past events the caller
+/// cannot see until the page holds `limit` events, would pass the replay
+/// byte budget, or the chain ends, and the cursor is the position of the last
+/// event the caller receives.
+fn kept_page(
+    state: &AppState,
+    scope: &OwnerFilter,
+    req: &Request,
+) -> Result<(Vec<PersistedEventRecord>, Option<i64>), HandlerError> {
+    let read = |after: Option<i64>| {
+        state
+            .events
+            .replay(&EventReplayParams {
+                thread_id: None,
+                chain_root_id: Some(req.chain_root_id.clone()),
+                after_chain_seq: after,
+                limit: req.limit,
+                event_types: None,
+            })
+            .map_err(|e| HandlerError::Internal(format!("{e:#}")))
+    };
+    if *scope == OwnerFilter::Every {
+        let page = read(req.after_chain_seq)?;
+        return Ok((page.events, page.next_cursor));
+    }
+    let mut events = Vec::new();
+    let mut bytes = 0usize;
+    let mut after = req.after_chain_seq;
+    loop {
+        let page = read(after)?;
+        for event in scope.retain_events(state, page.events)? {
+            let size = serde_json::to_vec(&event).map_or(0, |encoded| encoded.len());
+            if events.len() == req.limit || bytes + size > MAX_REPLAY_SERIALIZED_BYTES {
+                let cursor = events
+                    .last()
+                    .map(|kept: &PersistedEventRecord| kept.chain_seq);
+                return Ok((events, cursor));
+            }
+            bytes += size;
+            events.push(event);
+        }
+        match page.next_cursor {
+            Some(cursor) => after = Some(cursor),
+            None => return Ok((events, None)),
+        }
+    }
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
