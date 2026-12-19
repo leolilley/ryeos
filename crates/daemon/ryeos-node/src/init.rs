@@ -3815,12 +3815,8 @@ fn ensure_operator_genesis_locked(
                 .as_object_mut()
                 .and_then(|object| object.remove("signature"))
                 .and_then(|value| value.as_str().map(str::to_string))
-                .and_then(|value| value.strip_prefix("ed25519:").map(str::to_string))
                 .ok_or_else(|| anyhow!("operator genesis missing Ed25519 signature"))?;
-            let signature_bytes = base64::engine::general_purpose::STANDARD
-                .decode(signature)
-                .context("decode operator genesis signature")?;
-            let signature = lillux::crypto::KeySignature::from_bytes(&signature_bytes)
+            let signature = lillux::crypto::TaggedSignature::parse_ed25519(&signature)
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
@@ -3958,13 +3954,9 @@ pub(crate) fn install_rotated_operator_genesis(
         .as_object_mut()
         .and_then(|object| object.remove("signature"))
         .and_then(|value| value.as_str().map(str::to_owned))
-        .and_then(|value| value.strip_prefix("ed25519:").map(str::to_owned))
         .ok_or_else(|| anyhow!("the rotated operator genesis carries no Ed25519 signature"))?;
-    let signature = lillux::crypto::KeySignature::from_bytes(
-        &base64::engine::general_purpose::STANDARD
-            .decode(signature)
-            .context("decode the rotated operator genesis signature")?,
-    )?;
+    let signature = lillux::crypto::TaggedSignature::parse_ed25519(&signature)
+        .context("the rotated operator genesis signature is not an Ed25519 signature")?;
     let canonical = lillux::canonical_json(&document)
         .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
     new_key
