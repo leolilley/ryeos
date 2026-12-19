@@ -1603,7 +1603,11 @@ fn map_runner_error(item_ref: String, error: &anyhow::Error) -> DispatchError {
             // Keep the chain: a refusal declared below (a sealed store that
             // holds a blocked name) is recovered from it by its code.
             ryeos_app::vault::VaultReadError::Internal(error) => {
-                DispatchError::Internal(error.context("vault read failed"))
+                let failed = anyhow::anyhow!("vault read failed: {error:#}");
+                match ryeos_engine::caller_refusal::CallerRefusal::in_chain(error) {
+                    Some(refusal) => DispatchError::Internal(refusal.into_error().context(failed)),
+                    None => DispatchError::Internal(failed),
+                }
             }
         };
     }
