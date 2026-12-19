@@ -652,24 +652,6 @@ sites:
   calls: 1
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_get.rs
-  function: load_owned_command
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_list.rs
-  function: handle
-  term: .authorize(
-  calls: 1
-  callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/commands_submit.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/credential_profiles.rs
   function: abandon_login
   term: ctx.require_owner(
@@ -771,30 +753,6 @@ sites:
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: ctx.is_owner(
-  calls: 2
-  callee: HandlerContext::is_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_chain_replay.rs
-  function: handle
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/events_replay.rs
-  function: handle
-  term: ctx.require_owner(
-  calls: 1
-  callee: HandlerContext::require_owner
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/external_content_activate.rs
   function: handle

@@ -1,4 +1,4 @@
-//! The core thread services, judged by capability through the real
+//! The core thread, event and command services, judged by capability through the real
 //! `/execute` route. Two identities each hold the services' capabilities at
 //! scope own and have a thread each; a third key holds them at scope any,
 //! and a fourth holds a grant with no capability. The named-owners filter is
@@ -12,8 +12,8 @@
 //! - A scope-own holder lists its own threads only; a scope-any holder lists
 //!   both.
 //! - The node-wide failure reason is read at scope any only.
-//! - A scope-own holder cannot cancel or tag the other identity's thread; a
-//!   scope-any holder is admitted to.
+//! - A scope-own holder cannot cancel, tag or command the other identity's
+//!   thread; a scope-any holder is admitted to cancel it.
 
 use std::collections::BTreeSet;
 
@@ -35,7 +35,9 @@ const NO_THREAD: &str = "T-00000000-0000-4000-8000-0000000000cf";
 
 /// Reads named by one thread field, with that field. Each is judged at the
 /// owner of the thread the field names.
-const BY_THREAD: [(&str, &str); 9] = [
+const BY_THREAD: [(&str, &str); 11] = [
+    ("events/chain_replay", "chain_root_id"),
+    ("events/replay", "thread_id"),
     ("threads/attestation", "thread_id"),
     ("threads/chain", "thread_id"),
     ("threads/children", "thread_id"),
@@ -49,7 +51,11 @@ const BY_THREAD: [(&str, &str); 9] = [
 
 /// Every service of the family: the reads above, the listings, the
 /// node-wide read and the acts.
-const ALSO: [&str; 6] = [
+const ALSO: [&str; 10] = [
+    "commands/get",
+    "commands/list",
+    "commands/submit",
+    "commands/wait",
     "threads/list",
     "threads/tree",
     "threads/diagnostics",
@@ -157,7 +163,9 @@ fn naming(field: &str, thread: &str) -> Value {
 /// Well-formed input for each service of [`ALSO`], naming `thread`.
 fn params_of(service: &str, thread: &str) -> Value {
     match service {
-        "threads/list" => json!({}),
+        "threads/list" | "commands/list" => json!({}),
+        "commands/get" | "commands/wait" => json!({"command_id": 1}),
+        "commands/submit" => json!({"thread_id": thread, "command_type": "cancel"}),
         "threads/set_facet" => json!({"thread_id": thread, "key": "family", "value": "threads"}),
         "threads/input" => json!({
             "input": "family",
@@ -305,6 +313,17 @@ async fn check_the_family() {
         .await,
         "stopped:not_found",
         "a scope-own holder cannot cancel another identity's thread",
+    );
+    assert_eq!(
+        cell(
+            &family,
+            &family.own_a,
+            "commands/submit",
+            params_of("commands/submit", THREAD_OF_B)
+        )
+        .await,
+        "stopped:not_found",
+        "a scope-own holder cannot command another identity's thread",
     );
     let cancelled = cell(
         &family,

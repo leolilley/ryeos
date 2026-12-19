@@ -3,11 +3,10 @@
 //! Distinct from `events.replay` (thread-scoped). Splitting the two
 //! prevents the V5.1 chain-events bug from recurring.
 //!
-//! Ownership check: callers can only replay chain events
-//! rooted at a thread they own. A chain can hold descendant threads requested
-//! by other principals; a caller who is not the node's admitted operator
-//! receives only the events of threads they own. The operator sees the whole
-//! chain.
+//! The service gate judges the caller's scope at the named root thread's
+//! owner. A chain can hold descendant threads of other owners; each thread is
+//! judged on its own, so the caller receives the events (and the cost) of the
+//! threads its scope reaches: a scope-any holder sees the whole chain.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,13 +16,18 @@ use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
+use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::event_store_service::EventReplayParams;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 
 use super::default_replay_limit;
 use crate::timeline_host::{ThreadFilter, chain_usage_for};
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,9 +42,10 @@ pub struct Request {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    // Ownership check against the chain root thread.
+    // The gate judged the caller's scope at the named thread's owner.
     let root = state
         .state_store
         .get_thread(&req.chain_root_id)
@@ -48,46 +53,39 @@ pub async fn handle(
 
     let status = match root {
         Some(detail) => {
-            ctx.require_owner(
-                &state.engine.trust_store,
-                ryeos_app::record_owner::thread_owner(
-                    &state,
-                    &detail.chain_root_id,
-                    &detail.thread_id,
-                )?
-                .as_ref(),
-            )?;
+            crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
             detail.status
         }
         None => return Err(HandlerError::NotFound),
     };
 
-    // Only the admitted operator reads other principals' threads; everyone
-    // else sees the events and the cost of threads they own.
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).is_ok();
-    let owns = |thread_id: &str| {
-        state
+    // Each thread of the chain is judged on its own: the caller sees the
+    // events and the cost of the threads its scope reaches.
+    let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
+    let every = scope == OwnerFilter::Every;
+    let reaches = |thread_id: &str| -> Result<bool, HandlerError> {
+        let Some(detail) = state
             .state_store
             .get_thread(thread_id)
-            .ok()
-            .flatten()
-            .and_then(|detail| {
-                ryeos_app::record_owner::stamped_owner(
-                    &state,
-                    &detail.chain_root_id,
-                    &detail.thread_id,
-                )
-                .ok()
-            })
-            .is_some_and(|owner| ctx.is_owner(&state.engine.trust_store, owner.as_ref()))
+            .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
+        else {
+            return Ok(false);
+        };
+        let owner = ryeos_app::record_owner::thread_owner(
+            &state,
+            &detail.chain_root_id,
+            &detail.thread_id,
+        )?;
+        Ok(scope.admits(owner.as_ref()))
     };
-    let filter = ThreadFilter { admits: &owns };
+    let admits = |thread_id: &str| reaches(thread_id).unwrap_or(false);
+    let filter = ThreadFilter { admits: &admits };
 
     // Deep-watch summary: the chain's status plus its usage totals (the
-    // reader's own threads only, unless the reader is the operator), returned
-    // alongside the events so the timeline lens can render a header (the braid
-    // carries what happened; this carries what it cost).
-    let totals = chain_usage_for(&state, &req.chain_root_id, (!operator).then_some(&filter))
+    // threads the reader's scope reaches), returned alongside the events so
+    // the timeline lens can render a header (the braid carries what happened;
+    // this carries what it cost).
+    let totals = chain_usage_for(&state, &req.chain_root_id, (!every).then_some(&filter))
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
     let result = state
@@ -101,40 +99,25 @@ pub async fn handle(
         })
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
-    // Each event belongs to the thread that wrote it. Only the admitted
-    // operator reads other principals' threads; everyone else keeps the events
-    // of threads they own. `next_cursor` comes from the unfiltered page, so the
-    // cursor advances over events the caller may not see.
-    let events = if operator {
+    // Each event belongs to the thread that wrote it, and is kept when the
+    // caller's scope reaches that thread's owner. `next_cursor` comes from the
+    // unfiltered page, so the cursor advances over events the caller may not
+    // see.
+    let events = if every {
         result.events
     } else {
         let mut visible: HashMap<String, bool> = HashMap::new();
         let mut kept = Vec::with_capacity(result.events.len());
         for event in result.events {
-            let owned = match visible.get(&event.thread_id) {
-                Some(owned) => *owned,
+            let reached = match visible.get(&event.thread_id) {
+                Some(reached) => *reached,
                 None => {
-                    let thread = state
-                        .state_store
-                        .get_thread(&event.thread_id)
-                        .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-                    let owned = match thread {
-                        Some(detail) => ctx.is_owner(
-                            &state.engine.trust_store,
-                            ryeos_app::record_owner::thread_owner(
-                                &state,
-                                &detail.chain_root_id,
-                                &detail.thread_id,
-                            )?
-                            .as_ref(),
-                        ),
-                        None => false,
-                    };
-                    visible.insert(event.thread_id.clone(), owned);
-                    owned
+                    let reached = reaches(&event.thread_id)?;
+                    visible.insert(event.thread_id.clone(), reached);
+                    reached
                 }
             };
-            if owned {
+            if reached {
                 kept.push(event);
             }
         }
@@ -158,10 +141,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:events/chain_replay",
     endpoint: "events.chain_replay",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };
