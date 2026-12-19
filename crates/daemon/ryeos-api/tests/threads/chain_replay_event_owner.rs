@@ -359,3 +359,82 @@ fn a_readers_usage_totals_count_only_the_threads_they_own() {
     let mine = chain_usage_for(&state, "T-root", Some(&filter)).unwrap();
     assert_eq!(mine.input_tokens, 100, "B's thread is not counted");
 }
+
+fn seqs(answer: &Value) -> Vec<(String, i64)> {
+    answer["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            (
+                event["thread_id"].as_str().unwrap().to_owned(),
+                event["chain_seq"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_cursor_is_the_position_of_the_last_event_the_reader_receives() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed(&state);
+    record_usage(&state, "T-root", 1);
+    record_usage(&state, "T-theirs", 2);
+    record_usage(&state, "T-theirs", 3);
+    record_usage(&state, "T-mine", 4);
+    record_usage(&state, "T-theirs", 5);
+    let state = Arc::new(state);
+
+    let whole = replay_chain(
+        state.clone(),
+        user(B),
+        &proof_at(&identity(B), Scope::Any, &identity(A)),
+        "T-root",
+        None,
+    )
+    .await
+    .unwrap();
+    let whole = seqs(&whole);
+    let theirs: Vec<i64> = whole
+        .iter()
+        .filter(|(thread, _)| thread == "T-theirs")
+        .map(|(_, seq)| *seq)
+        .collect();
+    assert!(!theirs.is_empty(), "{whole:?}");
+    let expected: Vec<(String, i64)> = whole
+        .iter()
+        .filter(|(thread, _)| thread != "T-theirs")
+        .cloned()
+        .collect();
+
+    // One event a page: every page holds one of A's events, and each cursor
+    // is that event's position, never one of B's.
+    let a = identity(A);
+    let mut after = None;
+    let mut read = Vec::new();
+    for _ in 0..=whole.len() {
+        let page = events_chain_replay::handle(
+            events_chain_replay::Request {
+                chain_root_id: "T-root".to_owned(),
+                after_chain_seq: after,
+                limit: 1,
+            },
+            user(A),
+            &proof_at(&a, Scope::Own, &a),
+            state.clone(),
+        )
+        .await
+        .unwrap();
+        let events = seqs(&page);
+        read.extend(events.clone());
+        match page["next_cursor"].as_i64() {
+            Some(cursor) => {
+                assert!(!theirs.contains(&cursor), "cursor {cursor} is B's");
+                assert_eq!(events.last().map(|(_, seq)| *seq), Some(cursor));
+                after = Some(cursor);
+            }
+            None => break,
+        }
+    }
+    assert_eq!(read, expected);
+}
