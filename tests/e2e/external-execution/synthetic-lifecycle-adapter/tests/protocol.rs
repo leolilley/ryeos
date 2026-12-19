@@ -1287,12 +1287,15 @@ async fn prepare_external_worker_program_and_binding(
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    let context = ryeos_app::handler_context::HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec!["*".into()],
-        true,
-        Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    let context = ryeos_app::test_support_grants::judged_at_scope_any(
+        ryeos_app::handler_context::HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec!["*".into()],
+            true,
+            Some(ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.external-content/compose-product",
     );
     // Static qualification consumption must not dispatch another verifier.
     // Compare verified durable chain heads, not the thread-list projection.

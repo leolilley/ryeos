@@ -344,7 +344,7 @@ fn project_services_answer_by_capability_scope_and_sharing() {
 
 /// Run `check` on a runtime whose threads have room for a debug build's
 /// handler futures.
-fn on_a_large_stack<F: std::future::Future<Output = ()>>(check: fn() -> F) {
+fn on_a_large_stack<F: std::future::Future<Output = ()> + 'static>(check: fn() -> F) {
     let checked = std::thread::Builder::new()
         .stack_size(STACK_BYTES)
         .spawn(move || {
