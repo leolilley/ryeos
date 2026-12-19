@@ -1740,6 +1740,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
         store: &fx.store,
         lock: &lock,
         clock: lillux::time::unix_secs_now,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
         bumped: RefCell::new(BTreeMap::new()),
         notes: RefCell::new(Vec::new()),
     };
