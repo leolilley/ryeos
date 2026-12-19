@@ -588,6 +588,29 @@ impl HandlerContext {
         !self.has_seat_reader() && self.gate_reaches_every_owner()
     }
 
+    /// Whether this call reaches what `owner` holds: the gate admitted every
+    /// capability it required at a scope that names `owner` (scope any, scope
+    /// own when `owner` is `caller`, or named owners listing it). A browser
+    /// seat's call reaches only its own identity's.
+    pub fn reaches_owner(
+        &self,
+        owner: &ryeos_state::principal_id::PrincipalId,
+        caller: Option<&ryeos_state::principal_id::PrincipalId>,
+    ) -> bool {
+        use ryeos_runtime::grant_check::Scope;
+        if self.has_seat_reader() {
+            return caller == Some(owner);
+        }
+        self.gate_proof.as_ref().is_some_and(|proof| {
+            !proof.clauses().is_empty()
+                && proof.clauses().iter().all(|clause| match &clause.scope {
+                    Scope::Any => true,
+                    Scope::Own => caller == Some(owner),
+                    Scope::NamedOwners(owners) => owners.contains(owner),
+                })
+        })
+    }
+
     pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
         ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
     }

@@ -58,6 +58,18 @@ pub fn admit_live_project_path(
     every_owner: bool,
     requested: &Path,
 ) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
+    admit_live_project_path_reaching(state, key, every_owner, &|_| false, requested)
+}
+
+/// [`admit_live_project_path`] that also admits a checkout registered to an
+/// identity `reaches` names: one whose checkouts the call's grant reaches.
+pub fn admit_live_project_path_reaching(
+    state: &AppState,
+    key: &str,
+    every_owner: bool,
+    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId) -> bool,
+    requested: &Path,
+) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
     use LiveProjectPathRefusal::{BadPath, NodeInternal, NotRegisteredToCaller};
 
     if !requested.is_absolute() {
@@ -90,7 +102,10 @@ pub fn admit_live_project_path(
             NotRegisteredToCaller
         });
     }
-    if !every_owner && !registered_to_key(state, key, &canonical) {
+    if !every_owner
+        && !registered_to_key(state, key, &canonical)
+        && !registered_to_reached_owner(state, reaches, &canonical)
+    {
         return Err(NotRegisteredToCaller);
     }
     let directory = match lillux::PinnedDirectory::open(&canonical) {
@@ -119,6 +134,29 @@ pub fn admit_live_project_path(
     Ok(AdmittedLiveProject {
         canonical,
         directory,
+    })
+}
+
+/// Whether an identity `reaches` names has registered exactly `canonical`.
+/// A registry that cannot be read is "no".
+fn registered_to_reached_owner(
+    state: &AppState,
+    reaches: &dyn Fn(&ryeos_state::principal_id::PrincipalId) -> bool,
+    canonical: &Path,
+) -> bool {
+    crate::project_registry::load_registrations(
+        &state.config.app_root,
+        state.identity.verifying_key(),
+    )
+    .is_ok_and(|registrations| {
+        registrations.iter().any(|loaded| {
+            reaches(loaded.registration.identity.owner())
+                && loaded
+                    .registration
+                    .paths
+                    .iter()
+                    .any(|path| path == canonical)
+        })
     })
 }
 
@@ -288,10 +326,17 @@ pub fn admit_handler_live_path(
     ctx: &crate::handler_context::HandlerContext,
     requested: &Path,
 ) -> Result<AdmittedLiveProject, crate::handler_error::HandlerError> {
-    admit_live_project_path(
+    let caller = state
+        .engine
+        .trust_store
+        .owner_for(&ctx.fingerprint)
+        .ok()
+        .map(|owner| owner.principal);
+    admit_live_project_path_reaching(
         state,
         &ctx.fingerprint,
         ctx.reaches_every_owner(),
+        &|owner| ctx.reaches_owner(owner, caller.as_ref()),
         requested,
     )
     .map_err(LiveProjectPathRefusal::into_handler_error)
