@@ -12,7 +12,6 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lillux_sqlite::{
     OriginalNativeBoundMode, OriginalNativeConnection, OriginalNativeConnectionTerminal,
     OriginalNativeDestinationAuthority, OriginalNativeDomain, OriginalNativeFactory,
@@ -1472,6 +1471,7 @@ mod tests {
         external_tls_root_bundle_digest,
     };
     use crate::test_support::shared_test_host;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use lillux_sqlite::test_host::TestNativeHost;
 
     fn bootstrap() -> ExternalSupervisorBootstrap {
@@ -2119,7 +2119,7 @@ mod tests {
 
     /// The stored network-input contract versions move together. A change to
     /// the capture schema, the transport contract schema or either digest
-    /// domain needs the HTTP journal epoch bumped with it (relay epoch 7 does
+    /// domain needs the HTTP journal epoch bumped with it (relay epoch 9 does
     /// not store a network capture), then this tuple updated.
     #[test]
     fn network_input_contract_versions_and_journal_epochs_move_together() {
@@ -2133,7 +2133,7 @@ mod tests {
                 EXTERNAL_CAPTURED_NETWORK_INPUTS_SCHEMA,
                 EXTERNAL_CONTROLLER_TRANSPORT_CONTRACT_SCHEMA,
             ),
-            (8, 7, 2, 3),
+            (10, 9, 2, 3),
             "a change to a stored network-input version needs a journal epoch bump"
         );
         // The Ready frame has no version of its own: it rides under the channel
@@ -2175,7 +2175,7 @@ mod tests {
 
     #[test]
     fn relay_bootstrap_versions_do_not_change_the_journal_epoch() {
-        assert_eq!(RELAY_SCHEMA_EPOCH, 7);
+        assert_eq!(RELAY_SCHEMA_EPOCH, 9);
         assert_eq!(
             super::super::transport::EXTERNAL_SUPERVISOR_RELAY_BOOTSTRAP_SCHEMA,
             12
