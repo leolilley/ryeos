@@ -58,7 +58,7 @@ pub fn admit_live_project_path(
     every_owner: bool,
     requested: &Path,
 ) -> Result<AdmittedLiveProject, LiveProjectPathRefusal> {
-    admit_live_project_path_reaching(state, key, every_owner, &|_| false, requested)
+    admit_live_project_path_reaching(state, key, every_owner, &|_, _| false, requested)
 }
 
 /// [`admit_live_project_path`] that also admits a checkout whose
