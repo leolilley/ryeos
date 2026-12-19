@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:e03e45f84c7f73532612686d930129245cebce6a97b538e43001d394a7a463f4:o4suiUn6INWR9ynaV5wHUiw26dimumhvoDcQOrkp5SD5oJzERoNl1O7eStMfw5OGm2TlM0AI4nybVUG7xShvCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:13Z:fc5462760bd0452199745dc942bf0f079cfd83e2558c031c32b2033b4b754e8b:ed25519.Y5COGCNEDTcadGXkmXYfqki5UHZPftMnWCZWP5ruHAIRVZUxU3K0/sJ79YvsyM6A0ArT+JTTTjbVoV8LigcZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "chain"
 kind: service
@@ -9,7 +9,7 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/chain"]
 schema:
   thread_id: string
 description: "Get the chain (thread tree + edges) rooted at a thread"

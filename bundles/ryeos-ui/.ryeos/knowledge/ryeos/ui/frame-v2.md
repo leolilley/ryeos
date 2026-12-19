@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T22:19:15Z:031f458138b5ca2e65bfe31c1e6c52d92a0c18fecbc9bbd754dea1c7ccfbdd78:ZtgtXy48vmsPXoIdpSAaZJBi8/ypTKaEIGdjcIlwWznicwjpPvWHzEahJoMTX2ZKb2eQZtvXmIMtUP+oW9o5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:03Z:031f458138b5ca2e65bfe31c1e6c52d92a0c18fecbc9bbd754dea1c7ccfbdd78:ed25519.gqC5/lm+VVKHCnOlS1hOxn9bX/xIft/R7yX2/HlaijDLbECi8yLViYi1933UQJd3ncicpHmKnt0l9QG405MuCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/ryeos-ui"
 name: "frame-v2"

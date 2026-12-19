@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T05:51:50Z:a9998d046e9eeda94609bdc2ecbd220d0a8a5e03b836ffb8c516022155668246:4O0nNLnKiG1mbE+HKvF2R5c80rT7MiEyk21rrqrVzrDKKRUlEEqEIuMhHmmRpLd+lk6OnnWiIicsjLH2mfwlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:58Z:a9998d046e9eeda94609bdc2ecbd220d0a8a5e03b836ffb8c516022155668246:ed25519.uPObT7U5PCQ0P0utebtU6h4++PzrkzFHf4te6sQEsgRfhg+1rhlZuzr6ZLWLU+QjPtoojxVktdA6kgxMuTfvAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core
 tags: [identity, trust, keys, security, fundamentals]

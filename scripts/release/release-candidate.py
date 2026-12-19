@@ -49,7 +49,7 @@ AUTHORITY_SCHEMA = "ryeos.release_candidate_authority.v1"
 HASH = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 ENVELOPE = re.compile(
-    r"(?:# |<!-- )ryeos:signed:.+:([0-9a-f]{64}):[A-Za-z0-9+/=]+:([0-9a-f]{64})(?: -->)?"
+    r"(?:# |<!-- )ryeos:signed:.+:([0-9a-f]{64}):[A-Za-z0-9+/=.]+:([0-9a-f]{64})(?: -->)?"
 )
 
 

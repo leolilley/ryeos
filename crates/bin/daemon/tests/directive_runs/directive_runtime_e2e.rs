@@ -2326,15 +2326,15 @@ async fn e2e_directive_non_operator_rebind_is_refused_uniformly() {
         // holds the operator-vault capability the execution environment
         // requires of any launch (as the vault-ceiling e2e's members do) but
         // no operator authority: it is not a pinned operator signer.
-        common::fast_fixture::write_authorized_key_with_scopes(
+        common::fast_fixture::write_member_key(
             state_path,
             &member_for_plant,
             &fixture.node,
             &[
                 "ryeos.execute.*",
                 ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY,
-                "ryeos.use.vault.operator",
             ],
+            &["ryeos.use.vault.operator"],
         )?;
         Ok(())
     };
@@ -4298,7 +4298,7 @@ async fn e2e_a_member_reads_and_verifies_only_its_own_threads_attestation() {
             register_workflow_bundles(state_path, fixture)?;
             register_mock_provider_bundle(state_path, &mock_url, fixture)?;
             for key in [&a_for_plant, &b_for_plant] {
-                common::fast_fixture::write_authorized_key_with_scopes(
+                common::fast_fixture::write_authorized_key_with_own_scopes(
                     state_path,
                     key,
                     &fixture.node,

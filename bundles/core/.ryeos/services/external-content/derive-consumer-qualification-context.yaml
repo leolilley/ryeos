@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:4d4bf6f763827e7dc858f528273b6e2f48c798ee376e8a8b3977efcebb973b15:ln3o47ek2VTdCzQnVzH5i+apbD6WjHLWu+0PrEkAlRqBEQcSnjCA3zNao9z7P0fwbxlKLbEu+wKsM7y+RQS+DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:4d4bf6f763827e7dc858f528273b6e2f48c798ee376e8a8b3977efcebb973b15:ed25519.HhF7Uqo8nRgmcOy6Gt9eX79gWSwPYSpaV4fk1ElUwipEg7DIarU65naMhPxMnO/USdl1LYgH7aLmrg5urIhYAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.derive-consumer-qualification-context
 owner:

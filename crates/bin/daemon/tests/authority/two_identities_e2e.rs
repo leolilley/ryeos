@@ -10,19 +10,18 @@
 //! launch one thread each, so one thread belongs to identity P and one to
 //! identity Q. P2 (a second key of P's pinned record) and Q (the key Q's
 //! record is rooted at) hold the cancel capability at scope own; C (a third
-//! key of P) holds it at scope any. On a real daemon:
+//! key of P) and R hold it at scope any. On a real daemon:
 //!
 //! 1. P2 acts on P's thread and Q acts on Q's thread: each is admitted (a
 //!    finished thread is not cancellable, answered 400 `method_invalid_arg`,
 //!    an answer only a caller the gate admitted reaches);
 //! 2. P2 is refused Q's thread and Q is refused P's, each exactly as for a
-//!    thread id that does not exist, with the refusal the authority answer
-//!    table records for another identity (the item's own record agrees);
-//! 3. C, at scope any of P, gets the answer P2 got on P's thread.
-//!
-//! A scope-any key of another identity is not tried: the cancel handler
-//! still carries its own owner check, which answers such a caller before the
-//! gate's scope-any answer can be told apart.
+//!    thread id that does not exist, with the refusal the item records for a
+//!    caller its owner scope does not reach;
+//! 3. C, at scope any of P, gets the answer P2 got on P's thread;
+//! 4. R, a key of identity Q at scope any, is admitted on P's thread too: the
+//!    gate alone judges the call, so a scope-any holder reaches a thread of
+//!    another identity.
 
 use ryeosd::test_support as common;
 
@@ -93,7 +92,7 @@ async fn start() -> World {
         (p2.clone(), GrantScope::Own, vec![CANCEL_CAP]),
         (c.clone(), GrantScope::Any, vec![CANCEL_CAP]),
         (q.clone(), GrantScope::Own, vec![CANCEL_CAP]),
-        (r.clone(), GrantScope::Any, vec![launch_cap]),
+        (r.clone(), GrantScope::Any, vec![launch_cap, CANCEL_CAP]),
     ];
     let (p2_pin, c_pin, q_root, r_pin) = (p2.clone(), c.clone(), q.clone(), r.clone());
     let plant = move |state_path: &Path,
@@ -186,26 +185,6 @@ async fn cancel(w: &World, key: &Ed25519SigningKey, thread_id: &str) -> (StatusC
     send(w, key, &format!("/threads/{thread_id}/cancel"), Vec::new()).await
 }
 
-/// The status the authority answer table records for a caller of another
-/// identity on `threads/cancel` (cell `after.g04_other`, `stopped:<code>`),
-/// read from the table file and never written here.
-fn table_non_owner_status() -> StatusCode {
-    let table = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../daemon/ryeos-ui/tests/authority_answer_table.yaml"),
-    )
-    .expect("the authority answer table");
-    let rows: serde_yaml::Value = serde_yaml::from_str(&table).expect("the table parses");
-    let row = rows["rows"]
-        .as_sequence()
-        .and_then(|rows| rows.iter().find(|row| row["id"] == "threads/cancel"))
-        .expect("the table has a threads/cancel row");
-    let cell = row["after"]["g04_other"]
-        .as_str()
-        .expect("the g04_other cell");
-    status_of(cell.strip_prefix("stopped:").expect("a stopped cell"))
-}
-
 /// The refusal the shipped cancel item records for a caller its owner scope
 /// does not reach.
 fn item_non_owner_status() -> StatusCode {
@@ -236,7 +215,6 @@ fn status_of(code: &str) -> StatusCode {
 async fn assert_refused_as_absent(w: &World, key: &Ed25519SigningKey, thread: &str, what: &str) {
     let (status, body) = cancel(w, key, thread).await;
     let (absent_status, absent_body) = cancel(w, key, ABSENT_THREAD).await;
-    assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
     assert_eq!(status, item_non_owner_status(), "{what}: {body:#}");
     assert_eq!(
         (status, body.to_string().replace(thread, ABSENT_THREAD)),
@@ -267,6 +245,10 @@ async fn each_scope_own_identity_acts_on_its_own_thread_and_is_refused_the_other
     // A key at scope any of P is admitted on P's thread and gets P2's answer.
     let any = assert_admitted(&w, &w.c, &p_thread, "C on P's thread").await;
     assert_eq!(any, own, "C at scope any gets the answer P2 got");
+
+    // A key of identity Q at scope any is admitted on P's thread as well.
+    let other_any = assert_admitted(&w, &w.r, &p_thread, "R on P's thread").await;
+    assert_eq!(other_any, own, "R at scope any gets the answer P2 got");
 }
 
 /// `service:threads/cancel` through `/execute` as `key`.
@@ -305,6 +287,7 @@ async fn two_scope_own_identities_get_the_gate_answers_over_execute_too() {
         (&w.p2, &q_thread, "P2 on Q's thread"),
         (&w.q, &p_thread, "Q on P's thread"),
         (&w.c, &p_thread, "C on P's thread"),
+        (&w.r, &p_thread, "R on P's thread"),
     ] {
         let (route_status, _) = cancel(&w, key, thread).await;
         let (status, body) = execute_cancel(&w, key, thread).await;
@@ -313,14 +296,14 @@ async fn two_scope_own_identities_get_the_gate_answers_over_execute_too() {
             "{what}: /execute answers as the gate-only route does: {body:#}"
         );
     }
-    // The refused calls are the table's refusal, the admitted ones are not.
+    // The refused calls are the item's refusal, the admitted ones are not.
     for (key, thread, what) in [
         (&w.p2, &q_thread, "P2 on Q's thread"),
         (&w.q, &p_thread, "Q on P's thread"),
     ] {
         let (status, body) = execute_cancel(&w, key, thread).await;
         let (absent_status, absent_body) = execute_cancel(&w, key, ABSENT_THREAD).await;
-        assert_eq!(status, table_non_owner_status(), "{what}: {body:#}");
+        assert_eq!(status, item_non_owner_status(), "{what}: {body:#}");
         assert_eq!(
             (status, body.to_string().replace(thread, ABSENT_THREAD)),
             (absent_status, absent_body.to_string()),

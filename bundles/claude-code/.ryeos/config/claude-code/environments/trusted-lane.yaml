@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-27T16:11:42Z:a55b83021638ff0dc882560602e17a6a82973dac10fcad09ed34eccbdd48adf0:mGMWdvfdbMvUCQYOQEKaMKM63VEYrJdVLeVwev2REQ124kClwlC5dVu1UfE8aq9dO5s7ZXXNKSw2Tmc00SKSCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:29Z:a55b83021638ff0dc882560602e17a6a82973dac10fcad09ed34eccbdd48adf0:ed25519.ku+nIO93QsUyjMoRePEIjlkLWdaQe5mdaKeA7R+QtA3g+pDaDGOXKXQvu8IqsLW0zJm+/zA+qQwys0CoO2QSBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: claude-code/environments
 schema: ryeos.worker_environment.v7
 external_product_slots: []

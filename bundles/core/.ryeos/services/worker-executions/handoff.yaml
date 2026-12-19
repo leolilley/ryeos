@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:9c69dc811df80070d365f5e895c1b3d3ed978da4320c299df8efbebd25126904:ejsjMBIbJouquVatqqeACsSN150fQyaEt43WTsrE/k7L4b8GvObjLqzAprpWRd7UrpfTmGh3j2CCu+44np+OBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:9c69dc811df80070d365f5e895c1b3d3ed978da4320c299df8efbebd25126904:ed25519.0EM0RE5us+Ad74XX4VlbJb2BQw/osS5B/659qPRCsAIpzH54kVpQcrgpLS69WLzvBgDWVsRz2vgsB/OkraTeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.handoff
 owner:
