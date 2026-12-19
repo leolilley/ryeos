@@ -577,7 +577,7 @@ mod tests {
     }
 
     fn record_revisions(project_key: &str, item_ref: &str, count: u64) {
-        let signer = lillux::crypto::SigningKey::from_bytes(&[7; 32]);
+        let signer = lillux::crypto::Ed25519SigningKey::from_seed(&[7; 32]);
         let item = ChainItem::parse(item_ref).unwrap();
         for index in 1..=count {
             let content = format!("version: {index}\n");

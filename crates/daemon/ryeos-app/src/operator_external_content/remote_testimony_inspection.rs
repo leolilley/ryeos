@@ -76,7 +76,7 @@ pub fn inspect_remote_content_testimonies(app_root: &Path) -> Result<RemoteConte
     let (fingerprint, node_key) =
         node_public_key(&root.node().join("identity/public-identity.json"))?;
     let mut trust = ryeos_state::refs::TrustStore::new();
-    trust.insert(fingerprint.clone(), node_key);
+    trust.insert(fingerprint.clone(), node_key.clone());
     let cas = lillux::CasStore::new(root.state().join("objects"));
     let load = |hash: &str| -> Result<Value> {
         cas.get_object_bounded(hash, MAX_INSPECTED_OBJECT_BYTES)?
@@ -251,7 +251,7 @@ fn superseded_finding(
 }
 
 /// This node's public key from its self-signed public identity document.
-fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::VerifyingKey)> {
+fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::PublicKey)> {
     let identity = ryeos_node_runtime::identity::NodeIdentity::load_public_identity(path)?;
     let fingerprint = identity.verified_fingerprint()?;
     let key = crate::keys::tagged_key(
@@ -263,12 +263,7 @@ fn node_public_key(path: &Path) -> Result<(String, lillux::crypto::VerifyingKey)
             malformed: "invalid public node key",
         },
     )?;
-    Ok((
-        fingerprint,
-        key.as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?,
-    ))
+    Ok((fingerprint, key))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, ensure};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use ryeos_app::execution_policy::{ExecutionPolicy, ExecutionResponse};
 use serde_json::{Value, json};
 
@@ -39,7 +39,7 @@ macro_rules! fixture_source {
 /// installer; do not overlay a running node or treat returned bytes as admission.
 pub fn signed_sources(
     runtime_manifest_hash: &str,
-    publisher: &SigningKey,
+    publisher: &Ed25519SigningKey,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     ensure!(
         lillux::valid_hash(runtime_manifest_hash),
@@ -292,7 +292,7 @@ mod tests {
 
     #[test]
     fn enrollment_sources_compile_current_profile_and_keep_session_separate() {
-        let files = signed_sources(&"a".repeat(64), &SigningKey::from_bytes(&[42; 32]))
+        let files = signed_sources(&"a".repeat(64), &Ed25519SigningKey::from_seed(&[42; 32]))
             .expect("current offline enrollment source compilation");
         let profile: Value =
             serde_json::from_slice(&files[".ryeos/workers/fixture/lib/hosted/profile.json"])
@@ -311,12 +311,13 @@ mod tests {
         assert!(lillux::valid_hash(
             worker["source"]["digest"].as_str().unwrap()
         ));
-        assert!(signed_sources("pending", &SigningKey::from_bytes(&[42; 32])).is_err());
+        assert!(signed_sources("pending", &Ed25519SigningKey::from_seed(&[42; 32])).is_err());
     }
 
     #[test]
     fn enrollment_authored_sources_include_current_kind_required_fields() {
-        let files = signed_sources(&"a".repeat(64), &SigningKey::from_bytes(&[42; 32])).unwrap();
+        let files =
+            signed_sources(&"a".repeat(64), &Ed25519SigningKey::from_seed(&[42; 32])).unwrap();
         for (path, schema) in [
             (
                 ".ryeos/workers/fixture/enrollment.yaml",

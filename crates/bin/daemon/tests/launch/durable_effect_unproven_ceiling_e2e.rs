@@ -19,12 +19,12 @@ use std::time::Duration;
 
 use common::DaemonHarness;
 use common::fast_fixture::{FastFixture, register_workflow_bundles};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use serde_json::{Value, json};
 
 const SEALED_UNQUALIFIED: &str = "durable_effect_sealed_unqualified";
 
-fn write_signed(path: &Path, body: &str, signer: &SigningKey) -> anyhow::Result<()> {
+fn write_signed(path: &Path, body: &str, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     std::fs::create_dir_all(path.parent().expect("item path has a parent"))?;
     std::fs::write(
         path,
@@ -34,7 +34,7 @@ fn write_signed(path: &Path, body: &str, signer: &SigningKey) -> anyhow::Result<
 }
 
 /// A Python tool whose author testifies `effects: sealed`.
-fn plant_sealed_tool(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_sealed_tool(project: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let body = r#"#!/usr/bin/env python3
 # ryeos-tool:
 #   category: "test"
@@ -55,7 +55,7 @@ print(json.dumps({"sealed": True}))
 }
 
 /// A graph whose author testifies `effects: sealed` for itself.
-fn plant_sealed_graph(project: &Path, signer: &SigningKey) -> anyhow::Result<()> {
+fn plant_sealed_graph(project: &Path, signer: &Ed25519SigningKey) -> anyhow::Result<()> {
     let body = r#"category: test
 version: "1.0.0"
 effects: sealed
@@ -79,7 +79,7 @@ fn plant_caller(
     name: &str,
     target: &str,
     class: &str,
-    signer: &SigningKey,
+    signer: &Ed25519SigningKey,
 ) -> anyhow::Result<()> {
     let (kind, bare) = target.split_once(':').expect("canonical target ref");
     let body = format!(
