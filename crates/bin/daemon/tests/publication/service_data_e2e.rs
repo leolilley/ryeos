@@ -726,6 +726,10 @@ async fn items_effective_reports_an_authoring_signed_item_as_runtime_authored() 
     .await
     .expect("start daemon with the workflow bundles");
     let project = tempfile::tempdir().expect("project tempdir");
+    // items/effective names no capability, so no grant scope reaches an
+    // unregistered directory: the checkout is registered to the caller.
+    h.register_checkout_for_key(&fixture.user, project.path(), "authorship-project")
+        .expect("register the checkout");
     plant_knowledge_with_provenance(project.path(), "authored", &fixture.authoring);
     plant_knowledge_with_provenance(project.path(), "operator", &fixture.user);
     plant_knowledge_with_provenance(project.path(), "node", &fixture.node);
