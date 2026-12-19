@@ -1511,3 +1511,11 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+## External content entry limit
+
+The `max_entries` limit of an external-content import counts every directory as
+well as every file in the tree, plus seven to ten entries the import adds. The
+declared figure therefore overstates the number of files. Nothing counted
+changes; only the wording in the profile comments, the node-policy field
+documentation and the activation guides does.

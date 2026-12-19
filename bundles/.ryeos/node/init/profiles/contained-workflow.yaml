@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T07:47:45Z:124acfa9289c6267b79f4bff84ab9df2703cdf93ea0f9feabab417e5160feeca:yEhMcipVbMc2F1hqLHenT+OpWVC12T0lC+6UmeQsGSZrRvqbBbiYR4OEhRAGaQzJ6ddWy12Ky7KAuNfDYyzQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T06:39:28Z:10a0b3e0b298e514f9df597aa2e0f4d878f2443d61e22f86a894f327d3b561d7:Hn4XqJDFwGcK8/nH+yuzrgw+9oEYOxS/6SECVnXF1/rSzTLKdWTg4oPqour1y2dLqAbXZwxuT3szp175jbEmAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -525,6 +525,8 @@ policies:
       # Hosted development selects the same retained platform and vendor
       # products as the local development profile. The aggregate bound must
       # admit those exact manifests; other profiles remain unchanged.
+      # The figure counts every directory as well as every file, plus seven to
+      # ten entries the import adds, so it overstates the file count.
       max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
