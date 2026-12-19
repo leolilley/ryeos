@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T07:47:45Z:124acfa9289c6267b79f4bff84ab9df2703cdf93ea0f9feabab417e5160feeca:yEhMcipVbMc2F1hqLHenT+OpWVC12T0lC+6UmeQsGSZrRvqbBbiYR4OEhRAGaQzJ6ddWy12Ky7KAuNfDYyzQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T09:17:52Z:376886989bdc4575a174784b2c932053af5aac8e7e57ba5b9970ce5625927b86:nJFLOI069CbqEwwJt9Sl52uxY6+wdyC+rTCTAAg/JER0vehiYhwE5LBHbvggOpgYJ3HFRpmiSXoG0U7ULJs/Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -14,6 +14,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2
