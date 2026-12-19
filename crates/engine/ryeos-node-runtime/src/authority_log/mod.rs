@@ -191,11 +191,7 @@ fn head_message(body: &HeadBody) -> Result<Vec<u8>> {
 }
 
 fn decode_signature(encoded: &str) -> Option<lillux::crypto::KeySignature> {
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.strip_prefix("ed25519:")?)
-        .ok()?;
-    lillux::crypto::KeySignature::from_bytes(&bytes).ok()
+    lillux::crypto::TaggedSignature::parse_ed25519(encoded).ok()
 }
 
 fn digest_of<T: Serialize>(value: &T) -> Result<String> {

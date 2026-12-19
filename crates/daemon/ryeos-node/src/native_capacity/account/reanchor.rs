@@ -276,13 +276,8 @@ fn issued_binding(
         "capacity issuance is foreign"
     );
     let operator = lineage.issuing().1;
-    let encoded = document
-        .signature
-        .strip_prefix("ed25519:")
+    let signature = lillux::crypto::TaggedSignature::parse_ed25519(&document.signature)
         .context("capacity signature encoding invalid")?;
-    let signature = lillux::crypto::KeySignature::from_bytes(
-        &base64::engine::general_purpose::STANDARD.decode(encoded)?,
-    )?;
     operator.verify(
         lillux::canonical_json(&serde_json::to_value(&document.body)?)?.as_bytes(),
         &signature,
