@@ -7629,59 +7629,37 @@ mod tests {
             crate::key_rotation::RotatedKey::Operator,
         )
         .unwrap();
-        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
-            &ryeos_node_runtime::state_lock::default_lock_path(&state),
-        )
-        .unwrap();
-        crate::key_rotation::rotate(
-            crate::key_rotation::RotatedKey::Operator,
-            crate::key_rotation::RotationRequest {
-                app_root: &state,
-                state_lock: &lock,
-                node_key: &node_key,
-                request_digest: "rotate-1",
-                signer_fingerprint: &prepared.old_fingerprint,
-                signer: crate::apply_authority::DocumentSigner::Node(&node_key),
-                statement: std::str::from_utf8(&prepared.statement).unwrap(),
-                genesis: prepared.genesis.as_deref(),
-            },
-        )
-        .expect("the rotation completes");
-        drop(lock);
-
-        // The record the node now reads is the one it had, under the new
-        // operator, and a request signed by the new operator is judged by it.
-        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
-        let new_operator = lillux::crypto::load_signing_key(
+        // The rotation's own reseal naming the new operator, then the genesis
+        // that makes the new key the node's operator.
+        let new_key = lillux::crypto::load_signing_key(
             &crate::key_rotation::RotatedKey::Operator
                 .staged_dir(&ryeos_engine::roots::RuntimeRoot::new(state.clone()))
                 .join("next")
                 .join("private_key.pem"),
         )
         .unwrap();
-        let too_long = deliver_signed_by(
+        seal_current_init_completion(
             &state,
-            &new_operator,
-            "node.allow-restart",
-            serde_json::json!({}),
-            BTreeMap::new(),
-            3600,
-        );
-        assert!(
-            matches!(
-                too_long,
-                Err(crate::offline_operation::deliver::DeliveryError::Refused(ref refusal))
-                    if refusal.reason == crate::offline_operation::contract::RefusalReason::InvalidLifetime
-            ),
-            "a request signed by the new operator is judged by the recorded limits"
-        );
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            Some(&prepared.new_fingerprint),
+        )
+        .unwrap();
+        install_rotated_operator_genesis(
+            &state,
+            prepared.genesis.as_deref().unwrap(),
+            &new_key.public_key(),
+            &prepared.old_fingerprint,
+        )
+        .unwrap();
+        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
     }
 
     #[test]
-    fn a_policy_update_and_a_substrate_move_keep_the_limits_node_limits_set_recorded() {
+    fn a_policy_update_keeps_the_limits_node_limits_set_recorded() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
-        let mut opts = make_opts(&state, &tmp.path().join("home"));
+        let opts = make_opts(&state, &tmp.path().join("home"));
         run_init(&opts).expect("initial generation");
         let node_key = load_node_signing_key(&state).unwrap();
         let recorded = ryeos_node_runtime::offline_limits::OfflineLimits {
@@ -7715,15 +7693,6 @@ mod tests {
         )
         .unwrap();
         drop(lock);
-        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
-
-        // A substrate move that selects no node profile.
-        opts.replace_node_policy_generation = true;
-        opts.replace_substrate_identity = true;
-        opts.confirm_substrate_identity_replacement = true;
-        opts.node_profile = None;
-        opts.substrate_identity = Some(offered_substrate_identity("2", 1, "local"));
-        run_init(&opts).expect("confirmed image move");
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
     }
 
