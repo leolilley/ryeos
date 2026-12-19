@@ -7624,15 +7624,11 @@ mod tests {
             .expect("a name the role gives is passed on");
         // The role's custody rule rides on what is passed on.
         assert!(
-            carried
-                .iter()
-                .any(|condition| matches!(condition, ryeos_node_runtime::condition::Condition::Custody { .. })),
+            carried.iter().any(|condition| matches!(
+                condition,
+                ryeos_node_runtime::condition::Condition::Custody { .. }
+            )),
             "{carried:?}"
-        );
-    }
-                )
-            ),
-            "{refused:?}"
         );
     }
 
