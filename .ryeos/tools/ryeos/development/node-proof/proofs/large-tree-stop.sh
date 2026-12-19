@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T07:13:08Z:958606e1a541e85f31bd97cad4ca9a6fc0c7f0381809596a6523c35cda72ff64:LKVEr1mW4G50jyezaPeDHPT1P+kPOqF66KyEJQAucxzLtL9LGFon2wWZ1uM0DCqFLYACDVarWen8TF4qKxtGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T08:14:40Z:b1bda0fb0acb01193782ec5780255e8d6ffbfebaace68d2b57d878dc964a020a:4jDJj9wytyiUkBQ9PqD9obJBxOjEaVLbeMwNgisIfxP8ub8Qhgeyoquv3Ddab9ldnqqrWSLChK4BBKgTNIpVAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -142,8 +142,8 @@ for n in $(seq 1 "$runs"); do
     # What the child saw: the tree's bytes and the directory it ran in, which
     # must be a size of at least 1 GiB and not the project source in place.
     held=no
-    seen_bytes="$(grep -o 'large-tree-held bytes=[0-9]*' "$work/run.out" | head -1 | sed 's/.*=//')"
-    seen_cwd="$(grep -o 'cwd=[^" \\]*' "$work/run.out" | head -1 | sed 's/^cwd=//')"
+    seen_bytes="$(grep -o 'large-tree-held bytes=[0-9]*' "$work/run.out" | head -1 | sed 's/.*=//' || true)"
+    seen_cwd="$(grep -o 'cwd=[^" \\]*' "$work/run.out" | head -1 | sed 's/^cwd=//' || true)"
     if [[ -n "$seen_bytes" ]] && ((seen_bytes >= 1073741824)) && [[ -n "$seen_cwd" && "$seen_cwd" != "$project" ]]; then
         held="yes, the child saw $seen_bytes bytes in $seen_cwd"
     else
