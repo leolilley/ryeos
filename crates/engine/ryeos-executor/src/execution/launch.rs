@@ -550,7 +550,7 @@ impl From<ryeos_engine::error::EngineError> for MaterializationError {
 /// from Cargo's `TARGET` environment variable. This is identical to
 /// `rustc -vV | grep ^host:` for a native build, which is the convention the
 /// build-bundle pipeline uses when writing `bin/<triple>/<name>` into bundle
-/// manifests (see `crates/tools/core-tools/tests/build_bundle_smoke.rs` and
+/// manifests (see `crates/tools/core-tools/tests/bundles/build_bundle_smoke.rs` and
 /// `bundles/<name>/.ryeos/bin/<triple>/`).
 ///
 /// Using the compile-time `TARGET` (as opposed to a hand-built
@@ -16160,7 +16160,7 @@ mod tests {
     fn host_triple_matches_rustc_host() {
         // The bundle build pipeline writes binaries under
         // `bin/<triple>/<name>` where `<triple>` is `rustc -vV | grep ^host:`
-        // (see `crates/tools/core-tools/tests/build_bundle_smoke.rs::host_triple`). The
+        // (see `crates/tools/core-tools/tests/bundles/build_bundle_smoke.rs::host_triple`). The
         // daemon's `host_triple()` MUST produce the same string or
         // materialization will silently fail to find the binary.
         let output = std::process::Command::new("rustc")
