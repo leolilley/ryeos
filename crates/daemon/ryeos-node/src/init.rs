@@ -7592,11 +7592,12 @@ mod tests {
         fs::remove_dir_all(ryeos_node_runtime::node_policy::generation::policy_directory(&state))
             .unwrap();
         assert!(verify_init_completion(&state).is_err());
+        let image_digest = ["sha256:", "1".repeat(64).as_str()].concat();
         let arguments = serde_json::json!({
             "seed_digest": "a".repeat(64),
             "node_profile": "standard",
             "host_class": "local",
-            "substrate_image_digest": ["sha256:", &"1".repeat(64)].concat(),
+            "substrate_image_digest": image_digest,
             "trust_documents": [],
         });
         let accepted = deliver_as_operator(
