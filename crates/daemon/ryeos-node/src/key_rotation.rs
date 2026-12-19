@@ -1198,9 +1198,15 @@ mod tests {
         .unwrap();
 
         let request = "f".repeat(64);
-        let report =
-            reissue_operator_grant(node.path(), &node.key, &new.public_key(), &old_fp, &request)
-                .unwrap();
+        let report = reissue_operator_grant(
+            node.path(),
+            &node.key,
+            &new.public_key(),
+            &old_fp,
+            &request,
+            None,
+        )
+        .unwrap();
         assert_eq!(report["issued"], new_fp);
         assert_eq!(report["removed"], old_fp);
         assert!(!directory.join(format!("{old_fp}.toml")).exists());
@@ -1223,8 +1229,15 @@ mod tests {
             Some(request.as_str())
         );
         // Issuing again keeps the grant.
-        reissue_operator_grant(node.path(), &node.key, &new.public_key(), &old_fp, &request)
-            .unwrap();
+        reissue_operator_grant(
+            node.path(),
+            &node.key,
+            &new.public_key(),
+            &old_fp,
+            &request,
+            None,
+        )
+        .unwrap();
     }
 
     #[test]
