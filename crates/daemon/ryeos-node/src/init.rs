@@ -53,9 +53,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::Engine as _;
-use lillux::crypto::{
-    DecodePrivateKey, EncodePrivateKey, Signature, Signer, SigningKey, VerifyingKey,
-};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
@@ -196,7 +194,7 @@ pub struct InitOperatorCeremony {
 /// An operator key read from a path outside the app root. The key material
 /// lives only in this value, which zeroizes it when dropped.
 pub struct SuppliedOperatorKey {
-    key: SigningKey,
+    key: Ed25519SigningKey,
     custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
@@ -231,7 +229,7 @@ impl SuppliedOperatorKey {
             lillux::read_regular_file_bounded_no_follow(path, 32 * 1024)
                 .with_context(|| format!("read the supplied operator key {}", path.display()))?,
         )?);
-        let key = SigningKey::from_pkcs8_pem(pem.as_str())
+        let key = Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
             .with_context(|| format!("parse the supplied operator key {}", path.display()))?;
         Ok(Self { key, custody: None })
     }
@@ -245,7 +243,7 @@ impl SuppliedOperatorKey {
     }
 
     pub fn fingerprint(&self) -> String {
-        compute_fingerprint(&self.key.verifying_key())
+        compute_fingerprint(&self.key.public_key())
     }
 }
 
@@ -634,19 +632,19 @@ pub struct ProspectiveInitCompletionInput {
 /// behind this narrow type prevents prospective completion construction from
 /// silently falling back to an online node-owned key.
 pub struct OfflineInitCompletionSigner {
-    signing_key: SigningKey,
+    signing_key: Ed25519SigningKey,
 }
 
 impl OfflineInitCompletionSigner {
     pub fn from_pkcs8_pem(pem: &str) -> Result<Self> {
         Ok(Self {
-            signing_key: SigningKey::from_pkcs8_pem(pem)
+            signing_key: Ed25519SigningKey::from_pkcs8_pem(pem)
                 .context("decode explicit offline init-completion signer")?,
         })
     }
 
     pub fn fingerprint(&self) -> String {
-        compute_fingerprint(&self.signing_key.verifying_key())
+        compute_fingerprint(&self.signing_key.public_key())
     }
 }
 
@@ -1226,7 +1224,7 @@ fn run_init_under_lock_on_storage(
                 None => load_or_create_operator_key(&user_key_path, contribution)
                     .with_context(|| format!("user key at {}", user_key_path.display()))?,
             };
-            let user_fp = compute_fingerprint(&user_key.verifying_key());
+            let user_fp = compute_fingerprint(&user_key.public_key());
             refuse_operator_key_equal_to_existing_node_key(&node_key_path, &user_fp)?;
             ensure_operator_genesis(
                 &opts.app_root,
@@ -1236,7 +1234,7 @@ fn run_init_under_lock_on_storage(
                 user_key_created,
                 contribution_digest.as_deref(),
             )?;
-            let user_vk = user_key.verifying_key();
+            let user_vk = user_key.public_key();
             (Some(user_key), user_vk, user_fp)
         }
         InitAuthority::Request(_) => {
@@ -1247,7 +1245,7 @@ fn run_init_under_lock_on_storage(
             )?;
             (
                 None,
-                *operator.verifying_key(),
+                operator.verifying_key().clone(),
                 operator.fingerprint().to_owned(),
             )
         }
@@ -1263,7 +1261,7 @@ fn run_init_under_lock_on_storage(
     // ── 5. Node key ──
     let (node_key, node_key_created) = load_or_create_key(&node_key_path)
         .with_context(|| format!("node key at {}", node_key_path.display()))?;
-    let node_fp = compute_fingerprint(&node_key.verifying_key());
+    let node_fp = compute_fingerprint(&node_key.public_key());
     ensure!(
         node_fp != user_fp,
         "operator_key_is_node_key: the operator key and the node key are the same key; they \
@@ -1289,14 +1287,14 @@ fn run_init_under_lock_on_storage(
         ryeos_engine::roots::RuntimeRoot::new(opts.app_root.clone()).authoring_signing_key_path();
     let (authoring_key, _) = load_or_create_key(&authoring_key_path)
         .with_context(|| format!("authoring key at {}", authoring_key_path.display()))?;
-    let authoring_fp = compute_fingerprint(&authoring_key.verifying_key());
+    let authoring_fp = compute_fingerprint(&authoring_key.public_key());
 
     // ── 5b. Record the signers in the node-signed registry ──
     // The node key is the implicit root and gets no record. Publishers (the
     // official key and each --trust-file) are pinned for bundle space; the
     // operator for project and node space.
     let mut registry_pins: Vec<(
-        VerifyingKey,
+        PublicKey,
         String,
         ryeos_engine::trust::SignerRole,
         ryeos_engine::trust::SignerScope,
@@ -1304,7 +1302,7 @@ fn run_init_under_lock_on_storage(
         .iter()
         .map(|(key, label)| {
             (
-                *key,
+                key.clone(),
                 label.clone(),
                 ryeos_engine::trust::SignerRole::Publisher,
                 ryeos_engine::trust::SignerScope::publisher_default(),
@@ -1312,13 +1310,13 @@ fn run_init_under_lock_on_storage(
         })
         .collect();
     registry_pins.push((
-        user_vk,
+        user_vk.clone(),
         "user".to_owned(),
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope::operator_default(),
     ));
     registry_pins.push((
-        authoring_key.verifying_key(),
+        authoring_key.public_key(),
         "authoring".to_owned(),
         ryeos_engine::trust::SignerRole::Authoring,
         ryeos_engine::trust::SignerScope::authoring_default(),
@@ -1993,7 +1991,7 @@ fn run_init_under_lock_on_storage(
             holder_custody,
             extra_holders: &extra_holders,
             state_lock,
-            envelope_window_secs: genesis::profile_envelope_window_secs(&profile.policies)?,
+            log_retention: genesis::profile_log_retention(&profile.policies)?,
         })?;
     }
 
@@ -2355,7 +2353,7 @@ pub fn prepare_prospective_init_completion(
         request: None,
         signature: format!(
             "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
         ),
     };
     let bytes = serde_json::to_vec_pretty(&document)?;
@@ -2455,7 +2453,7 @@ pub(crate) fn seal_current_init_completion(
     let operator_fingerprint = match (operator, signer) {
         (Some(named), _) => named.to_owned(),
         (None, crate::apply_authority::DocumentSigner::Operator(key)) => {
-            compute_fingerprint(&key.verifying_key())
+            compute_fingerprint(&key.public_key())
         }
         (None, _) => ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(app_root)?
             .fingerprint()
@@ -2468,8 +2466,8 @@ pub(crate) fn seal_current_init_completion(
     let node_pem = Zeroizing::new(String::from_utf8(
         lillux::read_regular_file_bounded_no_follow(&node_key_path, 32 * 1024)?,
     )?);
-    let node_key = SigningKey::from_pkcs8_pem(node_pem.as_str())?;
-    let node_fingerprint = compute_fingerprint(&node_key.verifying_key());
+    let node_key = Ed25519SigningKey::from_pkcs8_pem(node_pem.as_str())?;
+    let node_fingerprint = compute_fingerprint(&node_key.public_key());
 
     let vault_path = app_root
         .join(ryeos_engine::AI_DIR)
@@ -2507,14 +2505,14 @@ pub(crate) fn seal_current_init_completion(
 }
 
 /// The node's own signing key, read from its volume.
-fn load_node_signing_key(app_root: &Path) -> Result<SigningKey> {
+fn load_node_signing_key(app_root: &Path) -> Result<Ed25519SigningKey> {
     let path = app_root
         .join(ryeos_engine::AI_DIR)
         .join("node/identity/private_key.pem");
     let pem = Zeroizing::new(String::from_utf8(
         lillux::read_regular_file_bounded_no_follow(&path, 32 * 1024)?,
     )?);
-    Ok(SigningKey::from_pkcs8_pem(pem.as_str())?)
+    Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
 }
 
 /// Advance the whole-init commit point after a stopped-node policy update.
@@ -2580,7 +2578,10 @@ pub fn seal_init_completion_after_bundle_registration_change(
 /// The fixture must supply a fresh temporary node for first issuance; resealing
 /// preserves the existing capacity binding and never recreates a lost one.
 #[cfg(feature = "test-support")]
-pub fn seal_test_fixture_init_completion(app_root: &Path, operator_key: &SigningKey) -> Result<()> {
+pub fn seal_test_fixture_init_completion(
+    app_root: &Path,
+    operator_key: &Ed25519SigningKey,
+) -> Result<()> {
     use std::ffi::OsStr;
 
     let state_lock = ryeos_node_runtime::state_lock::StateLock::acquire(
@@ -2702,13 +2703,13 @@ fn verify_init_completion_checking_capacity(
     // The operator that consented is looked up in the capacity operator
     // lineage on demand: only a completion the node sealed under a request
     // needs it.
-    let lineage_lookup = |fingerprint: &str| -> Result<lillux::crypto::VerifyingKey> {
+    let lineage_lookup = |fingerprint: &str| -> Result<lillux::crypto::PublicKey> {
         if fingerprint == document.body.operator_fingerprint {
-            return Ok(*operator_key);
+            return Ok(operator_key.clone());
         }
         crate::native_capacity::OperatorLineage::load(app_root)?
             .resolve(fingerprint)
-            .copied()
+            .cloned()
     };
     if document.body.previous_completion_digest.is_none() {
         crate::apply_authority::verify(
@@ -3063,8 +3064,8 @@ fn require_host_service_adapter(
         bail!(
             "host_service_init_unsupported: node profile `{name}`'s selected host class needs a \
              host service, and this host's init system ({}) has no adapter for one; only runit \
-             has; fix: run the node on a runit host (there is no systemd adapter in this \
-             release), or inside a container pass `--host-class hosted`",
+             and systemd have one; fix: run the node on a runit or systemd host, or inside a \
+             container pass `--host-class hosted`",
             init.name()
         );
     }
@@ -3175,7 +3176,7 @@ fn host_userns_probe() -> Result<(), lillux::userns_probe::UsernsRefusal> {
 /// by doctor.
 fn refuse_known_public_trust_in_mixed_set(
     opts: &InitOptions,
-    publisher_pins: &[(VerifyingKey, String)],
+    publisher_pins: &[(PublicKey, String)],
 ) -> Result<()> {
     let held: Vec<String> = publisher_pins
         .iter()
@@ -3422,11 +3423,14 @@ pub use ryeos_bundle::manifest::{
 };
 use ryeos_bundle::plan::{BundlePlanMode, BundleSource, PlanInput, build_plan};
 
-/// Decode the hardcoded official publisher public key into a `VerifyingKey`,
+/// Decode the hardcoded official publisher public key into a `PublicKey`,
 /// guaranteeing the fingerprint matches [`OFFICIAL_PUBLISHER_FP`].
-fn decode_official_publisher_pubkey() -> Result<VerifyingKey> {
-    let vk = VerifyingKey::from_bytes(&OFFICIAL_PUBLISHER_PUBKEY)
-        .map_err(|e| anyhow!("hardcoded official publisher key invalid: {e}"))?;
+fn decode_official_publisher_pubkey() -> Result<PublicKey> {
+    let vk = PublicKey::from_raw(
+        lillux::crypto::KeyAlgorithm::Ed25519,
+        &OFFICIAL_PUBLISHER_PUBKEY,
+    )
+    .map_err(|e| anyhow!("hardcoded official publisher key invalid: {e}"))?;
     let fp = compute_fingerprint(&vk);
     if fp != OFFICIAL_PUBLISHER_FP {
         bail!(
@@ -3440,7 +3444,7 @@ fn decode_official_publisher_pubkey() -> Result<VerifyingKey> {
 }
 
 /// Parse a `PUBLISHER_TRUST.toml` into its key and owner label.
-fn read_trust_file(trust_file: &Path) -> Result<(VerifyingKey, String)> {
+fn read_trust_file(trust_file: &Path) -> Result<(PublicKey, String)> {
     let content = fs::read_to_string(trust_file)
         .with_context(|| format!("read trust file {}", trust_file.display()))?;
     let doc =
@@ -3463,7 +3467,7 @@ fn load_existing_registry(app_root: &Path) -> Result<Option<TrustStore>> {
 /// the publisher keys init is about to pin, all held in memory.
 fn bootstrap_trust_store(
     existing: Option<&TrustStore>,
-    publishers: &[(VerifyingKey, String)],
+    publishers: &[(PublicKey, String)],
 ) -> Result<TrustStore> {
     let mut store = existing.cloned().unwrap_or_else(TrustStore::empty);
     for (key, label) in publishers {
@@ -3557,11 +3561,11 @@ fn create_layout(app_root: &Path) -> Result<()> {
 /// it: creation is an exclusive create (it never replaces a file that appears
 /// meanwhile) under the path's lock, so `true` proves this ceremony made the
 /// key.
-fn load_or_create_key(path: &Path) -> Result<(SigningKey, bool)> {
+fn load_or_create_key(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     lillux::with_exclusive_file_lock(path, || load_or_create_key_locked(path))
 }
 
-fn load_or_create_key_locked(path: &Path) -> Result<(SigningKey, bool)> {
+fn load_or_create_key_locked(path: &Path) -> Result<(Ed25519SigningKey, bool)> {
     let existing = match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             bail!("refusing unsafe signing key path {}", path.display())
@@ -3575,7 +3579,7 @@ fn load_or_create_key_locked(path: &Path) -> Result<(SigningKey, bool)> {
             lillux::read_regular_file_bounded_no_follow(path, 32 * 1024)
                 .with_context(|| format!("read existing key {}", path.display()))?,
         )?);
-        let key = SigningKey::from_pkcs8_pem(pem.as_str())
+        let key = Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
             .with_context(|| format!("parse existing key {}", path.display()))?;
         return Ok((key, false));
     }
@@ -3592,7 +3596,7 @@ fn require_no_other_volume_operator_key(path: &Path, supplied: &SuppliedOperator
         Ok(_) => {
             let volume = lillux::crypto::load_signing_key(path)?;
             ensure!(
-                compute_fingerprint(&volume.verifying_key()) == supplied.fingerprint(),
+                compute_fingerprint(&volume.public_key()) == supplied.fingerprint(),
                 "operator_key_conflicts_volume_key: this node already keeps a different operator \
                  key at {}; --operator-key is for a node whose operator key is not on its volume",
                 path.display()
@@ -3640,7 +3644,7 @@ impl PriorNodeState {
 fn load_or_create_operator_key(
     path: &Path,
     contribution: Option<Zeroizing<Vec<u8>>>,
-) -> Result<(SigningKey, bool, Option<String>)> {
+) -> Result<(Ed25519SigningKey, bool, Option<String>)> {
     lillux::with_exclusive_file_lock(path, || {
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -3651,7 +3655,7 @@ fn load_or_create_operator_key(
                     lillux::read_regular_file_bounded_no_follow(path, 32 * 1024)
                         .with_context(|| format!("read existing key {}", path.display()))?,
                 )?);
-                let key = SigningKey::from_pkcs8_pem(pem.as_str())
+                let key = Ed25519SigningKey::from_pkcs8_pem(pem.as_str())
                     .with_context(|| format!("parse existing key {}", path.display()))?;
                 return Ok((key, false, None));
             }
@@ -3678,9 +3682,9 @@ fn load_or_create_operator_key(
         let mut seed = Zeroizing::new([0_u8; 32]);
         hkdf.expand(b"ed25519 signing seed", &mut *seed)
             .map_err(|_| anyhow!("derive operator signing seed"))?;
-        let signing_key = SigningKey::from_bytes(&seed);
+        let signing_key = Ed25519SigningKey::from_seed(&seed);
         let pem = signing_key
-            .to_pkcs8_pem(Default::default())
+            .to_pkcs8_pem()
             .map_err(|error| anyhow!("encode generated operator key: {error}"))?;
         lillux::atomic_write_private(path, pem.as_bytes())
             .map_err(|error| anyhow!("write generated operator key {}: {error}", path.display()))?;
@@ -3703,7 +3707,7 @@ fn refuse_operator_key_equal_to_existing_node_key(
     let node_key = lillux::crypto::signing_key_from_pem_bytes(&bytes, node_key_path)
         .with_context(|| format!("node key at {}", node_key_path.display()))?;
     ensure!(
-        compute_fingerprint(&node_key.verifying_key()) != operator_fingerprint,
+        compute_fingerprint(&node_key.public_key()) != operator_fingerprint,
         "operator_key_is_node_key: the operator key and the node key are the same key; they \
          must be distinct"
     );
@@ -3712,7 +3716,7 @@ fn refuse_operator_key_equal_to_existing_node_key(
 
 fn ensure_operator_genesis(
     app_root: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     operator_fingerprint: &str,
     profile: Option<&InitOperatorProfile>,
     key_created: bool,
@@ -3734,7 +3738,7 @@ fn ensure_operator_genesis(
 
 fn ensure_operator_genesis_locked(
     path: &Path,
-    signing_key: &SigningKey,
+    signing_key: &Ed25519SigningKey,
     operator_fingerprint: &str,
     profile: Option<&InitOperatorProfile>,
     key_created: bool,
@@ -3811,21 +3815,15 @@ fn ensure_operator_genesis_locked(
                 .as_object_mut()
                 .and_then(|object| object.remove("signature"))
                 .and_then(|value| value.as_str().map(str::to_string))
-                .and_then(|value| value.strip_prefix("ed25519:").map(str::to_string))
                 .ok_or_else(|| anyhow!("operator genesis missing Ed25519 signature"))?;
-            let signature_bytes = base64::engine::general_purpose::STANDARD
-                .decode(signature)
-                .context("decode operator genesis signature")?;
-            let signature = Signature::from_slice(&signature_bytes)
+            let signature = lillux::crypto::TaggedSignature::parse_ed25519(&signature)
                 .context("parse operator genesis signature")?;
             let canonical = lillux::canonical_json(&value)
                 .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-            lillux::crypto::verify_ed25519(
-                &signing_key.verifying_key(),
-                canonical.as_bytes(),
-                &signature,
-            )
-            .context("verify operator genesis signature")?;
+            signing_key
+                .public_key()
+                .verify(canonical.as_bytes(), &signature)
+                .context("verify operator genesis signature")?;
             return Ok(());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -3862,7 +3860,7 @@ fn ensure_operator_genesis_locked(
     let signature = signing_key.sign(canonical.as_bytes());
     document["signature"] = serde_json::Value::String(format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     ));
     let bytes = serde_json::to_vec_pretty(&document)?;
     lillux::atomic_write(path, &bytes)
@@ -3875,12 +3873,12 @@ fn ensure_operator_genesis_locked(
 /// names the predecessor key and its creation time.
 pub(crate) fn build_rotated_operator_genesis(
     app_root: &Path,
-    new_key: &SigningKey,
+    new_key: &Ed25519SigningKey,
     predecessor_fingerprint: &str,
 ) -> Result<Vec<u8>> {
     let path =
         ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
-    let new_fingerprint = compute_fingerprint(&new_key.verifying_key());
+    let new_fingerprint = compute_fingerprint(&new_key.public_key());
     let source = String::from_utf8(lillux::read_regular_file_bounded_no_follow(
         &path,
         64 * 1024,
@@ -3917,7 +3915,7 @@ pub(crate) fn build_rotated_operator_genesis(
     let signature = new_key.sign(canonical.as_bytes());
     document["signature"] = serde_json::Value::String(format!(
         "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
+        base64::engine::general_purpose::STANDARD.encode(signature.as_bytes())
     ));
     Ok(serde_json::to_vec_pretty(&document)?)
 }
@@ -3930,7 +3928,7 @@ pub(crate) fn build_rotated_operator_genesis(
 pub(crate) fn install_rotated_operator_genesis(
     app_root: &Path,
     genesis: &[u8],
-    new_key: &VerifyingKey,
+    new_key: &PublicKey,
     predecessor_fingerprint: &str,
 ) -> Result<()> {
     let path =
@@ -3956,16 +3954,13 @@ pub(crate) fn install_rotated_operator_genesis(
         .as_object_mut()
         .and_then(|object| object.remove("signature"))
         .and_then(|value| value.as_str().map(str::to_owned))
-        .and_then(|value| value.strip_prefix("ed25519:").map(str::to_owned))
         .ok_or_else(|| anyhow!("the rotated operator genesis carries no Ed25519 signature"))?;
-    let signature = Signature::from_slice(
-        &base64::engine::general_purpose::STANDARD
-            .decode(signature)
-            .context("decode the rotated operator genesis signature")?,
-    )?;
+    let signature = lillux::crypto::TaggedSignature::parse_ed25519(&signature)
+        .context("the rotated operator genesis signature is not an Ed25519 signature")?;
     let canonical = lillux::canonical_json(&document)
         .map_err(|error| anyhow!("canonicalize operator genesis: {error}"))?;
-    lillux::crypto::verify_ed25519(new_key, canonical.as_bytes(), &signature)
+    new_key
+        .verify(canonical.as_bytes(), &signature)
         .context("the rotated operator genesis is not signed by the new operator key")?;
     lillux::with_exclusive_file_lock(&path, || {
         let source = String::from_utf8(lillux::read_regular_file_bounded_no_follow(
@@ -4021,7 +4016,7 @@ fn validate_operator_ceremony(ceremony: &InitOperatorCeremony) -> Result<()> {
 
 /// Sanity check helper exposed for tests.
 #[doc(hidden)]
-pub fn _decode_official_publisher_pubkey_for_tests() -> Result<VerifyingKey> {
+pub fn _decode_official_publisher_pubkey_for_tests() -> Result<PublicKey> {
     decode_official_publisher_pubkey()
 }
 
@@ -4035,7 +4030,7 @@ pub fn official_publisher_pubkey_b64() -> String {
 mod tests {
     use super::*;
 
-    fn key_file(dir: &Path, name: &str) -> (PathBuf, SigningKey) {
+    fn key_file(dir: &Path, name: &str) -> (PathBuf, Ed25519SigningKey) {
         let path = dir.join(name);
         let key = lillux::crypto::create_signing_key(&path).expect("create key");
         (path, key)
@@ -4049,7 +4044,7 @@ mod tests {
         let supplied = SuppliedOperatorKey::read(&path, app_root.path()).unwrap();
         assert_eq!(
             supplied.fingerprint(),
-            compute_fingerprint(&key.verifying_key())
+            compute_fingerprint(&key.public_key())
         );
         assert!(
             !format!("{supplied:?}").contains("BEGIN"),
@@ -4081,7 +4076,7 @@ mod tests {
         let node_key = dir.path().join("identity/private_key.pem");
         fs::create_dir_all(node_key.parent().unwrap()).unwrap();
         let key = lillux::crypto::create_signing_key(&node_key).unwrap();
-        let node_fp = compute_fingerprint(&key.verifying_key());
+        let node_fp = compute_fingerprint(&key.public_key());
         let refused =
             refuse_operator_key_equal_to_existing_node_key(&node_key, &node_fp).unwrap_err();
         assert!(
@@ -4166,7 +4161,7 @@ mod tests {
         assert!(first);
         let (loaded, again) = load_or_create_key(&path).unwrap();
         assert!(!again);
-        assert_eq!(created.verifying_key(), loaded.verifying_key());
+        assert_eq!(created.public_key(), loaded.public_key());
     }
 
     #[test]
@@ -4185,8 +4180,8 @@ mod tests {
         assert!(first_created && second_created);
         assert_eq!(first_digest, second_digest);
         assert_ne!(
-            first.verifying_key().as_bytes(),
-            second.verifying_key().as_bytes(),
+            first.public_key().raw_bytes(),
+            second.public_key().raw_bytes(),
             "equal human input must not reproduce an operator key"
         );
 
@@ -4198,7 +4193,7 @@ mod tests {
         .expect("reload key");
         assert!(!created);
         assert!(digest.is_none());
-        assert_eq!(first.verifying_key(), reloaded.verifying_key());
+        assert_eq!(first.public_key(), reloaded.public_key());
         assert_eq!(original, fs::read(&first_path).expect("read preserved key"));
     }
 
@@ -4209,7 +4204,7 @@ mod tests {
     }
 
     /// A source tree with one bundle whose manifest header names `signer`.
-    fn source_with_bundle_signed_by(signer: &SigningKey) -> tempfile::TempDir {
+    fn source_with_bundle_signed_by(signer: &Ed25519SigningKey) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let bundle = dir.path().join("core/.ryeos");
         fs::create_dir_all(&bundle).unwrap();
@@ -4221,15 +4216,15 @@ mod tests {
         dir
     }
 
-    fn development_signing_key() -> SigningKey {
+    fn development_signing_key() -> Ed25519SigningKey {
         lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
             .unwrap()
     }
 
-    fn pins_with_the_development_key() -> Vec<(VerifyingKey, String)> {
+    fn pins_with_the_development_key() -> Vec<(PublicKey, String)> {
         vec![
             (
-                SigningKey::generate(&mut OsRng).verifying_key(),
+                Ed25519SigningKey::generate().public_key(),
                 "official".to_owned(),
             ),
             read_trust_file(&dev_trust_file()).unwrap(),
@@ -4249,9 +4244,9 @@ mod tests {
 
     #[test]
     fn init_refuses_the_development_trust_file_beside_an_official_signed_bundle() {
-        let official = SigningKey::generate(&mut OsRng);
+        let official = Ed25519SigningKey::generate();
         let _official =
-            ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.verifying_key()));
+            ryeos_engine::trust::treat_as_official(&compute_fingerprint(&official.public_key()));
         let source = source_with_bundle_signed_by(&official);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());
@@ -4287,7 +4282,7 @@ mod tests {
 
     #[test]
     fn init_accepts_the_development_trust_file_beside_a_third_party_signed_bundle() {
-        let third_party = SigningKey::generate(&mut OsRng);
+        let third_party = Ed25519SigningKey::generate();
         let source = source_with_bundle_signed_by(&third_party);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());
@@ -4308,14 +4303,14 @@ mod tests {
 
     #[test]
     fn init_accepts_an_official_signed_set_with_no_development_trust_file() {
-        let official = SigningKey::generate(&mut OsRng);
+        let official = Ed25519SigningKey::generate();
         let source = source_with_bundle_signed_by(&official);
         let state = tempfile::tempdir().unwrap();
         let mut opts = make_opts(state.path(), state.path());
         opts.source_dir = source.path().to_path_buf();
         opts.node_profile = None;
         opts.trust_files = Vec::new();
-        let pins = vec![(official.verifying_key(), "official".to_owned())];
+        let pins = vec![(official.public_key(), "official".to_owned())];
         refuse_known_public_trust_in_mixed_set(&opts, &pins).unwrap();
     }
 
@@ -5395,7 +5390,7 @@ mod tests {
             state.join(".ryeos/node/authoring/signing/private_key.pem")
         );
         let authoring = lillux::crypto::load_signing_key(&key_path).expect("authoring key");
-        let fingerprint = compute_fingerprint(&authoring.verifying_key());
+        let fingerprint = compute_fingerprint(&authoring.public_key());
         assert_eq!(first.authoring_key_fingerprint, fingerprint);
         assert_ne!(first.authoring_key_fingerprint, first.node_key_fingerprint);
         assert_ne!(first.authoring_key_fingerprint, first.user_key_fingerprint);
@@ -5435,7 +5430,7 @@ mod tests {
         ryeos_node_runtime::identity::write_authorized_key_toml(
             &grants,
             &old_fp,
-            &base64::engine::general_purpose::STANDARD.encode(old_key.verifying_key().as_bytes()),
+            &base64::engine::general_purpose::STANDARD.encode(old_key.public_key().raw_bytes()),
             &ryeos_node_runtime::identity::GrantContent::for_tests("operator", &["*".to_string()]),
             &lillux::time::iso8601_now(),
             &ryeos_node_runtime::identity::GrantTerms {
@@ -5508,7 +5503,7 @@ mod tests {
             compute_fingerprint(
                 &lillux::crypto::load_signing_key(&root.operator_signing_key_path())
                     .unwrap()
-                    .verifying_key()
+                    .public_key()
             ),
             old_fp
         );
@@ -5530,7 +5525,7 @@ mod tests {
         // The new key is installed and is not the old one.
         let installed = lillux::crypto::load_signing_key(&root.operator_signing_key_path())
             .expect("installed operator");
-        let new_fp = compute_fingerprint(&installed.verifying_key());
+        let new_fp = compute_fingerprint(&installed.public_key());
         assert_eq!(new_fp, prepared.new_fingerprint);
         assert_ne!(new_fp, old_fp);
         assert!(!root.operator_dir().join("rotation").exists());
@@ -5595,10 +5590,10 @@ mod tests {
     fn operator_genesis_rotation_names_the_predecessor_and_is_idempotent() {
         let tmp = tempfile::tempdir().unwrap();
         let app_root = tmp.path();
-        let old = SigningKey::from_bytes(&[1u8; 32]);
-        let new = SigningKey::from_bytes(&[2u8; 32]);
-        let old_fp = compute_fingerprint(&old.verifying_key());
-        let new_fp = compute_fingerprint(&new.verifying_key());
+        let old = Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let new = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let old_fp = compute_fingerprint(&old.public_key());
+        let new_fp = compute_fingerprint(&new.public_key());
         ensure_operator_genesis(app_root, &old, &old_fp, None, true, None).unwrap();
         let path =
             ryeos_engine::roots::RuntimeRoot::new(app_root.to_path_buf()).operator_genesis_path();
@@ -5608,8 +5603,7 @@ mod tests {
         // The operator's process signs the new genesis; the node installs it
         // after checking it against the new public key alone.
         let genesis = build_rotated_operator_genesis(app_root, &new, &old_fp).unwrap();
-        install_rotated_operator_genesis(app_root, &genesis, &new.verifying_key(), &old_fp)
-            .unwrap();
+        install_rotated_operator_genesis(app_root, &genesis, &new.public_key(), &old_fp).unwrap();
         let rotated: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(rotated["operator_fingerprint"], new_fp);
@@ -5620,8 +5614,7 @@ mod tests {
         assert!(ensure_operator_genesis(app_root, &old, &old_fp, None, false, None).is_err());
 
         let bytes = std::fs::read(&path).unwrap();
-        install_rotated_operator_genesis(app_root, &genesis, &new.verifying_key(), &old_fp)
-            .unwrap();
+        install_rotated_operator_genesis(app_root, &genesis, &new.public_key(), &old_fp).unwrap();
         assert_eq!(
             std::fs::read(&path).unwrap(),
             bytes,
@@ -5633,15 +5626,15 @@ mod tests {
     fn a_rotated_genesis_the_new_key_did_not_sign_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let app_root = tmp.path();
-        let old = SigningKey::from_bytes(&[1u8; 32]);
-        let new = SigningKey::from_bytes(&[2u8; 32]);
-        let other = SigningKey::from_bytes(&[3u8; 32]);
-        let old_fp = compute_fingerprint(&old.verifying_key());
+        let old = Ed25519SigningKey::from_seed(&[1u8; 32]);
+        let new = Ed25519SigningKey::from_seed(&[2u8; 32]);
+        let other = Ed25519SigningKey::from_seed(&[3u8; 32]);
+        let old_fp = compute_fingerprint(&old.public_key());
         ensure_operator_genesis(app_root, &old, &old_fp, None, true, None).unwrap();
         // Signed by a key that is not the succession's new key.
         let forged = build_rotated_operator_genesis(app_root, &new, &old_fp).unwrap();
         let error =
-            install_rotated_operator_genesis(app_root, &forged, &other.verifying_key(), &old_fp)
+            install_rotated_operator_genesis(app_root, &forged, &other.public_key(), &old_fp)
                 .unwrap_err();
         assert!(format!("{error:#}").contains("does not name the new operator"));
         let mut tampered: serde_json::Value = serde_json::from_slice(&forged).unwrap();
@@ -5649,7 +5642,7 @@ mod tests {
         let error = install_rotated_operator_genesis(
             app_root,
             &serde_json::to_vec(&tampered).unwrap(),
-            &new.verifying_key(),
+            &new.public_key(),
             &old_fp,
         )
         .unwrap_err();
@@ -5857,7 +5850,7 @@ mod tests {
         run_init(&opts).expect("complete replacement after interrupted init");
         assert!(verify_init_completion(&state).unwrap().is_some());
 
-        let node_key = SigningKey::from_pkcs8_pem(
+        let node_key = Ed25519SigningKey::from_pkcs8_pem(
             &fs::read_to_string(state.join(".ryeos/node/identity/private_key.pem")).unwrap(),
         )
         .unwrap();
@@ -6364,14 +6357,14 @@ mod tests {
     /// apply it.
     fn operator_request(
         node: &ryeos_node_runtime::identity::NodeIdentity,
-        operator: &SigningKey,
+        operator: &Ed25519SigningKey,
         operation: &str,
     ) -> crate::offline_operation::contract::SignedRequest {
         crate::offline_operation::contract::SignedRequest::sign(
             crate::offline_operation::contract::RequestBody {
                 schema: crate::offline_operation::contract::REQUEST_SCHEMA.to_owned(),
                 node_fingerprint: node.fingerprint().to_owned(),
-                signer_fingerprint: compute_fingerprint(&operator.verifying_key()),
+                signer_fingerprint: compute_fingerprint(&operator.public_key()),
                 signer_grant_digest: None,
                 signer_origin_site_id: None,
                 operation: operation.to_owned(),
@@ -6521,7 +6514,7 @@ mod tests {
         // refused, and the original verifies again once restored.
         let path = init_completion_path(&state);
         let original = fs::read(&path).unwrap();
-        let stranger = SigningKey::from_bytes(&[42; 32]);
+        let stranger = Ed25519SigningKey::from_seed(&[42; 32]);
         let forged = operator_request(&node, &stranger, "node.reset.policy-generation");
         let mut tampered: serde_json::Value = serde_json::from_slice(&original).unwrap();
         tampered["request"] = serde_json::to_value(&forged).unwrap();
@@ -7251,7 +7244,7 @@ mod tests {
                 .unwrap();
         for (class, init, admitted) in [
             ("local", InitSystem::Runit, true),
-            ("local", InitSystem::Systemd, false),
+            ("local", InitSystem::Systemd, true),
             ("local", InitSystem::None, false),
             ("hosted", InitSystem::Systemd, true),
             ("hosted", InitSystem::None, true),

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-06T17:48:22Z:6d8276fb270a2b1d1dd457a6dfa993a17d1af95909a7f80e4e84bca3ef3a34e9:ZXI76HElI+7XTnNjFWq5TOwth8eyjuvEAKWXLtUfoAiB6l6ewgE3mjXpWTDestQTAshSLFe1z4uiJjm4inbGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T17:55:52Z:c5c567a81ff612c6b931af465741e6e59b6759507eec3ec3eb13ddb31a94e6d2:ed25519.Nl8lHO3nuyTsXjOiZl8nnL4w8FWWz4DJu2mmBj+muh7W/QpkdNwL//Tb7On0bSZ+Heg0EekTXpnFHWyb/jDUBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, lifecycle, init, start, stop, status]
@@ -143,8 +143,12 @@ Lillux chooses and provisions the supported native service-manager and scope
 delegation; these are not node-policy or project settings. Afterwards the
 ordinary `ryeos start`, `ryeos stop` and `ryeos node status` commands operate
 the configured service without granting any host authority to workers.
-The installed daemon starts with an empty environment and resolves the node's
-persisted bootstrap configuration only after entering the selected account.
+The installed daemon's environment holds only the variables its service unit
+lists, plus the fixed set the service manager adds to every service; nothing
+is inherited from the administrator's shell or the manager. The installed
+smoke fails on any variable outside those two lists. The daemon resolves the
+node's persisted bootstrap configuration only after entering the selected
+account.
 
 The administrator step runs the installed daemon as root through the host's
 administrator utility (on Linux, `sudo -k`, which discards any credential an
@@ -224,7 +228,12 @@ up a throwaway node with
 `/etc/runit/runsvdir/default/ryeos-<digest>` exists, run
 `ryeos node host retire --confirm --app-root <dir>`, and confirm the link, the
 `/etc/runit/sv/ryeos-<digest>` directory and
-`/var/log/lillux-host-service/ryeos-<digest>` are gone.
+`/var/log/lillux-host-service/ryeos-<digest>` are gone. On a systemd host, the
+continuous-integration systemd job runs the same setup, start, status, stop and
+retire sequence. After retire, `/etc/systemd/system/ryeos-<digest>.service`,
+`/etc/polkit-1/rules.d/50-lillux-ryeos-<digest>.rules` and
+`/var/lib/lillux-host-service/ryeos-<digest>` are gone. The service's lines in
+the host journal remain, under the journal's own rotation.
 
 ### `ryeos node status`
 

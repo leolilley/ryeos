@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:71f6ce5153bb406d50220eda98b440e283fbd6457e67411d8b17853aec82a204:vCcH8WeaEnh4rjD9hUubDLnk7FoAg3wsRCgurzWYUXXEYv5w8x1HL3QWDvF0k5KvKSM+++IciB+XzEg9rGs5Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:71f6ce5153bb406d50220eda98b440e283fbd6457e67411d8b17853aec82a204:ed25519.d5aEOT+TlI1iPh4RqIGX1RVwQqgS6KVQYfQ/lHr1LScNOy4zPRvbsf3l+vabCux3OHB2TufWmWZbWsBslwxJDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: bundle-release
 version: "1.1.0"
 description: Independent qualification policy for the canonical receipt-only substrate release product.

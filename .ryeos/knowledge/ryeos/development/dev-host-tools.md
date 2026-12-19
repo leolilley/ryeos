@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:28Z:dd9d13da3aed10ca85064aaba7942b90d99935cb77b0145f7d957a75b4a2c85e:uMWh70Ts/dAhuNaLktkhJ7sjDtdzK0nqw089fEvQwsdx5M4Gcc3xQC+ZAC2XDIp4sm6nSpRN6YwUq0uWqVb5DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:dd9d13da3aed10ca85064aaba7942b90d99935cb77b0145f7d957a75b4a2c85e:ed25519.+vzI2sRCBW3gq1yzxC7KoXxaDRxUhMsZbJ7H/aeVEA9oAUT+3b17HNDYojhozv4D2gmUY3sFGo4VUNGXaxfwDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "dev-host-tools"

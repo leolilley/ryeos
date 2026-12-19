@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-12T08:28:31Z:41c41f483a7a4019c91c93099f2ce22bca78bd87f09b3f17b6838d8dfcc3d683:Uts+5lS4Q2kBxVrXwh84W6dyiveQE0w8txNsXCJH/RC/7vdcy5jtmHxMwANn8yPGiah7/RXWnalTvLGpo4FQBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:41c41f483a7a4019c91c93099f2ce22bca78bd87f09b3f17b6838d8dfcc3d683:ed25519.caaMb1pHLsH0rDvUw0XTUy6AWvX3W3pjb6dGNPZ/EQVNSIyfhuRpN+Slqi/5CPnlfv5tEng0HpNHwZrTqegGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, dag, workflow]

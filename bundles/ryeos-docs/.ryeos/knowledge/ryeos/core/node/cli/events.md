@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-13T05:52:31Z:10cbcd4d3ad0e7d8bc22efa8591355adaa096955bee9ff7f045fe57a9b349fbd:/AbBn6S0zMw7LTVpkInR2vqUH5jWELl8JjCSayrb3PhcLE7jwqHfXu60GNNzHrbKGloNeln3IOuK48IVRLVYAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:10cbcd4d3ad0e7d8bc22efa8591355adaa096955bee9ff7f045fe57a9b349fbd:ed25519.tU7XJh1kExJXgMhQNJeERS0M0/EpyW2SzEz7Xr3ROnyRTWBy5n+i7XFcaaTkKqLmOBIt4OXmBvJht7Pf5ZUIAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, events, usage, outcome]

@@ -17,14 +17,16 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let auth_dir = dir.path().join("authorized_keys");
-    let node = NodeIdentity::from_signing_key(SigningKey::from_bytes(&[41; 32])).unwrap();
-    let client = SigningKey::from_bytes(&[42; 32]).verifying_key();
+    let node =
+        NodeIdentity::from_signing_key(lillux::crypto::Ed25519SigningKey::from_seed(&[41; 32]))
+            .unwrap();
+    let client = lillux::crypto::Ed25519SigningKey::from_seed(&[42; 32]).public_key();
     Fixture {
         _dir: dir,
         auth_dir,
         node,
         fingerprint: lillux::signature::compute_fingerprint(&client),
-        public_key: base64::engine::general_purpose::STANDARD.encode(client.as_bytes()),
+        public_key: base64::engine::general_purpose::STANDARD.encode(client.raw_bytes()),
     }
 }
 
@@ -108,6 +110,7 @@ fn content_with(scope: GrantScope, resources: Option<Vec<String>>) -> GrantConte
             scope,
             resources,
             pass_on: true,
+            conditions: Vec::new(),
         }],
         conditions: Vec::new(),
     }
@@ -359,18 +362,21 @@ fn only_direct_capabilities_at_scope_any_with_no_narrowing_reach_the_gate() {
                 scope: GrantScope::Own,
                 resources: None,
                 pass_on: true,
+                conditions: Vec::new(),
             },
             GrantCapability {
                 name: "ryeos.execute.service.projects/get".to_owned(),
                 scope: GrantScope::Any,
                 resources: Some(vec!["project-one".to_owned()]),
                 pass_on: true,
+                conditions: Vec::new(),
             },
             GrantCapability {
                 name: "ryeos.execute.service.vault/list".to_owned(),
                 scope: GrantScope::NamedOwners(vec![pid('3')]),
                 resources: None,
                 pass_on: true,
+                conditions: Vec::new(),
             },
         ],
         conditions: Vec::new(),

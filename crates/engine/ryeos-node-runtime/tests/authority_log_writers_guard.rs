@@ -5,8 +5,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// The writers: the node's genesis. The act applier joins this list.
-const WRITERS: &[&str] = &["crates/daemon/ryeos-node/src/init/genesis.rs"];
+/// The writers: the node's genesis, and maintenance's retention trim. The act
+/// applier joins this list.
+const WRITERS: &[&str] = &[
+    "crates/daemon/ryeos-api/src/authority_log_trim.rs",
+    "crates/daemon/ryeos-node/src/init/genesis.rs",
+];
 
 const OPEN_TO_WRITE: &str = "AuthorityLog::open(";
 

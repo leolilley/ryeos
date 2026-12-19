@@ -6,14 +6,14 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
-use lillux::crypto::{SigningKey, VerifyingKey};
+use lillux::crypto::{Ed25519SigningKey, PublicKey};
 
 use super::pin::Fetched;
 use super::{
     Body, CHECKPOINT_KIND, Checkpoint, Entry, Envelope, GENESIS_PREV, HeadBody, LogError,
     SignedHead, authority_log_dir,
 };
-use crate::state_lock::StateLock;
+use crate::state_lock::HeldStateLock;
 
 const LOG_FILE: &str = "log.jsonl";
 const HEAD_FILE: &str = "head.json";
@@ -35,24 +35,24 @@ impl AuthorityLog {
     /// opened for writing.
     pub fn open(
         app_root: &Path,
-        held: &StateLock,
-        node_key: &SigningKey,
-        envelope_window_secs: u64,
+        held: &dyn HeldStateLock,
+        node_key: &Ed25519SigningKey,
+        retention: &super::trim::Retention,
         now: u64,
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
         let dir = authority_log_dir(app_root);
-        let mut log = Self::load(app_root, &dir, &node_key.verifying_key(), true)?;
+        let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         if log.last_seq() > head_seq {
-            log.write_head(node_key, envelope_window_secs, now)?;
+            log.write_head(node_key, retention.envelope_retention_secs, now)?;
         }
         Ok(log)
     }
 
     /// Open the log to read it: entries past the head are not shown, and
     /// nothing is repaired.
-    pub fn open_read(app_root: &Path, node_key: &VerifyingKey) -> Result<Self> {
+    pub fn open_read(app_root: &Path, node_key: &PublicKey) -> Result<Self> {
         let dir = authority_log_dir(app_root);
         let mut log = Self::load(app_root, &dir, node_key, false)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
@@ -60,7 +60,7 @@ impl AuthorityLog {
         Ok(log)
     }
 
-    fn load(app_root: &Path, dir: &Path, node_key: &VerifyingKey, repair: bool) -> Result<Self> {
+    fn load(app_root: &Path, dir: &Path, node_key: &PublicKey, repair: bool) -> Result<Self> {
         let log_path = dir.join(LOG_FILE);
         let text = match std::fs::read(&log_path) {
             Ok(bytes) => bytes,
@@ -123,7 +123,7 @@ impl AuthorityLog {
         })
     }
 
-    pub(super) fn ensure_held(&self, held: &StateLock) -> Result<()> {
+    pub(super) fn ensure_held(&self, held: &dyn HeldStateLock) -> Result<()> {
         held.ensure_protects_app_root(&self.app_root)
     }
 
@@ -144,9 +144,9 @@ impl AuthorityLog {
     #[allow(clippy::too_many_arguments)]
     pub fn append(
         &mut self,
-        held: &StateLock,
-        node_key: &SigningKey,
-        envelope_window_secs: u64,
+        held: &dyn HeldStateLock,
+        node_key: &Ed25519SigningKey,
+        retention: &super::trim::Retention,
         now: u64,
         kind: &str,
         body: Body,
@@ -167,7 +167,7 @@ impl AuthorityLog {
         file.sync_all()?;
         let envelope = entry.envelope.clone();
         self.entries.push(entry);
-        self.write_head(node_key, envelope_window_secs, now)?;
+        self.write_head(node_key, retention.envelope_retention_secs, now)?;
         Ok(envelope)
     }
 
@@ -192,7 +192,7 @@ impl AuthorityLog {
     /// the head. Used by a trim.
     pub(super) fn rewrite(
         &mut self,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         entries: Vec<Entry>,
         envelope_window_secs: u64,
         now: u64,
@@ -212,7 +212,7 @@ impl AuthorityLog {
 
     fn write_head(
         &mut self,
-        node_key: &SigningKey,
+        node_key: &Ed25519SigningKey,
         envelope_window_secs: u64,
         now: u64,
     ) -> Result<()> {

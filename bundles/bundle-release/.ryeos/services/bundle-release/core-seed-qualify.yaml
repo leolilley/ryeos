@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:25f2e8d4f9aa34e9d896b86dafbd3de39eee48f2619a05b9db5682865507f2da:vfKDdnVsxDNg3zAkP2AKf/oV7tVDZe4Agr/rcqMBOYsCC1D8BXEJcbB1EsHpnZnQCb0enpiVG1e74KnpfbWHBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:25f2e8d4f9aa34e9d896b86dafbd3de39eee48f2619a05b9db5682865507f2da:ed25519.40xbAJX8jOtH4xEhuKhKksGrJZBlx2x8lHJCZ2NwzIr1gXDfFeW8V8ZFee4JVANKnp9GtyvkEsISFIs/HPsBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-qualify
 version: "1.1.0"

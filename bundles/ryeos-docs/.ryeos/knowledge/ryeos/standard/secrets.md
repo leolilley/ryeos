@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-03T21:29:54Z:f5b4dfd71666c7db80a143018a33f264ef847a55bc5c5ce79c842e6cdb74c6ea:B1Mh71Aw3l3LSt4BN+pPX54Xnsm8gxNQ5wYqSFeBmbKSGh6QQ10qKI/EskaTRE8e1z5mokJY0UK0eytDwyPLDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:f5b4dfd71666c7db80a143018a33f264ef847a55bc5c5ce79c842e6cdb74c6ea:ed25519.uBzf1Cd5TaoQdOt+Tsvom05Xi4prF6IgLVYgVSvTgG9E1TMAIwAFpmQ6+C/14pGb1vhoH2NFCfGjuFp691exAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard
 tags: [secrets, vault, env, dotenv, providers, security]

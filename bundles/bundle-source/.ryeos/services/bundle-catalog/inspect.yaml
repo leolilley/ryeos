@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:1bbb1c215ce0a244e7b1581368410f7a08623cfb48a5bc283c68721b2254db8e:A5Cu/EjnOmJ7l4AsagkKvzml8C3K4F5VRnB7v2wr8UuIhJ+sxkiQSYL0hndGTjyLunODOTPPEVhvGdpp78XjBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:1bbb1c215ce0a244e7b1581368410f7a08623cfb48a5bc283c68721b2254db8e:ed25519.zMX6nc+/cITFw2mHSllSiXRKZu7WSyLqbdinJqRjqFyiZG+tPN0j4nbp1ZhS9o+1lU6glXyQMAhe7E7iAKAICQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle-catalog.inspect
 owner:

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-07T06:43:40Z:2123e03af69ec0d3a5554f7eab503b1068ef340376123953621ec6e3bbf9db85:oSkrn7W/5u4SO+OxBoNeII/Ts/D8E5K31iMghvTjVleWzMI6L9YzpkHWls6C3QEItxV9gqwgKd1YWRmkHK+oAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:2123e03af69ec0d3a5554f7eab503b1068ef340376123953621ec6e3bbf9db85:ed25519.99svEFTaNpCXgIuM+/0iSZl3WAfEQVW25fOV8+zfADJq6rE4kJ3SkhsNT7Ldo01QdhTJThLizSwpJBFESg8lBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/future
 name: web-apps-through-ryeos

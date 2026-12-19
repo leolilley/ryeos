@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-17T05:10:28Z:a1a11eed6ec76b7825619507f0fb812e208fc4b211833befa66708d789d2d75b:0zSgmh6+9sJbI8TnlzaglTqTz/Xaq4Sln0Eghx8CdoSR5YmtKIusPddodVKAv81wv1wHKBcUIPiEVTr6C0dlBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:19Z:d523c3ee43a501b2eaca54f44ec186390b9e19691d010595881bac6049e7c2c6:ed25519.E8mH9SekpYe2h3ElqArJdXT7lw94JoBsbV3nNA8VGg2T7G+zoW9hf9ewkxOVn4bZf2aItnLr3fhzbvHLQsciBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -272,7 +272,7 @@ table() {
     cat <<'TABLE'
 surface                    | where it is shown
 threads (read, result)     | proved here (launchers L1, L2; A and B NotFound on L1's)
-threads list               | proved here; carried by crates/daemon/ryeos-ui/tests/ui_two_principal_reads.rs::another_principals_seat_lists_none_of_its_threads
+threads list               | proved here; carried by crates/daemon/ryeos-ui/tests/seat/ui_two_principal_reads.rs::another_principals_seat_lists_none_of_its_threads
 thread tree, timelines     | carried by ui_two_principal_reads.rs::another_principals_seat_reads_none_of_its_thread_tree, ::another_principals_seat_reads_none_of_its_raw_timeline, ::another_principals_seat_reads_none_of_its_folded_timeline
 projects (checkout)        | proved here (project/status, A and B)
 projects list              | IH-11 M3 (seat only)

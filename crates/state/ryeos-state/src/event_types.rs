@@ -93,6 +93,8 @@ event_types! {
     COGNITION_REASONING = "cognition_reasoning";
     COGNITION_FRAME = "cognition_frame";
     COGNITION_COMPACTION = "cognition_compaction";
+    /// A harness input the run stopped carrying, with the reason.
+    COGNITION_INPUT_DROPPED = "cognition_input_dropped";
 
     TOOL_CALL_START = "tool_call_start";
     TOOL_CALL_RESULT = "tool_call_result";

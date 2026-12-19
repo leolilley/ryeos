@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:6d86549f2f2d08106a94a5f97c8db0f6059a4aa2d91a9798dcaf55d790927d68:WSqz7RDx3EM0n+yXuk7hKyEln6iC/co3TcSEBrWgluKcWry4mCiZi5VI3xBYMXIz7sssxWQHD6h6dLQdl1BmCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:6d86549f2f2d08106a94a5f97c8db0f6059a4aa2d91a9798dcaf55d790927d68:ed25519.aDdBb5phSG9m/Xjh2nRRP6wzRUDdfyhIRelRUed/0HFlGmmjYGr1sy3iH6UbZxNOyvpsUMrkzkHLHg8hJfomCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.list
 owner:

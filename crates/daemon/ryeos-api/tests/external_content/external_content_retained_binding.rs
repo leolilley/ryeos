@@ -82,7 +82,7 @@ fn fixture_on(
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("test operator", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
@@ -192,7 +192,7 @@ fn replace_binding_with_remote_owner(
     ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes(
         &state.config.authorized_keys_dir,
         remote.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(remote.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(remote.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("remote binding owner", &scopes),
         "2026-09-07T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),
@@ -286,7 +286,7 @@ fn fixture_bundle_engine(
     bundle_root: &std::path::Path,
     publisher: &NodeIdentity,
 ) -> Arc<ryeos_engine::engine::Engine> {
-    let trusted_signer = |verifying_key: lillux::crypto::VerifyingKey, label: &str| {
+    let trusted_signer = |verifying_key: lillux::crypto::PublicKey, label: &str| {
         ryeos_engine::trust::TrustedSigner {
             fingerprint: lillux::signature::compute_fingerprint(&verifying_key),
             verifying_key,
@@ -302,7 +302,7 @@ fn fixture_bundle_engine(
             ryeos_engine::test_support::dev_publisher_verifying_key(),
             "dev publisher",
         ),
-        trusted_signer(*publisher.verifying_key(), "f05 fixture publisher"),
+        trusted_signer(publisher.verifying_key().clone(), "f05 fixture publisher"),
     ]);
     let core = ryeos_engine::test_support::core_bundle_root();
     let workflow = ryeos_engine::test_support::workflow_bundle_roots();
@@ -451,7 +451,7 @@ async fn bind_through_managed_activation_owner(
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "managed activation fixture operator",
             &scopes,
@@ -936,7 +936,7 @@ async fn local_operator_explicitly_imports_an_admitted_remote_owned_binding() {
         &state.config.authorized_keys_dir,
         remote_identity.fingerprint(),
         &base64::engine::general_purpose::STANDARD
-            .encode(remote_identity.verifying_key().as_bytes()),
+            .encode(remote_identity.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "changed remote binding owner",
             &[
@@ -1020,7 +1020,7 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("changed grant", &context.scopes),
         "2026-09-07T00:00:01Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),

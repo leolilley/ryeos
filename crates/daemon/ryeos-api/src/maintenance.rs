@@ -659,7 +659,7 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
     // store that cannot be read fails the pass rather than risk collecting one.
     let publication_manifest_roots = ryeos_engine::trust::PublicationLedger::load(
         &state.config.app_root,
-        &state.identity.signing_key().verifying_key(),
+        &state.identity.signing_key().public_key(),
     )
     .map_err(|error| anyhow::anyhow!("read the publication store before CAS sweep: {error}"))?
     .pinned_manifest_hashes(lillux::time::unix_secs_now());
@@ -834,6 +834,13 @@ pub async fn run_maintenance_gc(state: &AppState, params: &GcParams) -> Result<G
         .as_ref()
         .map(|parked| parked.ids().to_vec())
         .unwrap_or_default();
+    if !params.dry_run {
+        crate::authority_log_trim::trim_authority_log(
+            state,
+            lillux::time::unix_secs_now(),
+            &mut gc_result,
+        )?;
+    }
 
     Ok(gc_result)
 }

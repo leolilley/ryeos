@@ -342,7 +342,7 @@ fn a_sweep_after_retiring_an_abandoned_intent_deletes_its_input_and_keeps_a_born
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let sweep_trust = head_trust.clone();
     let node = TestStateStore::open(&app_root, signer, Arc::new(head_trust)).expect("store");

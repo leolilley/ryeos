@@ -734,10 +734,7 @@ impl RetainedExternalExecutionBinding {
             signer_key.fingerprint().to_hex() == self.signer,
             "retained placement signer key changed"
         );
-        let verifying_key = signer_key
-            .as_ed25519()
-            .copied()
-            .ok_or_else(|| anyhow::anyhow!("key is not an Ed25519 key"))?;
+        let verifying_key = signer_key;
         let (body, _) = lillux::signature::strip_canonical_signature_with_envelope(
             &self.signed_source,
             "#",
@@ -960,9 +957,9 @@ impl RetainedExternalExecutionBinding {
             max_guest_package_framed_bytes: 2 * 1024 * 1024,
         };
         let id = "fixture".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer_verifying_key: [u8; 32] = key.public_key().raw_bytes().try_into().unwrap();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document).unwrap();
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -1115,9 +1112,9 @@ impl RetainedExternalExecutionBinding {
             },
         })?;
         let id = "composed-test".to_owned();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        let signer_verifying_key = key.verifying_key().to_bytes();
-        let signer = lillux::signature::compute_fingerprint(&key.verifying_key());
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        let signer_verifying_key: [u8; 32] = key.public_key().raw_bytes().try_into().unwrap();
+        let signer = lillux::signature::compute_fingerprint(&key.public_key());
         let body = serde_yaml::to_string(&document)?;
         let signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-21T00:00:00Z");
@@ -1246,7 +1243,7 @@ pub fn provision_installed_test_placement_credential(
     )?;
     ensure!(
         binding.signer == identity.fingerprint()
-            && binding.signer_verifying_key == identity.verifying_key().to_bytes(),
+            && binding.signer_verifying_key == identity.verifying_key().raw_bytes(),
         "test placement credential binding is not owned by the current node"
     );
     let access = binding.credential_access()?;
@@ -1493,8 +1490,8 @@ impl InstalledExternalExecutionBinding {
         binding.document.max_export_bytes = 0;
         binding.document.timeout_seconds = timeout_seconds;
         binding.document.validate().unwrap();
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
-        assert_eq!(key.verifying_key().to_bytes(), binding.signer_verifying_key);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
+        assert_eq!(key.public_key().raw_bytes(), binding.signer_verifying_key);
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             &key,
@@ -1702,7 +1699,7 @@ mod workload_binding_tests {
         // document signed without it, so its canonical bytes carry no key.
         let mut before = retained.clone();
         before.document.native_work_steps = None;
-        let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+        let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
         let body = serde_yaml::to_string(&before.document).unwrap();
         before.signed_source =
             lillux::signature::sign_content_at(&body, &key, "#", None, "2026-09-20T00:00:00Z");
@@ -2064,7 +2061,7 @@ mod workload_binding_tests {
             binding.document.observation_timeout_seconds = observation;
             binding.document.cleanup_timeout_seconds = cleanup;
             binding.document.validate().unwrap();
-            let key = lillux::crypto::SigningKey::from_bytes(&[37; 32]);
+            let key = lillux::crypto::Ed25519SigningKey::from_seed(&[37; 32]);
             binding.signed_source = lillux::signature::sign_content_at(
                 &serde_yaml::to_string(&binding.document).unwrap(),
                 &key,
@@ -2429,7 +2426,7 @@ mod persistent_placement_credential_tests {
         .unwrap();
         let mut binding = InstalledExternalExecutionBinding::test_fixture();
         binding.signer = identity.fingerprint().to_owned();
-        binding.signer_verifying_key = identity.verifying_key().to_bytes();
+        binding.signer_verifying_key = identity.verifying_key().raw_bytes().try_into().unwrap();
         binding.signed_source = lillux::signature::sign_content_at(
             &serde_yaml::to_string(&binding.document).unwrap(),
             identity.signing_key(),

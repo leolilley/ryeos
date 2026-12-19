@@ -73,8 +73,8 @@ fn node_with_two_identities() -> (
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap()
             .principal_id();
-    let second_key = lillux::crypto::SigningKey::from_bytes(&[72u8; 32]);
-    let other_key = lillux::crypto::SigningKey::from_bytes(&[71u8; 32]);
+    let second_key = lillux::crypto::Ed25519SigningKey::from_seed(&[72u8; 32]);
+    let other_key = lillux::crypto::Ed25519SigningKey::from_seed(&[71u8; 32]);
     let other = test_state::add_operator_role_signer(&mut state, &other_key, SignerStatus::Active);
     let second =
         test_state::add_operator_role_signer(&mut state, &second_key, SignerStatus::Active);

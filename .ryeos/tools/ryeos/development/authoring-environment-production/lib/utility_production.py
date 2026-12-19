@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-26T23:17:07Z:9c2b51c98e5ace0b2584d8d5a608087d76cd2658510d54d66d1c7abf9ec0636f:QC62Y286PnWqKQ/iuy44uCmyskNLZrMjnzdvE82Mv4VfYnjgs4fhx3b73uTWdF6zj8hGhPdFya/TzpqHeHnFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:16Z:9c2b51c98e5ace0b2584d8d5a608087d76cd2658510d54d66d1c7abf9ec0636f:ed25519.8L4IUqovWhlKjrz49kf5xLuaywdmWaXMEurxitZqLcXsis2reZt6b/6FTYAdm7a4WBPna1K7j8Y1+iQzGbgWCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Admitted utility production entry, shared by the Tool and its E2E probe.
 
 utilities.py owns the sole compiler recipe; preparation.py owns source selection.

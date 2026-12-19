@@ -4,12 +4,17 @@ use super::*;
 use crate::state_lock::{StateLock, default_lock_path};
 
 const WINDOW: u64 = 1_000;
+const RETENTION: Retention = Retention {
+    body_retention_secs: WINDOW,
+    envelope_retention_secs: WINDOW,
+    max_bytes: 1 << 30,
+};
 
 struct Node {
     _dir: tempfile::TempDir,
     root: PathBuf,
     lock: StateLock,
-    key: lillux::crypto::SigningKey,
+    key: lillux::crypto::Ed25519SigningKey,
 }
 
 fn node() -> Node {
@@ -42,7 +47,7 @@ fn act(actor: u8, subject: Option<u8>, n: u64) -> Body {
 
 impl Node {
     fn open(&self, now: u64) -> AuthorityLog {
-        AuthorityLog::open(&self.root, &self.lock, &self.key, WINDOW, now).unwrap()
+        AuthorityLog::open(&self.root, &self.lock, &self.key, &RETENTION, now).unwrap()
     }
 
     fn plant(&self, times: &[u64]) -> AuthorityLog {
@@ -51,7 +56,7 @@ impl Node {
             log.append(
                 &self.lock,
                 &self.key,
-                WINDOW,
+                &RETENTION,
                 *time,
                 "grant_issue",
                 act(1, Some(2), index as u64),
@@ -65,8 +70,8 @@ impl Node {
         authority_log_dir(&self.root).join("log.jsonl")
     }
 
-    fn vk(&self) -> lillux::crypto::VerifyingKey {
-        self.key.verifying_key()
+    fn vk(&self) -> lillux::crypto::PublicKey {
+        self.key.public_key()
     }
 }
 
@@ -103,7 +108,7 @@ fn a_client_pinned_earlier_sees_the_log_extend() {
     log.append(
         &node.lock,
         &node.key,
-        WINDOW,
+        &RETENTION,
         30,
         "grant_issue",
         act(1, None, 9),
@@ -126,13 +131,17 @@ fn a_truncated_log_is_a_rollback_to_a_client_that_pinned_later() {
     assert_eq!(answer.code(), "authority_log_rollback");
 }
 
-fn other_with_key(other: &Node, key: &lillux::crypto::SigningKey, times: &[u64]) -> AuthorityLog {
-    let mut log = AuthorityLog::open(&other.root, &other.lock, key, WINDOW, 0).unwrap();
+fn other_with_key(
+    other: &Node,
+    key: &lillux::crypto::Ed25519SigningKey,
+    times: &[u64],
+) -> AuthorityLog {
+    let mut log = AuthorityLog::open(&other.root, &other.lock, key, &RETENTION, 0).unwrap();
     for (index, time) in times.iter().enumerate() {
         log.append(
             &other.lock,
             key,
-            WINDOW,
+            &RETENTION,
             *time,
             "grant_issue",
             act(1, Some(2), index as u64),
@@ -149,13 +158,14 @@ fn a_forked_log_is_reported_at_the_pinned_entry() {
     let pin = Pin::of(log.head().unwrap());
     // Another history of the same length, from the same node key.
     let other = self::node();
-    let mut forked = AuthorityLog::open(&other.root, &other.lock, &node.key, WINDOW, 0).unwrap();
+    let mut forked =
+        AuthorityLog::open(&other.root, &other.lock, &node.key, &RETENTION, 0).unwrap();
     for n in 0..4 {
         forked
             .append(
                 &other.lock,
                 &node.key,
-                WINDOW,
+                &RETENTION,
                 10 + n,
                 "grant_issue",
                 act(3, None, n),
@@ -174,7 +184,7 @@ fn a_head_another_key_signed_does_not_verify() {
     let pin = Pin::of(log.head().unwrap());
     let stranger = lillux::crypto::signing_key_from_seed(&[9; 32]);
     assert!(matches!(
-        check(&pin, &log.fetch_from(1).unwrap(), &stranger.verifying_key()),
+        check(&pin, &log.fetch_from(1).unwrap(), &stranger.public_key()),
         PinCheck::Unverifiable(_)
     ));
 }
@@ -266,7 +276,7 @@ fn envelope_retention_trims_behind_a_checkpoint_that_still_verifies() {
         .collect();
     assert_eq!(seqs, [4, 5]);
     assert_eq!(log.entries()[1].envelope.kind, CHECKPOINT_KIND);
-    AuthorityLog::open(&node.root, &node.lock, &node.key, 1_000, 5_100).unwrap();
+    AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 5_100).unwrap();
 }
 
 #[test]
@@ -277,7 +287,7 @@ fn a_pin_older_than_the_window_is_reported_trimmed_not_rolled_back() {
     log.append(
         &node.lock,
         &node.key,
-        WINDOW,
+        &RETENTION,
         5_000,
         "grant_issue",
         act(1, None, 1),
@@ -311,7 +321,7 @@ fn a_checkpoint_past_a_pin_younger_than_the_window_is_a_rollback() {
     log.append(
         &node.lock,
         &node.key,
-        WINDOW,
+        &RETENTION,
         500,
         "grant_issue",
         act(1, None, 2),
@@ -360,7 +370,7 @@ fn nothing_inside_a_window_is_dropped_to_meet_the_size_bound() {
     log.append(
         &node.lock,
         &node.key,
-        WINDOW,
+        &RETENTION,
         50,
         "grant_issue",
         act(1, None, 3),
@@ -416,7 +426,7 @@ fn an_edited_entry_is_a_broken_chain() {
     node.plant(&[10, 20, 30]);
     let text = std::fs::read_to_string(node.log_path()).unwrap();
     std::fs::write(node.log_path(), text.replacen("\"n\":1", "\"n\":5", 1)).unwrap();
-    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, WINDOW, 40).unwrap_err();
+    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 40).unwrap_err();
     assert!(chain_broken(error));
 }
 
@@ -432,7 +442,7 @@ fn a_dropped_entry_is_a_broken_chain() {
         .map(|(_, l)| l)
         .collect();
     std::fs::write(node.log_path(), format!("{}\n", kept.join("\n"))).unwrap();
-    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, WINDOW, 40).unwrap_err();
+    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 40).unwrap_err();
     assert!(chain_broken(error));
 }
 
@@ -443,6 +453,36 @@ fn a_head_past_the_stored_log_is_a_broken_chain() {
     let text = std::fs::read_to_string(node.log_path()).unwrap();
     let first_two: Vec<&str> = text.lines().take(2).collect();
     std::fs::write(node.log_path(), format!("{}\n", first_two.join("\n"))).unwrap();
-    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, WINDOW, 40).unwrap_err();
+    let error = AuthorityLog::open(&node.root, &node.lock, &node.key, &RETENTION, 40).unwrap_err();
     assert!(chain_broken(error));
+}
+
+/// The head signs the envelope window of the retention a writer passes, and
+/// a writer takes that retention from the node's authority_log section.
+#[test]
+fn the_head_signs_the_window_of_the_policys_retention() {
+    let node = node();
+    let mut log = node.plant(&[10]);
+    assert_eq!(log.head().unwrap().body.envelope_window_secs, WINDOW);
+    let policy = crate::node_policy::sections::authority_log::AuthorityLogPolicy::from_value(
+        &serde_json::json!({
+            "schema": 1,
+            "body_retention_days": 2,
+            "envelope_retention_days": 3,
+            "max_bytes": 1 << 20,
+        }),
+    )
+    .unwrap();
+    let retention = policy.retention();
+    assert_eq!(retention.envelope_retention_secs, 3 * 86_400);
+    log.append(
+        &node.lock,
+        &node.key,
+        &retention,
+        20,
+        "grant_issue",
+        act(1, None, 1),
+    )
+    .unwrap();
+    assert_eq!(log.head().unwrap().body.envelope_window_secs, 3 * 86_400);
 }

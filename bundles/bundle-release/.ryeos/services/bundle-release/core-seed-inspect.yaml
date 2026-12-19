@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:86e5eae3f60a6243de57a40a1d5ad9f4d633afc7a1d5edd2672b5fc80036a09f:bpqbpOy7H92NILxMNVM0slf7AYvsTtOUBMdbplv/maENdL8zjuUUPDakg4ShIYJ6qV72Ul7Cvhq/GUvfkD+HDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:86e5eae3f60a6243de57a40a1d5ad9f4d633afc7a1d5edd2672b5fc80036a09f:ed25519.JmPvFOanLlnzjRwW4eygvtylARKcZnPxXRu6LrTs0Qtf2asJNCq/+SIZ9ia8/fCvaCk8XD4j20JmtFItyv0SCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: core-seed-inspect
 version: "1.0.0"

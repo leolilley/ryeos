@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T20:01:13Z:aafac924c16e7b7b816c192767220aa4f45e941249cb377598512555614df87d:pzPlCauukjd8bwg3T2soWjNnd/5QpVUNuXxUlW4y8/uQlqfuWe8xNFFJRa3Ue+9nIv2izRwadO+tprBL0ThQBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:54Z:aafac924c16e7b7b816c192767220aa4f45e941249cb377598512555614df87d:ed25519.JFxPzKrf/LBKs+/hiW+ORNqk+YwJMiu0vONDAFn19i4dkLbjAxRXRWBAOnnTuMpbWhIZZjeulu8L0+/Uv+PdAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Example judge directive for the goal-and-judge graph: holds no tool, sees the goal, the author's criteria and the quoted deliverable only, and returns a closed result."
 version: "1.0.0"

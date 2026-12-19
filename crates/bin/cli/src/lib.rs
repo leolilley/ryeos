@@ -3,6 +3,7 @@
 // Public surface for integration tests.
 
 pub mod arg_bind;
+mod authority_log_check;
 mod bundle_set_update;
 mod client_handlers;
 pub mod client_key;

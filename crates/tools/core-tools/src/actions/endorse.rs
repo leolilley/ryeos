@@ -40,7 +40,7 @@ pub fn describe_project_items(
     app_root: &Path,
     item_refs: &[String],
     project: &Path,
-    signing_key: &lillux::crypto::SigningKey,
+    signing_key: &lillux::crypto::Ed25519SigningKey,
 ) -> Result<Vec<DescribedItem>> {
     if item_refs.is_empty() {
         bail!("endorse requires at least one item ref");
@@ -180,25 +180,25 @@ pub fn describe_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{SignerRecord, SignerScope};
 
-    fn record(key: &SigningKey, role: SignerRole, scope: SignerScope) -> SignerRecord {
+    fn record(key: &Ed25519SigningKey, role: SignerRole, scope: SignerScope) -> SignerRecord {
         let mut record =
-            SignerRecord::new(&key.verifying_key(), "t", role, scope, SignerStatus::Active);
+            SignerRecord::new(&key.public_key(), "t", role, scope, SignerStatus::Active);
         record.event = "e".repeat(64);
         record
     }
 
     struct Fixture {
         project: tempfile::TempDir,
-        authoring: SigningKey,
+        authoring: Ed25519SigningKey,
         kinds: KindRegistry,
         trust: TrustStore,
     }
 
     fn fixture() -> Fixture {
-        let authoring = SigningKey::from_bytes(&[3; 32]);
+        let authoring = Ed25519SigningKey::from_seed(&[3; 32]);
         let publishers = [
             ryeos_engine::test_support::platform_author_verifying_key(),
             ryeos_engine::test_support::dev_publisher_verifying_key(),
@@ -223,7 +223,7 @@ mod tests {
             SignerScope::authoring_default(),
         ));
         let trust =
-            TrustStore::from_registry(SigningKey::from_bytes(&[1; 32]).verifying_key(), records)
+            TrustStore::from_registry(Ed25519SigningKey::from_seed(&[1; 32]).public_key(), records)
                 .unwrap();
         let core = ryeos_engine::test_support::core_bundle_root();
         let workflow = ryeos_engine::test_support::workflow_bundle_roots();
@@ -243,7 +243,7 @@ mod tests {
         }
     }
 
-    fn plant(fx: &Fixture, id: &str, text: &str, signer: &SigningKey) -> PathBuf {
+    fn plant(fx: &Fixture, id: &str, text: &str, signer: &Ed25519SigningKey) -> PathBuf {
         let path = fx.project.path().join(format!(".ryeos/knowledge/{id}.md"));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let content = format!("```yaml\nname: note\ncategory: \"acme\"\n```\n\n{text}\n");
@@ -316,7 +316,7 @@ mod tests {
         let fx = fixture();
         let refs = ["knowledge:acme/note".to_owned()];
 
-        let other = SigningKey::from_bytes(&[9; 32]);
+        let other = Ed25519SigningKey::from_seed(&[9; 32]);
         plant(&fx, "acme/note", "one", &other);
         let error = describe_with(&fx.kinds, &fx.trust, &refs, fx.project.path()).unwrap_err();
         assert!(

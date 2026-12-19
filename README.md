@@ -194,7 +194,8 @@ The kernel is the floor that usually binds: Debian 12 (stock kernel 6.1) and
 Ubuntu 22.04 (5.15) have a new enough glibc but need a newer kernel.
 `ryeos init` and the installer refuse a host below either floor by name. On a
 bare machine, local nodes run under a native host service; today that host
-service only supports `runit` (`systemd` support ships in `0.6.0`). See the
+service runs under `runit` or `systemd`, chosen by probing the host; a source
+checkout supports both, and the packaged release ships in `0.6.0`. See the
 [platform support matrix](bundles/ryeos-docs/.ryeos/knowledge/ryeos/core/platform-support.md).
 
 ### With `0.6.0`
@@ -221,8 +222,8 @@ the fetch script, or build it from the signed tag.
 
 ### Today (before `0.6.0` is tagged)
 
-Until `0.6.0` is tagged, build and run from a source checkout on a `runit`
-machine:
+Until `0.6.0` is tagged, build and run from a source checkout on a `runit` or
+`systemd` machine:
 
 ```bash
 ./scripts/pkg/install-local-direct.sh \
