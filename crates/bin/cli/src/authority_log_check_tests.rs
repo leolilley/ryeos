@@ -16,7 +16,7 @@ const RETENTION: Retention = Retention {
     max_bytes: 1 << 30,
 };
 
-fn key() -> lillux::crypto::SigningKey {
+fn key() -> lillux::crypto::Ed25519SigningKey {
     lillux::crypto::signing_key_from_seed(&[5; 32])
 }
 
@@ -50,14 +50,14 @@ fn plant(root: &Path, tag: &str, times: &[u64]) {
 }
 
 fn fetched(root: &Path, from: u64) -> Option<Fetched> {
-    AuthorityLog::open_read(root, &key().verifying_key())
+    AuthorityLog::open_read(root, &key().public_key())
         .unwrap()
         .fetch_from(from)
 }
 
 /// Pin the log under `root` as a first check does.
 fn first_pin(root: &Path) -> PinFile {
-    let judgement = judge(None, &key().verifying_key(), fetched(root, 1).as_ref()).unwrap();
+    let judgement = judge(None, &key().public_key(), fetched(root, 1).as_ref()).unwrap();
     assert_eq!(judgement.code, "ok");
     judgement.store.expect("a first check pins")
 }
@@ -79,7 +79,7 @@ fn a_first_check_pins_the_node_key_and_head_and_a_later_one_extends_it() {
     plant(root.path(), "a", &[102]);
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(root.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -104,7 +104,7 @@ fn a_node_restored_from_a_backup_behind_the_pin_is_a_rollback() {
     copy_dir(backup.path(), &authority_log_dir(root.path()));
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(root.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -124,7 +124,7 @@ fn another_entry_at_the_pinned_sequence_is_a_fork() {
     plant(other.path(), "b", &[100, 101, 102]);
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(other.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -151,7 +151,7 @@ fn a_pin_older_than_the_window_that_a_checkpoint_trimmed_is_pin_trimmed_and_move
     let (root, pinned) = trimmed_with_pin();
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(root.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -169,7 +169,7 @@ fn a_pin_younger_than_the_window_that_a_checkpoint_trimmed_is_pin_trimmed_early(
     };
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(root.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -182,12 +182,14 @@ fn a_head_signed_by_another_key_than_the_pinned_one_is_refused_typed() {
     let root = tempfile::tempdir().unwrap();
     plant(root.path(), "a", &[100]);
     let mut pinned = first_pin(root.path());
-    let other = lillux::crypto::signing_key_from_seed(&[6; 32]).verifying_key();
-    pinned.node_key =
-        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, other.as_bytes());
+    let other = lillux::crypto::Ed25519SigningKey::from_seed(&[6; 32]).public_key();
+    pinned.node_key = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        other.raw_bytes(),
+    );
     let judgement = judge(
         Some(&pinned),
-        &key().verifying_key(),
+        &key().public_key(),
         fetched(root.path(), pinned.pin.seq).as_ref(),
     )
     .unwrap();
@@ -205,7 +207,7 @@ fn a_head_signed_by_another_key_than_the_pinned_one_is_refused_typed() {
 fn a_log_with_no_signed_head_is_reported_unsigned_and_pins_nothing() {
     let root = tempfile::tempdir().unwrap();
     assert!(fetched(root.path(), 1).is_none());
-    let judgement = judge(None, &key().verifying_key(), None).unwrap();
+    let judgement = judge(None, &key().public_key(), None).unwrap();
     assert_eq!(judgement.code, "authority_log_unsigned");
     assert!(judgement.store.is_none());
 }

@@ -105,7 +105,7 @@ fn build_test_state_at(
     let mut head_trust = ryeos_state::refs::TrustStore::new();
     head_trust.insert(
         identity.fingerprint().to_string(),
-        *identity.verifying_key(),
+        identity.verifying_key().clone(),
     );
     let write_barrier = ryeos_app::write_barrier::WriteBarrier::new();
     let store_owner = ryeos_app::test_support::TestStateStore::open_with_barrier(
@@ -379,9 +379,13 @@ fn test_object_closure_policy()
 /// A key admitted the way an admission-token claim admits one: a grant of
 /// `scopes` at scope any whose issuance names an admission token. Returns
 /// the key's principal id (`fp:` form).
-pub fn admit_key(state: &AppState, key: &lillux::crypto::SigningKey, scopes: &[&str]) -> String {
+pub fn admit_key(
+    state: &AppState,
+    key: &lillux::crypto::Ed25519SigningKey,
+    scopes: &[&str],
+) -> String {
     use base64::Engine as _;
-    let vk = key.verifying_key();
+    let vk = key.public_key();
     let fp = lillux::signature::compute_fingerprint(&vk);
     let hash = lillux::cas::sha256_hex(format!("test-admission-{fp}").as_bytes());
     // Written as the fixture of a claimed token, wildcard names included: a
@@ -389,7 +393,7 @@ pub fn admit_key(state: &AppState, key: &lillux::crypto::SigningKey, scopes: &[&
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fp,
-        &base64::engine::general_purpose::STANDARD.encode(vk.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests(
             "admitted-test",
             &scopes
@@ -422,7 +426,7 @@ pub fn admit_key(state: &AppState, key: &lillux::crypto::SigningKey, scopes: &[&
 /// to the operator's owner but holds no operator standing of its own.
 pub fn add_key_to_operator_record(
     state: &mut AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
 ) -> String {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
@@ -436,7 +440,7 @@ pub fn add_key_to_operator_record(
     );
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -444,11 +448,11 @@ pub fn add_key_to_operator_record(
 /// `status`. Returns the key's principal id (`fp:` form).
 pub fn add_operator_role_signer(
     state: &mut AppState,
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     status: ryeos_engine::trust::SignerStatus,
 ) -> String {
     let mut record = ryeos_engine::trust::SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "operator-test-signer",
         ryeos_engine::trust::SignerRole::Operator,
         ryeos_engine::trust::SignerScope {
@@ -461,14 +465,16 @@ pub fn add_operator_role_signer(
     record.event = "e".repeat(64);
     let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     records.push(record);
-    let store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .expect("trust store")
-            .with_succession_chain(&[]);
+    let store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .expect("trust store")
+    .with_succession_chain(&[]);
     Arc::make_mut(&mut state.engine).trust_store = store;
     format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     )
 }
 
@@ -476,7 +482,7 @@ pub fn add_operator_role_signer(
 /// request to the node whose principal id is `audience`, signed now with a
 /// fresh nonce, exactly as a client signs them.
 pub fn signed_request_headers(
-    key: &lillux::crypto::SigningKey,
+    key: &lillux::crypto::Ed25519SigningKey,
     audience: &str,
     method: &str,
     path_and_query: &str,
@@ -497,20 +503,20 @@ pub fn signed_request_headers(
         &nonce,
         audience,
     );
-    let signature = lillux::crypto::Signer::sign(key, content_hash.as_bytes());
+    let signature = key.sign(content_hash.as_bytes());
     vec![
         (
             "x-ryeos-key-id".to_owned(),
             format!(
                 "fp:{}",
-                lillux::signature::compute_fingerprint(&key.verifying_key())
+                lillux::signature::compute_fingerprint(&key.public_key())
             ),
         ),
         ("x-ryeos-timestamp".to_owned(), timestamp),
         ("x-ryeos-nonce".to_owned(), nonce),
         (
             "x-ryeos-signature".to_owned(),
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ),
     ]
 }
@@ -521,7 +527,7 @@ pub fn signed_request_headers(
 /// request, and `forwarder` is the remote node's key.
 pub fn forwarding_proof_headers(
     primary: &[(String, String)],
-    forwarder: &lillux::crypto::SigningKey,
+    forwarder: &lillux::crypto::Ed25519SigningKey,
     site_id: &str,
     audience: &str,
     method: &str,
@@ -538,7 +544,7 @@ pub fn forwarding_proof_headers(
     };
     let forwarding_key_id = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&forwarder.verifying_key())
+        lillux::signature::compute_fingerprint(&forwarder.public_key())
     );
     let content_hash = crate::auth::forwarding_request_content_hash(
         method,
@@ -552,13 +558,13 @@ pub fn forwarding_proof_headers(
         &forwarding_key_id,
         site_id,
     );
-    let signature = lillux::crypto::Signer::sign(forwarder, content_hash.as_bytes());
+    let signature = forwarder.sign(content_hash.as_bytes());
     vec![
         ("x-ryeos-forwarding-key-id".to_owned(), forwarding_key_id),
         ("x-ryeos-forwarding-site-id".to_owned(), site_id.to_owned()),
         (
             "x-ryeos-forwarding-signature".to_owned(),
-            base64::engine::general_purpose::STANDARD.encode(signature.to_bytes()),
+            base64::engine::general_purpose::STANDARD.encode(signature.as_bytes()),
         ),
     ]
 }
@@ -580,7 +586,7 @@ pub fn operator_passes_on(state: &AppState) -> ryeos_node_runtime::identity::Iss
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
-        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(operator.verifying_key().raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::direct_any(
             identity.clone(),
             "operator",

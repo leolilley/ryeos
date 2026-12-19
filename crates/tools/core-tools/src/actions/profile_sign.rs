@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use lillux::crypto::SigningKey;
+use lillux::crypto::Ed25519SigningKey;
 use lillux::signature::{compute_fingerprint, strip_signature_lines};
 use ryeos_node_runtime::node_policy::NodePolicyTable;
 use ryeos_node_runtime::node_policy::generation::NodeInitProfile;
@@ -33,7 +33,7 @@ pub struct ProfileSignReport {
 }
 
 /// Sign the init profile at `profile` in place with `signing_key`.
-pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileSignReport> {
+pub fn profile_sign(profile: &Path, signing_key: &Ed25519SigningKey) -> Result<ProfileSignReport> {
     let bytes = lillux::read_regular_file_bounded_no_follow(profile, PROFILE_MAX_BYTES)
         .with_context(|| format!("read init profile {}", profile.display()))?;
     let raw = String::from_utf8(bytes)
@@ -43,7 +43,7 @@ pub fn profile_sign(profile: &Path, signing_key: &SigningKey) -> Result<ProfileS
     let parsed: NodeInitProfile = serde_yaml::from_str(&body)
         .with_context(|| format!("parse init profile {}", profile.display()))?;
     parsed.validate(&NodePolicyTable::new(), profile)?;
-    let signer_fingerprint = compute_fingerprint(&signing_key.verifying_key());
+    let signer_fingerprint = compute_fingerprint(&signing_key.public_key());
     let signed =
         lillux::signature::try_sign_content_with_options(&body, signing_key, "#", None, false)?;
     // Ed25519 is deterministic and the signature covers the body hash only, so
@@ -82,18 +82,18 @@ mod tests {
     use ryeos_engine::contracts::SignatureEnvelope;
     use ryeos_engine::trust::{SignerContext, SignerScope, TrustStore, TrustedSignerEntry};
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> Ed25519SigningKey {
+        Ed25519SigningKey::from_seed(&[seed; 32])
     }
 
-    fn store_for(key: &SigningKey) -> TrustStore {
+    fn store_for(key: &Ed25519SigningKey) -> TrustStore {
         use base64::Engine as _;
-        let vk = key.verifying_key();
+        let vk = key.public_key();
         TrustStore::from_signer_entries(&[TrustedSignerEntry {
             fingerprint: compute_fingerprint(&vk),
             public_key: format!(
                 "ed25519:{}",
-                base64::engine::general_purpose::STANDARD.encode(vk.as_bytes())
+                base64::engine::general_purpose::STANDARD.encode(vk.raw_bytes())
             ),
             label: "test".into(),
             scope: SignerScope::publisher_default(),
@@ -145,7 +145,7 @@ mod tests {
         assert!(report.changed);
         assert_eq!(
             report.signer_fingerprint,
-            compute_fingerprint(&signer.verifying_key())
+            compute_fingerprint(&signer.public_key())
         );
         let signed = std::fs::read_to_string(&path).unwrap();
         assert!(verify(&signed, &store_for(&signer)));

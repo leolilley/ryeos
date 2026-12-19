@@ -1495,15 +1495,15 @@ async fn a_seat_with_no_stamp_is_not_found() {
 /// is refused with its typed 403.
 #[tokio::test]
 async fn a_retired_key_with_no_successor_is_refused_typed() {
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::trust::{SignerRecord, SignerRole, SignerScope, SignerSpace, SignerStatus};
 
     install_composition();
     let (_dir, _owner, mut state) = build_test_state();
-    let key = SigningKey::from_bytes(&[131u8; 32]);
+    let key = Ed25519SigningKey::from_seed(&[131u8; 32]);
     let key_fp = format!(
         "fp:{}",
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+        lillux::signature::compute_fingerprint(&key.public_key())
     );
     let fixture = session_with_presentations_as(&state, 1, Some(&key_fp));
     let seat = live_seat(&state, &fixture, 0, "S-retired", 'c');
@@ -1511,7 +1511,7 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     // The key retires after its seat opened, with no successor named.
     let mut records: Vec<_> = state.engine.trust_store.records().cloned().collect();
     let mut record = SignerRecord::new(
-        &key.verifying_key(),
+        &key.public_key(),
         "retired-seat-key",
         SignerRole::Operator,
         SignerScope {
@@ -1523,10 +1523,12 @@ async fn a_retired_key_with_no_successor_is_refused_typed() {
     );
     record.event = "e".repeat(64);
     records.push(record);
-    Arc::make_mut(&mut state.engine).trust_store =
-        ryeos_engine::trust::TrustStore::from_registry(*state.identity.verifying_key(), records)
-            .unwrap()
-            .with_succession_chain(&[]);
+    Arc::make_mut(&mut state.engine).trust_store = ryeos_engine::trust::TrustStore::from_registry(
+        state.identity.verifying_key().clone(),
+        records,
+    )
+    .unwrap()
+    .with_succession_chain(&[]);
     let state = Arc::new(state);
     let retired = current(&state, &fixture).await;
     match retired

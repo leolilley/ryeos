@@ -7,13 +7,13 @@ use crate::state::AppState;
 /// directly at scope any. Returns its fingerprint.
 pub fn register_granted_key(state: &AppState, seed: u8, scopes: &[String]) -> String {
     use base64::Engine as _;
-    let key = lillux::crypto::SigningKey::from_bytes(&[seed; 32]);
-    let verifying_key = key.verifying_key();
+    let key = lillux::crypto::Ed25519SigningKey::from_seed(&[seed; 32]);
+    let verifying_key = key.public_key();
     let fingerprint = lillux::signature::compute_fingerprint(&verifying_key);
     ryeos_node_runtime::identity::write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         &fingerprint,
-        &base64::engine::general_purpose::STANDARD.encode(verifying_key.as_bytes()),
+        &base64::engine::general_purpose::STANDARD.encode(verifying_key.raw_bytes()),
         &ryeos_node_runtime::identity::GrantContent::for_tests("test-key", scopes),
         "2026-01-01T00:00:00Z",
         &ryeos_node_runtime::identity::GrantTerms::for_tests(),

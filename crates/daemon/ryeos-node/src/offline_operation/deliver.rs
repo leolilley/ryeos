@@ -461,7 +461,7 @@ pub fn status_report(app_root: &Path, node: &NodeIdentity) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
-    use lillux::crypto::SigningKey;
+    use lillux::crypto::Ed25519SigningKey;
     use ryeos_engine::roots::RuntimeRoot;
     use ryeos_node_runtime::identity::{WildcardPolicy, reconcile_authorized_key_toml_scopes};
 
@@ -477,7 +477,7 @@ mod tests {
     struct Fixture {
         root: tempfile::TempDir,
         node: NodeIdentity,
-        operator: SigningKey,
+        operator: Ed25519SigningKey,
     }
 
     fn fixture() -> Fixture {
@@ -499,11 +499,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         crate::init::genesis::write_genesis_grant(
             &directory,
-            &operator.verifying_key(),
+            &operator.public_key(),
             &crate::init::genesis::first_holder_content(
                 &ryeos_node_runtime::operator_identity::test_support::holder_identity(
                     root.path(),
-                    &operator.verifying_key(),
+                    &operator.public_key(),
                 ),
                 "full",
                 None,
@@ -522,8 +522,8 @@ mod tests {
         }
     }
 
-    fn fingerprint(key: &SigningKey) -> String {
-        lillux::signature::compute_fingerprint(&key.verifying_key())
+    fn fingerprint(key: &Ed25519SigningKey) -> String {
+        lillux::signature::compute_fingerprint(&key.public_key())
     }
 
     fn stamp(offset_secs: i64) -> String {
@@ -577,10 +577,15 @@ mod tests {
             )
         }
 
-        fn grant(&self, key: &SigningKey, scopes: &[&str], wildcard: WildcardPolicy) -> String {
+        fn grant(
+            &self,
+            key: &Ed25519SigningKey,
+            scopes: &[&str],
+            wildcard: WildcardPolicy,
+        ) -> String {
             let fp = fingerprint(key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(self.path());
             reconcile_authorized_key_toml_scopes(
@@ -736,7 +741,7 @@ mod tests {
             let key = lillux::crypto::generate_signing_key();
             let fp = fingerprint(&key);
             let encoded =
-                base64::engine::general_purpose::STANDARD.encode(key.verifying_key().as_bytes());
+                base64::engine::general_purpose::STANDARD.encode(key.public_key().raw_bytes());
             let scopes: Vec<String> = scopes.iter().map(|s| (*s).to_owned()).collect();
             let directory = authorized_keys_dir(fx.path());
             let error = reconcile_authorized_key_toml_scopes(
