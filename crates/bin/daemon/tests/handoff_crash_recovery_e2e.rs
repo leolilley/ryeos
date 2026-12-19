@@ -7957,7 +7957,7 @@ fn portable_worker_script_that_authors_a_candidate() -> Result<Vec<u8>> {
 /// evaluator that accepts exactly a candidate that differs from its base and
 /// holds the worker's file.
 #[cfg(feature = "crash-qualification-test-support")]
-fn plant_publication_project(project: &Path, signer: &SigningKey) -> Result<()> {
+fn plant_publication_project(project: &Path, signer: &Ed25519SigningKey) -> Result<()> {
     std::fs::create_dir_all(project.join(".ai/tools/test/publication"))?;
     std::fs::write(
         project.join(".ai/manifest.yaml"),
