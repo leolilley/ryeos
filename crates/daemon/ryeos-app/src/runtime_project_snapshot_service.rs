@@ -232,9 +232,6 @@ impl RuntimeProjectSnapshotService {
                 let created = create(&ctx, params.message, params.allow_empty);
                 // The caller may have stopped waiting; its answer then goes
                 // nowhere, so a failed write is recorded here.
-                if let Ok(value) = &created {
-                    tracing::warn!(thread_id = %request.thread_id, result = %value, "TEMP snapshot write finished");
-                }
                 if let Err(error) = &created {
                     tracing::warn!(
                         thread_id = %request.thread_id,

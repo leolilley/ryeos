@@ -100,6 +100,11 @@ async fn a_snapshot_that_outlasts_its_run_is_named_in_the_outcome_and_lands_in_t
     .await
     .expect("start rig");
     plant_snapshot_directive(&rig);
+    std::fs::write(
+        rig.project.path().join(".ryeos/manifest.yaml"),
+        "name: slow-snapshot\n",
+    )
+    .expect("manifest");
     let id = launch_on_with(&rig, json!({"run_timeout": 45}))
         .await
         .expect("launch");
