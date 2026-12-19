@@ -233,34 +233,35 @@ pub(crate) fn receiver_custody(
         }
         return Ok(None);
     };
-    if stated == KeyCustody::Unknown {
-        return Err(HandlerError::BadRequest(
-            "custody names a value this node does not know".to_owned(),
-        ));
-    }
-    let known = key_custody(
+    let node_fingerprint = state.identity.fingerprint();
+    match ryeos_node_runtime::condition::judge_stated_custody(
         &state.config.app_root,
-        state.identity.fingerprint(),
+        node_fingerprint,
         &state.engine.trust_store,
         receiver,
-        None,
-    );
-    if let Some((known, proof)) = known
-        && known != stated
-    {
-        return Err(HandlerError::Structured {
-            code: "grant_custody_conflict".to_owned(),
-            status: 409,
-            body: serde_json::json!({
-                "error": format!(
-                    "the receiving key fp:{receiver} is stated as {} but is already {} ({})",
-                    custody_text(stated),
-                    custody_text(known),
-                    proof.label()
-                ),
-                "error_code": "grant_custody_conflict",
-            }),
-        });
+        Some(stated),
+    ) {
+        Ok(_) => {}
+        Err(ryeos_node_runtime::condition::CustodyRefusal::Unknown) => {
+            return Err(HandlerError::BadRequest(
+                "custody names a value this node does not know".to_owned(),
+            ));
+        }
+        Err(ryeos_node_runtime::condition::CustodyRefusal::Conflict { known, proof }) => {
+            return Err(HandlerError::Structured {
+                code: "grant_custody_conflict".to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "error": format!(
+                        "the receiving key fp:{receiver} is stated as {} but is already {} ({})",
+                        custody_text(stated),
+                        custody_text(known),
+                        proof.label()
+                    ),
+                    "error_code": "grant_custody_conflict",
+                }),
+            });
+        }
     }
     Ok(Some(stated))
 }

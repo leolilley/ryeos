@@ -659,47 +659,40 @@ fn rotated_issuance(
     new_fingerprint: &str,
     stated: Option<ryeos_engine::trust::KeyCustody>,
 ) -> Result<ryeos_node_runtime::identity::Issuance> {
-    use ryeos_node_runtime::condition::{CustodyProof, KeyCustody};
+    use ryeos_node_runtime::condition::{CustodyRefusal, judge_stated_custody};
     let mut issued = old.clone();
     if old.custody.is_some() {
         let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
             .context("load the node's trust to find the new operator key's custody")?;
         let node_fingerprint = ryeos_engine::trust::compute_fingerprint(&node_key.public_key());
-        // The rule a grant moving to a new key follows everywhere: what the
-        // node finds or a pinned record states stands, and the holder's
-        // statement counts where it does not contradict them. A statement
-        // never says a key file is on this node's volume.
-        let found = ryeos_node_runtime::condition::key_custody(
+        // The one rule a grant moving to a new key follows, live pass-on's.
+        let custody = judge_stated_custody(
             app_root,
             &node_fingerprint,
             &trust,
             new_fingerprint,
-            stated.filter(|custody| *custody != KeyCustody::NodeVolumeFile),
-        );
-        let custody = match (found, stated) {
-            (Some((custody, CustodyProof::Conflicting { .. })), _)
-            | (Some((custody @ KeyCustody::Unknown, _)), _) => {
-                anyhow::bail!(
-                    "rotation_custody_conflict: the new key {new_fingerprint} is stated as held \
-                     differently from what the node's records say ({custody:?})"
-                )
-            }
-            (Some((custody, proof)), Some(stated))
-                if custody != stated && !matches!(proof, CustodyProof::FoundByNode) =>
-            {
-                anyhow::bail!(
-                    "rotation_custody_conflict: the statement says the new key \
-                     {new_fingerprint} is held as {stated:?} but the node's records say {custody:?}"
-                )
-            }
-            (Some((custody, _)), _) => custody,
-            (None, _) => anyhow::bail!(
-                "rotation_custody_unknown: the retiring grant states where its key is held, and \
-                 where the new key {new_fingerprint} is held is neither found by the node, nor \
-                 stated by a pinned record, nor stated in the succession statement \
-                 (`--custody`)"
+            stated,
+        )
+        .map_err(|refusal| match refusal {
+            CustodyRefusal::Unknown => anyhow::anyhow!(
+                "rotation_custody_conflict: the custody stated for the new key \
+                     {new_fingerprint} is not one this node knows, or its records for the key \
+                     disagree"
             ),
-        };
+            CustodyRefusal::Conflict { known, proof } => anyhow::anyhow!(
+                "rotation_custody_conflict: the new key {new_fingerprint} is stated as \
+                     {stated:?} but is already {known:?} ({})",
+                proof.label()
+            ),
+        })?
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "rotation_custody_unknown: the retiring grant states where its key is held, \
+                     and where the new key {new_fingerprint} is held is neither found by the \
+                     node, nor stated by a pinned record, nor stated in the succession \
+                     statement (`--custody`)"
+            )
+        })?;
         issued.custody = Some(custody);
     }
     Ok(issued)
@@ -1276,16 +1269,31 @@ mod tests {
             error.to_string().contains("rotation_custody_unknown"),
             "{error:#}"
         );
-        // A statement that the key file is on this node's volume is never
-        // met by a statement.
-        let error = issue(Some(KeyCustody::NodeVolumeFile)).unwrap_err();
-        assert!(
-            error.to_string().contains("rotation_custody_unknown"),
-            "{error:#}"
-        );
         // A key held on its holder's device is taken as stated.
         let issued = issue(Some(KeyCustody::File)).unwrap();
         assert_eq!(issued.custody, Some(KeyCustody::File));
+        // A key the node finds on its own volume is that, whatever is
+        // stated: a statement that differs is a conflict, the same answer
+        // live pass-on gives.
+        let on_volume = node.with_operator();
+        assert_eq!(
+            rotated_issuance(node.path(), &node.key, &old, &on_volume, None)
+                .unwrap()
+                .custody,
+            Some(KeyCustody::NodeVolumeFile)
+        );
+        let error = rotated_issuance(
+            node.path(),
+            &node.key,
+            &old,
+            &on_volume,
+            Some(KeyCustody::File),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("rotation_custody_conflict"),
+            "{error:#}"
+        );
         // A grant that states no custody needs none.
         let plain = ryeos_node_runtime::identity::Issuance::genesis(
             ryeos_node_runtime::grant_body::test_identity(),
