@@ -24,6 +24,22 @@ use ryeos_app::service_registry::ServiceDescriptor;
 use ryeos_app::standalone_audit;
 use ryeos_app::state::AppState;
 
+use crate::dispatch_error::DispatchError;
+
+/// A service called in a mode it is not available in: the caller is told which
+/// mode serves it. Travels through `anyhow` and is recovered as a typed error by
+/// the dispatch layer.
+fn service_availability_refusal(code: &str, message: String) -> anyhow::Error {
+    DispatchError::LaunchPreparationFailed {
+        code: code.to_owned(),
+        message,
+        classification: "caller".to_owned(),
+        binding: None,
+        details: Box::default(),
+    }
+    .into()
+}
+
 /// Execution mode — determines which checks and audit path to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionMode {
@@ -1078,13 +1094,19 @@ pub async fn execute_service_verified(
         .map_err(|e| anyhow::anyhow!("{e:#}"))?;
     match (mode, avail) {
         (ExecutionMode::Standalone, ServiceAvailability::DaemonOnly) => {
-            bail!("{service_ref} is DaemonOnly; start the daemon and call /execute");
+            return Err(service_availability_refusal(
+                "service_requires_daemon",
+                format!("{service_ref} is DaemonOnly; start the daemon and call /execute"),
+            ));
         }
         (ExecutionMode::Live, ServiceAvailability::StoppedNodeOnly) => {
-            bail!(
-                "{service_ref} requires stopped-node authority; engine reload is unavailable; \
-                 run `ryeosd run-service {service_ref}` while daemon is stopped"
-            );
+            return Err(service_availability_refusal(
+                "service_requires_stopped_node",
+                format!(
+                    "{service_ref} requires stopped-node authority; engine reload is unavailable; \
+                     run `ryeosd run-service {service_ref}` while daemon is stopped"
+                ),
+            ));
         }
         _ => {}
     }
