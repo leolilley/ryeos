@@ -15,9 +15,11 @@ use crate::node_policy::{ErasedNodePolicy, NodePolicyContext, NodePolicySection,
 
 pub const SECTION_NAME: &str = "external_content";
 
-/// Schema of the section. Version 3 adds the managed activations a node
-/// takes only offline; a version 2 body has no reader.
-pub const EXTERNAL_CONTENT_POLICY_SCHEMA: u32 = 3;
+/// Schema of the section. Version 4 adds the required `content_tier` limits
+/// (the size bounds of the ordinary CAS-content tier); version 3 added the
+/// managed activations a node takes only offline. An earlier body has no
+/// reader.
+pub const EXTERNAL_CONTENT_POLICY_SCHEMA: u32 = 4;
 
 /// The stable code of an online activation of a ref the node takes only
 /// offline.
@@ -40,7 +42,45 @@ pub struct ExternalContentImportPolicyRecord {
     #[serde(default)]
     pub declared_roots: BTreeMap<String, ExternalContentImportRootDeclaration>,
     pub limits: ExternalContentImportLimits,
+    /// The ordinary CAS-content tier's own size bounds. The import and
+    /// large-content tier keep `limits`; this tier enforces these figures.
+    pub content_tier: ContentTierLimits,
     pub managed_activation: ManagedExternalContentPolicy,
+}
+
+/// The size bounds of the ordinary CAS-content tier, declared by the node.
+/// Zero is a valid figure and admits nothing of that kind. A figure above the
+/// large-content format's own bound is refused when the policy loads.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ContentTierLimits {
+    pub max_entries: usize,
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+    pub max_manifest_bytes: usize,
+}
+
+impl ContentTierLimits {
+    /// Refuse a figure the large-content format cannot hold; these are the
+    /// format's upper limits, not defaults.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if self.max_entries > ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES {
+            bail!("content_tier max_entries is above the format's bound");
+        }
+        if self.max_file_bytes > ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES {
+            bail!("content_tier max_file_bytes is above the format's bound");
+        }
+        if self.max_total_bytes > ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES {
+            bail!("content_tier max_total_bytes is above the format's bound");
+        }
+        if self.max_manifest_bytes > ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES {
+            bail!("content_tier max_manifest_bytes is above the format's bound");
+        }
+        if self.max_file_bytes > self.max_total_bytes {
+            bail!("content_tier max_file_bytes is above its max_total_bytes");
+        }
+        Ok(())
+    }
 }
 
 /// An import root named by path before its filesystem identity is measured.
@@ -207,6 +247,7 @@ impl ExternalContentImportPolicyRecord {
             declaration.validate(name)?;
         }
         self.limits.validate()?;
+        self.content_tier.validate()?;
         self.managed_activation.validate()?;
         Ok(())
     }
@@ -521,6 +562,12 @@ mod tests {
                 store_budget_bytes: 2048,
                 minimum_free_bytes: 1024,
             },
+            content_tier: ContentTierLimits {
+                max_entries: 8,
+                max_file_bytes: 1024,
+                max_total_bytes: 1024,
+                max_manifest_bytes: 4096,
+            },
             managed_activation: ManagedExternalContentPolicy {
                 enabled: false,
                 limits: None,
@@ -543,6 +590,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": false, "limits": null}
         });
@@ -579,6 +632,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": true, "limits": limits}
         })
@@ -678,7 +737,7 @@ mod tests {
 
     fn declared_body(declared: serde_json::Value) -> Value {
         serde_json::json!({
-            "schema": 3,
+            "schema": 4,
             "roots": {},
             "declared_roots": declared,
             "limits": {
@@ -688,6 +747,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": false, "limits": null}
         })
@@ -832,5 +897,62 @@ mod tests {
         body["schema"] = serde_json::json!(1);
         let record: ExternalContentImportPolicyRecord = serde_json::from_value(body).unwrap();
         assert!(record.validate().is_err());
+    }
+
+    fn current_record() -> Value {
+        let mut body = held_record(EXTERNAL_CONTENT_POLICY_SCHEMA, Some(serde_json::json!([])));
+        body["managed_activation"] = serde_json::json!({"enabled": false, "limits": null});
+        body
+    }
+
+    #[test]
+    fn a_policy_that_omits_a_content_tier_field_is_refused_one_test_per_field() {
+        parse_held(current_record()).expect("the complete record parses");
+        for field in [
+            "max_entries",
+            "max_file_bytes",
+            "max_total_bytes",
+            "max_manifest_bytes",
+        ] {
+            let mut body = current_record();
+            body["content_tier"].as_object_mut().unwrap().remove(field);
+            assert!(parse_held(body).is_err(), "omitting {field} must refuse");
+        }
+        let mut body = current_record();
+        body.as_object_mut().unwrap().remove("content_tier");
+        assert!(parse_held(body).is_err(), "omitting the table must refuse");
+    }
+
+    #[test]
+    fn a_content_tier_figure_of_zero_is_valid_and_one_above_the_format_is_refused() {
+        let mut body = current_record();
+        body["content_tier"]["max_entries"] = serde_json::json!(0);
+        let record = parse_held(body).expect("zero is a figure that admits nothing");
+        assert_eq!(record.content_tier.max_entries, 0);
+        for (field, above) in [
+            (
+                "max_entries",
+                serde_json::json!(ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES + 1),
+            ),
+            (
+                "max_file_bytes",
+                serde_json::json!(ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES + 1),
+            ),
+            (
+                "max_total_bytes",
+                serde_json::json!(ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES + 1),
+            ),
+            (
+                "max_manifest_bytes",
+                serde_json::json!(ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES + 1),
+            ),
+        ] {
+            let mut body = current_record();
+            body["content_tier"][field] = above;
+            assert!(
+                parse_held(body).is_err(),
+                "{field} above the format must refuse"
+            );
+        }
     }
 }
