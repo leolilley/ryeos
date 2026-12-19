@@ -60,6 +60,18 @@ impl Ed25519SigningKey {
         Ok(zeroize::Zeroizing::new(pem.to_string()))
     }
 
+    /// The PKCS#8 DER bytes, for a library that loads a key in that form (the
+    /// loopback TLS provider) or a child process handed the key: the same
+    /// secret as the PEM, zeroed on drop.
+    pub fn to_pkcs8_der(&self) -> anyhow::Result<zeroize::Zeroizing<Vec<u8>>> {
+        use ed25519_dalek::pkcs8::EncodePrivateKey as _;
+        let der = self
+            .0
+            .to_pkcs8_der()
+            .map_err(|error| anyhow::anyhow!("failed to serialize signing key: {error}"))?;
+        Ok(zeroize::Zeroizing::new(der.as_bytes().to_vec()))
+    }
+
     /// A key from PKCS#8 PEM text.
     pub fn from_pkcs8_pem(pem: &str) -> anyhow::Result<Self> {
         use ed25519_dalek::pkcs8::DecodePrivateKey as _;

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T12:33:23Z:3217753b7b5cc535db9ba7282adaf00cb0592877e80829b54c8089c7604a51c7:bAejgoXxa+u+NJpokhQLmdNuW2jTwHvCvb/vYhHcgpOf9nsU6zV0QTN/1AfGDFEsNCyE7gEPMtOQ6TW37foBCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:3217753b7b5cc535db9ba7282adaf00cb0592877e80829b54c8089c7604a51c7:ed25519.ynwNp3vO4E3YJ6CixKTB3WBGzg3Kkn349nNVRuhFvtebb9sbWle8hOUtA3yDz62nfN4rlrAueSVBG4Qq7a0oDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "remote-development-and-qualification"

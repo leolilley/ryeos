@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:02Z:defe36b9817530169627fb6d7b830b896c83a1699dd14466c9688c87e94dd815:nGklENN3JBX8UbOv17ztJ7uOpke3bfh9+yrTaJd+1ybTUIbggVuZD/BqFCesJGatc+sD4YKwhuS15dhFeO8+BA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:43Z:defe36b9817530169627fb6d7b830b896c83a1699dd14466c9688c87e94dd815:ed25519.xmvlTjj9ZdC7YEmNn2a9k6ghSSD/Nz7oZjis8kx1WLGiAtCB2mkMUsgWHSn+hLg4Vd+7/a9mTDZZfcx5dKzaDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: endorsements.revoke
 owner:

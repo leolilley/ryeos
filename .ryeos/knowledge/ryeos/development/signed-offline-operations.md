@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T01:19:33Z:bd41cce02acd87f0382c091d253fb390396c237af791cd14644cd887f48f77bb:CAwtcu5QNDa2kEhH832y13ocax9XcwdwAo7KtIXDtcIBVeIangr10lC69z5Ipk+h9kI3lwNcUsGbUa+geXAWBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:12Z:bd41cce02acd87f0382c091d253fb390396c237af791cd14644cd887f48f77bb:ed25519.EIm2P5SM9NPc4+3Qski8vCDkNQOGOAZwR/aJ1uyu6yUIZ0LrKsWly8v17xk8QKKgmeRrgxadUmqWTZfYdCHYBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "signed-offline-operations"

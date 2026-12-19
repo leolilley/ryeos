@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T18:41:34Z:96ea9e81dc93ddfa36232ae66324439b8152044b68e11115fc4810116451ca8f:H0Dk09Kmuf4hynjRrmVtHuj67+x+ZqMRQyF37ZpOaQC1BDeizc429ZdY/QRhJWLVUq3699T/iShIUwu6fK/9Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:96ea9e81dc93ddfa36232ae66324439b8152044b68e11115fc4810116451ca8f:ed25519.sRM1wu2Q+v5nVV798RtYA7pdAweDG2TVbbcuobUaDGkZTVIS+RV48XQDr9H5mRAeJAS2fEIA++s0u/G2mJeiAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/config/get"]
 name: ryeos-ui/config/get

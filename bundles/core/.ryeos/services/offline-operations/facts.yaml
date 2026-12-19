@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:04Z:e358f09cc42da6d00d87092017af477df2ce95d5f07c7b77104dcb10efe61d82:7ElAmCKbwuGGSkmsnKgF4zCPB7JISyVu1rT2z4YBCg+YClwbByXRU4S72hZexJ4kD8JEapCYkTUTOl0vwBXfBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:47Z:e358f09cc42da6d00d87092017af477df2ce95d5f07c7b77104dcb10efe61d82:ed25519.jqsCq8c8e09O1Lb+WWxrKmLVp7HrwHzR/8FzArFRnEwwNJW673QgsDlcfgJPkZV2G4P/ee2Ze/hB46JzDCz1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: offline-operations.facts
 owner:

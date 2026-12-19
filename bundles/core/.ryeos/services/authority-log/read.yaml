@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T09:39:52Z:2037b97f0c6ffad67430686a372381f1749f74867e5dbeb5fe4f9d4624912cf8:wyl8EERl8l8F9ws40d90Vnyjvv9EE0+mNunxs08fDWoH34v+8Xe/6rI1uAr+N+l67N950JhEmWBO5+edjx/ICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:42Z:2037b97f0c6ffad67430686a372381f1749f74867e5dbeb5fe4f9d4624912cf8:ed25519.7/ypbNho3DAwxJ8kx/pmoIjJPdwJueuGzJzo/GJVVjiOvxMLboAHxIxGc+EZJRTln8+i25Ik96xd0uqopCOACQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: authority-log.read
 owner:

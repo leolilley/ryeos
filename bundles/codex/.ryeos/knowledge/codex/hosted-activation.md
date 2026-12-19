@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T06:39:28Z:33a81d6a6a6ae97a7b215a3939c98fe8e0e81d14fb5ea8ba5a36453b5a0a9e58:P7BrMb53TqA50jphW76dk6fdL1pYqa8KvW9DLByUpLg/MQyp4vewuVYu62/ywndqjQBU7Zt/PInGQq2JGTIqBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T12:05:58Z:33a81d6a6a6ae97a7b215a3939c98fe8e0e81d14fb5ea8ba5a36453b5a0a9e58:ed25519.mOOA5KU0eXiRHaOIbZQ4KOBV4fLqB5P95Hl0En2kxyp2iPHts6HWJnpVL+3RfyVyGuorbOzRNwGwTffX3n44Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: codex
 tags: [codex, hosted-execution, structured-session, credentials, acceptance]

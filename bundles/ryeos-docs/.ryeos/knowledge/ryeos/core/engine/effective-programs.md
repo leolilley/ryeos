@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:34:31Z:0279a5e184f6084bae7a86446268476e2852f00e5ab1b0ec52407ae2d5e6b3d8:TH15vANRC39dLse6mHmXum5Y6gpWWLNBZls8hg+VdmoqD7VPJm8GuzAS6k2Qs0EQDncySwT1osFNq5tPNw1FBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:0279a5e184f6084bae7a86446268476e2852f00e5ab1b0ec52407ae2d5e6b3d8:ed25519.sWsBxfy9Uw6fJzuVwWqgR/I1EIPOUa6W49bKD2w5KAIstoHSdIunIYF2UFIyqC2+iUrm6sNX1Tm6Ig9TRlFNBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/engine
 tags: [engine, composition, identity, hooks, recovery, field]

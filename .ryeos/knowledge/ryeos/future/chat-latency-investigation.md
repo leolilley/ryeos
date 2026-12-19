@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-11T22:09:01Z:2ab426b2de2ff91b890f6f4741c525942ae6e4beed1b1adbe3ec2284d21af301:E1EXJLM1vPtvrw5Z/X9ljfNEa3/bvsnaosorq9VrzuKhSegeZii3h0IPTOXBJczPQkrCY0z9Lhm76Qcdhy3OCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:2ab426b2de2ff91b890f6f4741c525942ae6e4beed1b1adbe3ec2284d21af301:ed25519.dxdbr4T3fks5tfTMUokH3a/LoUXgf5C49PQMe0C/N37xPT6CUj9cofr5gFMiXy8SYkbAG+LKtPn4WfS/6UdKDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: chat-latency-investigation

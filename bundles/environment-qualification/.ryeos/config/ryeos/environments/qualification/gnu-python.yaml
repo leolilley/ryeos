@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-22T23:38:20Z:a7c081c3008f9baa41e034fdcc8e04fe33577f72ca9a4ccc479258951035fdae:b5UmpKwDkPVuP1euuI9lOhWAUoQxiGw9AclQZbEe50l8Ff1ZwAHh7yXSlUBrbvnFhEfS3/5YDsfkbidXTvDyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:a7c081c3008f9baa41e034fdcc8e04fe33577f72ca9a4ccc479258951035fdae:ed25519.9tF9R46nOeyCgVu7jlraRSVwqAwJOaHOSGgzc0YbVMBAc4lk92mww9grwVNTBof6QrYGVU6ZrNs+wIZxhEBdAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/environments/qualification
 version: "1.0.0"
 description: Independent policy for the selected GNU CPython runtime

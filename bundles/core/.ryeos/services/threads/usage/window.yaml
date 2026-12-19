@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:22948f11919da5fdc96ac7210504b033c0df20cf1f6fb448f9f13b7dc55aeaca:ev3Ki6qOL6Edn4pUxX9OMd+naTQfySulIlEA7dpNhk4X6FuHdcvHLhji7oFscCl1Cte21lsqCBC2rlEoRwvPAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:50Z:22948f11919da5fdc96ac7210504b033c0df20cf1f6fb448f9f13b7dc55aeaca:ed25519.AKZUZWjsyljqgFilh1GxU1otqcol3vJ/JxTtSI6O3lyXE/s5OnqtaHiQplDlZKKQVwOGQ/iI8LWA3Dmn3z1kCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.usage.window
 owner:

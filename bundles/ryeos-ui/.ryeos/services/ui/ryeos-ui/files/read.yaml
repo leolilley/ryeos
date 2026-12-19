@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T06:01:08Z:61752356be6125c204ac8f713517fdc5098d1cd0fd71daa6118cd829c283e1f6:Csa7AblG+yiyX9V0o6rJHShZ4SZqOEC6zITxRbtoFfPxaat0JTlupO5R1jQbz5flANMf39xD37qg6jw+ByxkAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:07Z:61752356be6125c204ac8f713517fdc5098d1cd0fd71daa6118cd829c283e1f6:ed25519.aXzhA+wcGw1ExLQGjKmHPzINnkL34M2UC9ZRFfHvuXGzQ6bCl9vdEtoFXSo3p2/WIoqsHcWvHzY8iEu7O/8ICg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/files/read"]
 name: ryeos-ui/files/read
