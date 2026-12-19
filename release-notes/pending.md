@@ -429,6 +429,8 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 
 `project/status`, `project/snapshot-status`, `project/apply-snapshot`, `revisions/get` and `revisions/list` are judged at the identity that registered the checkout their `project_path` names: a key holding the capability at scope own reaches its own identity's checkouts (from any of its keys), another identity's checkout answers as one that does not exist, and scope any reaches every checkout. A live project path is admitted beyond the caller's own registered checkouts only for a call admitted at scope any, which replaces the operator check. `objects/get-any` and `objects/stage-chunk` need their capability at scope any (`scope_any_required`) in place of the operator. `objects/get` reads a thread or placement record under a root when the caller owns it or holds the capability at scope any. `revisions/get` reads an unverified revision only for a scope-any holder of the include-unverified capability, and `project/apply-published` judges the live-write capability at the caller's own checkout.
 
+`project/snapshot-status` no longer asks for the configured local operator: the gate's judgement at the checkout's owner is the whole check. Binding inventory, project binding inventory, rebind, retained-binding import and explicit product composition need their capability at scope any (`scope_any_required`) in place of the configured or admitted operator; a rebind still names only a prior binding the calling key authorized.
+
 Operator steps:
 - None: grants keep their names; a key that relied on being the operator for these reads needs the capabilities at scope any.
 

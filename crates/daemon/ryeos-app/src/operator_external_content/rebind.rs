@@ -273,7 +273,7 @@ pub fn inventory(
     request: &BindingsRequest,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<BindingsResponse> {
-    crate::operator_authority::require_local_configured_operator(state, context)?;
+    super::require_every_owner(context)?;
     request.validate()?;
     let consumer_ref = request
         .consumer_ref
@@ -388,7 +388,7 @@ pub fn project_inventory(
     context: &HandlerContext,
     request: &BindingsRequest,
 ) -> anyhow::Result<ProjectBindingsResponse> {
-    crate::operator_authority::require_local_configured_operator(state, context)?;
+    super::require_every_owner(context)?;
     request.validate()?;
     if request.consumer_kind != BindConsumerKind::ProjectProduct {
         bail!("a project inventory lists project-product bindings only");
@@ -449,7 +449,7 @@ pub fn prior_binding(
     context: &HandlerContext,
     request: &RebindRequest,
 ) -> anyhow::Result<PriorBinding> {
-    let operator = crate::operator_authority::require_local_configured_operator(state, context)?;
+    let operator = super::require_every_owner(context)?;
     request.validate()?;
     let closure_policy = state.node_policy.require::<NodeObjectClosurePolicy>()?;
     let authority = state.state_store.pinned_state_authority()?;
@@ -523,7 +523,7 @@ pub async fn rebind(
     prior: PriorBinding,
     resolution: &ryeos_engine::resolution::ResolutionOutput,
 ) -> anyhow::Result<RebindResponse> {
-    crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    super::require_every_owner(&context)?;
     request.validate()?;
     let consumer_ref = prior.consumer_ref().to_owned();
     if resolution.root.resolved_ref != consumer_ref {

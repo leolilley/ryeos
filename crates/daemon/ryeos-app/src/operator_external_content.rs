@@ -22,7 +22,7 @@ use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosure
 /// every owner's content, so the gate must have admitted every capability
 /// the service required at scope any. A browser seat never does: the
 /// capability names it was minted with carry no owner scope.
-pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
+pub fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
