@@ -36,3 +36,59 @@ fn workflow_class_profiles_declare_the_measured_entry_count() {
         );
     }
 }
+
+/// The local-inference runtime archive's deepest directory is eleven levels
+/// below the root a hand import opens (its top directory and ten more, down to
+/// `python/lib/python3.14/site-packages/<dist-info>/licenses/src/pip/_vendor/
+/// cachecontrol`), measured on the pinned archive of 4481 entries.
+#[cfg(unix)]
+const RUNTIME_ARCHIVE_DIRECTORY_LEVELS: usize = 11;
+
+#[cfg(unix)]
+fn local_inference_max_depth() -> usize {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../bundles/.ryeos/node/init/profiles/local-inference.yaml");
+    let text = lillux::signature::strip_signature_lines(
+        &std::fs::read_to_string(&path).expect("read the shipped profile"),
+    );
+    let document: serde_yaml::Value = serde_yaml::from_str(&text).expect("parse the profile");
+    document["policies"]["external_content"]["limits"]["max_depth"]
+        .as_u64()
+        .expect("the profile declares external_content max_depth") as usize
+}
+
+#[cfg(unix)]
+fn capture_chain(levels: usize, max_depth: usize) -> anyhow::Result<()> {
+    let temporary = tempfile::tempdir().expect("temporary directory");
+    let mut deepest = temporary.path().to_path_buf();
+    for level in 0..levels {
+        deepest.push(format!("d{level}"));
+    }
+    std::fs::create_dir_all(&deepest).unwrap();
+    std::fs::write(deepest.join("LICENSE.txt"), b"licence").unwrap();
+    let root = lillux::PinnedDirectory::open(temporary.path())
+        .unwrap()
+        .expect("the planted root is a directory");
+    let mut budget =
+        ryeos_state::LaunchCaptureBudget::bounded(max_depth, 1000, 1 << 20, 1 << 24).unwrap();
+    let mut sink = ryeos_state::DigestOnlyExternalContentSink;
+    ryeos_state::capture_tree_exact(&root, &mut budget, &mut sink).map(|_| ())
+}
+
+#[cfg(unix)]
+#[test]
+fn local_inference_depth_admits_the_runtime_archive_and_refuses_one_level_more() {
+    let max_depth = local_inference_max_depth();
+    capture_chain(RUNTIME_ARCHIVE_DIRECTORY_LEVELS, max_depth)
+        .expect("a tree as deep as the runtime archive is admitted");
+    let error = capture_chain(max_depth, max_depth)
+        .expect_err("a directory at the declared depth is refused");
+    assert!(
+        format!("{error:#}").contains("directory levels"),
+        "got {error:#}"
+    );
+    assert!(
+        max_depth >= RUNTIME_ARCHIVE_DIRECTORY_LEVELS + 1,
+        "declared depth {max_depth} must exceed the archive's {RUNTIME_ARCHIVE_DIRECTORY_LEVELS} levels"
+    );
+}
