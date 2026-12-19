@@ -322,6 +322,7 @@ const COMPLETION_OPERATIONS: &[&str] = &[
     "node.reset.policy-generation",
     "node.capacity.reanchor",
     "node.operator.rotate",
+    "node.limits.set",
 ];
 const SUBSTRATE_IDENTITY_SCHEMA: &str = "ryeos/substrate-identity/v2";
 const INIT_COMPLETION_MAX_BYTES: u64 = 384 * 1024;
