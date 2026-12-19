@@ -6223,88 +6223,91 @@ rows:
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/explain
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: scheduler/explain_fire
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's request names no fire_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: scheduler/list
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the gate admits every shape holding the capability; the table's node runs no scheduler service, so the handler stops `selected scheduler service is unavailable`; the scheduler e2e tests (node_misc scheduler_owner_identity_e2e) judge the listing by scope
 - kind: service
   id: scheduler/pause
   gap: none
@@ -6429,32 +6432,33 @@ rows:
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/show_fires
-  gap: empty-caps
+  gap: none
   today:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:request_field_missing
-    g02_exact: refuse:missing_required_capability
+    g02_exact: stopped:request_field_missing
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:missing_required_capability
-    g05_second_key: refuse:missing_required_capability
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:missing_required_capability
+    g04_other: stopped:request_field_missing
+    g05_second_key: stopped:request_field_missing
+    g06_remote_principal: stopped:request_field_missing
+    g07_remote_node: stopped:request_field_missing
+    g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
+  not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: sync/jobs/inspect
   gap: none
