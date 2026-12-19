@@ -129,7 +129,10 @@ fn directive_body(context: &[&str], tools: bool) -> String {
 /// the hash is right, the fingerprint and the signature bytes are made up.
 fn forged(body: &str) -> String {
     let hash = lillux::signature::content_hash(body);
-    let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
+    let signature = format!(
+        "ed25519.{}",
+        base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64])
+    );
     let fingerprint = "ab".repeat(32);
     format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
 }
@@ -171,7 +174,10 @@ fn plant_probe_tool(
     );
     let content = if forged_header {
         let hash = lillux::signature::content_hash(&body);
-        let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
+        let signature = format!(
+            "ed25519.{}",
+            base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64])
+        );
         let fingerprint = "ab".repeat(32);
         format!("# ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint}\n{body}")
     } else {

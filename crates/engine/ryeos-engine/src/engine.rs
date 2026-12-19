@@ -6217,7 +6217,6 @@ formats:
         signing_key: &lillux::crypto::SigningKey,
         fingerprint: &str,
     ) -> String {
-        use lillux::crypto::Signer;
         use sha2::{Digest, Sha256};
 
         let hash = {
@@ -6229,8 +6228,13 @@ formats:
             }
             out
         };
-        let sig: lillux::crypto::Signature = signing_key.sign(hash.as_bytes());
-        let sig_b64 = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
+        let sig_b64 = lillux::signature::envelope::sign_field(
+            signing_key,
+            lillux::signature::envelope::LineDomain::Item,
+            "2026-04-10T00:00:00Z",
+            &hash,
+            &fingerprint,
+        );
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
 
