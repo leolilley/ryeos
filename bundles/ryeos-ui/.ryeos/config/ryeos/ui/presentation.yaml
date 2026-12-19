@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-07T01:31:39Z:40040bdf84055a2c66e9b6f7637af0831adb6f1b4d2bcf177b5c79caf5ed56d7:8MZE+Md1lR4HniSoVU76HHZXZvOI42i/lx43W5VIFz9F79o1YtQlcK/Ce6dmhoTqQ/IEFwItKt81SByvQbIeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:03Z:40040bdf84055a2c66e9b6f7637af0831adb6f1b4d2bcf177b5c79caf5ed56d7:ed25519.SXYvkmPZkFhxZjbwBVr+OutH/tyhANhu2CAj4Jui2tuQER9isXsZA57xqfp841+A7aKlYh3Q5oZPFyV1egpwDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: ryeos/ui
 version: "1.1.0"
 description: Shared RyeOS browser presentation; Surface contents retain their own independent admission.

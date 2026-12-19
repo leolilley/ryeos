@@ -12,6 +12,7 @@ mod key_role_writers_guard;
 mod no_hardcoded_root_pid_namespace;
 #[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
+mod signed_at_readers_guard;
 mod signing_domains_guard;
 mod strict_signature_sweep;
 mod strict_verify_allowance_guard;

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-01T04:33:31Z:f75420b58e8a8817259f16bf9c6caf959e05a73a887f27d5ce2b929b7498e585:nZbxCBaIKzmsadbao6O/JRVAW8ownb8RoqdHeqUze6o3V2650+LZ2/6XijVvvZmTfztBqPZBdYQjUN0rigBdAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:f75420b58e8a8817259f16bf9c6caf959e05a73a887f27d5ce2b929b7498e585:ed25519.YL3fPlnnwqoZ0YNkshuvIoRE1E2G0QIVCpuXqPH+ThY+9asQwOgYoe6B4zGv+CdWmTmQJ5Fs6V6Zj+a3CXoJAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, launch-product-qualification]
 description: Launch the signed verifier for one exact product qualification relationship, with exact auxiliary Root selections when its signed slots require qualified dependencies; consumer policies require the actual scenario, qualification operation and prerequisite owner-measurement invocation
 parameter_binding:

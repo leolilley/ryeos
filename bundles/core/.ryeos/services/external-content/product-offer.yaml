@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:976b11187a2ca78bbf4b7410c0b1b12c5c95d456fbcb32097c56210f819ef091:OjsleIE7TaaCPCAmThrsvc4cM1EaG43lqqH0Wjnm1rBWtqsSTRcFzfTwdzO/JHUVbAHpFuu7SrSMRxr9a+XWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:976b11187a2ca78bbf4b7410c0b1b12c5c95d456fbcb32097c56210f819ef091:ed25519.9P6JoNgM+kbzlDbod6HJk7ypEvS1zH+KlOfZgQPePytf0gjlwy2ZhJpYNA+nWxJjFCtZNoeH/NvdS9khVw0oDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product-offer
 owner:

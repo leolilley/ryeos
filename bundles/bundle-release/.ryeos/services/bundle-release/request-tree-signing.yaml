@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:01Z:2e1d8e30139bf12a0767abb405233dc43b8872290d32b8ccf1bd861fd47360db:FlrqYuXVOBLKBf3/fDtLtiFvDYmIhXvGsfTk9j5r8dOaAxqCRFbnXhVoUESDK8ywF4IZLvMqw/9DLr5GQzCMAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:26Z:2e1d8e30139bf12a0767abb405233dc43b8872290d32b8ccf1bd861fd47360db:ed25519.VL/DSBcnOLzmUOMi1nSVR6gUSFH/5cI6ifLfOmznBvXa9s8LG10cihkCUKcNtSc8QCkbXLjSs/HolhxwGdwlDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: request-tree-signing
 version: "1.0.0"

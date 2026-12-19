@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-07-24T09:32:54Z:2e0acf7bf6d3442c8cb68a9b24e01c3e52d87f21b9a24e150cffe15c92b949bf:kB5I0crNT+BwRMsytFLjahFL+kDSaKvAO+vumAGmbXeFD+1Mx1vOqPV8QwQsrvMqBACEREUmmXPfMDQiFydiDg==:64f806fe8f81efdecf5245e1b1941aeecfe3a56ff1826adc1214538ab69953ca -->
+<!-- ryeos:signed:2026-12-18T18:30:10Z:2e0acf7bf6d3442c8cb68a9b24e01c3e52d87f21b9a24e150cffe15c92b949bf:ed25519.LydO9CydoJXhOdgIe52hLtv2zY/Oft6mpD8IZeCz7aU7X+2LfC/sQTQ3QHbkTI1IUSAZjZigw7pfXjwsR7G1Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 description: "Minimal E2E directive for execute-stream latency measurements through Z.AI."
 version: "1.0.0"

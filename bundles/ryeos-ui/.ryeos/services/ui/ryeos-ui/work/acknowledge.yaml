@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-15T02:47:18Z:0be990377a12b7f9301787df35342266116eb454a4f19d6cdcb2c0a7422d27d3:JGrpb5HBIhXAfbXHnAvQ9g/R863BdfODzSAzwoj71YpRx0pr2c+xjUvk7k8uLC9yBhcV42pRfJOGN8zCzTtCAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:08Z:0be990377a12b7f9301787df35342266116eb454a4f19d6cdcb2c0a7422d27d3:ed25519.5XG02F+8XcTz4EQWE8kVJywMOGSjprc58HHyrmY8+/YzFtuAapef91P8sydp3+iE9lwRm82vA4HbefG4Q+oTBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/ryeos-ui/work/acknowledge"]
 name: ryeos-ui/work/acknowledge

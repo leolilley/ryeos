@@ -674,8 +674,11 @@ fn verify_signature_and_signer(
             "the signing key is not trusted by this node",
         );
     };
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &trusted.verifying_key,
     ) {

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-07-21T00:24:56Z:8bced16b9d4477cbf0822209de20a1b1ceef0c32719c36b456fe45cda326383d:JulDRetCje752n3yOY3xtuDvuXSDayfexS+M9lD3ut/SSDqOw+1mr48gbvZarltQIqtVmDX+w+0RtAmmh2i6CA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:14Z:8bced16b9d4477cbf0822209de20a1b1ceef0c32719c36b456fe45cda326383d:ed25519./hy3VPHn7nra1LQivyobOMLjJqXlavJtyv84FbcsbrbuVZCoPwhaig20jnpJy77OnFbW37Q4zFREUm23U/D+Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: mcp-server-auth

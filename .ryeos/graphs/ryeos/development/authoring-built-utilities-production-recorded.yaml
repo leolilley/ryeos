@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-30T04:44:55Z:402b67ebbb000ab8df44619c45d209ab277bf11cb992512b06f112e8fc0eb32d:CjHq+wGXWip+xr7/qFMluDfE0zMbmZo/pmhnNKbxII1PNb58DNeDN5b9Cs2yGlvWGdLu2dkugnlgzuWauipDBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:11Z:402b67ebbb000ab8df44619c45d209ab277bf11cb992512b06f112e8fc0eb32d:ed25519.48VEzis9vuizkH6SoxwU3yCHkt3i8keRMj5NkdRRHNN962TmRa/NSILpa+UVI93LiULTTwsUOpdEx3807+tMBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: ryeos/development
 description: Reuse or run the exact retained authoring utility build

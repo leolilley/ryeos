@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-29T03:29:28Z:5cee12bede4556d4fecb56cd859e9d748de8a5675c14df3fc94d653aba9d4503:2N8auRPbcZPIDQV8FHRlH7WbxWU/LIL04kuKk5eZkfbPMEAFGbcNPcPaXvSR5V9ub6z74XQ6CfHwPeVCa0xQCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:55Z:5cee12bede4556d4fecb56cd859e9d748de8a5675c14df3fc94d653aba9d4503:ed25519.uolcZrmHyTxwW8eb4EAApEsNa7R+Eql6Vcni+nUrOri3wO86n+mSBtsuuFZ23RCV3h+G5+lzJ01h1sePTaRdAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/environments/qualification
 #   version: "2.0.0"

@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T07:28:02Z:356c24f53e15deaac9bd58799a247ba3022ad1e512e6599b815e572506d2e9d1:TQ6VZhyBj+pwoZ7Esj9igUIfBtdBrBqBgBfLFxiu3wbYd4GjhpthAh0O4n7YxOkjbutEvEglJtREHdQl6DSNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:356c24f53e15deaac9bd58799a247ba3022ad1e512e6599b815e572506d2e9d1:ed25519.1b53Oo9PhGdaqt+j/2Zl+kAiNHdIRsWdArhfY14t0KA7IP4M3ODwo0Y9tSz1+6/L048z5rmWF5nscW/41V3MDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, retry, hooks, resilience]

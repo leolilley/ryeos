@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:12Z:7dea4aa708f73757b2db2bfcb6d27d993d413aa2cd15bd4f0bbd45fb240c3b57:TD1VDyknqM0aPiZW71vyBXePCVud3fNizrCzDEePhxoPIz90Fv2CHUalpgny6vK5jDQxuOEl/i7mltvf98dBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:7dea4aa708f73757b2db2bfcb6d27d993d413aa2cd15bd4f0bbd45fb240c3b57:ed25519.miJHP5JWzd1qxGInKhod3StArNWNHHw7hOd13cOao9wfXisX38nlVT8AbXHuJkA1yM0qxsy5bV0P9eLvEWYQDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 name: projects/forget
 version: "1.0.0"

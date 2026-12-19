@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-06T22:18:36Z:99dc93088dfb2708c3f8d6066daaa57e073cf7db75ac18643be439ec441f5a72:X2P2ZZ2y+5osBxpBbR/usmKM6EbZ7iReSkGJZ9RUG8O+ml5PtZDwNJwVTT9lFJkD0u3Q3SfXr1V4Gbk9tstRDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:04Z:99dc93088dfb2708c3f8d6066daaa57e073cf7db75ac18643be439ec441f5a72:ed25519.uUe9+4WqN4UPMtuRcJ/2tYjvRr4D8n+I8qygWt/+cQOZXRymbHzo1uBtSCIK8ijwFOta4W6uZqdK4Ffh1HY/AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/view"
 version: "1.5.0"
 # A project file may not take the ref of a view an installed bundle

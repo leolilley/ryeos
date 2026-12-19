@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:67766d3c4bd63eb5c4b3acb0ed4b82d8991ea3abd758a55d49298eb3a075cf3f:td1LAkm1dRxa0bV1Yqz37tpsAXGwZbCxmzCdJi/zncUty7r1FfD1fguXDCov1+5qinWVu7OSNT0Ud0s3ZzE9Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:67766d3c4bd63eb5c4b3acb0ed4b82d8991ea3abd758a55d49298eb3a075cf3f:ed25519.DcY16BeNcSMdbDTUPihS6fyBj+/S0m4Fxp3HtqcL9vD1GiSO7DkXQNrIIzMsMhHeUb8UkZ4v3jVMFHmUj8oYDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/projects/list"]
 name: projects/list
