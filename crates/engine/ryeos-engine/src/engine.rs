@@ -4888,7 +4888,6 @@ mod tests {
         EffectivePrincipal, ExecutionHints, ItemSpace, Principal, ProjectContext, TrustClass,
     };
     use crate::trust::{TrustStore, TrustedSigner};
-    use base64::Engine as _;
     use lillux::crypto::SigningKey;
     use std::fs;
     use std::path::Path;
@@ -6233,7 +6232,7 @@ formats:
             lillux::signature::envelope::LineDomain::Item,
             "2026-04-10T00:00:00Z",
             &hash,
-            &fingerprint,
+            fingerprint,
         );
         format!("# ryeos:signed:2026-04-10T00:00:00Z:{hash}:{sig_b64}:{fingerprint}\n{body}")
     }
