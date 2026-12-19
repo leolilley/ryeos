@@ -253,6 +253,12 @@ genesis is set up again (clean cut).
 
 An offline operation that only a request from the node's own machine may ask for (the `node.reset.*` operations, policy apply and acceptance, bundle apply, trust revoke, and the others the operations table marks) now counts only when the signer's grant entry for it carries the `local_socket` condition and the request arrived on the node's operator socket. The grants a node writes at first run and at an authorization reset carry that condition on those entries; the old rule that refused a remote operator's grant for them by its class is gone, so a grant entry written without the condition admits a remote request (a grant that holds the entry for an operation the profile delegates). Where the inbox's writer records the arrival: delivery through the operator socket and requests the command line writes into a stopped node's inbox count as arriving on the machine; delivery over HTTP, loopback included, does not, and is refused `condition_unmet` naming `local_socket` for these operations. `ryeos node offline` delivery to the node on this machine now goes over its operator socket, and a signed request sent over the operator socket has 30 seconds, not the probe's 750 ms, to be answered. A grant entry may carry its own `conditions` list. Node-key unlock is named as the grant entry `ryeos.offline.node.keys.unlock` with the same condition; nothing reads it yet.
 
+## Offline request limits are recorded in the node's init completion
+
+How many offline requests an inbox holds, how long a request may live, and the lifetime a signer gives one that names none are no longer fixed numbers in the build. `ryeos init` records them in the signed init completion, from the `offline_limits` section of the profile the owner chose (the shipped profiles name 16 requests, 86400 seconds and 3600 seconds, the values earlier builds used). The signer reads them from the node's facts report, delivery and apply judge against them, and every reseal of the completion carries them forward. `node.limits.set` is the one operation that changes them: it needs a signer whose grant entry carries the `local_socket` condition and a request that arrived on the operator socket, it refuses a zero inbox bound and a default lifetime above the maximum, and the next request is judged by the new values.
+
+A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
+
 ## The UI's pages refuse to be framed
 
 The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. A route declares that its pages carry the policy with `frame_policy: true` in its response (the UI bundle's index, assets and launch routes do; a route that is not a static or launch response refuses it). The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.
@@ -760,6 +766,7 @@ The release-authority profile's seven release-build recipe grants move from
 a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
 3. The same rebuild applies this release's other profile change, the item-listing disclosure swap (`service:items/list` replaces `service:ui/ryeos-ui/items/list`). A policy of your own that discloses the old name must name `service:items/list` instead.
@@ -1321,6 +1328,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1332,6 +1340,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1343,6 +1352,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1354,6 +1364,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1365,6 +1376,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1376,6 +1388,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1387,6 +1400,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1398,6 +1412,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1409,6 +1424,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1420,6 +1436,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1431,6 +1448,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1442,6 +1460,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1453,6 +1472,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1464,6 +1484,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1475,6 +1496,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 

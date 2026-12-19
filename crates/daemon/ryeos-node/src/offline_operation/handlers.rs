@@ -1528,6 +1528,24 @@ pub(super) fn allow_restart(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(json!({ "cleared": cleared }))
 }
 
+// ── Limits ───────────────────────────────────────────────────────────────
+
+/// Reseal the init completion with the limits the request names. Every other
+/// reseal carries the previous limits forward; this is the one change path.
+pub(super) fn set_limits(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let limits: ryeos_node_runtime::offline_limits::OfflineLimits = ctx.arguments()?;
+    limits.validate()?;
+    crate::init::seal_current_init_completion_with_limits(
+        ctx.app_root,
+        None,
+        ctx.sealing_signer(),
+        None,
+        Some(limits),
+    )
+    .context("reseal the init completion with the new offline limits")?;
+    Ok(json!({ "offline_limits": limits }))
+}
+
 // ── Resets ───────────────────────────────────────────────────────────────
 
 pub(crate) fn reset_execution_history(ctx: &HandlerContext<'_>) -> Result<Value> {
