@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-19T05:02:34Z:d3126a1db8d8822f8f5d653270f9534cc5fb312a71c5b1be5f670fe94bbd4b65:ebtT9RRoqJJJOLuZeqdINoq0GjsiVr6xvMK61WGOAKubqrwtpmENt64oOJJsi/f/UYz03DTpngttmuB6j5LbBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T07:13:08Z:958606e1a541e85f31bd97cad4ca9a6fc0c7f0381809596a6523c35cda72ff64:LKVEr1mW4G50jyezaPeDHPT1P+kPOqF66KyEJQAucxzLtL9LGFon2wWZ1uM0DCqFLYACDVarWen8TF4qKxtGBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -99,14 +99,26 @@ print(json.dumps(result) if result is not None else "no last_stop in doctor outp
 PY
 }
 
+# The tool is captured the way the sighting's tool was: it runs over an
+# immutable generation of the project, so the daemon realizes the tree for
+# it. The child reports, from its own working directory, the byte count of
+# the tree it was handed and where it ran; the proof reads both per run.
 cat >"$project/.ryeos/tools/largetree/hold.yaml" <<'YAML'
 category: largetree
 executor_id: "@subprocess"
 execution_protocol: "protocol:ryeos/core/opaque"
 effects: live
+workspace_access: immutable_current_generation
+filesystem_authority: captured_execution
+network_authority: isolated
 config:
   command: /bin/sh
-  args: ['-c', 'echo large-tree-held']
+  args: ['-c', 'echo "large-tree-held bytes=$(du -sb tree | cut -f1) cwd=$(pwd -P)"']
+  timeout_secs: 600
+config_schema:
+  type: object
+  properties: {}
+  additionalProperties: false
 YAML
 run sign --project "$project" tool:largetree/hold >&2 || { note "FAIL could not sign the tool"; exit 1; }
 
@@ -121,19 +133,31 @@ note "large-tree-stop proof: $runs runs of a $size-byte tree under a tool on nod
 before="$(daemon_identity)"
 [[ "$before" != "None None" ]] || { note "FAIL the daemon's identity could not be read"; exit 1; }
 stops=0
+unseen=0
 for n in $(seq 1 "$runs"); do
     head -c 67108864 /dev/urandom >"$project/tree/part-$(( (n % 16) + 1 )).bin"
     rc=0
     run execute tool:largetree/hold --project "$project" >"$work/run.out" 2>"$work/run.err" </dev/null || rc=$?
     # A tool that hold prints is ordinary; any other outcome is shown.
+    # What the child saw: the tree's bytes and the directory it ran in, which
+    # must be a size of at least 1 GiB and not the project source in place.
     held=no
-    grep -q 'large-tree-held' "$work/run.out" && held=yes
+    seen_bytes="$(grep -o 'large-tree-held bytes=[0-9]*' "$work/run.out" | head -1 | sed 's/.*=//')"
+    seen_cwd="$(grep -o 'cwd=[^" \\]*' "$work/run.out" | head -1 | sed 's/^cwd=//')"
+    if [[ -n "$seen_bytes" ]] && ((seen_bytes >= 1073741824)) && [[ -n "$seen_cwd" && "$seen_cwd" != "$project" ]]; then
+        held="yes, the child saw $seen_bytes bytes in $seen_cwd"
+    else
+        held="NO (bytes='${seen_bytes}' cwd='${seen_cwd}')"
+        tail -c 800 "$work/run.out" | sed 's/^/    stdout: /' | tee -a "$transcript" >&2 || true
+        tail -c 800 "$work/run.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
+        unseen=$((unseen + 1))
+    fi
     after="$(daemon_identity)"
     if [[ "$after" == "$before" ]]; then
-        note "PASS run $n/$runs: exit $rc, tool output seen: $held, the daemon is the same process ($after)"
+        note "PASS run $n/$runs: exit $rc, the tool child: $held, the daemon is the same process ($after)"
     else
         stops=$((stops + 1))
-        note "STOP run $n/$runs: exit $rc, tool output seen: $held, the daemon changed ($before -> $after)"
+        note "STOP run $n/$runs: exit $rc, the tool child: $held, the daemon changed ($before -> $after)"
         tail -c 1500 "$work/run.err" | sed 's/^/    stderr: /' | tee -a "$transcript" >&2 || true
         for _ in $(seq 1 60); do
             [[ "$(daemon_identity)" != "None None" ]] && break
@@ -145,6 +169,10 @@ for n in $(seq 1 "$runs"); do
 done
 
 note "last recorded stop at the end: $(last_stop)"
+if ((unseen > 0)); then
+    note "FAIL the tool child did not see the 1 GiB tree in $unseen of $runs runs, so the runs show nothing"
+    exit 1
+fi
 if ((stops > 0)); then
     note "FAIL the daemon stopped in $stops of $runs runs"
     exit 1
