@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:24Z:21b988b5a3c61d9fd620962119c32fce9e2502abda750a9cea6a459c2a9d9e71:ed25519.i7eJYCtmSXoex9tePXCvpXSVsZBhIyN3bqx1Zw5blglsnFK6xphCt0/eT9QPfxwOB0dMmAq44EJl89yToXXZAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T13:01:11Z:30045adf44fe15b79a36f0eb418d9525c833ca0a346ff16d63dc420906331a08:ed25519.Y8fGkoBhwRE87kDcZ/TOv5+AEIYnRCQ7AFgOAru+VISFcHaWzVrXWQw4S081vNwoXz3VMr69PAWgM6IlLv95CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -13,6 +13,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2

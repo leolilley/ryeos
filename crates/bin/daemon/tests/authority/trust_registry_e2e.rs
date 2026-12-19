@@ -63,6 +63,12 @@ impl StoppedNode {
     fn new() -> Self {
         let root = tempfile::tempdir().expect("node root");
         let runtime = RuntimeRoot::new(root.path().to_path_buf());
+        // A node built from keys and grants alone has no completion to record
+        // the offline limits; the test plants the ones the shipped profiles name.
+        ryeos_node::offline_operation::limits::test_support::plant(
+            root.path(),
+            ryeos_node::offline_operation::limits::test_support::FIXTURE,
+        );
         let identity =
             NodeIdentity::create(&runtime.node_signing_key_path()).expect("node identity");
         identity

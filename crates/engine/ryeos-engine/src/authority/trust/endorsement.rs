@@ -130,7 +130,7 @@ pub enum EndorsementRefusal {
     )]
     Unknown { digest: String },
     #[error(
-        "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing grant: \
+        "endorsement_kind_not_standing: kind `{kind}` is not a standing grant: \
          its signed schema does not say `standing_endorsement: allowed`, and a standing \
          grant would trust everything the authoring key signs of it from now on. Endorse its \
          items one change at a time with `ryeos endorse --item <ref>`"
