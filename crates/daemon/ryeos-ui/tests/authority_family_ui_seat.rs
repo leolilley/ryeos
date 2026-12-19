@@ -69,9 +69,26 @@ fn every_cap() -> Vec<String> {
         .collect()
 }
 
-/// Every UI service item whose owner field is `of: caller`.
+/// Every UI service item whose owner field is `of: caller` and that a grant
+/// admits: it names the capabilities it requires.
 fn of_caller_services() -> Vec<(String, Value)> {
-    ui_services_with(|body| body.pointer("/owner/of").and_then(Value::as_str) == Some("caller"))
+    ui_services_with(|body| of_caller(body) && requires_capabilities(body))
+}
+
+/// Every `of: caller` UI service item that names no capability: the browser
+/// session it is called in, not a grant, is what admits it.
+fn of_caller_session_services() -> Vec<(String, Value)> {
+    ui_services_with(|body| of_caller(body) && !requires_capabilities(body))
+}
+
+fn of_caller(body: &Value) -> bool {
+    body.pointer("/owner/of").and_then(Value::as_str) == Some("caller")
+}
+
+fn requires_capabilities(body: &Value) -> bool {
+    body.get("required_caps")
+        .and_then(Value::as_array)
+        .is_some_and(|caps| !caps.is_empty())
 }
 
 /// Every UI service item: its id and its schema.
@@ -429,7 +446,7 @@ async fn check_the_family() {
     // A key whose grant names only A reaches none of its own identity's
     // records, in every family.
     let own_records = of_caller_services();
-    for family_prefix in ["ui/ryeos-ui/", "ui/seat/", "ui/projects/"] {
+    for family_prefix in ["ui/ryeos-ui/", "ui/projects/"] {
         assert!(
             own_records
                 .iter()
@@ -448,6 +465,27 @@ async fn check_the_family() {
             .await,
             "stopped:not_found",
             "{service}: a grant naming only another identity reaches none of the caller's records",
+        );
+    }
+    // The capability-free ones are the seat services a browser session
+    // admits; a key's call without one is never admitted.
+    let session_records = of_caller_session_services();
+    assert!(!session_records.is_empty());
+    for (service, schema) in &session_records {
+        assert!(
+            service.starts_with("ui/seat/"),
+            "{service}: names no capability and is not a seat service",
+        );
+        assert_ne!(
+            cell(
+                &family,
+                &family.named_a,
+                service,
+                placeholder_params(schema)
+            )
+            .await,
+            "admit",
+            "{service}: a key with no browser session is not admitted",
         );
     }
 
