@@ -350,8 +350,14 @@ async fn call(
     };
     let headers = signer.sign(method, path, &bytes, &discovered.principal_id)?;
     let target = format!("{}{path}", discovered.base_url.trim_end_matches('/'));
-    let reply = match method {
-        "POST" => crate::transport::http::post_json(&target, &headers, &bytes).await?,
+    let reply = match (method, url, config_root.as_deref()) {
+        // A delivery to the node on this machine goes over its operator
+        // socket: an operation that needs the machine counts only for a
+        // request that arrived there.
+        ("POST", None, Some(root)) => {
+            crate::transport::socket::post_json(root, path, &headers, &bytes).await?
+        }
+        ("POST", ..) => crate::transport::http::post_json(&target, &headers, &bytes).await?,
         _ => crate::transport::http::get_json(&target, &headers).await?,
     };
     Ok(reply)
