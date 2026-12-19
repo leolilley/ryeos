@@ -135,6 +135,11 @@ daemon_environment_check() {
     ryeos_term_fail "could not read the daemon's environment as root"
     return 1
   }
+  # The environment twin: one variable no unit names and systemd never adds is
+  # appended to what was read, so the comparison below is seen refusing it.
+  if [[ "$RED" == "environment" ]]; then
+    environ="$environ"$'\n'"SMOKE_PLANTED_EXTRA=1"
+  fi
   # A successful read of an empty environment is the daemon having been
   # started with none (it re-executes with exactly the listed variables); it
   # fails only when the unit lists variables the daemon does not have.
@@ -172,6 +177,9 @@ daemon_environment_check() {
     grep -q "^$name=" <<<"$environ" || missing="$missing $name"
   done
   [[ -z "$unexpected" ]] || {
+    if [[ "$RED" == "environment" ]]; then
+      echo "SYSTEMD-ENVIRONMENT FAILED: red twin: planted variable is refused:$unexpected" >&2
+    fi
     ryeos_term_fail "the daemon started with variables the unit does not name and systemd does not add:$unexpected"
     return 1
   }

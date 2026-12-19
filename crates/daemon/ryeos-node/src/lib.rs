@@ -34,6 +34,7 @@ pub mod signer_grants;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod stop_cause;
 pub mod supervision;
 pub mod trust_registry;
 pub mod unreapplied_sections;
