@@ -909,6 +909,8 @@ Operator steps:
 
 ### node-policy section external_content.rs
 
+The `external_content` section reads schema 4: it adds the required table `content_tier` with four fields, `max_entries`, `max_file_bytes`, `max_total_bytes` and `max_manifest_bytes`, the size bounds of the ordinary CAS-content tier, with no default in code. A node whose signed policy lacks the table is refused at load. The shipped profiles carry today's figures (10000, 33554432, 268435456 and 1048576). A figure may be zero, which admits nothing of that kind, and a figure above the large-content format's own bound is refused at load. A node that raises a figure makes objects it writes unreadable by nodes with lower figures, so raise it on every node that reads those objects.
+
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
 
 Detector: D4
