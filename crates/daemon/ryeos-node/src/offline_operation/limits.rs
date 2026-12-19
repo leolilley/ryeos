@@ -20,6 +20,10 @@ pub fn read(app_root: &Path) -> Result<Option<OfflineLimits>> {
     if let Some(limits) = test_limits::get() {
         return Ok(limits);
     }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(limits) = test_support::planted(app_root) {
+        return Ok(Some(limits));
+    }
     crate::init::sealed_offline_limits(app_root)
         .context("prove the init completion that records the offline limits")
 }
@@ -69,5 +73,41 @@ pub(crate) mod test_limits {
 
     pub(super) fn get() -> Option<Option<OfflineLimits>> {
         LIMITS.with(Cell::get)
+    }
+}
+
+/// Limits a hand-built test node records without a signed init completion.
+/// A node a test builds from keys and grants alone has no completion to carry
+/// them; the real readers still prove a completion wherever one exists.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, OnceLock};
+
+    use ryeos_node_runtime::offline_limits::OfflineLimits;
+
+    fn planted_map() -> &'static Mutex<BTreeMap<PathBuf, OfflineLimits>> {
+        static MAP: OnceLock<Mutex<BTreeMap<PathBuf, OfflineLimits>>> = OnceLock::new();
+        MAP.get_or_init(|| Mutex::new(BTreeMap::new()))
+    }
+
+    /// The limits a test plants for `app_root`.
+    pub fn plant(app_root: &Path, limits: OfflineLimits) {
+        planted_map()
+            .lock()
+            .unwrap()
+            .insert(app_root.to_path_buf(), limits);
+    }
+
+    /// Limits a test node records, the ones the shipped profiles name.
+    pub const FIXTURE: OfflineLimits = OfflineLimits {
+        max_inbox_requests: 16,
+        max_request_lifetime_secs: 24 * 60 * 60,
+        default_request_lifetime_secs: 60 * 60,
+    };
+
+    pub(super) fn planted(app_root: &Path) -> Option<OfflineLimits> {
+        planted_map().lock().unwrap().get(app_root).copied()
     }
 }

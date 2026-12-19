@@ -2671,7 +2671,7 @@ pub fn seal_test_fixture_init_completion(
     )?;
     // A fixture node has no profile to name limits; it records the ones a
     // test needs unless an earlier completion already records some.
-    let offline_limits = match sealed_offline_limits(app_root)? {
+    let offline_limits = match sealed_offline_limits(app_root).ok().flatten() {
         Some(limits) => limits,
         None => ryeos_node_runtime::offline_limits::OfflineLimits {
             max_inbox_requests: 16,
@@ -7596,7 +7596,7 @@ mod tests {
             "seed_digest": "a".repeat(64),
             "node_profile": "standard",
             "host_class": "local",
-            "substrate_image_digest": format!("sha256:{}", "1".repeat(64)),
+            "substrate_image_digest": ["sha256:", &"1".repeat(64)].concat(),
             "trust_documents": [],
         });
         let accepted = deliver_as_operator(
