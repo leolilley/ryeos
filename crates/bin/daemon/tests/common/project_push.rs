@@ -44,6 +44,10 @@ fn object_hash(value: &Value) -> Result<String> {
 /// Capture every regular file below `source_root` as one AI-only snapshot
 /// whose parent is `parent`. Only paths inside managed AI surfaces may be
 /// present; the node's own path validation is the authority on that.
+#[allow(
+    dead_code,
+    reason = "shared by test binaries that capture AI-only snapshots; not every binary does"
+)]
 pub fn capture_ai_only_snapshot(
     source_root: &Path,
     parent: Option<&str>,
