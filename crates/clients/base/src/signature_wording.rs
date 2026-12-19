@@ -183,4 +183,31 @@ mod tests {
         base["approved_by"].as_object_mut().unwrap().remove("binds");
         assert!(SignatureWording::from_config(base).is_err());
     }
+
+    #[test]
+    fn a_changed_entry_changes_the_refusal_and_signed_by_sentences_it_draws() {
+        let shipped = SignatureWording::shipped();
+        let mut changed = serde_yaml::from_str::<Value>(SHIPPED).unwrap();
+        changed["signer_not_trusted"]["label"] =
+            Value::from("key {fingerprint} is not on this node's list");
+        changed["verification_failed"]["label"] = Value::from("the check refused: {reason}");
+        changed["signed_by_key"]["label"] = Value::from("signed with key {fingerprint}");
+        let changed = SignatureWording::from_config(changed).unwrap();
+        assert_ne!(
+            changed.signer_not_trusted_line("0123"),
+            shipped.signer_not_trusted_line("0123")
+        );
+        assert_eq!(
+            changed.signer_not_trusted_line("0123"),
+            "key 0123 is not on this node's list"
+        );
+        assert_eq!(
+            changed.verification_failed_line("signer_revoked"),
+            "the check refused: signer_revoked"
+        );
+        assert_eq!(
+            changed.signed_by_line(None, "0123", ""),
+            "signed with key 0123"
+        );
+    }
 }
