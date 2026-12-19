@@ -1996,14 +1996,26 @@ async fn admit_execution_with_publication(
                         .into());
                 }
                 if live_source {
-                    let operator = ryeos_app::operator_authority::require_admitted_operator(
-                        &state, &principal,
-                    )
-                    .is_ok();
+                    // A launch reaches every owner's checkouts, and paths no
+                    // registration holds, only when the caller holds the
+                    // item's execute capability at scope any: the one check,
+                    // at no declared owner.
+                    let every_owner = item_ref.split_once(':').is_some_and(|(kind, subject)| {
+                        check_caller(
+                            &state.authorizer,
+                            caller_grant.as_ref(),
+                            &caller_scopes,
+                            &AuthorizationPolicy::require(
+                                &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+                            ),
+                            &Target::undeclared(),
+                        )
+                        .is_ok()
+                    });
                     match ryeos_app::live_project_path::admit_live_project_path(
                         &state,
                         &caller_principal_id,
-                        operator,
+                        every_owner,
                         &path,
                     ) {
                         Ok(admitted) => admitted.canonical,
