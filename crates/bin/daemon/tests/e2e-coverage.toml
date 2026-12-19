@@ -901,6 +901,7 @@ paths = [
     "crates/engine/ryeos-runtime/src/callback_client.rs",
     "crates/kernel/lillux/src/secure_fs.rs",
     "crates/kernel/lillux/src/test_hooks.rs",
+    "crates/runtimes/directive/src/runner.rs",
     "scripts/gate.sh",
 ]
 

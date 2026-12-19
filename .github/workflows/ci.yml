@@ -2684,6 +2684,8 @@ jobs:
         include:
           - label: directive native-resume cuts
             phase: directive
+          - label: directive compaction and continuation cuts
+            phase: compaction
           - label: explicit worker handoff cuts
             phase: handoff
           - label: project schedule deploy cuts
