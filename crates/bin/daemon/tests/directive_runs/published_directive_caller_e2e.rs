@@ -23,7 +23,7 @@ use std::path::Path;
 use common::DaemonHarness;
 use common::fast_fixture::{
     FastFixture, register_config_fixture_bundle, register_workflow_bundles,
-    write_authorized_key_with_scopes,
+    write_authorized_key_with_own_scopes,
 };
 use common::mock_provider::{MockProvider, MockResponse};
 use lillux::crypto::Ed25519SigningKey;
@@ -151,13 +151,13 @@ async fn another_principal_runs_a_published_directive_as_their_own_thread_on_a_c
                 },
             )?;
             plant_node_config(state_path, &fixture.node)?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &covered_plant,
                 &fixture.node,
                 &[PUBLISHED_CAP, LIST_CAP],
             )?;
-            write_authorized_key_with_scopes(
+            write_authorized_key_with_own_scopes(
                 state_path,
                 &uncovered_plant,
                 &fixture.node,

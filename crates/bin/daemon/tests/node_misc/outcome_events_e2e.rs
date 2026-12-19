@@ -94,7 +94,7 @@ async fn a_completed_run_is_read_as_its_terminal_event_and_another_principal_rea
     let q_plant = q.clone();
     let (h, fixture) = DaemonHarness::start_fast_with(
         move |state_path, _user, fixture| {
-            write_authorized_key_with_scopes(
+            common::fast_fixture::write_authorized_key_with_own_scopes(
                 state_path,
                 &q_plant,
                 &fixture.node,
