@@ -29,6 +29,8 @@ fn decode_signed(bytes: &[u8], key: &Ed25519SigningKey) -> (Value, String) {
         lillux::signature::parse_signature_line(text.lines().next().unwrap(), "#", None).unwrap();
     let body = lillux::signature::strip_signature_lines(text);
     assert!(lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,

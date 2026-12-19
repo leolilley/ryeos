@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-04T22:16:49Z:b085e4dbb77e664251a148385635f98914a82477351d7b7c6d585cb231ad2b98:R1FpZA0ow7GPztMPPZhdGCMyeTWMYMrefV2GvRcKWSYq6N+nf2bL2AzcJwK6vsspum345bHGMOZoqDHAwiV9DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:25Z:b085e4dbb77e664251a148385635f98914a82477351d7b7c6d585cb231ad2b98:ed25519.JDRhK7cVgLFQ71N3znGJnTyLGoVr2Pb9L4yUU3nG1eXXiz+BnD2xcF8qLnRyfZFjrx7gTXXp46q2/wGm1gCfDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: release-execution
 version: "1.0.0"
 description: Receipt-only captured product contract for one measured RyeOS substrate release.

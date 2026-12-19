@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-05T01:24:56Z:23c1166a1f82fe66862094a18b1f5fc7a1aecafd1cbe6ebc04381b310817cc9f:a2fuQ+w3mdlXu9aLSbjRWWuliThWRZbUCvCZzUD4OPuq+1MSBy2LhO2NdMP+KH4oZheHFzP4i/PqohMFDX/hAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:31Z:23c1166a1f82fe66862094a18b1f5fc7a1aecafd1cbe6ebc04381b310817cc9f:ed25519.uipk+nxzK+zGpNsXl+JMPqQhQRme3Sc4+7ZW0et4OUMdpnXvWCz+e093Dlz5DICD/5l7Wc6rmpVblo2wJaz8AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one RyeOS-owned Codex session against an immutable project generation.

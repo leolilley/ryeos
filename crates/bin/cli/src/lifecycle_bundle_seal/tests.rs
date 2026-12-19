@@ -237,6 +237,8 @@ fn sealed_bytes_verify_under_the_trust_document_the_step_wrote() {
     .decode_verifying_key()
     .unwrap();
     assert!(lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,

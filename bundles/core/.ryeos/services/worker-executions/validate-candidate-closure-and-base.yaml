@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:07Z:e5e5217ca2b1a1734fc0174d9c3fee0ae0486e30b48b2f0afb584aee08cde846:ynQob/JZfh4OYUr+yEE23xYb/R8K8sa9fxmc4Akwqt8/Dxy6GkV8SKXSBTfClUWXx2f/FC91VGPWDxmjs5H/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:51Z:e5e5217ca2b1a1734fc0174d9c3fee0ae0486e30b48b2f0afb584aee08cde846:ed25519.Oe3yUuHoZneQ9Z0PKudvILEAyYnscMfCE+A9V7+qBn8lbaEoGO0osF8exbzB0bPYLdl/eTuHq3EfXwvLF8JfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: worker-executions.validate-candidate-closure-and-base
 owner:

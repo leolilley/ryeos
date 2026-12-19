@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-16T00:19:46Z:9da26755aa9da1b2a3a3affa4dbd11579c24de81a6dc05334560f76858661bc8:73rqEtmJzVKnNZaquX2Xd1YVgNOIgFf179ZfLYSWOU13TMreP/1JNuWlt/37+otZ+MH+/23Uz8AzAepl57xoCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:9da26755aa9da1b2a3a3affa4dbd11579c24de81a6dc05334560f76858661bc8:ed25519.gibkjDh1zCKVqUTv0qDv9k98rUmjdxkZDXfwC6zXTezfzx54t6Z6txjMe6/83uG1WM+xl2p1Fmt43te/fvFIAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "central-auth"
 version: "0.1.0"
 description: "Example central-auth policy for a sample application."

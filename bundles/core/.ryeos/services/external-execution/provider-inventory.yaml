@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:c1fb9ed349c3c03ca39b56fdeb9ff6583fac64e2ee9bc3a38a9c5f7068d98209:TuBxbutxD+gIQStf9oTo+QPuQEYK5D0fO60m1wSd5pLlpSAVjF+ORWIZcpfo+2MDcnCqtxcyet6dAwrWeJNQBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:45Z:c1fb9ed349c3c03ca39b56fdeb9ff6583fac64e2ee9bc3a38a9c5f7068d98209:ed25519.+VsurAndf7QVLnCiaYa4UElTjGYhmb2/RYtMVQIiRB9+jfYRHAPrBmN2e+uZejsT3MW2dEnr74UpeiMtQQqbBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-execution.provider-inventory
 owner:

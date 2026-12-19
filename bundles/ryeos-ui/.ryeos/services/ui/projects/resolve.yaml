@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-17T00:01:12Z:94ecd37f24322c99aa8dbd3ecaa1b26ce5c22224ff81593c58347cb1d827ae2e:P0CQz8/YGM3tU9jGfgcQJs/eifZVEZLGV4Uw7D5pR/gTfx4zhkBtMCrZyKzzX1V9AJMLJjHk5JMQu/nXL96DAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:06Z:94ecd37f24322c99aa8dbd3ecaa1b26ce5c22224ff81593c58347cb1d827ae2e:ed25519.zjchhOybMuFcobhji4l+U89PlayYkbTpz3VPNAMFzhIQP45y89cgz/uc0anRWpSOEMCEogMiX1oEc2ovJhqECQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 required_caps: ["ryeos.execute.service.ui/projects/resolve"]
 name: projects/resolve

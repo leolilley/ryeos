@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T09:17:52Z:deb03c48f55725eab1f357830e58adf27502cd5d95ce61f76a1bec956e48db0a:jZCyNPFHPNl9sVhFmv1W/gUW7XTDcJ1VsZYDA79rxXHsAy8vN3DOn/uNZaYjwNJA5NxF8ZlamFjVIfRnXc3dCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T13:01:11Z:deb03c48f55725eab1f357830e58adf27502cd5d95ce61f76a1bec956e48db0a:ed25519.02Gd9xdT/VTZl/B50183utc/q6LGeHGj7+Hdh69WP3uKzLN8tfHyppHThgcswgUDiuw4oPwY/ls72P1FAhLBAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Optional application authentication above the standard set.
 schema: 1
 exact_bundles:

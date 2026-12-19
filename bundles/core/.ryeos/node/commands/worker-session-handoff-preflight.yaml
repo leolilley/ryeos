@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-03T11:56:15Z:81880920263160135eceee76eef3e59cf9b9bc2c32438d424f4fe905b2cf3442:lrjLuBNqKPjuHP9earrmho680x5yiWCzbVLwwjXWVOOq6dCbRndvNAXhhBtoXz9V9ftB78Edv8LmFmgVqB/XAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:38Z:81880920263160135eceee76eef3e59cf9b9bc2c32438d424f4fe905b2cf3442:ed25519.ZPqeO7u2WuHJF6ftYtC78g+DfDedYDgEoU69YypHOQtVNS4hvKwAFK+Mgqz/SIGFTyHBy2RFeIgCBqP2GaGwBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [worker, session, handoff-preflight]
 description: "Preflight one frozen, reaped, checkpoint-published cross-site worker placement"
 forms:

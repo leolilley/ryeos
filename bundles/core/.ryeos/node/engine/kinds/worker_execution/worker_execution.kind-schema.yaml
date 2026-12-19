@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-11T02:56:41Z:2fb6833976d8b70a851eb73f1fbbda892e250081e3bae0069472ce1a40ef495a:bAGHBzx6qBwk/31hFc+m0OkyePliv5VqDCC9FW8eFzNKUQNnlDw7a18c6qhNdgSzo8lwpYk5XKF4VGOl0C9OCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:2fb6833976d8b70a851eb73f1fbbda892e250081e3bae0069472ce1a40ef495a:ed25519.TZCsrUHQfzEc1IF9GtUTB98TgK/v9VeGA5hymXmeijfSwWXlqn0Bn95cCaFc4TWeeOJj0wZo/3kMLzQvmmaBCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:

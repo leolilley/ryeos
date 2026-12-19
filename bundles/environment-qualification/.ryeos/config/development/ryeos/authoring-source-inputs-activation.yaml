@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-21T05:45:13Z:a53d559dd9613fe7ebb05c946c17d489294cc9b5b386507cf66e173fe777f2ab:W+VfJIOgFS0ey5Wa/JQwVCq9CaZdjgKITWrGJDApAzmGWeilmB1sT5HdLa+PN7mzDlV0dtwA+BP0hjkxn8T6Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:54Z:a53d559dd9613fe7ebb05c946c17d489294cc9b5b386507cf66e173fe777f2ab:ed25519.Yq7mO46vPI0mVBcTD0hG+dY2MvenkouGcwpQ8UQpnfAvjuNcIWqWtxU67YKReeSnpLiwrV7GHKoYHpG+OPxnCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 schema: ryeos.external_content_activation.v3
 consumer_ref: tool:ryeos/environments/qualification/authoring-source-inputs

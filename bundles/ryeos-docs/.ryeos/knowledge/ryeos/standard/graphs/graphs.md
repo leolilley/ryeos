@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-28T17:18:47Z:42e9f91c3c2efc44b3592aac07081ffb4d5977333c4ce981c578255361d0abc8:rUF41IW5bXMs7opnV1qPhI13Ip8+yRaUShUWczHeBj13zUJmllp0vMMIoENuZRj+WFCYNzoISczdsAIyrpUFBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:02Z:42e9f91c3c2efc44b3592aac07081ffb4d5977333c4ce981c578255361d0abc8:ed25519.tZQdmGsA/l5BAo3WEx6uY9aYphln3hi7f/WpBufiqZpZVs/GafgstsDspLUGi5Q+2SxBiKM3BRiogER5r4jkDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [reference, graphs, dag, state-machine]
 version: "1.1.1"
