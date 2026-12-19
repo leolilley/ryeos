@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
 const SEAL: &str = "seal_init_completion_after_bundle_registration_change(";
