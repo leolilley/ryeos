@@ -14,8 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
-mod rust_source_text;
+use super::rust_source_text;
 
 /// The tracker's own spawn: the only raw spawn the guard allows for good.
 const TRACKER: &str = "crates/daemon/ryeos-app/src/app_state_tasks.rs";
