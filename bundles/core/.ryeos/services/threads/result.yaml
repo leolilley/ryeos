@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:daff25b456fdb77f297e8529e009b1e924fcf091f62e43eacfccc8d4b59d30e6:5Cz+AaCpGiujiF9zaME2WugR1KUVZcuiY3HwBhwPOTMplhKmqvyU48KfYdvF5fZmhT0mktkMbNfPD36K6knmDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:b65402e9c0a0942d9ea1d0512c14d30d0fffd1d027e006080632650b1d1a6766:ed25519.E8SYBW4sX2raC5ACJJDIsrLX9tkHgQ8hSHGknop3virL8vFg7a4n+3JOqydATsbsEn5rWX5ZyRn8x3IkJ5WPBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "result"
 kind: service
@@ -9,11 +9,11 @@ owner:
 non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/result"]
 schema:
   thread_id: string
-description: "Get the body a thread finished with, for the thread's owner"
-# The body is the thread's own finished output: one declared content leaf for the key that owns the thread (the same ownership check as threads/get, so a thread that is not the caller's answers as one that does not exist). It is bounded and refused when larger, never cut. threads/get names it only by result_digest.
+description: "Get the body a thread finished with, for a caller whose scope reaches the thread's owner"
+# The body is the thread's own finished output: one declared content leaf for a caller whose scope reaches the thread's owner (judged as threads/get is, so a thread outside the caller's scope answers as one that does not exist). It is bounded and refused when larger, never cut. threads/get names it only by result_digest.
 disclosure:
   principal:
     - "/thread_id"

@@ -106,7 +106,6 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::OriginMismatch
         | RefusalReason::ScopeNotGranted
         | RefusalReason::ConditionUnmet
-        | RefusalReason::LocalSignerOnly
         | RefusalReason::NotDelegable => 403,
         RefusalReason::Expired
         | RefusalReason::FromTheFuture
@@ -114,6 +113,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::StaleLedgerHead
         | RefusalReason::PreconditionFailed
         | RefusalReason::InboxFull
+        | RefusalReason::OfflineLimitsUnconfigured
         | RefusalReason::HandlerFailed
         | RefusalReason::Stuck => 409,
     };
@@ -185,6 +185,9 @@ pub async fn submit(
     // signer: the remote operator's grant binds both to that same site.
     let delegated_via = ctx.delegated_via.clone();
     let request = req.request;
+    // Whether the delivery arrived on the node's operator socket, as the
+    // transport recorded it; a network delivery never did.
+    let arrived_local = ctx.facts.local_socket;
     let accepted = tokio::task::spawn_blocking(move || {
         accept(
             &app_root,
@@ -193,6 +196,7 @@ pub async fn submit(
             &request,
             &inputs,
             lillux::time::unix_secs_now(),
+            arrived_local,
         )
     })
     .await

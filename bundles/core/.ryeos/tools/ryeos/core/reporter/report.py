@@ -1,4 +1,4 @@
-# ryeos:signed:2026-10-15T13:54:43Z:61260ee51ed3a95cd09b0293293d7433a975f92f08cd7e43b74cc0bbe18f29e6:hH+kIktQdXeQU7NoMUteT88GSupMqPJqjaP+pPZG7dDZh8IWahmilcyJRq75MYytmJw+1+kJtYybLTJa1D/WCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:52Z:61260ee51ed3a95cd09b0293293d7433a975f92f08cd7e43b74cc0bbe18f29e6:ed25519.KJImw37rUNIgz4iOhKpLFlgEJ+G59xShkdm89ILHJGcuZQfpkUDXtyHx/VwBtYg9+pU/lkIUsiK/40nBBmA8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/core/reporter
 #   version: "1.0.0"

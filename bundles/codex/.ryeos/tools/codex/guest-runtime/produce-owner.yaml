@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-11T23:13:09Z:535d751a5c736549821fd004602923b6f205f9ffcfa86e86db499e40387c4306:lowVI84pWmbf49droSRyfWTPD+vBtb/IgA4LrNk2Nl1Jq5qyxmf6+H33Z6QnV1imL7GgmXZ7x5Ccr8bCbD3oBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:30Z:535d751a5c736549821fd004602923b6f205f9ffcfa86e86db499e40387c4306:ed25519.dYniQzFAxSsEXItKPoAzL1zYjWPJnF6q67lu2v643WtNQtxanAWXeJTvgEyXJDlI1xr/UobzwaMjXrpALXsiAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: codex/guest-runtime
 version: "1.0.0"
 description: Produce a credential-free guest occurrence owner from this bundle's signed executable

@@ -44,6 +44,11 @@ struct Rig {
 
 fn rig() -> Rig {
     let (dir, store_owner, state) = test_state::build_test_state();
+    // The shared state has no init completion to record the offline limits.
+    ryeos_node::offline_operation::limits::test_support::plant(
+        &state.config.app_root,
+        ryeos_node::offline_operation::limits::test_support::FIXTURE,
+    );
     // The shared fixture keeps the node key outside the default runtime
     // paths; reading the node's facts to build a request looks for it there,
     // so the key is copied into place inside this test's own directory.

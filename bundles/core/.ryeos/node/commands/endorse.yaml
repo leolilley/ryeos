@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-20T23:16:10Z:2a95715fdf7c4a9d5ebfcbaf12af032c0e6ca9cd3c87c5feafd7b9797e051a22:gydsNIC6jE0rbOkEwC0BrhsW34tJZFNfl124rS63CpQ+eqyqPDkcT2EWEGPX2vwvImTEJn3IlFBsGidXdV46Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:33Z:2a95715fdf7c4a9d5ebfcbaf12af032c0e6ca9cd3c87c5feafd7b9797e051a22:ed25519.uStXs2SP/ISRkYFUxaZVG+zqn/an+eidHV66szqyMmLw7MUdrsnUmFfGqtZoZKBB0xOSjmKaqso23W+NBhJZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - endorse
 description: Endorse items the node's authoring key signed so the node trusts them, signing with your operator key in this CLI

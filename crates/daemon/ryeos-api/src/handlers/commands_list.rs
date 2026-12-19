@@ -15,6 +15,7 @@ use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::authorizer::AuthorizationPolicy;
+use ryeos_runtime::grant_check::Target;
 use ryeos_runtime::{CommandDef, CommandDispatch};
 
 #[derive(serde::Deserialize)]
@@ -27,6 +28,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
     ctx.require_verified()?;
+    let grant = ctx.grant_at_gate();
     let commands: Vec<Value> = state
         .command_registry
         .all_commands()
@@ -38,7 +40,12 @@ pub async fn handle(
                 CommandDispatch::ExecuteRef { execute, .. } => {
                     let cap = format!("ryeos.execute.{}", execute.replacen(':', ".", 1));
                     let policy = AuthorizationPolicy::require_all(&[cap.as_str()]);
-                    state.authorizer.authorize(&ctx.scopes, &policy).is_ok()
+                    // Launching the item makes a thread of the caller's own
+                    // identity: the one check judges the grant there.
+                    state
+                        .authorizer
+                        .check(&grant, &policy, &Target::caller_owned(Some(&grant)))
+                        .is_ok()
                 }
                 CommandDispatch::DirectExecuteItemRef { .. } => true,
             };

@@ -146,6 +146,8 @@ async fn sign_apply(
             inputs: Default::default(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
             lifetime_minutes: None,
             remote: None,
         },
@@ -161,7 +163,7 @@ async fn queue_apply(b: &DaemonHarness, arguments: &BundleApplyStagedArguments) 
     let delivery = sign_apply(b, &key, arguments).await;
     let request_digest = delivery.request.digest().expect("request digest");
     let (status, reply) = b
-        .post_json(
+        .post_json_on_operator_socket(
             "/offline-operations",
             serde_json::to_value(&delivery).expect("delivery json"),
         )

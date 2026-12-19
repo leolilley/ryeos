@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T07:47:46Z:3e9cbf4dc759f36829850f0ad1575f05b7c5317e0d57b5f658cab10adcd67710:y8QTaIesI/QsSQI+wR4mFE8qgqT6HhaTImgzc40qlufMV+MsrS9c7vA/+i28Cr/Auj7+F7RtNYZmAUfjb2eBBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T13:01:11Z:ff41334610cf8defffe68f8c752aa5067d5b09e8d3f8a77f79177a4f8e718091:ed25519.uKCH8kQV2UWgxzQLun8Gg5HllA6P51uk3g3Eh433zHsidAvLVbdtiOrXQ+laSX04+3ZBKGOx6mENIn+sImd6BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -20,6 +20,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2

@@ -970,6 +970,8 @@ mod tests {
             lillux::signature::parse_signature_line(signed.lines().next().unwrap(), "#", None)
                 .unwrap();
         assert!(lillux::signature::is_valid_signature_for(
+            lillux::signature::envelope::LineDomain::Item,
+            &header.timestamp,
             &header.content_hash,
             &header.signature_b64,
             &header.signer_fingerprint,

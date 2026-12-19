@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:8ab7ae3485845ec48315153e419925fc1cad32a08782c755a53f11b6deb45d42:cm6NEhm8JcMlu2UB+bxnI16CF37+a/CesQHPLfe5HGxiHH2I46LW+8+dG1ZlInVUWy5uIxjKiu+UPV/iqpM1AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:953483528e503c00df7e3e8e34c5d44d802ee14c7fe10bbf8079f5b4dbec4cff:ed25519.DRfMKVobDclkzjAGkY/oXmH28DwQIgChWAABoeUfYCyHHlopYWKJAv1G6cpzoqFXGieA7kdpC2bSjOLx+YcdAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "tree"
 kind: service
@@ -10,7 +10,7 @@ issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/tree"]
 schema:
   thread_id: string?
   max_depth: integer?

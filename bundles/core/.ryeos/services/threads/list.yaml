@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:06Z:327a820d3de29126712178e45f13af8047490d644090bb385c3906e4764550f4:BSR5xM5hPjQ0ETJ6TtTHkj2IQ0UVCLav/kkOy+/j5tGOsaj2TEBtCLOIHlYMGbS6JAh4fcqOftbKeEmJuLpoBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:35:14Z:88ce36981767cf1b3a4e949918a009fab1e0176ea754b32db1d495d1aa61fe31:ed25519.5VFzJ/vvHJrRGGzLaxCWsPPHB2x5Rf1+MMnNVwclTuDOaVbMbantROvyQalOtGf7DsVZMWsbxLOzEUasz7daDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "list"
 kind: service
@@ -10,7 +10,7 @@ issues_authority: false
 ui_read_only: true
 state_access: read_only_existing
 record_thread: false
-required_caps: []
+required_caps: ["ryeos.execute.service.threads/list"]
 schema:
   limit: integer?
   cursor: string?

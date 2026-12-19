@@ -26,8 +26,8 @@ use serde_json::Value;
 use crate::signed_chain::{bounded_names, remove, write_private};
 
 use super::contract::{
-    MAX_INBOX_REQUESTS, MAX_REQUEST_BYTES, REFUSAL_SCHEMA, Refusal, RefusalBody, RefusalReason,
-    SignedRefusal, SignedRequest, is_digest,
+    MAX_REQUEST_BYTES, REFUSAL_SCHEMA, Refusal, RefusalBody, RefusalReason, SignedRefusal,
+    SignedRequest, is_digest,
 };
 
 pub const DIRECTORY: &str = "offline-operations";
@@ -36,6 +36,7 @@ const REFUSED: &str = "refused";
 const PENDING: &str = "pending";
 const LEDGER: &str = "ledger";
 const ATTEMPTS: &str = "attempts";
+const ARRIVAL: &str = "arrival";
 
 /// Most refusal receipts kept; the oldest are pruned past it.
 pub const MAX_REFUSAL_RECEIPTS: usize = 64;
@@ -115,6 +116,11 @@ pub struct Pending {
     pub result: Option<Value>,
     pub discarded_grant_digests: Vec<String>,
     pub started_at: String,
+    /// The request arrived on this node's own machine (see
+    /// [`Store::record_local_arrival`]), kept so a continuation after a
+    /// restart judges it as it was first judged.
+    #[serde(default)]
+    pub arrived_local: bool,
 }
 
 impl Store {
@@ -146,11 +152,15 @@ impl Store {
         self.root.join(ATTEMPTS)
     }
 
+    pub fn arrival_dir(&self) -> PathBuf {
+        self.root.join(ARRIVAL)
+    }
+
     /// Create the directories, owner-private. Idempotent.
     pub fn create_layout(&self) -> Result<()> {
         let root = PinnedDirectory::open_or_create(&self.root)?;
         root.tighten_owner_private_directory()?;
-        for name in [INBOX, REFUSED, PENDING, LEDGER, ATTEMPTS] {
+        for name in [INBOX, REFUSED, PENDING, LEDGER, ATTEMPTS, ARRIVAL] {
             root.open_or_create_child(OsStr::new(name), 0o700)?
                 .tighten_owner_private_directory()?;
         }
@@ -162,7 +172,11 @@ impl Store {
     /// The requests to consider this round: the first few by name. An inbox
     /// with more names than the listing bound is read as far as the bound and
     /// no further; it never fails for being full.
-    pub fn list_inbox(&self) -> Result<Inbox> {
+    ///
+    /// `limit` is the inbox bound the node's init completion records; a node
+    /// that records none lists as far as the listing bound.
+    pub fn list_inbox(&self, limit: Option<usize>) -> Result<Inbox> {
+        let limit = limit.unwrap_or(MAX_INBOX_LISTING);
         let names = bounded_names(&self.inbox_dir(), MAX_INBOX_LISTING)?;
         let mut requests: Vec<String> = names
             .entries
@@ -172,8 +186,8 @@ impl Store {
             .filter(|stem| is_digest(stem))
             .map(str::to_owned)
             .collect();
-        let overflow = requests.len() > MAX_INBOX_REQUESTS || names.truncated;
-        requests.truncate(MAX_INBOX_REQUESTS);
+        let overflow = requests.len() > limit || names.truncated;
+        requests.truncate(limit);
         Ok(Inbox { requests, overflow })
     }
 
@@ -269,7 +283,25 @@ impl Store {
     }
 
     pub fn remove_request(&self, digest: &str) -> Result<()> {
-        remove(&self.inbox_dir().join(format!("{digest}.json")))
+        remove(&self.inbox_dir().join(format!("{digest}.json")))?;
+        remove(&self.arrival_dir().join(format!("{digest}.local")))
+    }
+
+    /// Record that the request queued under `name` arrived on this node's
+    /// own machine: written by the writer (the daemon from the transport it
+    /// received on, or the command writing the inbox itself), never read
+    /// from the signed request. A request with no record did not arrive
+    /// there. Recorded before the request is queued, so no request is in the
+    /// inbox without it.
+    pub fn record_local_arrival(&self, name: &str) -> Result<()> {
+        write_private(&self.arrival_dir().join(format!("{name}.local")), b"")
+    }
+
+    /// Whether the request queued under `name` arrived on this node's own
+    /// machine.
+    pub fn arrived_local(&self, name: &str) -> bool {
+        lillux::inspect_optional_entry_no_follow(&self.arrival_dir().join(format!("{name}.local")))
+            .is_ok_and(|entry| entry.is_some())
     }
 
     pub fn remove_input(&self, digest: &str) -> Result<()> {
@@ -539,7 +571,7 @@ mod tests {
         std::fs::write(inbox.join("notes.json"), b"{}").unwrap();
         std::fs::write(inbox.join(format!("{}.json.tmp", "c".repeat(64))), b"{}").unwrap();
         std::fs::create_dir(inbox.join(format!("{}.json", "d".repeat(64)))).unwrap();
-        let listing = store.list_inbox().unwrap();
+        let listing = store.list_inbox(Some(16)).unwrap();
         assert_eq!(listing.requests, ["a".repeat(64)]);
         assert!(!listing.overflow);
     }
@@ -556,8 +588,8 @@ mod tests {
             )
             .unwrap();
         }
-        let listing = store.list_inbox().unwrap();
-        assert_eq!(listing.requests.len(), MAX_INBOX_REQUESTS);
+        let listing = store.list_inbox(Some(16)).unwrap();
+        assert_eq!(listing.requests.len(), 16);
         assert!(listing.overflow);
     }
 
@@ -679,6 +711,7 @@ mod tests {
             result: None,
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         };
         store.save_pending(&pending).unwrap();
         assert_eq!(
@@ -728,6 +761,7 @@ mod tests {
             })),
             discarded_grant_digests: Vec::new(),
             started_at: "2026-10-28T00:00:00Z".to_owned(),
+            arrived_local: false,
         };
         assert!(store.save_pending(&pending).is_err());
         assert!(store.pending_digests().unwrap().is_empty());

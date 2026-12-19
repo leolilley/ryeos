@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-30T09:22:29Z:a5ed92748dff119e4278b0b03e45e7e162a793a38942eef1c49a082528469876:NqTulhrcyftMHzdyCBW43atxZvwiJufSXGmRZ7m+k4YFtTRYdZ/XHb/H7riLZ3oK0COtkaa/9w/q1qMsnVCFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:57Z:a5ed92748dff119e4278b0b03e45e7e162a793a38942eef1c49a082528469876:ed25519.GvKFFBD8yZv9M6Cy12MFHU8ziGDh4p5ACfUoomLVV6yCoyr7pRwC+qUdjYZ/V72wAgVK5aMSbrJ7KX6eLObwCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/daemon
 tags: [daemon, state, cas, sqlite, vault, locks, ownership]

@@ -35,7 +35,7 @@ from pathlib import Path
 OWNERSHIP_PATH = "bundles/bundle-release/.ryeos/config/bundle-release/payload-ownership.yaml"
 SCHEMA = "ryeos.bundle_payload_ownership.v2"
 TRUST_PATH = "bundles/.ryeos/PUBLISHER_TRUST.toml"
-HEADER = re.compile(r"# ryeos:signed:[0-9TZ:-]+:([0-9a-f]{64}):([A-Za-z0-9+/]{86}==):([0-9a-f]{64})")
+HEADER = re.compile(r"# ryeos:signed:([0-9TZ:-]+):([0-9a-f]{64}):(ed25519\.[A-Za-z0-9+/]{86}==):([0-9a-f]{64})")
 
 
 class OwnershipError(ValueError):
@@ -193,8 +193,8 @@ def _pinned_key(trust_path, fingerprint):
 def verify_signed(raw, trust_path):
     """Verify a first-line signed text against the pinned publisher; return its body.
 
-    The signature is Ed25519 over the ASCII hex sha256 of the body bytes
-    (everything after the first line), as .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh
+    The signature is Ed25519 over the ASCII hex sha256 of a domain-framed
+    payload naming the body's sha256 (everything after the first line), as .ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh
     produces.
     """
     try:
@@ -206,12 +206,17 @@ def verify_signed(raw, trust_path):
     match = HEADER.fullmatch(first)
     if not newline or not match or raw.count("# ryeos:signed:") != 1:
         raise MalformedEnvelope("ownership config requires exactly one well-formed first-line signature envelope")
-    claimed_hash, encoded_signature, fingerprint = match.groups()
+    signed_at, claimed_hash, signature_field, fingerprint = match.groups()
     if hashlib.sha256(body.encode("utf-8")).hexdigest() != claimed_hash:
         raise BodyHashMismatch("ownership config body hash does not match its signature envelope")
     key = _pinned_key(trust_path, fingerprint)
+    # The signature covers the digest of a domain-framed payload.
+    payload = f"ryeos-item-line-v1\n{signed_at}\n{claimed_hash}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
     try:
-        Ed25519PublicKey.from_public_bytes(key).verify(base64.b64decode(encoded_signature), claimed_hash.encode("ascii"))
+        Ed25519PublicKey.from_public_bytes(key).verify(
+            base64.b64decode(signature_field.partition(".")[2]), message.encode("ascii")
+        )
     except InvalidSignature:
         raise BadSignature("ownership config signature does not verify against the pinned publisher key")
     return body

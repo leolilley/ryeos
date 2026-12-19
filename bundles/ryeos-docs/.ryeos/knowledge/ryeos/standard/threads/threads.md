@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-17T05:11:11Z:c5475863c4c8ec46cd3cca5b5db2ff0e0be6ac18095a66658a020ef49daeb71f:mvD7Q3pxLPq/VJS8oHHJt5T2NtCJhhubloy2yquShPXiMWdGb4HwER+CGnJmfmWQ1KUeEgIhXbxBG5Ed9llfAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T12:37:06Z:8b29d1e9cfb52b3f5b7122cf366515169b1ea64895054ac37cc0c72f5e66747b:ed25519.R3Wgt1TIthWbhrVo+jZVTrmN28diRzKENyWDbQ3up2zY50Y5fCXSPehfeEwlq3PDH9yr32KstKCi2aDQoEYJCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 tags: [fundamentals, threads, execution, lifecycle]
 version: "1.0.0"
@@ -128,9 +128,10 @@ spend for one named window. It takes `window` (`last_hour`, `today` or
 `[window_start, window_end)`, and ends at the node's clock; `today` starts at
 00:00 UTC. Both bounds come back as RFC 3339 UTC. `scope` echoes the scope the
 read used. `own` is the caller's own usage subjects, the same confinement as
-`threads.usage.summary`; `node` is every subject on the node and is the
-operator's alone. A caller who is not the operator and asks for `node` is
-refused with `node_scope_requires_operator`; it is not silently narrowed.
+`threads.usage.summary`; `node` is every subject on the node and is read
+only with the service's capability at scope any. A browser seat that asks for
+`node` is refused with `node_scope_requires_scope_any`; it is not silently
+narrowed.
 
 A thread counts by the instant its latest usage settled (`settled_at`):
 `attribution: "thread_settled_in_window"`. A thread settled exactly at

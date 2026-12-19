@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:e1e32bf73f29f6870cb2a902a8fadd776a9f84b41f245091de7e669865972a45:Rj2z6siiDYGWv3tjvnNDut56wpyp7c2hfMoal8cZ7QWPAnph0/PORvAoQjn6T3LEHIZ204HzLb+KPvM+ARpzDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:48Z:e1e32bf73f29f6870cb2a902a8fadd776a9f84b41f245091de7e669865972a45:ed25519.rX016B/e/OfZ/VukdrBvnUcbnrcbU/clB5yr8cY6cx+ECTOA0QyknOlfg06RJPebbAjSQ8aAEhc5QFNFtFVGAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote-worker-workflows.start
 owner:

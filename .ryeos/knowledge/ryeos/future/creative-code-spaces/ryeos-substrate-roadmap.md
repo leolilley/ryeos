@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:4a0910226f9e86c38e16f38d2a6e7af27408765dd7be49e0d3a75eb857ddfd7d:/nYzviI/NHEJGLdet5Ix/dEW6D+NEXlMStf9rWZ8CTIZC5pLmndYZcdj7MDdDX81wBR0rkXScVKAdhGQuNs8Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:13Z:4a0910226f9e86c38e16f38d2a6e7af27408765dd7be49e0d3a75eb857ddfd7d:ed25519.hx5IJHk1OnACeJ1Kuq11JgIEqDhb+npkYrMQAevoe2pKbRXCW8HsDgWzL3UbolH6AGlmQ/akdkOpYBhB8ZazDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future/creative-code-spaces
 name: ryeos-substrate-roadmap

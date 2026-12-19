@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-08T10:36:33Z:82a64c1be0def21308f5aeba2787ea85bd45e61d8780c4c47b0d8c338b3ae160:gwLkudiWrFYBs6wsfGvl1Z22UqMFFwIVFmS8ocXiM5LNJsCGRvCJ3RFe8AMIINB5YwDdbaqe3P1x5z6dRlbkAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:09Z:82a64c1be0def21308f5aeba2787ea85bd45e61d8780c4c47b0d8c338b3ae160:ed25519.BRCtql8ONkdlDG12znA3qls3mJLZc3XkQOD0rnbJ+HdH4Wj4NYx8d8tqOPwuSskQDtZKM2WLJrJmDpx0gttdCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: development/ryeos
 version: "1.0.0"
 description: Named retained utilities and bounded diagnostics from the exact source build

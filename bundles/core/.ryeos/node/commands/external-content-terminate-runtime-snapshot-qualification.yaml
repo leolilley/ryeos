@@ -1,4 +1,4 @@
-# ryeos:signed:2026-09-28T09:42:59Z:ee4230c27bc0bdc6b1cb32c820129f6f0952af3fa1aa9936a00d4c706ab27488:qXEJTYibVP0xejyvSzyrhIFdWIKSkh72E4l/pAwDxpxtg+sqsyMRC9rptpmHFuWzByC30SZdpckzq8gwbFE2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:34Z:ee4230c27bc0bdc6b1cb32c820129f6f0952af3fa1aa9936a00d4c706ab27488:ed25519.HooW3cE7kXZFXLIMWhAtYlDSe8gqHXc+uDo5oVYXwJzd8W7uzUbrFanPPaWpaEvjXFR8b/ExWNM5vNZkR6hqBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens: [external-content, terminate-runtime-snapshot-qualification]
 description: Terminate one restored qualification Sandbox; replay observes only
 forms:

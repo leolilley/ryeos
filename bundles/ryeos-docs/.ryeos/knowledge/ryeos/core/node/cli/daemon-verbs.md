@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-04T04:57:25Z:d60ac68f10076062ae7391a59465ed92250c4503dcf4dee385505a4069f0c919:XN3fBK3ibpgtA92B6Bml1Nz09Vm5b812to4nb8RHo8hbprdN+ORYHSjlZJ8hJoXtkSxsAQTINCdMPc9EYT4hDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:59Z:d60ac68f10076062ae7391a59465ed92250c4503dcf4dee385505a4069f0c919:ed25519.zq9N6DHxRbLCiwTXWo7mJvNGqf+lyF3YlwPyvbgOFOmLxb9CqxJWawiNlKzWrv4B0ABjAqBj+ld8Ehovw/6wAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/node/cli
 tags: [reference, cli, daemon, bundles, remote, aliases]

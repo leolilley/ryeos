@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-08-11T02:28:37Z:2d091b29cfff55a36f94982357cdf5d9e7e75bcb794bf99ab597bdbb61374675:G+DJmuC3i0OIJ1ubVDYRf60X3zA9rvp/Bgi2Q7ADu6i5KbLuJWmvC1HafLHGE9D8fW7SXSOIelLL6HmruiCXDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:25:01Z:2d091b29cfff55a36f94982357cdf5d9e7e75bcb794bf99ab597bdbb61374675:ed25519./+VjA1DwmeborZEf7kHiE39UEJPf0V3XT/7JjSxVeEues4JZcaYmghPJIAZyOAroNumbNbybQjczPgHYHA3CAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/config/providers
 tags: [provider, openrouter, gateway, models]

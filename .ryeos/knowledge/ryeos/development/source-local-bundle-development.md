@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-19T16:14:23Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:q7m43IL0b8vAknqRRnyNuDjRmgCk0kWoih08D4Tyjzgr7VN6QpaJw1XAouibySoPzIMmbDSoc5aFFWvzQ/lmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T22:38:09Z:56bb9c998850ae15c10e07709313de7ab66fee0f6e7b2621b9954d4003b90e0d:ed25519.yNgynB/X/773gRfRpUCkXYhmvs0KVgjg8QdRcdYihcsWmDpqGlmtXl6r5LsTadqmAmF4JiDBjcfG9WOy6Vz9AA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/development
 name: source-local-bundle-development

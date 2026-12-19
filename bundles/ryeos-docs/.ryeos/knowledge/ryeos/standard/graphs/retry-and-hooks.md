@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-11-16T07:28:02Z:356c24f53e15deaac9bd58799a247ba3022ad1e512e6599b815e572506d2e9d1:TQ6VZhyBj+pwoZ7Esj9igUIfBtdBrBqBgBfLFxiu3wbYd4GjhpthAh0O4n7YxOkjbutEvEglJtREHdQl6DSNBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-19T18:21:47Z:f4af1128b0d361f4356878b3ba6b567534bd6d9f960b084f33c67f1ea900a95f:ed25519.FR0rpVwTKRNwr6+jaxZrvv+lHUWISlyJyr+knl4jXkWGWFVBW8Q56DbM7TsPnLgYe/2msrU0dVK+zsjPSPFUDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/standard/graphs
 tags: [graph, authoring, retry, hooks, resilience]
@@ -56,7 +56,7 @@ Semantics:
   A node whose effects are `live` (the default) that opts into `tool_failure`
   must also declare `retry.idempotent: true`; otherwise validation refuses it
   ("retrying a live action on tool failure can repeat its side effects;
-  declare retry.idempotent: true if it is safe"). `recorded` and `sealed`
+  declare retry.idempotent: true if a retry is idempotent"). `recorded` and `sealed`
   nodes need no flag.
 - `attempts` is the total count including the first dispatch, so `attempts: 3`
   is one initial call plus up to two retries. Exhaustion routes through the

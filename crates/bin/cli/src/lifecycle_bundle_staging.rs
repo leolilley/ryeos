@@ -57,8 +57,8 @@ struct ApplyArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -365,6 +365,7 @@ fn sign_and_queue(
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes,
             remote: None,
         },
@@ -408,8 +409,8 @@ struct ApplyPlanArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -561,7 +562,7 @@ mod tests {
     #[test]
     fn the_operation_the_sugar_signs_is_in_the_compiled_table() {
         let spec = lookup(OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]
@@ -674,7 +675,7 @@ mod tests {
     #[test]
     fn the_plan_operation_is_in_the_compiled_table_and_local_only() {
         let spec = lookup(PLAN_OPERATION).unwrap();
-        assert!(spec.local_signer_only);
+        assert!(spec.local_socket_only);
     }
 
     #[test]

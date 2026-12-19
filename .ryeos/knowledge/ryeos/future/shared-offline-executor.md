@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-10-06T01:00:58Z:ce981c97351aaf026584202900a65385036a4071ae2d408e54c8ad3083329c0b:a+uPsyd5EplJNAt+yrNAUECZrEiugwOnAjkSA3hR/BGqBeMPTkWap5efAkEfy9CoX9pVkm7OtnyiMeNc60aWBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:ce981c97351aaf026584202900a65385036a4071ae2d408e54c8ad3083329c0b:ed25519.pT/1jpjQpvQmCNgIAtZqDUH/B84fVfQf7E7pgTzXujHDriD5p5WngR+DFe+HdVLTSL5x3/+nw/NFOiMyYfrlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 # Future: Shared Engine-Backed Offline Executor
 
 ## Status

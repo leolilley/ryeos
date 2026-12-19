@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-13T11:31:32Z:2a86b1f77d53193a6643e53b34c69c6f3999ff152c9d6be94bb8d3513093f5f9:0jGec4y54EpaI0rKGlMD7MiXnwjRv5DIce3KHwdSd8sv0KEf++vxLBq1RfMpeXk+Fdy7qZ6Hu/kua1yFZ8uODA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:36Z:2a86b1f77d53193a6643e53b34c69c6f3999ff152c9d6be94bb8d3513093f5f9:ed25519.L1lVBUSVxSWdjs3WgYjsMHkomM/LGzwnwS9Y9zRInvxHcJ4kwi/yWi/+OThnYP13u+tECoEj8OdtqRYY8+AqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 tokens:
 - remote-descriptor
 description: Export this node's signed remote descriptor (a trust pin signed by the node key)

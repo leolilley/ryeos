@@ -1,4 +1,4 @@
-# ryeos:signed:2026-11-27T16:11:42Z:597377a239a121da7cb62c210226669f21740ea3dc329c99b135ec510288683b:Ut1MbaL0jVolXTVia/Q2M832hK3CGywBL930JxCLpaU7HVOA+MACDJPlR/WbZQJ3ANeoCdS2AKraNghuQY3KBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:28Z:597377a239a121da7cb62c210226669f21740ea3dc329c99b135ec510288683b:ed25519.b6OZpGZjs/miX+L9TYYesvPYJPE+Jp9iNmytT6HB3xjclF3PflnLyHER1umlvM9CMGZl58YIBh2VZa5dKjBlBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: claude-code/activation
 schema: ryeos.external_content_activation.v3
 consumer_ref: config:claude-code/environments/default

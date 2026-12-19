@@ -2609,13 +2609,16 @@ fn capture_signed_descriptor_document(
         || header.content_hash != expected_content_hash
         || header.signer_fingerprint != expected_signer
     {
-        bail!("admitted descriptor document contradicts its verified identity");
+        bail!("admitted descriptor document contradicts its admitted content digest");
     }
     let signer = trust_store
         .get(expected_signer)
         .ok_or_else(|| anyhow!("admitted descriptor signer is no longer trusted"))?;
-    if !lillux::signature::verify_signature(
+    if !lillux::signature::verify_line_signature(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         expected_content_hash,
+        &header.signer_fingerprint,
         &header.signature_b64,
         &signer.verifying_key,
     ) {

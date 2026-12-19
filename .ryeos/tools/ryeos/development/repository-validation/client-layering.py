@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-18T05:02:16Z:94a3c78471de1923246ba0230a9df16619c2fd68f61944fc39869cbb48aad2e1:J7w+IUWDhjye7ZYKYWiKR8ZcrANXNRrdSvV3tKP3HWHYC99qw8juIGvQgMHOuazJdnpARxWo3htx5bX2XM4FAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:20Z:94a3c78471de1923246ba0230a9df16619c2fd68f61944fc39869cbb48aad2e1:ed25519.GFvIABkFRPGrJ/06UG4Pav9xxalVStLYypvyTz87vo7JUUCJd0lQKWH3zi0EEVC+xFH4IMp1vwIJwltUlKdhAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # ryeos-tool:
 #   category: ryeos/development/repository-validation
 #   version: "1.0.0"
