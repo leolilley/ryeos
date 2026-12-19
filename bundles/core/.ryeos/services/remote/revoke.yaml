@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:05Z:93e56002234c4a557cf88c2fae4ca3784ed21e610d7e4f43e88dbc2d20d9c979:MmSEyEkc50r4dyFc59UKoKu+Zx+ikH9S1SeWXiNQw6x+nyrmivqBZdPWOMO3zNM/e8QD2w69LiD7vehhHtsmBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:49Z:93e56002234c4a557cf88c2fae4ca3784ed21e610d7e4f43e88dbc2d20d9c979:ed25519.Nmu3jFi9hZcJ9kCLyK7EZZcYqmcuj3Nw8ItXMwoERNOoW+NIihP++NqutUyY3gsEZumBteMC4+/0vh6kb77SBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: remote.revoke
 owner:

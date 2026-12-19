@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-09-18T04:59:34Z:1834c5e350be641467736be5784a29e9e882961a24200a2edeb8de6be4ed2888:Ph1oPFowAU/9hk/KrJ/iqMRVdOjh0HrYzTkCIXvaQ4f1i0bimRcczOqsT2soDDBLU1eTks9clV5owK3/X1LZBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-18T16:24:15Z:1834c5e350be641467736be5784a29e9e882961a24200a2edeb8de6be4ed2888:ed25519.3JCk41x67+Zbd8r+nXMMYvMcVjl5dJbdvzgS6T3/ylxVHU9T+43BGOVX+ZqBqbzy6FzxJ9sc3fuGbtw6J+sqCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: ryeos/future
 name: yaml-parser-migration

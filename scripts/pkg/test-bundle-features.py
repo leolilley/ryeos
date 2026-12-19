@@ -43,8 +43,12 @@ TEST_TRUST.write_text(f'public_key = "ed25519:{base64.b64encode(TEST_PUBLIC).dec
 
 def signed(body):
     digest = hashlib.sha256(body.encode()).hexdigest()
-    signature = base64.b64encode(TEST_KEY.sign(digest.encode())).decode()
-    return f"# ryeos:signed:2026-01-01T00:00:00Z:{digest}:{signature}:{hashlib.sha256(TEST_PUBLIC).hexdigest()}\n{body}"
+    fingerprint = hashlib.sha256(TEST_PUBLIC).hexdigest()
+    at = "2026-01-01T00:00:00Z"
+    payload = f"ryeos-item-line-v1\n{at}\n{digest}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
+    signature = "ed25519." + base64.b64encode(TEST_KEY.sign(message.encode())).decode()
+    return f"# ryeos:signed:{at}:{digest}:{signature}:{fingerprint}\n{body}"
 
 
 def load_fixture(path):

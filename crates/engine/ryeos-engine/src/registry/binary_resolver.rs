@@ -1978,15 +1978,22 @@ fn verify_item_source_sidecar_bytes(
             reason: "signature header fields are not canonical".to_string(),
         });
     }
+    let signature_base64 = lillux::signature::envelope::ed25519_field_base64(&header.signature_b64)
+        .map_err(|refusal| {
+            let detail = format!("signature field refused: {}", refusal.code());
+            EngineError::BinSidecarInvalid {
+                bin: bin_name.to_string(),
+                reason: detail,
+            }
+        })?;
     let signature_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&header.signature_b64)
+        .decode(signature_base64)
         .map_err(|_| EngineError::BinSidecarInvalid {
             bin: bin_name.to_string(),
             reason: "signature must use canonical standard base64".to_string(),
         })?;
     if signature_bytes.len() != 64
-        || base64::engine::general_purpose::STANDARD.encode(&signature_bytes)
-            != header.signature_b64
+        || base64::engine::general_purpose::STANDARD.encode(&signature_bytes) != signature_base64
     {
         return Err(EngineError::BinSidecarInvalid {
             bin: bin_name.to_string(),
@@ -2009,6 +2016,8 @@ fn verify_item_source_sidecar_bytes(
     }
 
     if !lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,

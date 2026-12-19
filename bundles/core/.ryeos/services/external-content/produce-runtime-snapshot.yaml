@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:7bda1807853db7e44f4ebe79d7fa7e09f3e5a392f16ed445bef4d3fc2a34631b:UY8C/1NfiTM/JC8yx0iesCaqIOkN7ro/QhDtFe9loljWGpKJ4WXTuwwU1B+MzfrtH/VA1ONk5Q7qmV3qJjguCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:7bda1807853db7e44f4ebe79d7fa7e09f3e5a392f16ed445bef4d3fc2a34631b:ed25519.rROrQfWTx4k5D+zFvItXz6u40NnjgranhvcPikrw5luZafXXuBESrNaTQ8Urr8+5xzuUvvVRKSahZRXEsvXCCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.produce-runtime-snapshot
 owner:

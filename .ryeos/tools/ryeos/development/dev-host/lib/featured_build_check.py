@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-11-13T06:47:49Z:4808ad336f891f905761e7346aea0599e68b1945d3477bf6e630f81025f846c4:9us3/QQG+6vCLOiOnvhpvbjY6OVHlvOM3yBvEpLyhFYjgoEZyEsCirblDsB7C0U03loJ7ePLBQzBgsIIS27bBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:17Z:4808ad336f891f905761e7346aea0599e68b1945d3477bf6e630f81025f846c4:ed25519.88TjzNKdLUbJhIsDwjJOB5pd+3dPHXrt0DNqKtJE152dHy44Y2llWh1YW/RIcfszsRXAMjFXGFGH07hZ/xnLAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 """Check that a built ryeosd carries the Cargo features a bundle set needs.
 
 External development host tool; it grants no RyeOS authority. A plain

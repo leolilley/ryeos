@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-12T03:51:32Z:14c48872d8974695d519368c5e80b98b88b2b582a86336c3e80b530fbf23b7ff:8SGrE0ZTZFL8pjpsIkkEMF3Tk7lF/FmFdVdiC6bLfH8Z6YK+VY3+gw54VuI4hv1v7T+yPXIycA1Q76WVDJCdAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:39Z:14c48872d8974695d519368c5e80b98b88b2b582a86336c3e80b530fbf23b7ff:ed25519.XYLo5iItFG4PRkXYYe57pegAgztxeF4HROHsNBMVp6UC71rUTenYofkl4VEsKvBWI97ZUJj3z7DZnHXja7P2Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/role"
 version: "1.0.0"
 # `role` items name a set of capabilities a grant may give by naming the role.

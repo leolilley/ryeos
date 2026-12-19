@@ -81,7 +81,13 @@ pub fn persist_default_model_route(
         None => false,
     };
     let body = managed_route_body(&options.provider_id, &options.routes);
-    let signed = lillux::signature::sign_content(&body, &signing_key, "#", None);
+    let signed = lillux::signature::sign_content_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &body,
+        &signing_key,
+        "#",
+        None,
+    );
     parent
         .atomic_write_if_same(
             name,
@@ -154,6 +160,8 @@ fn verify_managed_route(
         bail!("managed route marker is absent");
     }
     if !lillux::signature::is_valid_signature_for(
+        lillux::signature::envelope::LineDomain::Item,
+        &header.timestamp,
         &header.content_hash,
         &header.signature_b64,
         &header.signer_fingerprint,

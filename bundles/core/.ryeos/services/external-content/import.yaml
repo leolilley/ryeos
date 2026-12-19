@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-13T08:01:03Z:deac6fff2b95560f71c334238e57c3bc5b010fb873dbfc0ac1857e68c1d25df8:k5wXe4gLC/MAQPkdeIGbftPT0jwUcQwshVx9ajAtwbERDq0ab7cyoCEaahHm+nnRwGV/HlEipeV70kFHf++wAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:24:44Z:deac6fff2b95560f71c334238e57c3bc5b010fb873dbfc0ac1857e68c1d25df8:ed25519./VCYoRAKJaJkGHe61J7BmnHgFT+jQmweeoOXI3tAeOMZSOKRxW7wQpLiqhZAw+wAd78PpbrdQYirT3HeAsMbDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.import
 owner:

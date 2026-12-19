@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-07T04:31:12Z:741251574d68fd4eb5c06a6527744f969a1715a325241bb92e9dfc7642d71e52:Ad0UA+BIDB91PAf5kyOkPtvvvqMInv5DJ2aLhRDIOJJH+iFwPIT5Q/QFd92vWLl6tL6nHkKZjikTstNVOjEEBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T18:30:18Z:081183cab6311aefcd117fbab4743e2384f4c58f18cd1eb53846aa02a92cbc83:ed25519.DsQcI4blURatcH65oG8UqqHgZ+BNkkPnuVotX7q+yipS120MC8xXt3qtXdCXgtWrMYNz0xo1baHyppd7BDrTAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -33,8 +33,11 @@ def raw_public(key):
 
 def envelope(body, signer_key, fingerprint):
     digest = hashlib.sha256(body).hexdigest()
-    signature = base64.b64encode(signer_key.sign(digest.encode("ascii"))).decode("ascii")
-    return f"# ryeos:signed:2026-01-01T00:00:00Z:{digest}:{signature}:{fingerprint}\n".encode("ascii")
+    at = "2026-01-01T00:00:00Z"
+    payload = f"ryeos-item-line-v1\n{at}\n{digest}\n{fingerprint}\ned25519\n"
+    message = hashlib.sha256(payload.encode()).hexdigest()
+    signature = "ed25519." + base64.b64encode(signer_key.sign(message.encode("ascii"))).decode("ascii")
+    return f"# ryeos:signed:{at}:{digest}:{signature}:{fingerprint}\n".encode("ascii")
 
 
 class Planted(unittest.TestCase):

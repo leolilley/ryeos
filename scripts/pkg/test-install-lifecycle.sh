@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-05T21:07:36Z:34d8fc2f77177e7eef2d6c976cb22e5263957b785d4f1435482f1fc066097cae:pDYJmdY8WS8opclWYeXgffrz3Zdgj2CGNe8mVSc9mZHxqvjowm7EKIoBeJhJI+t/3Yt6fd0rN1Iv5iFk0m8rAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-18T16:25:13Z:34d8fc2f77177e7eef2d6c976cb22e5263957b785d4f1435482f1fc066097cae:ed25519.bPu6MiWKXEENoB9BG/93N+rxC9R5F59PYFakO9TDmgVb6KHi2F8BSnk1VvQITKgeKFZmWHxIIq4pkVJ+Vtm8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Focused external-installer tests. No build, sudo, daemon or service mutation.
 set -euo pipefail
 
