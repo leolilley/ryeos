@@ -113,6 +113,7 @@ fn refusal_error(refusal: Refusal) -> HandlerError {
         | RefusalReason::StaleLedgerHead
         | RefusalReason::PreconditionFailed
         | RefusalReason::InboxFull
+        | RefusalReason::OfflineLimitsUnconfigured
         | RefusalReason::HandlerFailed
         | RefusalReason::Stuck => 409,
     };

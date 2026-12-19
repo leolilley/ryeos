@@ -31,8 +31,7 @@ use serde_json::{Value, json};
 pub use ledger::{LEDGER_KEEP, LEDGER_ROTATE_AT, Ledger, LedgerState};
 
 use super::contract::{
-    DEFAULT_REQUEST_LIFETIME_SECS, REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody,
-    SignedReceipt, SignedRequest, bound_result,
+    REQUEST_SCHEMA, Refusal, RefusalReason, RequestBody, SignedReceipt, SignedRequest, bound_result,
 };
 use super::envelope::{Envelope, WildcardGrant, wildcard_only_grants};
 use super::facts::{FACT_LEDGER_HEAD, MANDATORY_FACTS, NodeFacts, measure};
@@ -340,6 +339,9 @@ struct Applier<'a> {
     store: &'a Store,
     lock: &'a StateLock,
     clock: fn() -> u64,
+    /// The limits the node's init completion records, read when this startup
+    /// began; `None` refuses every request typed.
+    limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
     /// Attempt counts as they stood before this startup began counting, by
     /// canonical request digest: a request is counted once per startup
     /// however many rounds look at it.
@@ -444,6 +446,7 @@ impl<'a> Applier<'a> {
             store,
             lock,
             clock,
+            limits: super::limits::read(app_root).ok().flatten(),
             bumped: RefCell::new(BTreeMap::new()),
             notes: RefCell::new(Vec::new()),
         }
@@ -464,6 +467,7 @@ impl<'a> Applier<'a> {
             now: self.now(),
             enforce_clock,
             arrived_local,
+            limits: self.limits,
         }
     }
 
@@ -521,7 +525,10 @@ impl<'a> Applier<'a> {
                 run.report.stopped = Some(StopReason::TimeBudget);
                 break;
             }
-            let inbox = match self.store.list_inbox() {
+            let inbox = match self
+                .store
+                .list_inbox(self.limits.map(|limits| limits.max_inbox_requests as usize))
+            {
                 Ok(inbox) => inbox,
                 Err(error) => {
                     self.note(format!("the inbox cannot be listed: {error:#}"));
@@ -1538,6 +1545,9 @@ pub fn apply_local_with_options(
         );
     }
     let now = (options.clock)();
+    let default_lifetime_secs = super::limits::read(app_root)?
+        .context(super::limits::unconfigured().detail)?
+        .default_request_lifetime_secs;
     let digests: BTreeMap<String, String> = draft
         .inputs
         .iter()
@@ -1561,7 +1571,7 @@ pub fn apply_local_with_options(
             expected_result: draft.expected_result,
             precondition,
             issued_at: lillux::time::iso8601_from_unix_secs(now),
-            not_after: lillux::time::iso8601_from_unix_secs(now + DEFAULT_REQUEST_LIFETIME_SECS),
+            not_after: lillux::time::iso8601_from_unix_secs(now + default_lifetime_secs),
         },
         operator,
     )?;

@@ -24,12 +24,6 @@ pub const CHECKPOINT_SCHEMA: &str = "ryeos/offline-operation-ledger-checkpoint/v
 pub const MAX_REQUEST_BYTES: u64 = 64 * 1024;
 /// A receipt embeds its request, so it is bounded a little above one.
 pub const MAX_RECEIPT_BYTES: u64 = 192 * 1024;
-/// The inbox holds at most this many requests; the rest wait outside it.
-pub const MAX_INBOX_REQUESTS: usize = 16;
-/// Longest a signer may let a request live.
-pub const MAX_REQUEST_LIFETIME_SECS: u64 = 24 * 60 * 60;
-/// How long a request lives when its signer names no other lifetime.
-pub const DEFAULT_REQUEST_LIFETIME_SECS: u64 = 60 * 60;
 /// How far ahead of this node's clock a request's `issued_at` may be before
 /// it counts as being from the future. Signers and nodes are different hosts.
 pub const CLOCK_SKEW_ALLOWANCE_SECS: u64 = 2 * 60;
@@ -179,15 +173,15 @@ impl RequestBody {
         CanonicalInstant::parse("not_after", &self.not_after)
     }
 
-    /// The lifetime window must be positive and within the maximum.
-    pub fn validate_lifetime(&self) -> Result<()> {
+    /// The lifetime window must be positive and within `max_secs`, the node's
+    /// recorded maximum.
+    pub fn validate_lifetime(&self, max_secs: u64) -> Result<()> {
         let issued = self.issued_at()?;
         let not_after = self.not_after()?;
         ensure!(not_after > issued, "`not_after` is not after `issued_at`");
         ensure!(
-            not_after.unix_secs() - issued.unix_secs() <= MAX_REQUEST_LIFETIME_SECS,
-            "request lifetime exceeds {} hours",
-            MAX_REQUEST_LIFETIME_SECS / 3600
+            not_after.unix_secs() - issued.unix_secs() <= max_secs,
+            "request lifetime exceeds {max_secs} seconds"
         );
         Ok(())
     }
@@ -407,6 +401,9 @@ pub enum RefusalReason {
     Stuck,
     /// The inbox of a running node holds as many requests as it may.
     InboxFull,
+    /// The node's init completion records no offline limits, so it cannot
+    /// judge any request's lifetime or inbox.
+    OfflineLimitsUnconfigured,
 }
 
 impl RefusalReason {
@@ -438,6 +435,7 @@ impl RefusalReason {
             Self::HandlerFailed => "handler_failed",
             Self::Stuck => "stuck",
             Self::InboxFull => "inbox_full",
+            Self::OfflineLimitsUnconfigured => "offline_limits_unconfigured",
         }
     }
 }
@@ -598,12 +596,12 @@ mod tests {
     fn lifetime_is_bounded() {
         let mut long = body();
         long.not_after = "2026-10-29T00:00:01Z".to_owned();
-        assert!(long.validate_lifetime().is_err());
+        assert!(long.validate_lifetime(24 * 60 * 60).is_err());
         long.not_after = "2026-10-29T00:00:00Z".to_owned();
-        long.validate_lifetime().unwrap();
+        long.validate_lifetime(24 * 60 * 60).unwrap();
         let mut backwards = body();
         backwards.not_after = backwards.issued_at.clone();
-        assert!(backwards.validate_lifetime().is_err());
+        assert!(backwards.validate_lifetime(24 * 60 * 60).is_err());
     }
 
     #[test]

@@ -1,4 +1,7 @@
 //! Exact owner-authorized retained result admission, using ordinary import staging.
+//!
+//! The call needs the import capability at scope any, and the result must
+//! have been requested by the calling key.
 
 use super::*;
 use ryeos_state::external_content::products::{ProductDeclaration, ProductShape, ProductStorage};
@@ -9,7 +12,7 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedResultImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator = super::require_every_owner(&context)?;
     import_inner(state, context, request, None, operator)?
         .context("retained result selection is absent")
 }
@@ -39,9 +42,9 @@ pub(super) fn import_product(
     {
         bail!("retained product request contradicts its admitted declaration");
     }
-    // Only the exact product-capture owner enters this lane. Public retained
-    // result import remains local-only; no remote filesystem import is granted.
-    let operator = crate::operator_authority::require_admitted_operator(&state, &context)?;
+    // Only the exact product-capture owner enters this lane: the result must
+    // have been requested by the calling key, as for a retained result.
+    let operator = super::require_every_owner(&context)?;
     import_inner(state, context, request, Some(product), operator)
 }
 
