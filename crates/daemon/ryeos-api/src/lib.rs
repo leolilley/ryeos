@@ -22,6 +22,7 @@ pub mod maintenance;
 pub mod maintenance_park;
 pub mod objects_read_scope;
 pub mod operator_socket;
+pub mod owner_filter;
 pub mod owner_resolvers;
 pub mod project_deploy;
 pub(crate) mod project_namespace;

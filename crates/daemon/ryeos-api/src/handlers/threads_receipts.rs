@@ -1,8 +1,8 @@
 //! `threads.receipts` — per-node graph receipts for a thread.
 //!
-//! Ownership-checked exactly like `threads.get`: callers can only inspect
-//! their own threads, and a missing/!owned thread returns `NotFound` (not 403) to
-//! avoid leaking existence.
+//! Judged like `threads.get`: the service gate judges the caller's scope at
+//! the thread's owner, and a thread outside it returns `NotFound` (not 403),
+//! as a missing one does, so existence does not leak.
 //!
 //! Returns the thread's `graph_node_receipt` artifacts (written by
 //! `crates/runtimes/graph/src/persistence.rs`) — `node`, `step`, `error`,
@@ -44,11 +44,7 @@ pub async fn handle(
     let Some(detail) = thread else {
         return Err(HandlerError::NotFound);
     };
-    ctx.require_owner(
-        &state.engine.trust_store,
-        ryeos_app::record_owner::thread_owner(&state, &detail.chain_root_id, &detail.thread_id)?
-            .as_ref(),
-    )?;
+    crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &detail.thread_id)?;
 
     let artifacts = state
         .threads
