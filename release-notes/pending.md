@@ -1568,3 +1568,9 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
+
+Detector: none: a new role item; no stored record changes
+Operator steps:
+- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
