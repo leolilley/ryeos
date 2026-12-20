@@ -377,8 +377,8 @@ fn install_live_engine(
     lease_budget: Option<ryeos_node_runtime::node_policy::sections::execution::ExternalLeaseBudget>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     // Retained-product composition still uses ordinary bounded import staging.
@@ -433,6 +433,20 @@ fn install_live_engine(
                 256 * 1024 * 1024
             },
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            max_file_bytes: if large_runtime {
+                512 * 1024 * 1024
+            } else {
+                64 * 1024 * 1024
+            },
+            max_total_bytes: if large_runtime {
+                1024 * 1024 * 1024
+            } else {
+                128 * 1024 * 1024
+            },
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };
