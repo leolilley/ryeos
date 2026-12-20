@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T11:58:44Z:e1c611beb7509e2574e8bf52c481d03d34e4b627d6d60ce2dc745d42d2d2a8b8:ed25519.VvOr4lLvYbbja8soKDvjdrOxDhbLoTCykZMK1cYsfPoX1SHKy4m33TfEUYGZujFPJrPZSLU1D1P8alEDoJiCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T13:49:16Z:8f6e26a741004327801155b762899127df07697174687455785762fd1fc01746:ed25519.cq4uE7/6R3UvYpJIu33xdN/S3F39pRBF1qxEWq7xYoYuhk8taXwoUPPmJyxszNYNHJcUXPGRePVx9YP6u8TAAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -236,25 +236,42 @@ case "$alice_call" in
 esac
 expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 
-# 3. Unpin: bob is a key of his own.
+# 3. Unpin: bob is a key of his own, in his own empty space.
 stopped_step "record unpinned" unpin_record "" unpin
 trust_list="$(as_key operator trust/list '{}')"
-python3 -I - "$principal" "$bob_fp" "${trust_list#* }" <<'PY' \
-    && pass "3. trust list no longer lists the withdrawn record's owner" \
-    || fail_check "3. trust list still lists the withdrawn record's owner"
+python3 -I - "$principal" "${trust_list#* }" <<'PY' \
+    && pass "3. no owner entry for the withdrawn record's principal remains in the trust list" \
+    || fail_check "3. the trust list still has an owner entry for the withdrawn record's principal"
 import json, sys
-principal, bob, text = sys.argv[1:4]
+principal, text = sys.argv[1:3]
 owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
-keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
-sys.exit(0 if bob not in keys else 1)
+sys.exit(0 if not owners else 1)
 PY
+thread_ids() { # ANSWER: the thread ids a list answer holds, one per line
+    python3 -I -c '
+import json, sys
+status, _, body = sys.argv[1].partition(" ")
+for row in (json.loads(body).get("rows", []) if status == "200" else []):
+    print(row.get("thread_id", ""))
+' "$1"
+}
 listed="$(as_key bob threads/list '{}')"
 note "bob's list after the unpin: ${listed:0:600}"
-[[ "$listed" == 200\ * && "$listed" != *"$thread"* ]] \
-    && pass "3. after the unpin alice's thread is not in bob's list" \
-    || fail_check "3. alice's thread is still in bob's list after the unpin"
+[[ "$listed" == 200\ * && -z "$(thread_ids "$listed")" ]] \
+    && pass "3. after the unpin bob's list is empty (his own empty space; he launched nothing)" \
+    || fail_check "3. bob's list after the unpin holds: $(thread_ids "$listed" | tr '\n' ' ')"
 after="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "3. after the unpin bob is refused alice's thread" "404 " "$after"
+# Bob launches one thing of his own: it is his, and only it is in his list.
+RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/bob.pem" timeout 300 "$ryeos" execute \
+    tool:ryeos/core/identity/public_key --no-project --async --no-stream \
+    </dev/null >"$work/bob-launch.json" 2>"$work/bob-launch.err" || true
+listed="$(as_key bob threads/list '{}')"
+mine="$(thread_ids "$listed")"
+note "bob's list after his own launch: $(printf '%s' "$mine" | tr '\n' ' ')"
+[[ -n "$mine" && "$(printf '%s\n' "$mine" | wc -l)" -eq 1 && "$mine" != "$thread" ]] \
+    && pass "3. bob's own launch is the one thread in his list, and it is not alice's" \
+    || fail_check "3. bob's list after his own launch: '${mine//$'\n'/ }' (launch: $(head -c 300 "$work/bob-launch.json") $(tail -c 300 "$work/bob-launch.err"))"
 
 if ((failed)); then
     note "IH-25 proof FAILED"
