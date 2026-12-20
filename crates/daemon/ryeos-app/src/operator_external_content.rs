@@ -1903,9 +1903,7 @@ fn capture_content_import(
             .max_file_bytes
             .min(request.maximum_bytes)
             .min(content_tier.max_file_bytes),
-        request
-            .maximum_bytes
-            .min(content_tier.max_total_bytes),
+        request.maximum_bytes.min(content_tier.max_total_bytes),
     )?;
     let capture_policy =
         ryeos_state::ExternalCapturePolicy::new(request.path.clone(), configured_ignore)?;
@@ -2400,12 +2398,13 @@ mod tests {
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 0,
                 };
-            let tier = ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
-                max_entries: 32,
-                max_file_bytes: 4096,
-                max_total_bytes: 4096,
-                max_manifest_bytes: 65536,
-            };
+            let tier =
+                ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                    max_entries: 32,
+                    max_file_bytes: 4096,
+                    max_total_bytes: 4096,
+                    max_manifest_bytes: 65536,
+                };
             let ignore = ryeos_state::ignore::IgnoreMatcher::from_config(
                 &ryeos_state::ignore::IgnoreConfig { patterns: vec![] },
             )
