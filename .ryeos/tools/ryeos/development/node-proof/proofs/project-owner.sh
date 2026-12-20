@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T10:37:27Z:ed68af881fa292ecc530d5cd1eedcb35f0b6b7f5ddc12cd794078240f149e40e:ed25519.3cnAc/BO/kq9qDkKyWBfezXWbipl2zrCVF6NuV+T8xDnQmbj0qYPZc81Tuh6aEEve4tG6fK05t9XCGulmfaRBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T12:45:50Z:927929fea82d43a3d257cc93468289bb820f52ba8b4e7236b6b8a781e7d21eef:ed25519.4mbN+/Kp77itaGibNYubwj4Pxh0wLCe8t31frIJkNuAIljzfBKhsrd34os8WjACZ19MHYX8d96LhGwyaE/yeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -155,7 +155,7 @@ fi
 # snapshot tool itself is a node-wide item, held at scope any; what it writes
 # is judged by the live-write entry at scope own.
 launch="ryeos.execute.tool.core/snapshot-create"
-own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.project/status@own,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/result@own,ryeos.execute.service.objects/closure/get@own"
+own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.project/status@own,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own,ryeos.execute.service.objects/closure/get@own"
 member_role "$launch,$own"
 # A claimed token writes its --scopes as direct entries at scope any beside
 # the role, so only the node-wide launch is named there; every project entry
@@ -181,29 +181,6 @@ snapshot() {
     if ((rc == 0)); then printf '200 %s' "$(tr -d '\n' <"$work/$1.snap.json")"; else
         printf 'refused %s' "$(tr -d '\n' <"$work/$1.snap.err" | sed -E 's#'"$work"'[^" ]*#<path>#g')"
     fi
-}
-thread_in() { # FILE: the first thread id an answer names
-    python3 -I - "$1" <<'PY'
-import json, sys
-def find(value):
-    if isinstance(value, dict):
-        if isinstance(value.get("thread_id"), str):
-            return value["thread_id"]
-        for inner in value.values():
-            found = find(inner)
-            if found:
-                return found
-    if isinstance(value, list):
-        for inner in value:
-            found = find(inner)
-            if found:
-                return found
-    return None
-try:
-    print(find(json.load(open(sys.argv[1]))) or "")
-except Exception:
-    print("")
-PY
 }
 path_input() { json_of project_path "$1"; }
 rev_input() { json_of project_path "$1" item_ref "tool:project-owner/none"; }
@@ -243,7 +220,18 @@ else
 fi
 snap="$(snapshot second "$checkout")"
 expect_prefix "1. second pushes the operator's checkout (snapshot create)" "200 " "$snap"
-thread="$(thread_in "$work/second.snap.json")"
+# A waited launch answers with the result only: the snapshot thread is the
+# newest in second's own list.
+second_list="$(as_key second threads/list '{}')"
+thread="$(python3 -I - "${second_list#* }" <<'PY'
+import json, sys
+try:
+    rows = json.loads(sys.argv[1]).get("rows", [])
+    print(rows[0]["thread_id"] if rows else "")
+except Exception:
+    print("")
+PY
+)"
 note "second's snapshot thread: ${thread:-none}"
 second_reads="$(reads second "$checkout")"
 [[ "$(cut -d' ' -f1,2 <<<"$second_reads")" == "$(cut -d' ' -f1,2 <<<"$operator_reads")" \
@@ -254,7 +242,7 @@ if [[ -n "$thread" ]]; then
     expect_prefix "1. second pulls its snapshot thread's result closure" "200 " \
         "$(as_key second objects/closure/get "$(closure_input "$thread")")"
 else
-    fail_check "1. second's snapshot answer names no thread"
+    fail_check "1. second's list names no snapshot thread: ${second_list:0:300}"
 fi
 
 # 2. Another identity, on every step.
