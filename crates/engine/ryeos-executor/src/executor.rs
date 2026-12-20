@@ -1386,6 +1386,10 @@ pub async fn execute_service_verified(
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
         let task_proof = proof.clone();
+        let task_gate_grant = ryeos_runtime::grant_check::CallerGrant::at_gate(
+            ctx.caller_grant.as_ref(),
+            &ctx.caller_scopes,
+        );
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
@@ -1409,7 +1413,8 @@ pub async fn execute_service_verified(
                 let scope = hctx.task_scope().cloned();
                 let call = handler(
                     task_params.clone(),
-                    hctx.with_gate_proof(task_proof.clone()),
+                    hctx.with_gate_proof(task_proof.clone())
+                        .with_gate_grant(task_gate_grant),
                     task_proof,
                     Arc::new(task_state.clone()),
                 );
@@ -1515,7 +1520,12 @@ pub async fn execute_service_verified(
             .clone();
         let result = handler(
             params,
-            hctx.with_gate_proof(proof.clone()),
+            hctx.with_gate_proof(proof.clone()).with_gate_grant(
+                ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
+            ),
             proof,
             Arc::new(state.clone()),
         )

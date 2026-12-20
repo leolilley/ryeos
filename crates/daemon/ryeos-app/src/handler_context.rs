@@ -227,6 +227,11 @@ pub struct HandlerContext {
     /// and never caller input.
     #[serde(skip)]
     pub gate_proof: Option<ryeos_runtime::grant_check::Proof>,
+    /// The grant the service gate judged this call by, as the gate read it
+    /// from the execution context. Local dispatch context only, like
+    /// `gate_proof`.
+    #[serde(skip)]
+    pub gate_grant: Option<ryeos_runtime::grant_check::CallerGrant>,
     /// Thread of the currently executing recorded service invocation: its own
     /// chain root for a direct invocation, or an inline in-process child in
     /// its callback parent's chain. The executor supplies this only after that
@@ -308,6 +313,7 @@ impl HandlerContext {
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -340,6 +346,7 @@ impl HandlerContext {
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -373,6 +380,7 @@ impl HandlerContext {
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -407,6 +415,7 @@ impl HandlerContext {
             facts: Default::default(),
             caller_grant: None,
             gate_proof: None,
+            gate_grant: None,
         }
     }
 
@@ -561,6 +570,12 @@ impl HandlerContext {
     /// What the service gate judges for this caller: its scopes at scope
     /// any, and the narrowed entries of its grant when it carries one.
     /// This context with the proof the service gate made for the call.
+    /// Record the grant the service gate judged the call by.
+    pub fn with_gate_grant(mut self, grant: ryeos_runtime::grant_check::CallerGrant) -> Self {
+        self.gate_grant = Some(grant);
+        self
+    }
+
     pub fn with_gate_proof(mut self, proof: ryeos_runtime::grant_check::Proof) -> Self {
         self.gate_proof = Some(proof);
         self
@@ -579,8 +594,40 @@ impl HandlerContext {
         })
     }
 
+    /// Whether this call reaches what every owner holds, and what no
+    /// identity owns: the gate admitted it at scope any for every capability
+    /// it required, and it is not a browser seat's call (the capability names
+    /// a seat was minted with carry no owner scope). The one answer a handler
+    /// asks before it acts beyond the caller's own records.
+    pub fn reaches_every_owner(&self) -> bool {
+        !self.has_seat_reader() && self.gate_reaches_every_owner()
+    }
+
+    /// The capabilities the service gate judged for this call: the
+    /// policy its proof met. Empty when the call carries no proof or the
+    /// service required nothing.
+    pub fn gate_required(&self) -> Vec<String> {
+        self.gate_proof
+            .as_ref()
+            .map(|proof| {
+                proof
+                    .clauses()
+                    .iter()
+                    .map(|clause| clause.required.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn grant_at_gate(&self) -> ryeos_runtime::grant_check::CallerGrant {
-        ryeos_runtime::grant_check::CallerGrant::at_gate(self.caller_grant.as_ref(), &self.scopes)
+        // The grant the gate itself judged, when the executor recorded it: a
+        // route's context does not carry the caller's stored grant.
+        self.gate_grant.clone().unwrap_or_else(|| {
+            ryeos_runtime::grant_check::CallerGrant::at_gate(
+                self.caller_grant.as_ref(),
+                &self.scopes,
+            )
+        })
     }
 
     /// Record the facts admission verified for the request.
@@ -936,6 +983,7 @@ impl HandlerContext {
         // caller's grant at scope own, for named owners or narrowed to
         // resources is never handed on.
         narrowed.caller_grant = None;
+        narrowed.gate_grant = None;
         // A nested execution receives its own lifecycle root. The parent
         // service's append authority must never cross that boundary.
         narrowed.recorded_service_root_id = None;
