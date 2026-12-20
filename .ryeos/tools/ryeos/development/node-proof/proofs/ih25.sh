@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T11:09:48Z:a8cde42ea8117e5ba61f7473557d5fdde8e6f8cc94a9be0a9ca99906de97ce5d:ed25519.nRQ9n6x6l161L5debjJCg9AjQbRjAq6IGRnCcfnk7/bM3kKA/YOiv8C74yZ6fQhAozWFNcN+0mAiRFCPvv/3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T11:58:44Z:e1c611beb7509e2574e8bf52c481d03d34e4b627d6d60ce2dc745d42d2d2a8b8:ed25519.VvOr4lLvYbbja8soKDvjdrOxDhbLoTCykZMK1cYsfPoX1SHKy4m33TfEUYGZujFPJrPZSLU1D1P8alEDoJiCDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -154,10 +154,12 @@ stopped_step() { # LABEL FUNCTION [ARG]
 # enforces a member's tool limits (that is not what this proof is about).
 launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
 own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
-reads="${own_reads//@own/}"
-MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launch_scope,$own_reads"
-admit_member alice "$launch_scope,$reads"
-admit_member bob "$reads"
+# Only a node-wide capability goes in the token's scopes: a name there is a
+# direct entry at scope any beside the role, which would read every thread.
+node_wide="ryeos.execute.service.node/locality"
+MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$node_wide,$launch_scope,$own_reads"
+admit_member alice "$node_wide"
+admit_member bob "$node_wide"
 
 # Alice launches a thread. With no record pinned, bob does not read it.
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
