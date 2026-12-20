@@ -60,3 +60,20 @@ fn an_act_not_taken_is_a_typed_409_with_its_mode() {
         other => panic!("expected a structured refusal, got {other:?}"),
     }
 }
+
+#[test]
+fn a_command_the_status_does_not_allow_is_a_typed_409() {
+    let refused = CommandNotAllowed {
+        command: "cancel".to_string(),
+        thread_id: "T-1".to_string(),
+        status: "completed".to_string(),
+    };
+    match refused.into_handler_error() {
+        crate::handler_error::HandlerError::Structured { code, status, body } => {
+            assert_eq!(code, "command_not_allowed");
+            assert_eq!(status, 409);
+            assert_eq!(body["thread_status"], "completed");
+        }
+        other => panic!("expected a structured refusal, got {other:?}"),
+    }
+}
