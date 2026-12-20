@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T13:01:11Z:6b578bdb4210f8fab2e67bb01f06f3798655b519b2f03a3cc13811dfe3b25bc8:ed25519.cLZXWXawZ99xGNKPmB7+qQEcNTQnQ/2xPzOS/7GBYrWhseaxplDrag2lqyDbdxLp7/r4y6xfmdOSCFp31NGmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T22:38:14Z:a84e104923790148eb9792f528a5c13b3aaca4be745bbc362ef074cc53d8278e:ed25519.wt03X2P4AOhWPpLZIPzpk7FPHYSBVHV4B+MpOMPBijE+mQVtKImwqaulOZ+CoJt4ah0tnyZlRsC9RZYBYZYKCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - browser
@@ -631,6 +631,8 @@ policies:
       # operations compose that platform with the independently retained vendor
       # closure, so the aggregate ceiling must admit both exact manifests.
       # Ordinary profiles stay unchanged.
+      # The figure counts every directory as well as every file, plus seven to
+      # ten entries the import adds, so it overstates the file count.
       max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
