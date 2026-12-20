@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:18Z:346ed20accc095085593584e3ae989669a821a1f247cde0e7f744962e19cf715:ed25519.7feEf3P8NA7oGuZlzw7qECS5Rq0uh93FFCYVO068dy1IMYKhVmZ618DYT5UBLy2F7TjpWIqWbj0saRhXgId9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T08:30:29Z:fae990136ef0362541f0e465d3fb0092fb534abbc4a5185f300c11a5f4631102:ed25519.PxttoongD8z8uwb2O+ySZC6Zgf1Mn8XPlk7I6QJGkJgSEzxgRZP36XQygNJmQ8+KLJtS9PP2JyswPCXN1P+/BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -52,13 +52,16 @@ public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "
                         capture_output=True, check=True).stdout[-32:]
 node_fp = hashlib.sha256(public).hexdigest()
 digest = hashlib.sha256(body.encode()).hexdigest()
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# The signature covers the item line's envelope: the digest of the item
+# domain, the time, the content hash, the signer and the key type.
+signed = hashlib.sha256(f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n".encode()).hexdigest()
 with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
+    message.write(signed.encode())
     message.flush()
     signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
                                capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
+line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
 with open(path, "w") as out:
     out.write(line + "\n" + body)
 PY
