@@ -332,9 +332,11 @@ pub fn key_custody(
 /// Why a statement of where a key is held is not taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CustodyRefusal {
-    /// The statement names a value this build does not know, or the node's
-    /// own records for the key are in conflict.
+    /// The statement names a value this build does not know.
     Unknown,
+    /// The node's own records for the key disagree with each other, or its
+    /// genesis does not read: no statement can be judged against them.
+    RecordsDisagree,
     /// The statement contradicts what the node knows of the key: `known` is
     /// that, and `proof` how the node knows it.
     Conflict {
@@ -360,7 +362,7 @@ pub fn judge_stated_custody(
     }
     let known = key_custody(app_root, node_fingerprint, trust, key, None);
     match (known, stated) {
-        (Some((KeyCustody::Unknown, _)), _) => Err(CustodyRefusal::Unknown),
+        (Some((KeyCustody::Unknown, _)), _) => Err(CustodyRefusal::RecordsDisagree),
         (Some((known, proof)), Some(stated)) if known != stated => {
             Err(CustodyRefusal::Conflict { known, proof })
         }
@@ -462,3 +464,34 @@ mod tests;
 #[cfg(test)]
 #[path = "condition_judge_tests.rs"]
 mod judge_tests;
+
+#[cfg(test)]
+mod judge_stated_custody_tests {
+    use super::*;
+
+    #[test]
+    fn a_genesis_that_does_not_read_is_the_nodes_records_disagreeing() {
+        let root = tempfile::tempdir().unwrap();
+        let path = crate::node_genesis::node_genesis_path(root.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "not a genesis").unwrap();
+        let trust = ryeos_engine::trust::TrustStore::empty();
+        let key = "a".repeat(64);
+        for stated in [None, Some(KeyCustody::File)] {
+            assert_eq!(
+                judge_stated_custody(root.path(), &"b".repeat(64), &trust, &key, stated),
+                Err(CustodyRefusal::RecordsDisagree)
+            );
+        }
+        assert_eq!(
+            judge_stated_custody(
+                root.path(),
+                &"b".repeat(64),
+                &trust,
+                &key,
+                Some(KeyCustody::Unknown)
+            ),
+            Err(CustodyRefusal::Unknown)
+        );
+    }
+}

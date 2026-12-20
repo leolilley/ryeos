@@ -128,12 +128,12 @@ impl CommandService {
                 }
                 .into());
             }
-            bail!(
-                "command {} is not allowed for thread {} in status {}",
-                params.command_type,
-                params.thread_id,
-                thread.status
-            );
+            return Err(crate::thread_acts::CommandNotAllowed {
+                command: params.command_type.clone(),
+                thread_id: params.thread_id.clone(),
+                status: thread.status.clone(),
+            }
+            .into());
         }
 
         if matches!(params.command_type.as_str(), "cancel" | "kill")
