@@ -7874,7 +7874,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let mut opts = make_opts(&state, &tmp.path().join("home"));
-        run_init(&opts).expect("initial generation");
+        opts.node_profile = None;
+        run_init(&opts).expect("initial generation without a profile");
         let node_key = load_node_signing_key(&state).unwrap();
         let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
             max_inbox_requests: 3,
@@ -7889,7 +7890,6 @@ mod tests {
             Some(changed),
         )
         .unwrap();
-        opts.node_profile = None;
         let again = run_init(&opts).expect("a profile-less init");
         assert_eq!(again.offline_limits_replacement, None);
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(changed));
