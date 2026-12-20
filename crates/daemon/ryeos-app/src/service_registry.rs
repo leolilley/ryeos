@@ -208,6 +208,11 @@ impl ServiceLimits {
     pub fn get(&self, name: &str) -> Option<u64> {
         self.0.get(name).copied()
     }
+
+    /// The names of every bound the item declares.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
 }
 
 /// Extract `limits` from a verified service item's metadata. Absent means the

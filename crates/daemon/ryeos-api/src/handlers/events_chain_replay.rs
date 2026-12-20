@@ -29,6 +29,40 @@ use crate::timeline_host::{ThreadFilter, chain_usage_for};
 /// The capability the gate admits this service with.
 const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
 
+/// The signed limit on how many of the chain's events one answer reads,
+/// kept or not.
+const MAX_SCANNED_EVENTS_LIMIT: &str = "max_scanned_events";
+
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[MAX_SCANNED_EVENTS_LIMIT];
+
+/// Why a page ended before the chain did, so a client keeps paging past an
+/// empty or short page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Truncated {
+    /// The page read the signed number of events.
+    ScanBound,
+    /// The next kept event would pass the replay byte budget.
+    ByteBudget,
+}
+
+impl Truncated {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ScanBound => "scan_bound",
+            Self::ByteBudget => "byte_budget",
+        }
+    }
+}
+
+/// One answer's events, the cursor after them, and why the page stopped
+/// short when it did.
+struct KeptPage {
+    events: Vec<PersistedEventRecord>,
+    next_cursor: Option<i64>,
+    truncated: Option<Truncated>,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -73,11 +107,16 @@ pub async fn handle(
     let totals = chain_usage_for(&state, &req.chain_root_id, (!every).then_some(&filter))
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
-    let (events, next_cursor) = kept_page(&state, &scope, &req)?;
+    let max_scanned =
+        usize::try_from(ctx.service_limit(MAX_SCANNED_EVENTS_LIMIT)?).map_err(|_| {
+            HandlerError::Internal("the max_scanned_events limit does not fit".to_owned())
+        })?;
+    let page = kept_page(&state, &scope, &req, max_scanned)?;
 
     Ok(serde_json::json!({
-        "events": events,
-        "next_cursor": next_cursor,
+        "events": page.events,
+        "next_cursor": page.next_cursor,
+        "truncated": page.truncated.map(Truncated::as_str),
         "summary": {
             "status": status,
             "input_tokens": totals.input_tokens,
@@ -90,51 +129,84 @@ pub async fn handle(
 
 /// One page of the chain's events the caller's scope reaches, and the cursor
 /// after it. Each event belongs to the thread that wrote it, and is kept when
-/// the scope reaches that thread's owner. The page and its cursor are built
-/// from the kept events alone: the read goes on past events the caller
-/// cannot see until the page holds `limit` events, would pass the replay
-/// byte budget, or the chain ends, and the cursor is the position of the last
-/// event the caller receives.
+/// the scope reaches that thread's owner. The read goes on past events the
+/// caller cannot see until the page holds `limit` events, would pass the
+/// replay byte budget, has read `max_scanned` events, or the chain ends.
+///
+/// The cursor is the position of the last event the caller receives, except
+/// when the scan bound stops the page: then it is the position of the last
+/// event read, kept or not, so the next call moves on rather than reading the
+/// same events again. That tells the caller only that the chain holds events
+/// up to that position, never whose they are or what they say.
 fn kept_page(
     state: &AppState,
     scope: &OwnerFilter,
     req: &Request,
-) -> Result<(Vec<PersistedEventRecord>, Option<i64>), HandlerError> {
-    let read = |after: Option<i64>| {
+    max_scanned: usize,
+) -> Result<KeptPage, HandlerError> {
+    let read = |after: Option<i64>, limit: usize| {
         state
             .events
             .replay(&EventReplayParams {
                 thread_id: None,
                 chain_root_id: Some(req.chain_root_id.clone()),
                 after_chain_seq: after,
-                limit: req.limit,
+                limit,
                 event_types: None,
             })
             .map_err(|e| HandlerError::Internal(format!("{e:#}")))
     };
     if *scope == OwnerFilter::Every {
-        let page = read(req.after_chain_seq)?;
-        return Ok((page.events, page.next_cursor));
+        let page = read(req.after_chain_seq, req.limit.min(max_scanned))?;
+        let truncated =
+            (req.limit > max_scanned && page.next_cursor.is_some()).then_some(Truncated::ScanBound);
+        return Ok(KeptPage {
+            events: page.events,
+            next_cursor: page.next_cursor,
+            truncated,
+        });
     }
     let mut events = Vec::new();
     let mut bytes = 0usize;
+    let mut scanned = 0usize;
     let mut after = req.after_chain_seq;
     loop {
-        let page = read(after)?;
+        let page = read(after, req.limit.min(max_scanned - scanned))?;
+        scanned += page.events.len();
+        let last_read = page.events.last().map(|event| event.chain_seq);
         for event in scope.retain_events(state, page.events)? {
             let size = serde_json::to_vec(&event).map_or(0, |encoded| encoded.len());
-            if events.len() == req.limit || bytes + size > MAX_REPLAY_SERIALIZED_BYTES {
-                let cursor = events
+            let full = events.len() == req.limit;
+            if full || bytes + size > MAX_REPLAY_SERIALIZED_BYTES {
+                let next_cursor = events
                     .last()
                     .map(|kept: &PersistedEventRecord| kept.chain_seq);
-                return Ok((events, cursor));
+                let truncated = (!full).then_some(Truncated::ByteBudget);
+                return Ok(KeptPage {
+                    events,
+                    next_cursor,
+                    truncated,
+                });
             }
             bytes += size;
             events.push(event);
         }
         match page.next_cursor {
+            Some(_) if scanned >= max_scanned => {
+                return Ok(KeptPage {
+                    events,
+                    next_cursor: last_read,
+                    truncated: Some(Truncated::ScanBound),
+                });
+            }
             Some(cursor) => after = Some(cursor),
-            None => return Ok((events, None)),
+            None => {
+                return Ok(KeptPage {
+                    events,
+                    next_cursor: None,
+                    truncated: None,
+                });
+            }
         }
     }
 }

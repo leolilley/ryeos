@@ -42,6 +42,9 @@ const CAPABILITY: &str = "ryeos.execute.service.threads/run_chains";
 /// The signed limit on how many chains one answer lists.
 const MAX_CHAINS_LIMIT: &str = "max_chains";
 
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[MAX_CHAINS_LIMIT];
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
