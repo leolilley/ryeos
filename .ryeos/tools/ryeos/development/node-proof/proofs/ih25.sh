@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T01:03:13Z:57894304891c3cbb5a0851b6bdd60d9ea7e9dff6a3d76e8d6cc168f587441744:ed25519.BrsleyEy7tI2GLetSb9f1pjs7Lrp3FP3T7oNoZ76WOpOa18tzYj653q/HNYdZqRugdW2O2DzXrLZ63mJl+FnAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T01:41:34Z:177608ff6d82cca35401cb3732408f4337a844a6aa4a927532f7afc1a0e13918:ed25519.A69GvJZuN8Y1tuT8lGHwjOsveNUSWtx8XujgKlyal0RCJ/FnOskfJWFGteG14NHQzSRnQkWFBkE6Eho+P91HBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -13,7 +13,7 @@
 #      keys, and bob reads the thread alice launched (one owner);
 #   2. a key revoked by the other: a second record, whose revoke_key event is
 #      signed by bob and names alice, is pinned over the first; `trust list`
-#      shows alice revoked in the record, and alice's grants stop in that step
+#      shows the owner holding bob and not alice, and alice's grants stop in that step
 #      (her call is refused) while bob still reads her thread;
 #   3. an unpin leaves bob in his own empty space: after
 #      `ryeos trust principal unpin` bob no longer sees alice's thread and his
@@ -130,7 +130,7 @@ pin_record() { # NAME
         >"$work/pin.json" 2>"$work/pin.err" </dev/null
 }
 unpin_record() {
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal unpin "$principal" --app-root "$app_root" --json \
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal unpin "$principal" --reason "ih25 proof" --app-root "$app_root" --json \
         >"$work/unpin.json" 2>"$work/unpin.err" </dev/null
 }
 stopped_step() { # LABEL FUNCTION [ARG]
@@ -204,13 +204,14 @@ listed="$(as_key bob threads/list '{}')"
 stopped_step "revoking record pinned" pin_record record2 pin
 trust_list="$(as_key operator trust/list '{}')"
 note "trust list after the revoke: ${trust_list:0:1200}"
-python3 -I - "$alice_fp" "${trust_list#* }" <<'PY' \
-    && pass "2. trust list shows alice revoked in the record" \
-    || fail_check "2. trust list does not show alice revoked in the record"
+python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
+    && pass "2. trust list shows the owner holding bob and no longer alice" \
+    || fail_check "2. trust list does not show the owner holding bob and no longer alice"
 import json, sys
-alice, text = sys.argv[1:3]
-states = [s.get("record_state") for s in json.loads(text).get("signers", []) if s.get("fingerprint", "").removeprefix("fp:") == alice]
-sys.exit(0 if states == ["revoked"] else 1)
+principal, alice, bob, text = sys.argv[1:5]
+owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
+sys.exit(0 if len(owners) == 1 and bob in keys and alice not in keys else 1)
 PY
 alice_call="$(as_key alice identity/grants/list '{}')"
 case "$alice_call" in
