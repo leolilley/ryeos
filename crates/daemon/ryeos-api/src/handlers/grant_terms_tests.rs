@@ -108,14 +108,17 @@ fn register_core_bundle(state: &ryeos_app::state::AppState) {
     let core = ryeos_engine::test_support::core_bundle_root();
     let directory = state.config.app_root.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&directory).unwrap();
-    let registration = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
-        &state.config.app_root,
-        &state.engine.trust_store,
-        &core,
-        &state.config.node_signing_key_path,
+    // A registration is the node's signed record naming the bundle's path.
+    let body = serde_yaml::to_string(&serde_json::json!({
+        "kind": "node",
+        "path": core.to_str().unwrap(),
+    }))
+    .unwrap();
+    std::fs::write(
+        directory.join("core.yaml"),
+        lillux::signature::sign_content(&body, state.identity.signing_key(), "#", None),
     )
     .unwrap();
-    std::fs::write(directory.join("core.yaml"), registration).unwrap();
 }
 
 #[test]
