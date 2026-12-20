@@ -102,10 +102,27 @@ fn write_operator_grant(state: &ryeos_app::state::AppState, with_role: bool) {
     .unwrap();
 }
 
+/// The stopped node reads its roles from the bundles it has registered, so
+/// the fixture registers the bundle its engine was built over.
+fn register_core_bundle(state: &ryeos_app::state::AppState) {
+    let core = ryeos_engine::test_support::core_bundle_root();
+    let registration = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
+        &state.config.app_root,
+        &state.engine.trust_store,
+        &core,
+        &state.config.node_signing_key_path,
+    )
+    .unwrap();
+    let directory = state.config.app_root.join(".ryeos/node/bundles");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("core.yaml"), registration).unwrap();
+}
+
 #[test]
 fn live_and_offline_answer_the_same_for_the_same_grants_and_bundles() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = crate::test_support::build_test_state_with_bundles();
+    register_core_bundle(&state);
 
     // Held through the full role, and directly with a condition of its own.
     write_operator_grant(&state, true);
