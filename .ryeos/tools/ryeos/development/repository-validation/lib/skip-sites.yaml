@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T06:11:21Z:2b20bc30ef32e61115a8f74286d4832e36ffff3eb9476d6d10654e4a8189bb9e:ed25519.p70EWkNw8lcmMZhPt5xyVUsCZD2PgEHXHxmKS84ah6zMPFcGbfkZ5idjfe4dRyhw5Xbn4EQdYgHcXDEshlKNAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T05:18:46Z:2a300029b07e7649bcc72bfbd1f11943ec0677af99fe437479ff91d881ba43a6:ed25519.HRgpZDfF7sqJaoAjZZ8X84Da5xO7HEP7Cs5jz4z+A+ayWk3tnvQuNr0KwE2QM9jc2J1j4z5gwDo03irznR/mCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Data read by skip-sites-check.py: the rule that recognises a skip-as-pass
 # site, and one entry per Rust file that has any. The rule was written from the
 # sites that exist today (a print macro whose first string, on the macro's line
@@ -41,7 +41,7 @@ sites:
     count: 1
     class: never_proof
     why: the test returns when a project marker sits above the temporary directory, which makes discovery find that marker; on a clean host it asserts. A pass on a host with a marker proves nothing about discovery.
-  - file: crates/support/ryeos-tracing/tests/file_sink_survives_restart.rs
+  - file: crates/support/ryeos-tracing/tests/sinks/file_sink_survives_restart.rs
     count: 2
     class: never_proof
     why: the test returns when the first daemon wrote no trace, so a pass can mean the daemon never started; the restart behaviour is not proven by a pass here unless the printed skip line is absent from its log.
