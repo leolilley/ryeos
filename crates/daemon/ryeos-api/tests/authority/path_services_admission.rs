@@ -1,9 +1,10 @@
 //! Services that take a host path from the request either admit it like any
 //! other live project path or are the operator's alone.
 //!
-//! Admitting services: a key that is not the operator gets one refusal for a
-//! path that does not exist and for an existing directory nobody registered to
-//! it, and the operator is not refused by admission. Reaching the success path
+//! Admitting services: a key whose grant does not hold live project reads at
+//! scope any gets one refusal for a path that does not exist and for an
+//! existing directory nobody registered to it, and the operator (whose grant
+//! holds everything at scope any) is not refused by admission. Reaching the success path
 //! for a registered checkout needs a registered owner, a signed manifest and a
 //! chain or snapshot per service, so that side is covered by the admission
 //! tests of `admit_live_project_path` itself; these tests pin the refusals and
@@ -40,6 +41,18 @@ fn another_local_key() -> HandlerContext {
     HandlerContext::new_with_authority(
         format!("fp:{}", "b".repeat(64)),
         vec!["*".to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+}
+
+/// A verified local key that is not the operator and holds no capability, so
+/// nothing it names reaches beyond its own registered checkouts.
+fn a_key_without_live_reads() -> HandlerContext {
+    HandlerContext::new_with_authority(
+        format!("fp:{}", "b".repeat(64)),
+        Vec::new(),
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
@@ -175,7 +188,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_missing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_without_live_reads(),
             request(missing.as_str()),
         )
         .await
@@ -183,7 +196,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_existing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_without_live_reads(),
             request(existing.as_str()),
         )
         .await
