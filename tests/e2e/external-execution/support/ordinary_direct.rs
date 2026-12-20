@@ -199,7 +199,7 @@ pub fn install_before_start(
     write_signed_new(
         &state_path.join(format!(".ryeos/node/external_execution/{BINDING_ID}.yaml")),
         &json!({
-            "kind":"node", "schema":17,
+            "kind":"node", "schema":20,
             "protocol":ryeos_state::external_execution::admission::PROTOCOL,
             "workload":{"kind":"direct_command"}, "backend":"synthetic-local",
             "account":"ordinary-fixture", "capacity_group":"ordinary-fixture",
