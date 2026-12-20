@@ -1770,11 +1770,27 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
         ),
     };
-    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+    // The signer passes on only what it holds now with leave to pass it on,
+    // and the grant carries the conditions of the entries that give it.
+    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
         ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
         arguments.label.as_str(),
         &arguments.scopes,
     );
+    content.conditions = ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+        ctx.app_root,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+        issued_at,
+        &ctx.request.signer_fingerprint,
+        &arguments.scopes,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_node_runtime::offline_admission::OfflineRefusal::Refused { code, detail } => {
+            anyhow::anyhow!("{code}: {detail}")
+        }
+        other => anyhow::anyhow!("{other:?}"),
+    })?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,

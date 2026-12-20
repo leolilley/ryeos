@@ -114,11 +114,25 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &E
     crate::init::genesis::write_genesis_grant(
         &directory,
         &operator.public_key(),
-        &crate::init::genesis::first_holder_content(
-            &operator_identity(app_root, operator),
-            "full",
-            Some(&full_role_rule()),
-        ),
+        &{
+            // The fixture has no installed bundles, so no role can be read:
+            // the names its grant operations pass on are direct entries.
+            let mut content = crate::init::genesis::first_holder_content(
+                &operator_identity(app_root, operator),
+                "full",
+                Some(&full_role_rule()),
+            );
+            content.capabilities.extend(
+                [
+                    "ryeos.execute.service.external-content/product-offer",
+                    "ryeos.execute.service.objects/get",
+                    "ryeos.execute.service.objects/stage-chunk",
+                    "ryeos.execute.service.remote/run",
+                ]
+                .map(ryeos_node_runtime::grant_body::GrantCapability::any),
+            );
+            content
+        },
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
         node.signing_key(),
