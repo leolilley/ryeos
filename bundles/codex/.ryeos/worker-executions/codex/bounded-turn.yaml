@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:31Z:d14ace6ad9fe56a3d4a4d1d2a86daf17de29154eec213efabf2957cfded25a7c:ed25519.zHlLdM7y8pILGWgbJeDJqYaQQL/WA4xTKyb6I7IdUtfDA6DVuuT/rHQqBeRULBuusH/RgaJre/G8VCYommSlDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:19Z:f18b1a2ecefc9e5a0fb7145e102dd50e6fc46d2a6b303ef3e6e3d91b189e2b69:ed25519.6BhuI5OpgYUvXztq9EYDOlA3UndY0LCtIwVUoSqJd1uCMbkCzRkyEUKxJH0NC5mewIPmVJb3l1/bUUYz7ViwBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Run one completion-fenced Codex turn and retain its private candidate for owner review.
@@ -26,6 +26,12 @@ config:
   candidate_disposition: retained_for_review
   workload_client_delegation_caps:
     - ryeos.execute.tool.*
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

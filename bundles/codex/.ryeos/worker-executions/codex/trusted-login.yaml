@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:31Z:c9b85f3f81bc9462ac6db9efa7f2dbcaaf1562909afdc6f7fb01c75799a4beda:ed25519.5DQ0g6kQ2u/Z9W5XFXGXWI9vpiwVkleZzTdB+NQOkFZtQaKWJNFErEzLzQmBovlplxssRziYTARy46YkPof3DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:20Z:879656f331f9ec69bea194983458e52b03ba179f67041149eb6e48caeee11a30:ed25519.QPEJJ10t6bZKO2O9Og9pg8cPhvH+UzI/z+HvtmGwiugHLoIqLCx5we15LQlKC9tU1H9EhzsqDZZdf5RLVa57Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Open one short-lived RyeOS-owned Codex credential-enrollment execution on an explicitly trusted process-group node.
@@ -21,6 +21,12 @@ config:
     kind: session
   candidate_disposition: owner_decision
   workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   duration_seconds: 1800
 requires:
