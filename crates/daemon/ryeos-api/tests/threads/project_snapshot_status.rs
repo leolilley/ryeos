@@ -13,12 +13,17 @@ fn local_operator(state: &ryeos_app::state::AppState) -> HandlerContext {
     let operator =
         ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
             .unwrap();
-    HandlerContext::new_with_authority(
-        operator.principal_id(),
-        vec![CAP.to_owned()],
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    // Called directly, so the context carries the proof the service gate
+    // would have attached: the capability at scope any.
+    ryeos_app::test_support_grants::judged_at_scope_any(
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            vec![CAP.to_owned()],
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        CAP,
     )
 }
 
