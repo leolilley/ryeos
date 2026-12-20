@@ -68,10 +68,11 @@ fn caller_owner(ctx: &ExecutionContext) -> Owner {
 
 /// What the service acts on. The item declares the owner of what it acts on:
 /// none (a node-wide service), the record its request names (read through
-/// the resolver registered for the record's kind), or the caller's own
-/// records. A record that is absent or owned by no identity answers as one
-/// owned by someone else would: only a scope-any entry admits it, so a
-/// caller cannot tell the two apart.
+/// the resolver registered for the record's kind), or a collection of the
+/// caller's records, which every scope that names an owner reaches and the
+/// service narrows to the admitted scope. A record that is absent or owned
+/// by no identity answers as one owned by someone else would: only a
+/// scope-any entry admits it, so a caller cannot tell the two apart.
 pub(crate) fn target_of(
     verified: &ryeos_engine::contracts::VerifiedItem,
     params: &Value,
@@ -95,10 +96,7 @@ pub(crate) fn target_of(
         }
         ServiceOwner::Collection { .. } => {
             return Ok(Acts {
-                target: Target {
-                    owner: caller_owner(ctx),
-                    resource: None,
-                },
+                target: Target::reachable(),
                 more: Vec::new(),
                 non_owner: None,
             });
@@ -127,7 +125,8 @@ pub(crate) fn target_of(
                     ),
                 ));
             }
-            Some(WhenAbsent::Collection | WhenAbsent::Creates) => caller_owner(ctx),
+            Some(WhenAbsent::Collection) => Owner::Reachable,
+            Some(WhenAbsent::Creates) => caller_owner(ctx),
             Some(WhenAbsent::NodeWide) => Owner::NoneDeclared,
         };
         return Ok(Acts {
