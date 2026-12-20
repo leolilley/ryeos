@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T05:22:10Z:b54182f806fc3bdc6933693cd456b7c01cb4b9fb0e676bb1857e4d8b210236ba:ed25519.O9hY1nQ4Xuk0Q9eQUPnIJ5XtQYBXERhpTzD1ZG3L5GqpPv7/Qut6yNpeyAF2DRmeVk0FMZPXLXk//wt6HGN+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T06:54:03Z:b28430cec2cde82c7ea02fdaa2fa1b18560edc538469dc062d95499d94e95601:ed25519.tQnOa0/HsQ488na/hATHNQm5CsAxzA5bT1MdtziXjoLXyZwdyO4ikXblw7WmCfO1o3JNY9FgWTgwc61S6cFFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -13,7 +13,7 @@
 #   0. a negative control first: with no record pinned, bob is refused alice's
 #      thread and it is not in his list;
 #   1. the record pinned: `ryeos trust list` shows one owner holding both
-#      keys, and bob reads the thread alice launched (one owner);
+#      keys, and bob reads the thread alice made (one owner);
 #   2. a key revoked by the other: a second record, whose revoke_key event is
 #      signed by bob and names alice, is pinned over the first; `trust list`
 #      shows the owner holding bob and not alice, and alice's grants stop in that step
@@ -149,39 +149,25 @@ stopped_step() { # LABEL FUNCTION [ARG]
 # scope own: a key reads a thread only when its identity owns it. (A grant
 # written by authorize-client passes every name on at scope any, which would
 # let either key read every thread whatever the record says.)
-launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
+launch_scope="ryeos.execute.service.node/locality"
 own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
 member_role "$launch_scope,$own_reads"
 admit_member alice "$launch_scope,${own_reads//@own/}"
 admit_member bob "${own_reads//@own/}"
 
-# Alice launches a thread. With no record pinned, bob does not read it.
-RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
-    tool:ryeos/core/identity/public_key --no-project --async --no-stream \
-    </dev/null >"$work/launch.json" 2>"$work/launch.err" || true
-thread="$(python3 -I - "$work/launch.json" <<'PY'
+# Alice makes a thread: a service call records one under her identity.
+as_key alice node/locality '{}' >/dev/null
+alice_list="$(as_key alice threads/list '{}')"
+thread="$(python3 -I - "${alice_list#* }" <<'PY'
 import json, sys
-def find(value):
-    if isinstance(value, dict):
-        if isinstance(value.get("thread_id"), str):
-            return value["thread_id"]
-        for inner in value.values():
-            found = find(inner)
-            if found:
-                return found
-    if isinstance(value, list):
-        for inner in value:
-            found = find(inner)
-            if found:
-                return found
-    return None
 try:
-    print(find(json.load(open(sys.argv[1]))) or "")
+    rows = json.loads(sys.argv[1]).get("rows", [])
+    print(rows[0]["thread_id"] if rows else "")
 except Exception:
     print("")
 PY
 )"
-[[ -n "$thread" ]] || { note "FAIL alice's launch gave no thread id: $(head -c 400 "$work/launch.json") $(tail -c 400 "$work/launch.err")"; exit 1; }
+[[ -n "$thread" ]] || { note "FAIL alice has no thread after a service call: ${alice_list:0:400}"; exit 1; }
 note "alice's thread: $thread"
 neg="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "0. no pin: bob is refused alice's thread (negative control)" "404 " "$neg"
