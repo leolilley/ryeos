@@ -1052,7 +1052,7 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         assert_refused(
             status,
             &text,
-            "admission_issuer_mismatch",
+            "origin_admission_unverified",
             "admission signed by an unpinned key: its code",
         );
     }
