@@ -165,6 +165,7 @@ seconds:
   ryeosd::graph: 1719.6
   ryeosd::graph_crash_recovery_e2e: 298.9
   ryeosd::launch: 1626.2
+  ryeosd::launch_thread_acts_e2e: 60.0
   ryeosd::launch_trust_scheduler_e2e: 71.6
   ryeosd::leased_session_startup_e2e: 61.9
   ryeosd::node_misc: 3029.1
