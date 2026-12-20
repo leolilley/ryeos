@@ -106,8 +106,21 @@ fn every_cap() -> Vec<String> {
         .iter()
         .map(|(service, _)| *service)
         .chain(ALSO)
+        .chain([OBJECTS_HAS])
         .map(cap)
         .collect()
+}
+
+/// The root-scoped object read the thread-result root is judged on.
+const OBJECTS_HAS: &str = "objects/has";
+
+/// An objects/has request under `thread`'s result, asking for one hash.
+fn has_under(thread: &str) -> Value {
+    json!({
+        "root": {"kind": "thread_result", "thread_id": thread},
+        "object_hashes": ["ab".repeat(32)],
+        "blob_hashes": [],
+    })
 }
 
 struct Family {
@@ -478,6 +491,62 @@ fn thread_services_answer_by_capability_and_scope() {
                 .build()
                 .unwrap()
                 .block_on(check_the_family())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// objects/has under a thread result is judged at the thread's owner: A's
+/// own key and a scope-any key are answered, B's scope-own key gets
+/// object_not_in_scope with a non-empty hash list, and that answer is the
+/// one a thread that does not exist gets.
+async fn check_objects_has() {
+    let family = plant();
+    assert_eq!(
+        cell(&family, &family.own_a, OBJECTS_HAS, has_under(THREAD_OF_A)).await,
+        "admit"
+    );
+    assert_eq!(
+        cell(&family, &family.any, OBJECTS_HAS, has_under(THREAD_OF_A)).await,
+        "admit"
+    );
+    assert_eq!(
+        cell(
+            &family,
+            &family.named_a,
+            OBJECTS_HAS,
+            has_under(THREAD_OF_A)
+        )
+        .await,
+        "admit"
+    );
+    let refused = cell(&family, &family.own_b, OBJECTS_HAS, has_under(THREAD_OF_A)).await;
+    assert!(
+        refused.ends_with(":object_not_in_scope"),
+        "B's scope-own key under A's thread result: {refused}"
+    );
+    assert_eq!(
+        refused,
+        cell(&family, &family.own_b, OBJECTS_HAS, has_under(NO_THREAD)).await,
+        "another identity's thread answers as one that does not exist"
+    );
+}
+
+#[test]
+fn objects_has_under_a_thread_result_is_judged_at_its_owner() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_objects_has())
         })
         .unwrap()
         .join();

@@ -1,8 +1,9 @@
-# ryeos:signed:2026-12-18T16:24:47Z:029ebdb03709b6dee86d55ae7af8737fedde2f3db42d25802acbd003f09d159e:ed25519.Yl4bN0Sr0n2+zlcyo6sHCxKCvlDs+rVFyu/2rAZZKdPvWjwyv97/C1uhJXQ98G7pYWI7KGFZKfVP47ExShylAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T04:48:21Z:19d6e039d62a29b7cf87e3bfe120197ac74141143d489e245607fa4b36fcfbb8:ed25519.Udq1STrom6njLnHDe5xm8EKqEF8tx8+XJ+fxbrEvVa4CGR83uY42d5EsT9a6Y4899AfXvROrPG6eaFOFs7brCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: objects.closure.describe
 owner:
-  none: true
+  record_kind: thread
+  of: caller
 issues_authority: false
 required_caps: ["ryeos.execute.service.objects/closure/describe"]
 schema:
