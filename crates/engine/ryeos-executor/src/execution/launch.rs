@@ -4607,7 +4607,7 @@ fn capture_managed_descriptor_document(
         || header.signer_fingerprint != expected_signer
     {
         return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-            "admitted descriptor {} contradicts its verified identity",
+            "admitted descriptor {} contradicts its admitted content digest",
             path.display()
         )));
     }

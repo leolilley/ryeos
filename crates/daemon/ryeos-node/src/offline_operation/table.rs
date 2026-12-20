@@ -607,6 +607,29 @@ static OPERATIONS: &[OperationSpec] = &[
         },
     },
     OperationSpec {
+        id: "node.limits.set",
+        authority_bearing: true,
+        local_socket_only: true,
+        alone: false,
+        daemon_start_only: false,
+        clears_start_gate: false,
+        inputs: NO_INPUTS,
+        preconditions: &[],
+        expected_result: &[],
+        required_expected_result: &[],
+        validate_request: |request| {
+            let arguments: ryeos_node_runtime::offline_limits::OfflineLimits =
+                serde_json::from_value(request.arguments.clone())?;
+            arguments.validate()
+        },
+        handler: Handler::EffectThenReceipt(handlers::set_limits),
+        recovery: Recovery {
+            record: "the node's init completion, which records the limits the request names",
+            rerun: Rerun::ConvergesOverEffect,
+            why: "resealing the completion with limits it already records changes nothing further",
+        },
+    },
+    OperationSpec {
         id: "node.reset.execution-history",
         authority_bearing: false,
         local_socket_only: false,
@@ -1408,6 +1431,7 @@ mod tests {
             "node.capacity.repair-account",
             "node.capacity.reanchor",
             "node.allow-restart",
+            "node.limits.set",
             "node.reset.execution-history",
             "node.reset.execution-history-scratch",
             "node.reset.accounting-ledger",
@@ -1442,7 +1466,7 @@ mod tests {
         ] {
             assert!(lookup(id).is_some(), "{id}");
         }
-        assert_eq!(operations().len(), 44);
+        assert_eq!(operations().len(), 45);
     }
 
     #[test]
@@ -1484,6 +1508,7 @@ mod tests {
                 "node.capacity.reissue",
                 "node.capacity.repair-account",
                 "node.capacity.reanchor",
+                "node.limits.set",
                 "node.reset.accounting-ledger",
                 "node.authorize-client",
                 "node.remote.pin",
@@ -1594,7 +1619,7 @@ mod tests {
     fn the_authorization_reset_is_local_only_and_alone() {
         let spec = lookup("node.reset.authorization").unwrap();
         assert!(spec.local_socket_only && spec.alone && spec.authority_bearing);
-        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 26);
+        assert!(operations().iter().filter(|s| s.local_socket_only).count() == 27);
     }
 
     #[test]

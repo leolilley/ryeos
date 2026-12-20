@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:24Z:b947a4761d05b5a5f831a00cf8e9164e22c07cf4fab397557009d6efee646bbf:ed25519.iKuVtDD9B7puE7yvA630tQU9QDmYDBXuk4leq+2QsHslq314hE1sCjGP0AzwVjkDhc7BxWsK8q/xhwWqmmQMCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T22:38:14Z:5679172730ac1d386bf979225c38328db15d56df536570b37d8ade1d545dde5a:ed25519.ZYakBTQFfshH+GrBWIGJxVkA+d5NvH4+tORugASRiZU+xEoBB6KZL+uErRLUOR355fJOjFhGAuZoFJrVrPJXAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -14,6 +14,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2
@@ -512,6 +518,8 @@ policies:
       # Hosted development selects the same retained platform and vendor
       # products as the local development profile. The aggregate bound must
       # admit those exact manifests; other profiles remain unchanged.
+      # The figure counts every directory as well as every file, plus seven to
+      # ten entries the import adds, so it overstates the file count.
       max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
