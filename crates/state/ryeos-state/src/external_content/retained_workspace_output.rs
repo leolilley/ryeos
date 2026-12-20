@@ -526,9 +526,7 @@ mod tests {
                 max_depth: 8,
                 max_file_bytes: 1024,
                 max_total_bytes: 4096,
-            },
-            max_blob_file_bytes: 32 * 1024 * 1024,
-        ob_file_bytes: 32 * 1024 * 1024,
+                max_blob_file_bytes: 32 * 1024 * 1024,
             }
         }
     }

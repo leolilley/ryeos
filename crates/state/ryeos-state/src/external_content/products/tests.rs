@@ -111,9 +111,7 @@ fn node_bounds() -> crate::LargeContentCaptureBounds {
         max_depth: 16,
         max_file_bytes: 4096,
         max_total_bytes: 8192,
-    },
-    max_blob_file_bytes: 32 * 1024 * 1024,
-  max_blob_file_bytes: 32 * 1024 * 1024,
+        max_blob_file_bytes: 32 * 1024 * 1024,
     }
 }
 
