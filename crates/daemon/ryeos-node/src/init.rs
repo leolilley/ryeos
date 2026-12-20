@@ -1077,7 +1077,10 @@ fn run_init_under_lock_on_storage(
     };
     // What the node recorded before this init changed anything: a policy
     // generation replacement outdates the record before the new one is sealed.
-    let previous_offline_limits = sealed_offline_limits(&opts.app_root).ok().flatten();
+    // A record that fails its integrity check is an error here, never "no
+    // limits": sealing nothing would drop every limit offline requests are
+    // judged by.
+    let previous_offline_limits = sealed_offline_limits(&opts.app_root)?;
     progress(InitPhase::PreparingLayout, None, None, None)?;
     // ── 0. Source exists? ──
     require_source_dir(opts)?;
@@ -2041,7 +2044,7 @@ fn run_init_under_lock_on_storage(
         .and_then(|profile| profile.offline_limits)
     {
         Some(limits) => Some(limits),
-        None => sealed_offline_limits(&opts.app_root)?,
+        None => previous_offline_limits,
     };
     // A profile's limits replace differing sealed ones only by this explicit
     // choice, and the report names each old and new value.
@@ -7864,6 +7867,33 @@ mod tests {
             })
         );
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(profile));
+    }
+
+    #[test]
+    fn an_init_naming_no_profile_keeps_the_sealed_limits_through_a_policy_reset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let mut opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 3,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 600,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(changed),
+        )
+        .unwrap();
+        opts.node_profile = None;
+        opts.replace_node_policy_generation = true;
+        let again = run_init(&opts).expect("a profile-less policy reset");
+        assert_eq!(again.offline_limits_replacement, None);
+        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(changed));
     }
 
     #[test]
