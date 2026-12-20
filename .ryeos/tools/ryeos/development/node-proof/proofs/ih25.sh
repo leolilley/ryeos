@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T09:33:36Z:4f0b36541f2e8af8be8b0adb32f5eb975586f5cb5f1d85630e88643975e4c856:ed25519.7ck/07WxM5V6rcxU2DuwqOqm8wsTS2p0Y+fvYh2XY2iUTsoR8xRuFYHEcdf4hQsIIkevaVepUetOIr5sRdynDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T10:37:25Z:a9248ee51f69bfce8e37f5d3fac23bec17bb19f0055ec49303fc42a9f636e39f:ed25519.M+bEDzqx0+f4RVW/ghpfVWj9FHbSb8q1m8Xesb/cE32WkvfQt5AiJ0T9XdswNVyf7yZiAEq3g32aKqh1JVE1Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -145,20 +145,21 @@ stopped_step() { # LABEL FUNCTION [ARG]
     fi
 }
 
-# Both keys are granted before any record is pinned, so each grant is made
-# for a key that is its own identity. The grants are by authorize-client; a
-# thread read still answers by its owner (a key of another identity gets the
-# answer for a thread that does not exist, see owner-identity.sh).
+# Both keys are admitted before any record is pinned, each its own identity,
+# under the `member` role whose thread reads are at scope own: a key reads a
+# thread only when its identity owns it. (A grant written by authorize-client
+# passes every name on at scope any, which reads every identity's threads.)
+# Alice also gets the tool launch by authorize-client, merged into her grant.
 launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
-read_scopes="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result"
-grant() { # NAME SCOPES_CSV
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
-        --scopes "$2" --label "ih25-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
-        || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
-    note "$1 granted: $(tr -d '\n' <"$work/$1.grant.json" | cut -c1-200)"
-}
-grant alice "$launch_scope,$read_scopes"
-grant bob "$read_scopes"
+own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
+reads="${own_reads//@own/}"
+member_role "$own_reads"
+admit_member alice "$reads"
+admit_member bob "$reads"
+RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 alice)" \
+    --scopes "$launch_scope" --merge-scopes --label "ih25-alice-launch" </dev/null >"$work/alice.launch-grant.json" 2>"$work/alice.launch-grant.err" \
+    || { note "FAIL launch grant for alice: $(tail -c 400 "$work/alice.launch-grant.err")"; exit 1; }
+note "alice launch grant: $(tr -d '\n' <"$work/alice.launch-grant.json" | cut -c1-200)"
 
 # Alice launches a thread. With no record pinned, bob does not read it.
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
