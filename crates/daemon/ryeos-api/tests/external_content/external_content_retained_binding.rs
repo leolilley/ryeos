@@ -90,12 +90,17 @@ fn fixture_on(
         WildcardPolicy::Reject,
     )
     .unwrap();
-    let context = HandlerContext::new_with_authority(
-        operator.principal_id(),
-        scopes,
-        true,
-        Some(AuthorizedKeyPrincipalClass::LocalClient),
-        None,
+    // The handler is called directly, so the context carries the proof the
+    // service gate would have attached.
+    let context = ryeos_app::test_support_grants::judged_at_scope_any(
+        HandlerContext::new_with_authority(
+            operator.principal_id(),
+            scopes,
+            true,
+            Some(AuthorizedKeyPrincipalClass::LocalClient),
+            None,
+        ),
+        "ryeos.execute.service.external-content/import",
     );
     let authority = state.state_store.pinned_state_authority().unwrap();
     let guard = authority.acquire_exclusive_guard(true).unwrap();

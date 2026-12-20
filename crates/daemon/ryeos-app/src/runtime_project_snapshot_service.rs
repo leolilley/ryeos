@@ -214,7 +214,10 @@ pub fn checkout_status(
     if !project_path.is_absolute() {
         bail!("snapshot status project_path must be an absolute path");
     }
-    let project_path = canonical_project_path(project_path)?;
+    // The path names a live directory on the host, so it is admitted like any
+    // other live project path.
+    let project_path =
+        crate::live_project_path::admit_handler_live_path(state, caller, project_path)?.canonical;
     let canonical = project_path
         .to_str()
         .ok_or_else(|| anyhow!("canonical project_path is not valid UTF-8"))?;

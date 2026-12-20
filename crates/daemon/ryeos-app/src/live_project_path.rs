@@ -318,8 +318,10 @@ impl LiveProjectPathRefusal {
 
 /// [`admit_live_project_path`] for a handler: the key comes from the request
 /// context, and a call that reaches every owner
-/// ([`HandlerContext::reaches_every_owner`]) reaches every path; any other
-/// call reaches only checkouts registered to its key's identity.
+/// ([`HandlerContext::reaches_every_owner`]; for a service that names no
+/// capability, a grant holding live project reads at scope any) reaches every
+/// path; any other call reaches only checkouts registered to its key's
+/// identity.
 ///
 /// [`HandlerContext::reaches_every_owner`]: crate::handler_context::HandlerContext::reaches_every_owner
 pub fn admit_handler_live_path(
@@ -350,14 +352,27 @@ pub fn admit_handler_live_path(
                 )
                 .is_ok()
     };
-    admit_live_project_path_reaching(
-        state,
-        &ctx.fingerprint,
-        ctx.reaches_every_owner(),
-        &reaches,
-        requested,
-    )
-    .map_err(LiveProjectPathRefusal::into_handler_error)
+    // A service that names no capability leaves no proof to read scope
+    // from; naming a live directory is then judged as the live project read
+    // it is, by the one check at no owner.
+    let every_owner = if required.is_empty() {
+        !ctx.has_seat_reader()
+            && ctx.verified
+            && state
+                .authorizer
+                .check(
+                    &grant,
+                    &ryeos_runtime::authorizer::AuthorizationPolicy::require(
+                        crate::execution_policy::LIVE_PROJECT_READ_CAPABILITY,
+                    ),
+                    &ryeos_runtime::grant_check::Target::undeclared(),
+                )
+                .is_ok()
+    } else {
+        ctx.reaches_every_owner()
+    };
+    admit_live_project_path_reaching(state, &ctx.fingerprint, every_owner, &reaches, requested)
+        .map_err(LiveProjectPathRefusal::into_handler_error)
 }
 
 #[cfg(test)]
