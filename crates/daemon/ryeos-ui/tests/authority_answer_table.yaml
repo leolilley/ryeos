@@ -34,17 +34,20 @@
 #   g09_lapsed: a local-client grant of shape g02 whose expiry has passed
 #   g10_no_key: an unsigned request
 #
-# The `after` column judges each capability with its scope: g01_full,
-# g02_exact, g05_second_key, g06_remote_principal and g08_class at scope
-# own of the first identity, the owner of every object the table plants;
-# g04_other at scope own of the second identity; g07_remote_node as its
-# grant states, scope own of the remote node's own identity. The table
-# plants no object of another identity, so a wider g01_full scope would
-# change no cell. A shape whose scope does not reach an object's owner
-# gets the answer a missing object gets. Each differing row's `why` names
-# its rule: a node object with no owner, an object of the first identity,
-# an owned object the row names none of, a list, an object made for the
-# caller, or input refused before the owner is read.
+# Each shape but g01_full and g03_none holds a capability at scope any
+# where its service item declares no owner and at scope own of the
+# shape's identity where it declares one. g02_exact, g05_second_key,
+# g06_remote_principal and g08_class act for the first identity, the
+# owner of every object the table plants, through its pinned principal
+# record; g04_other and g07_remote_node act for their own identities.
+# g01_full holds `*` at scope any. The `after` column judges with the
+# same scopes. The table plants no object of another identity, so a
+# wider g01_full scope would change no cell. A shape whose scope does
+# not reach an object's owner gets the answer a missing object gets.
+# Each differing row's `why` names its rule: a node object with no
+# owner, an object of the first identity, an owned object the row
+# names none of, a list, an object made for the caller, or input
+# refused before the owner is read.
 rows:
 - kind: service
   id: admission/attestations-for-subject
@@ -1434,8 +1437,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1450,7 +1453,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: HandlerContext::require_owner on the command's thread, after the command lookup; no command is planted, so the lookup stops every call; the owner check's own gate probe carries it
@@ -1463,8 +1466,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1479,7 +1482,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -1492,10 +1495,10 @@ rows:
     g01_full: stopped:internal
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
+    g04_other: stopped:not_found
     g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1510,7 +1513,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
   changes_with: ''
   not_reached: HandlerContext::require_owner on the command's thread (commands_submit.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread is in status created, where the command is not allowed, so the call stops, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
@@ -1523,8 +1526,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1539,7 +1542,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no hand check in the handler (commands_wait.rs); the command lookup stops every call
@@ -1838,8 +1841,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1854,7 +1857,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -1867,8 +1870,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -1883,7 +1886,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -3336,10 +3339,10 @@ rows:
     g01_full: admit
     g02_exact: refuse:service_refused/the_service_refused_the_request
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:not_found
     g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -3949,13 +3952,13 @@ rows:
     thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:thread_has_no_model_binding
-    g02_exact: stopped:not_found
+    g02_exact: stopped:thread_has_no_model_binding
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:thread_has_no_model_binding
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
-    g08_class: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:thread_has_no_model_binding
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4237,10 +4240,10 @@ rows:
     g01_full: stopped:object_closure_roots_required
     g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:object_closure_roots_required
+    g04_other: refuse:object_not_in_scope
     g05_second_key: stopped:object_closure_roots_required
-    g06_remote_principal: stopped:object_closure_roots_required
-    g07_remote_node: stopped:object_closure_roots_required
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -4271,10 +4274,10 @@ rows:
     g01_full: stopped:object_closure_roots_required
     g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:object_closure_roots_required
+    g04_other: refuse:object_not_in_scope
     g05_second_key: stopped:object_closure_roots_required
-    g06_remote_principal: stopped:object_closure_roots_required
-    g07_remote_node: stopped:object_closure_roots_required
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -4304,10 +4307,10 @@ rows:
     g01_full: stopped:objects_get_request_empty
     g02_exact: stopped:objects_get_request_empty
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:objects_get_request_empty
+    g04_other: refuse:object_not_in_scope
     g05_second_key: stopped:objects_get_request_empty
-    g06_remote_principal: stopped:objects_get_request_empty
-    g07_remote_node: stopped:objects_get_request_empty
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -4368,10 +4371,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: refuse:object_not_in_scope
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -4580,13 +4583,13 @@ rows:
     snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4637,13 +4640,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:service_failed
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:service_failed
-    g05_second_key: stopped:service_failed
-    g06_remote_principal: stopped:service_failed
-    g07_remote_node: stopped:service_failed
-    g08_class: stopped:service_failed
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4666,13 +4669,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6152,13 +6155,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6181,13 +6184,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6212,13 +6215,13 @@ rows:
     schedule_id: answer-table
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6232,7 +6235,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
@@ -6245,8 +6248,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6261,7 +6264,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
@@ -6274,8 +6277,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6290,7 +6293,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the table's request names no fire_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
@@ -6303,8 +6306,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:service_failed
     g05_second_key: stopped:service_failed
-    g06_remote_principal: stopped:service_failed
-    g07_remote_node: stopped:service_failed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6319,7 +6322,7 @@ rows:
     g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; the table's node runs no scheduler service, so the handler stops `selected scheduler service is unavailable`; the scheduler e2e tests (node_misc scheduler_owner_identity_e2e) judge the listing by scope
@@ -6330,13 +6333,13 @@ rows:
     schedule_id: answer-table
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6350,7 +6353,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
@@ -6361,13 +6364,13 @@ rows:
     schedule_id: answer-table
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6381,7 +6384,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
@@ -6421,13 +6424,13 @@ rows:
     schedule_id: answer-table
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6441,7 +6444,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
@@ -6454,8 +6457,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6470,7 +6473,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
@@ -6659,8 +6662,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6675,7 +6678,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6688,10 +6691,10 @@ rows:
     g01_full: admit
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
+    g04_other: stopped:not_found
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6706,7 +6709,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
   changes_with: ''
 - kind: service
@@ -6718,8 +6721,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6734,7 +6737,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6747,8 +6750,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6763,7 +6766,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6805,8 +6808,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6821,7 +6824,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6837,10 +6840,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6855,7 +6858,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
   changes_with: ''
 - kind: service
@@ -6867,8 +6870,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6883,7 +6886,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -6895,8 +6898,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6911,7 +6914,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6924,8 +6927,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6940,7 +6943,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6953,8 +6956,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -6969,7 +6972,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -6984,10 +6987,10 @@ rows:
     g01_full: stopped:internal
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
+    g04_other: stopped:not_found
     g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7002,7 +7005,7 @@ rows:
     g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
   changes_with: ''
   not_reached: HandlerContext::require_owner on the thread (threads_set_facet.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread accepts no more events, so the call stops `event append refused`, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
@@ -7015,8 +7018,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7031,7 +7034,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -7044,8 +7047,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
     g05_second_key: stopped:not_found
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7060,7 +7063,7 @@ rows:
     g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
@@ -7073,8 +7076,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7089,7 +7092,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7189,8 +7192,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7205,7 +7208,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: HandlerContext::require_owner on the parent thread, after the event lookup; the input names recorded events, which the planted threads do not have, so the parse stops every call; the owner check's own gate probe carries it
@@ -7218,8 +7221,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7234,7 +7237,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: the table's request names neither thread_id nor chain_root_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; authority_family_threads reads planted threads
@@ -7418,8 +7421,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7434,7 +7437,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
@@ -7447,8 +7450,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7463,7 +7466,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7475,8 +7478,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7491,7 +7494,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
@@ -7504,8 +7507,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7520,7 +7523,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7532,8 +7535,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7548,7 +7551,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: 'a UI config of the caller made or written for the caller: scope own makes the caller its owner, so every shape holding the capability takes the full grant''s answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet'
   changes_with: unassigned
 - kind: service
@@ -7584,13 +7587,13 @@ rows:
   gap: none
   today:
     g01_full: refuse:service_refused/compiled_browser_ui_dispatch_required
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
-    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
-    g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7604,7 +7607,7 @@ rows:
     g08_class: refuse:service_refused/the_service_refused_the_request
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7617,10 +7620,10 @@ rows:
     g01_full: stopped:conflict
     g02_exact: stopped:conflict
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:conflict
+    g04_other: stopped:not_found
     g05_second_key: stopped:conflict
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:conflict
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7648,8 +7651,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7664,7 +7667,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
@@ -7677,8 +7680,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:request_field_missing
     g05_second_key: stopped:request_field_missing
-    g06_remote_principal: stopped:request_field_missing
-    g07_remote_node: stopped:request_field_missing
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7693,7 +7696,7 @@ rows:
     g08_class: stopped:request_field_missing
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
@@ -7706,8 +7709,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7722,7 +7725,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7730,13 +7733,13 @@ rows:
   gap: none
   today:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: admit
-    g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7750,7 +7753,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7758,13 +7761,13 @@ rows:
   gap: none
   today:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: admit
-    g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
-    g08_class: admit
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7778,7 +7781,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -7786,13 +7789,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7806,7 +7809,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
@@ -7815,13 +7818,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7835,7 +7838,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
@@ -7844,13 +7847,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7864,7 +7867,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
@@ -7901,13 +7904,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7921,7 +7924,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a canonical item ref this table does not build, so every call stops at input (not a defect)
@@ -7934,8 +7937,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -7950,7 +7953,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8018,8 +8021,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8034,7 +8037,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8074,8 +8077,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8090,7 +8093,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
@@ -8103,8 +8106,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8119,7 +8122,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8131,8 +8134,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8147,7 +8150,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
@@ -8160,8 +8163,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8176,7 +8179,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8188,8 +8191,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8204,7 +8207,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
@@ -8273,8 +8276,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:service_failed
     g05_second_key: stopped:service_failed
-    g06_remote_principal: stopped:service_failed
-    g07_remote_node: stopped:service_failed
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8289,7 +8292,7 @@ rows:
     g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
   not_reached: 'no caller check in the handler past the service gate, which judges the item''s capability (and, where the item names one, its owner) before the handler runs; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
@@ -8302,8 +8305,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8318,7 +8321,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
   not_reached: the gate judges the capability and the caller's own threads; the input needs a canonical creation request id and a saved surface this table does not build, so every call stops at input (not a defect)
@@ -8331,10 +8334,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8363,10 +8366,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8393,10 +8396,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8423,8 +8426,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8439,7 +8442,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: a UI surface belongs to an identity, but the full grant stops at its answer before any UI surface is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
   not_reached: the gate judges the capability and the caller's own threads; the input needs a canonical creation request id and a saved view set this table does not build, so every call stops at input (not a defect)
@@ -8452,8 +8455,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8468,7 +8471,7 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: a work item belongs to an identity, but the full grant stops at its answer before any work item is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class); no family row names this service yet
   changes_with: unassigned
   not_reached: the gate judges the capability and the caller's own threads; the input names an attention item this table does not plant, so every call stops at input (not a defect)
@@ -8481,8 +8484,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8497,7 +8500,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8509,8 +8512,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8525,7 +8528,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
@@ -8537,10 +8540,10 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: stopped:not_found
-    g07_remote_node: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8567,8 +8570,8 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -8583,7 +8586,7 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
+  differs: true
   why: ''
   changes_with: ''
 - kind: service
