@@ -621,11 +621,10 @@ fn reaches_node_secrets(state: &AppState, ctx: &HandlerContext) -> bool {
     if ctx.has_seat_reader() || required.is_empty() {
         return false;
     }
-    let Ok(node) = state
-        .engine
-        .trust_store
-        .owner_for(&state.identity.principal_id())
-    else {
+    let Ok(node) = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &state.identity.principal_id(),
+    ) else {
         return false;
     };
     state
@@ -634,7 +633,7 @@ fn reaches_node_secrets(state: &AppState, ctx: &HandlerContext) -> bool {
             &ctx.grant_at_gate(),
             &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&required),
             &ryeos_runtime::grant_check::Target {
-                owner: ryeos_runtime::grant_check::Owner::Known(node.principal),
+                owner: ryeos_runtime::grant_check::Owner::Known(node),
                 resource: None,
             },
         )
