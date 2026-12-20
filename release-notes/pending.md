@@ -502,6 +502,14 @@ Detector: none: an answer field and an item limit; no stored record changes
 Operator steps:
 - None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
 
+## A key at scope own registers its own schedules
+
+`scheduler/register` now names the schedule it acts on (`owner: {record_kind: schedule, request_field: schedule_id, when_record_absent: creates}`), so a capability at scope own admits registering a schedule id that does not exist yet, owned by the caller's identity, and updating the caller's own schedules; a schedule of another identity answers `not_found`, and a schedule that exists with no owner is still reached only at scope any. A service item may declare `when_record_absent: creates` only beside one required request field; any other form is refused when the node starts (`service_when_record_absent_not_allowed`). The register answer no longer carries `spec_path`, and the `schedule_id_reuse_refused` message no longer names the fire-history path.
+
+Detector: none: an item owner form and an answer field; no stored record changes
+Operator steps:
+- None: a key that registered at scope any keeps doing so.
+
 ## Cuts
 
 ### clean-cut

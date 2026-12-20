@@ -29,6 +29,7 @@ fn a_record_service_names_its_kind_field_and_refusal() {
             record_kind: "thread".to_owned(),
             request_fields: vec!["thread_id".to_owned()],
             when_absent: None,
+            when_record_absent: WhenRecordAbsent::Hidden,
             non_owner_refusal: NonOwnerRefusal::NotFound,
         }
     );
@@ -121,6 +122,7 @@ fn optional_fields_are_a_list_and_declare_what_none_present_asks_for() {
             record_kind: "thread".to_owned(),
             request_fields: vec!["thread_id".to_owned(), "chain_root_id".to_owned()],
             when_absent: Some(WhenAbsent::Collection),
+            when_record_absent: WhenRecordAbsent::Hidden,
             non_owner_refusal: NonOwnerRefusal::NotFound,
         }
     );
@@ -210,4 +212,43 @@ fn a_field_is_a_name_or_a_dotted_path_of_named_fields() {
         ));
         assert!(refused.is_err(), "{path}");
     }
+}
+
+#[test]
+fn a_record_absent_create_is_declared_only_beside_one_field() {
+    let owner = extract_service_owner(&item(
+        json!({"record_kind": "schedule", "request_field": "schedule_id", "when_record_absent": "creates"}),
+        Some("not_found"),
+    ))
+    .unwrap();
+    assert!(matches!(
+        owner,
+        ServiceOwner::Record {
+            when_record_absent: WhenRecordAbsent::Creates,
+            ..
+        }
+    ));
+    for (declared, refusal) in [
+        (
+            json!({"record_kind": "schedule", "request_field": ["schedule_id"], "when_absent": "creates", "when_record_absent": "creates"}),
+            Some("not_found"),
+        ),
+        (
+            json!({"record_kind": "schedule", "of": "caller", "when_record_absent": "creates"}),
+            None,
+        ),
+        (json!({"none": true, "when_record_absent": "creates"}), None),
+    ] {
+        assert_eq!(
+            extract_service_owner(&item(declared.clone(), refusal)).unwrap_err(),
+            ServiceOwnerRefusal::WhenRecordAbsentNotAllowed,
+            "{declared}"
+        );
+    }
+    let unknown = extract_service_owner(&item(
+        json!({"record_kind": "schedule", "request_field": "schedule_id", "when_record_absent": "node_wide"}),
+        Some("not_found"),
+    ))
+    .unwrap_err();
+    assert_eq!(unknown.code(), "service_when_record_absent_unknown");
 }

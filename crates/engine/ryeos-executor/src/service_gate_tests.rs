@@ -303,3 +303,53 @@ fn a_grant_narrowed_to_one_resource_does_not_reach_another_record_in_the_request
     gate(Some(&narrowed), &[], &at("T-1")).unwrap();
     assert!(gate(Some(&narrowed), &[], &at("T-2")).is_err());
 }
+
+/// A record the item creates when it is absent: a scope-own holder creates a
+/// record no one holds and acts on its own, and is told no such record on
+/// another's and on one that exists with no owner, so a create never claims
+/// an existing record.
+#[test]
+fn a_scope_own_holder_creates_an_absent_record_and_claims_no_existing_one() {
+    let a = pid('a');
+    let grant = holding_own(a.clone());
+    let judged = |record: RecordOwner| {
+        let owner = found_owner(record, WhenRecordAbsent::Creates, || {
+            Owner::Known(a.clone())
+        });
+        judge_grant(
+            &Authorizer::new(),
+            Some(&grant),
+            &[],
+            SERVICE,
+            &[LIST.to_owned()],
+            &Target {
+                owner,
+                resource: None,
+            },
+            Some(NonOwnerRefusal::NotFound),
+        )
+    };
+    assert_eq!(
+        judged(RecordOwner::Absent).unwrap().clauses()[0].scope,
+        Scope::Own
+    );
+    assert!(judged(RecordOwner::Owned(a.clone())).is_ok());
+    assert_eq!(
+        judged(RecordOwner::Owned(pid('b')))
+            .unwrap_err()
+            .http_status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        judged(RecordOwner::Unowned).unwrap_err().http_status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // An item that does not create judges an absent record as another's.
+    assert_eq!(
+        found_owner(RecordOwner::Absent, WhenRecordAbsent::Hidden, || {
+            Owner::Known(a.clone())
+        }),
+        Owner::NoneDeclared
+    );
+}

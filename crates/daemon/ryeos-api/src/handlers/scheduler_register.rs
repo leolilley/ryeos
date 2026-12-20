@@ -197,11 +197,10 @@ pub async fn handle(
                     "schedule_id_reuse_refused",
                     409,
                     format!(
-                        "schedule_id '{}' reuse not allowed: fire history exists at {} — \
+                        "schedule_id '{}' reuse not allowed: fire history exists for it — \
                          deregister with purge_history=true to clear it (scheduler/deregister), \
                          or use a different ID",
                         req.schedule_id,
-                        fires_dir.display()
                     ),
                 )
                 .into());
@@ -221,6 +220,15 @@ pub async fn handle(
         existing_spec.as_ref().map(|spec| spec.spec_hash.as_str()),
     )?;
     let existing_source = source_mutation.verified.as_ref();
+    // The source directory's lock serializes creates: a rival that created
+    // this id between the projection read and the lock left its signed
+    // source, read here under the lock. Another identity's is answered as a
+    // schedule the caller cannot see, so a create never overwrites it.
+    if existing_spec.is_none()
+        && existing_source.is_some_and(|source| source.record.execution.owner != owner)
+    {
+        return Err(crate::handler_error::HandlerError::NotFound.into());
+    }
     if existing_spec.is_none() && existing_source.is_some() {
         return Err(typed_refusal(
             "schedule_projection_missing",
@@ -359,7 +367,7 @@ pub async fn handle(
 
     // Write signed YAML through the same pinned source transaction used for
     // the verified existing-source read.
-    let (spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
+    let (_spec_path, verified) = source_mutation.publish(&body, scheduler.identity())?;
     let rec = verified.to_spec_record()?;
     let was_existing = existing_spec.is_some();
     scheduler_db.upsert_spec(&rec)?;
@@ -381,7 +389,6 @@ pub async fn handle(
         "limits": req.limits,
         "max_fires": req.max_fires,
         "expires_at": req.expires_at,
-        "spec_path": spec_path.display().to_string(),
         "created": !was_existing,
     }))
 }
