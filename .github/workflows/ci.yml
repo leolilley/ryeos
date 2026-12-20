@@ -852,7 +852,7 @@ jobs:
 
       # The browser renderer is its own Cargo workspace (crates/clients/rune), so the root
       # workspace commands above do not reach it. Its page entry and the runtime's web platform
-      # compile only for wasm32; the native build carries its tests (tests/headless.rs).
+      # compile only for wasm32; the native build carries its tests (tests/client/headless.rs).
       - name: Check browser renderer Clippy policy
         run: |
           cargo clippy --locked -p ryeos-client-runtime --target wasm32-unknown-unknown -- -D warnings
