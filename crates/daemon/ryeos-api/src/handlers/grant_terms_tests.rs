@@ -58,7 +58,10 @@ fn offline(state: &ryeos_app::state::AppState, names: &[&str]) -> Answer {
         &names,
     ) {
         Ok(conditions) => Answer::Passes(conditions),
-        Err(OfflineRefusal::Refused { code, .. }) => Answer::Refused(code.to_owned()),
+        Err(OfflineRefusal::Refused { code, detail }) => {
+            eprintln!("offline refusal for {names:?}: {code}: {detail}");
+            Answer::Refused(code.to_owned())
+        }
         Err(other) => panic!("unexpected offline refusal {other:?}"),
     }
 }
