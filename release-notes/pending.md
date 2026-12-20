@@ -23,6 +23,10 @@ A thread of a worker execution item now carries `acts` in its read: the `interru
 
 An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status. An operator follow-up on a worker thread whose item signed `none` (or that sealed nothing) is refused through `threads/input` with the same `thread_act_not_supported` 409, naming the mode, not the earlier kind-based notice.
 
+## A hosted worker's commands are told apart across placement threads
+
+The timeline now keys a hosted worker's command entries by the placement thread that hosts the session as well as the command's sequence. A sequence restarts at 1 on each placement thread, so two sessions' first commands in one chain used to share one entry and an unknown outcome could take the other's place; they are now two entries. An entry's id reads `act:<placement thread>/<sequence>`.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
