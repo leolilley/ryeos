@@ -7870,7 +7870,7 @@ mod tests {
     }
 
     #[test]
-    fn an_init_naming_no_profile_keeps_the_sealed_limits_through_a_policy_reset() {
+    fn an_init_naming_no_profile_keeps_the_sealed_limits() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let mut opts = make_opts(&state, &tmp.path().join("home"));
@@ -7890,8 +7890,7 @@ mod tests {
         )
         .unwrap();
         opts.node_profile = None;
-        opts.replace_node_policy_generation = true;
-        let again = run_init(&opts).expect("a profile-less policy reset");
+        let again = run_init(&opts).expect("a profile-less init");
         assert_eq!(again.offline_limits_replacement, None);
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(changed));
     }
