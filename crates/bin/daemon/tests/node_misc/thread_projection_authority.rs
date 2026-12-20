@@ -206,6 +206,35 @@ fn get_thread_view_reflects_real_kind_continuation_authority() {
 }
 
 #[test]
+fn a_worker_thread_that_sealed_no_acts_reads_none_and_takes_no_follow_up() {
+    let (_tmp, _store_owner, threads) = lifecycle_with_real_kinds();
+    for (id, kind) in [("T-worker", "worker_execution"), ("T-dir", "directive_run")] {
+        threads
+            .create_thread_for_test(&create_params(id, kind))
+            .unwrap();
+        let view = serde_json::to_value(threads.get_thread_view(id).unwrap().expect("thread view"))
+            .unwrap();
+        // Nothing sealed is absent, never the mode `none`.
+        assert!(
+            view.get("acts").is_none(),
+            "{kind} with no sealed acts must not project acts: {view:#?}"
+        );
+    }
+    assert!(
+        !threads
+            .supports_operator_followup_for_thread("worker_execution", "T-worker")
+            .unwrap(),
+        "a worker thread that sealed nothing takes no operator follow-up"
+    );
+    assert!(
+        threads
+            .supports_operator_followup_for_thread("directive_run", "T-dir")
+            .unwrap(),
+        "a kind that does not read its acts from the item keeps its own follow-up fact"
+    );
+}
+
+#[test]
 fn thread_list_reflects_real_kind_continuation_authority() {
     let (_tmp, _store_owner, threads) = lifecycle_with_real_kinds();
     threads
