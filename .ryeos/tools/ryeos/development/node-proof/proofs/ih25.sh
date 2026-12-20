@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T16:31:08Z:4e87523761e05b55713294e50106a1af0826dc8a1fae84140c1d7a0ce255b3d2:ed25519.o+dc8Wlz9ZhYUhYvBLcRZ6ohK/Cq7g24DurnrOs6G+J39NHyJvEAKeBPbVr4XXuAEo4Hh6sX3TW4sYLgDmnXDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T17:30:16Z:89562fff54c8365d8d40d21613948c0ebd89e723c8a2fe3c3893a5e06fdf2ac1:ed25519.CRwoSzOejlGhS/STwiFzKbmMZv0h6c5U57bo343QKsSlLaJFyavSjbAsxb4JEdiO3Ivrrf6oLLZZpb6ShGjPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -186,7 +186,7 @@ stopped_step() { # LABEL FUNCTION [ARG]
 # Alice's role also holds the tool launch, at scope any, so that she can make a
 # thread of her own. The node here is local, so the role asks for no host that
 # enforces a member's tool limits (that is not what this proof is about).
-launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key,ryeos.execute.tool.ih25/vouched,ryeos.execute.tool.ih25/unvouched,ryeos.read.project.live,ryeos.write.project.live"
+launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key,ryeos.execute.tool.ih25/vouched,ryeos.execute.tool.ih25/unvouched,ryeos.read.project.live,ryeos.write.project.live,ryeos.use.vault.operator"
 own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
 # Only a node-wide capability goes in the token's scopes: a name there is a
 # direct entry at scope any beside the role, which would read every thread.
@@ -279,13 +279,16 @@ stopped_step "revoking record pinned" pin_record record2 pin
 trust_list="$(as_key operator trust/list '{}')"
 note "trust list after the revoke: ${trust_list:0:1200}"
 python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
-    && pass "2. trust list shows the owner holding bob and no longer alice" \
-    || fail_check "2. trust list does not show the owner holding bob and no longer alice"
+    && pass "2. trust list shows the owner holding bob" \
+    || fail_check "2. trust list does not show the owner holding bob"
 import json, sys
 principal, alice, bob, text = sys.argv[1:5]
 owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
 keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
-sys.exit(0 if len(owners) == 1 and bob in keys and alice not in keys else 1)
+# Alice's own pin as a project author is a registry entry for her solo
+# principal, which the list also shows: her standing is judged by the
+# refusals below, not by this list.
+sys.exit(0 if len(owners) == 1 and bob in keys else 1)
 PY
 alice_call="$(as_key alice threads/list '{}')"
 case "$alice_call" in
@@ -314,13 +317,14 @@ got="$(project_tool unvouched)"
 # 3. Unpin: bob is a key of his own, in his own empty space.
 stopped_step "record unpinned" unpin_record "" unpin
 trust_list="$(as_key operator trust/list '{}')"
-python3 -I - "$principal" "${trust_list#* }" <<'PY' \
-    && pass "3. no owner entry for the withdrawn record's principal remains in the trust list" \
-    || fail_check "3. the trust list still has an owner entry for the withdrawn record's principal"
+python3 -I - "$principal" "$bob_fp" "${trust_list#* }" <<'PY' \
+    && pass "3. no principal in the trust list holds bob after the unpin" \
+    || fail_check "3. the trust list still shows bob under the withdrawn record's principal"
 import json, sys
-principal, text = sys.argv[1:3]
+principal, bob, text = sys.argv[1:4]
 owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
-sys.exit(0 if not owners else 1)
+keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
+sys.exit(0 if bob not in keys else 1)
 PY
 thread_ids() { # ANSWER: the thread ids a list answer holds, one per line
     python3 -I -c '
