@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+# ryeos:signed:2026-12-20T01:03:13Z:57894304891c3cbb5a0851b6bdd60d9ea7e9dff6a3d76e8d6cc168f587441744:ed25519.BrsleyEy7tI2GLetSb9f1pjs7Lrp3FP3T7oNoZ76WOpOa18tzYj653q/HNYdZqRugdW2O2DzXrLZ63mJl+FnAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# Externally invoked CI proof in the development bundle; proofs/ is excluded
+# from Tool resolution, so this is signed source, not an admitted Tool. It
+# grants no RyeOS authority.
+#
+# A two-key principal record pinned on a node makes both keys one owner. A
+# person's record names two keys, `alice` (the root) and `bob` (added by an
+# add_key event both keys sign). It is pinned with `ryeos trust principal pin`
+# while the node is stopped, and four things are shown:
+#
+#   1. the record pinned: `ryeos trust list` shows one owner holding both
+#      keys, and bob reads the thread alice launched (one owner);
+#   2. a key revoked by the other: a second record, whose revoke_key event is
+#      signed by bob and names alice, is pinned over the first; `trust list`
+#      shows alice revoked in the record, and alice's grants stop in that step
+#      (her call is refused) while bob still reads her thread;
+#   3. an unpin leaves bob in his own empty space: after
+#      `ryeos trust principal unpin` bob no longer sees alice's thread and his
+#      list is empty, as a key that was never joined.
+#
+# Not shown here: that a revoked key's signatures stop verifying except for the
+# exact digests the person vouched for. That needs the revoked key to be a
+# signer the node's trust store judges, which this proof does not set up.
+#
+# Reads NODE_PROOF_1_BIND, NODE_PROOF_1_APP_ROOT, NODE_PROOF_RYEOS and
+# NODE_PROOF_LOGS. Writes its transcript to $NODE_PROOF_LOGS/ih25.txt.
+
+set -euo pipefail
+export LC_ALL=C
+
+bind="${NODE_PROOF_1_BIND:?NODE_PROOF_1_BIND is not set}"
+app_root="${NODE_PROOF_1_APP_ROOT:?NODE_PROOF_1_APP_ROOT is not set}"
+ryeos="${NODE_PROOF_RYEOS:?NODE_PROOF_RYEOS is not set}"
+logs="${NODE_PROOF_LOGS:?NODE_PROOF_LOGS is not set}"
+[[ -x "$ryeos" ]] || { printf 'no ryeos binary at %s\n' "$ryeos" >&2; exit 2; }
+here="$(cd "$(dirname "$0")" && pwd)"
+repo="$(git -C "$here" rev-parse --show-toplevel)"
+transcript="$logs/ih25.txt"
+: >"$transcript"
+
+note() { printf '%s\n' "$*" | tee -a "$transcript"; }
+failed=0
+pass() { note "PASS $*"; }
+fail_check() { note "FAIL $*"; failed=1; }
+expect_prefix() { # label want-prefix got
+    [[ "$3" == "$2"* ]] && pass "$1: ${3:0:160}" || fail_check "$1: got '${3:0:300}', want '$2...'"
+}
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# shellcheck source=../lib/member.sh
+. "$here/../lib/member.sh"
+
+json_of() { python3 -I -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"; }
+
+note "IH-25 two-key principal record proof"
+note "commit: $(git -C "$repo" rev-parse HEAD); run: ${GITHUB_RUN_ID:-local}/${GITHUB_RUN_ATTEMPT:-1}"
+for bin in "${NODE_PROOF_RYEOS_BIN:-$ryeos}" "${NODE_PROOF_RYEOSD_BIN:-$(dirname "$ryeos")/ryeosd}"; do
+    [[ -x "$bin" ]] && note "sha256 $(sha256sum -- "$bin" | awk '{print $1}') $(basename "$bin")"
+done
+note "node: $bind ($app_root)"
+
+make_key alice
+make_key bob
+
+# Two records of one principal: record1 holds the add_key event for bob;
+# record2 extends it with a revoke_key event for alice signed by bob. Each
+# writes its head (the last event's digest) to its own file.
+python3 -I - "$work/alice.pem" "$work/bob.pem" "$work" <<'PY' >"$work/record.err" 2>&1 \
+    || { note "FAIL writing the records: $(tail -c 600 "$work/record.err")"; exit 1; }
+import base64, hashlib, json, subprocess, sys, tempfile
+alice_pem, bob_pem, work = sys.argv[1:4]
+def raw_public(pem):
+    run = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "DER"], capture_output=True)
+    if run.returncode:
+        sys.exit(f"openssl could not read {pem}: {run.stderr.decode(errors='replace')[-400:]}")
+    return run.stdout[-32:]
+def sign(pem, text):
+    with tempfile.NamedTemporaryFile(dir=work) as message:
+        message.write(text.encode())
+        message.flush()
+        out = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
+                             capture_output=True, check=True).stdout
+    return base64.b64encode(out).decode()
+def compact(value): return json.dumps(value, separators=(",", ":"))
+def digest_hex(domain, body): return hashlib.sha256(f"{domain}\n{compact(body)}".encode()).hexdigest()
+alice, bob = raw_public(alice_pem), raw_public(bob_pem)
+alice_fp, bob_fp = hashlib.sha256(alice).hexdigest(), hashlib.sha256(bob).hexdigest()
+alice_public = "ed25519:" + base64.b64encode(alice).decode()
+bob_public = "ed25519:" + base64.b64encode(bob).decode()
+solo = compact({"key_fingerprint": alice_fp, "kind": "key", "schema": "ryeos/principal-inception/v1"})
+principal = "pid:v1:" + hashlib.sha256(solo.encode()).hexdigest()
+inception = {"schema": "ryeos/principal-record-inception/v1", "principal": principal,
+             "subject_public": alice_public, "custody": "file"}
+inception_hex = digest_hex("ryeos-principal-record-inception-v1", inception)
+add = {"schema": "ryeos/principal-event/v2", "principal": principal, "seq": 1,
+       "previous": "sha256:" + inception_hex, "kind": "add_key", "subject": "fp:" + bob_fp,
+       "subject_public": bob_public, "custody": "file", "signer": "fp:" + alice_fp,
+       "signer_public": alice_public}
+add_hex = digest_hex("ryeos-principal-event-v1", add)
+add_event = {"body": add, "signature": sign(alice_pem, add_hex), "subject_signature": sign(bob_pem, add_hex)}
+revoke = {"schema": "ryeos/principal-event/v2", "principal": principal, "seq": 2,
+          "previous": "sha256:" + add_hex, "kind": "revoke_key", "subject": "fp:" + alice_fp,
+          "signer": "fp:" + bob_fp, "signer_public": bob_public}
+revoke_hex = digest_hex("ryeos-principal-event-v1", revoke)
+revoke_event = {"body": revoke, "signature": sign(bob_pem, revoke_hex)}
+base = {"principal": principal, "root_public": alice_public,
+        "inception": {"body": inception, "signature": sign(alice_pem, inception_hex)}}
+for name, events, head in (("record1", [add_event], add_hex), ("record2", [add_event, revoke_event], revoke_hex)):
+    with open(f"{work}/{name}.json", "w") as out:
+        out.write(compact({**base, "events": events}))
+    with open(f"{work}/{name}.head", "w") as out:
+        out.write("sha256:" + head)
+with open(f"{work}/principal", "w") as out:
+    out.write(principal)
+with open(f"{work}/alice.fp", "w") as out:
+    out.write(alice_fp)
+with open(f"{work}/bob.fp", "w") as out:
+    out.write(bob_fp)
+PY
+principal="$(cat "$work/principal")"
+alice_fp="$(cat "$work/alice.fp")"
+bob_fp="$(cat "$work/bob.fp")"
+note "principal $principal; alice fp:$alice_fp; bob fp:$bob_fp"
+
+pin_record() { # NAME
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal pin --record "$work/$1.json" \
+        --expect-head "$(cat "$work/$1.head")" --app-root "$app_root" --json \
+        >"$work/pin.json" 2>"$work/pin.err" </dev/null
+}
+unpin_record() {
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" trust principal unpin "$principal" --app-root "$app_root" --json \
+        >"$work/unpin.json" 2>"$work/unpin.err" </dev/null
+}
+stopped_step() { # LABEL FUNCTION [ARG]
+    if stopped "$2" "${3-}"; then
+        note "$1: $(tr -d '\n' <"$work/${4:-pin}.json" | cut -c1-300)"
+    else
+        note "FAIL $1: $(tail -c 600 "$work/${4:-pin}.err")"
+        exit 1
+    fi
+}
+
+read_scopes="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result,ryeos.execute.service.identity/grants/list"
+launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
+grant() { # NAME SCOPES_CSV
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
+        --scopes "$2" --label "ih25-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
+        || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
+    note "$1 granted: $(tr -d '\n' <"$work/$1.grant.json" | cut -c1-200)"
+}
+grant alice "$launch_scope,$read_scopes"
+grant bob "$read_scopes"
+
+# 1. The two-key record pinned.
+stopped_step "two-key record pinned" pin_record record1 pin
+trust_list="$(as_key operator trust/list '{}')"
+note "trust list: ${trust_list:0:1200}"
+python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
+    && pass "1. trust list shows one owner holding both keys" \
+    || fail_check "1. trust list does not show one owner holding both keys"
+import json, sys
+principal, alice, bob, text = sys.argv[1:5]
+owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
+sys.exit(0 if len(owners) == 1 and {alice, bob} <= keys else 1)
+PY
+
+# Alice launches a thread; bob (the same owner) reads it.
+RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
+    tool:ryeos/core/identity/public_key --no-project --async --no-stream \
+    </dev/null >"$work/launch.json" 2>"$work/launch.err" || true
+thread="$(python3 -I - "$work/launch.json" <<'PY'
+import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("thread_id"), str):
+            return value["thread_id"]
+        for inner in value.values():
+            found = find(inner)
+            if found:
+                return found
+    if isinstance(value, list):
+        for inner in value:
+            found = find(inner)
+            if found:
+                return found
+    return None
+try:
+    print(find(json.load(open(sys.argv[1]))) or "")
+except Exception:
+    print("")
+PY
+)"
+[[ -n "$thread" ]] || { note "FAIL alice's launch gave no thread id: $(head -c 400 "$work/launch.json") $(tail -c 400 "$work/launch.err")"; exit 1; }
+note "alice's thread: $thread"
+expect_prefix "1. bob reads alice's thread (one owner)" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
+listed="$(as_key bob threads/list '{}')"
+[[ "$listed" == 200\ * && "$listed" == *"$thread"* ]] \
+    && pass "1. alice's thread is in bob's list" || fail_check "1. bob's list: '${listed:0:300}'"
+
+# 2. Bob revokes alice; the record pinned over the first.
+stopped_step "revoking record pinned" pin_record record2 pin
+trust_list="$(as_key operator trust/list '{}')"
+note "trust list after the revoke: ${trust_list:0:1200}"
+python3 -I - "$alice_fp" "${trust_list#* }" <<'PY' \
+    && pass "2. trust list shows alice revoked in the record" \
+    || fail_check "2. trust list does not show alice revoked in the record"
+import json, sys
+alice, text = sys.argv[1:3]
+states = [s.get("record_state") for s in json.loads(text).get("signers", []) if s.get("fingerprint", "").removeprefix("fp:") == alice]
+sys.exit(0 if states == ["revoked"] else 1)
+PY
+alice_call="$(as_key alice identity/grants/list '{}')"
+case "$alice_call" in
+    200\ *) fail_check "2. alice's grants still answer after the revoke: ${alice_call:0:300}" ;;
+    *) pass "2. alice's call is refused after the revoke: ${alice_call:0:200}" ;;
+esac
+expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
+
+# 3. Unpin: bob is a key of his own.
+stopped_step "record unpinned" unpin_record "" unpin
+listed="$(as_key bob threads/list '{}')"
+[[ "$listed" == 200\ * && "$listed" != *"$thread"* ]] \
+    && pass "3. after the unpin alice's thread is not in bob's list: ${listed:0:200}" \
+    || fail_check "3. bob's list after the unpin: '${listed:0:300}'"
+after="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
+expect_prefix "3. after the unpin bob is refused alice's thread" "404 " "$after"
+
+if ((failed)); then
+    note "IH-25 proof FAILED"
+    exit 1
+fi
+note "IH-25 proof passed"
