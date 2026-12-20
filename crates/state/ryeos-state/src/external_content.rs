@@ -369,6 +369,10 @@ pub struct LargeContentCaptureBounds {
     pub max_entries: usize,
     pub max_file_bytes: u64,
     pub max_total_bytes: u64,
+    /// A file at or under this size is captured as one CAS blob; a larger one
+    /// is captured as chunked large content. Sealed with the launch, never
+    /// read from a constant or from current policy at capture.
+    pub max_blob_file_bytes: u64,
 }
 
 impl LargeContentCaptureBounds {
@@ -388,6 +392,9 @@ impl LargeContentCaptureBounds {
             || self.max_file_bytes > self.max_total_bytes
         {
             anyhow::bail!("large-content capture byte bounds are incoherent");
+        }
+        if self.max_blob_file_bytes > crate::objects::MAX_LARGE_CONTENT_FILE_BYTES {
+            anyhow::bail!("large-content capture blob bound exceeds the manifest contract");
         }
         Ok(())
     }
@@ -511,7 +518,7 @@ pub fn capture_large_file(
         anyhow::bail!("large-content file {display_path} exceeds the admitted aggregate bound");
     }
     let mode = lillux::normalized_portable_regular_mode(&file.metadata()?)?;
-    let (entry, stored_size) = if identity.size <= MAX_EXTERNAL_CONTENT_FILE_BYTES {
+    let (entry, stored_size) = if identity.size <= policy.bounds.max_blob_file_bytes {
         let (blob_hash, stored_size) =
             sink.store_content_file(file, display_path, identity.size)?;
         if expected_sha256.is_some_and(|expected| expected != blob_hash) {
@@ -658,7 +665,7 @@ fn capture_large_directory(
                     anyhow::bail!("large-content capture exceeds its aggregate byte bound");
                 }
                 let mode = before.portable_mode()?;
-                let manifest_entry = if size <= MAX_EXTERNAL_CONTENT_FILE_BYTES {
+                let manifest_entry = if size <= policy.bounds.max_blob_file_bytes {
                     let (blob_hash, stored_size) =
                         sink.store_content_file(file.try_clone()?, &path, size)?;
                     if stored_size != size {
@@ -1231,6 +1238,7 @@ mod tests {
                 max_depth: 4,
                 max_file_bytes: 1_024,
                 max_total_bytes: 4_096,
+                max_blob_file_bytes: 32 * 1024 * 1024,
             },
         )
         .unwrap();
@@ -1465,6 +1473,7 @@ mod tests {
             max_entries: 32,
             max_file_bytes: 1024,
             max_total_bytes: 4096,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         };
         for patterns in [
             vec!["private".to_owned()],
@@ -1501,6 +1510,7 @@ mod tests {
             max_entries: 32,
             max_file_bytes: 1024,
             max_total_bytes: 4096,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         };
         for path in [
             ".ryeos/node/vault",

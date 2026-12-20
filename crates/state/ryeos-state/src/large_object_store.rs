@@ -4440,6 +4440,7 @@ mod tests {
                         max_entries: 4,
                         max_file_bytes: size,
                         max_total_bytes: size,
+                        max_blob_file_bytes: 32 * 1024 * 1024,
                     },
                 )
                 .unwrap();

@@ -530,6 +530,7 @@ fn import_workspace_output_product(
         max_entries: policy.limits.max_entries,
         max_file_bytes: policy.limits.max_file_bytes,
         max_total_bytes: policy.limits.max_total_bytes,
+        max_blob_file_bytes: policy.content_tier.max_file_bytes,
     };
     let Some(selected) = RetainedWorkspaceOutputContent::select(
         &cas,
@@ -701,6 +702,7 @@ mod tests {
                 storage: ProductStorage::Content,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: vec![declaration],
             partition_identity: "c".repeat(64),

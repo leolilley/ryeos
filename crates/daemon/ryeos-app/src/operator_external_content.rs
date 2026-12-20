@@ -523,6 +523,7 @@ async fn import_filesystem(
         ImportStorage::Content => capture_content_import(
             &request,
             &policy.limits,
+            &policy.content_tier,
             &source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -533,6 +534,7 @@ async fn import_filesystem(
         ImportStorage::LargeContent => capture_large_import(
             &request,
             &policy.limits,
+            &policy.content_tier,
             &source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -760,6 +762,7 @@ pub fn import_managed_activation_component(
         ImportStorage::Content => capture_content_import(
             &request,
             &limits,
+            &import_policy.content_tier,
             source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -770,6 +773,7 @@ pub fn import_managed_activation_component(
         ImportStorage::LargeContent => capture_large_import(
             &request,
             &limits,
+            &import_policy.content_tier,
             source_root,
             state.ignore_matcher.as_ref(),
             &guard,
@@ -1877,6 +1881,7 @@ struct ResolvedConsumerContract {
 fn capture_content_import(
     request: &FilesystemImportRequest,
     limits: &ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits,
+    content_tier: &ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits,
     source_root: &lillux::PinnedDirectory,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     guard: &ryeos_state::CasMutationGuard,
@@ -1884,14 +1889,23 @@ fn capture_content_import(
     stage: &mut ryeos_state::DurableCasUploadStage,
     request_digest: String,
 ) -> anyhow::Result<ImportResponse> {
+    if limits.max_entries > content_tier.max_entries {
+        anyhow::bail!(
+            "external-content import limit max_entries {} is above content_tier.max_entries {}",
+            limits.max_entries,
+            content_tier.max_entries
+        );
+    }
     let mut budget = ryeos_state::LaunchCaptureBudget::bounded(
         limits.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH),
-        limits.max_entries.min(ryeos_state::MAX_CAPTURE_ENTRIES),
+        limits.max_entries,
         limits
             .max_file_bytes
             .min(request.maximum_bytes)
-            .min(ryeos_state::MAX_CAPTURE_FILE_BYTES),
-        request.maximum_bytes.min(ryeos_state::MAX_CAPTURE_BYTES),
+            .min(content_tier.max_file_bytes),
+        request
+            .maximum_bytes
+            .min(content_tier.max_total_bytes),
     )?;
     let capture_policy =
         ryeos_state::ExternalCapturePolicy::new(request.path.clone(), configured_ignore)?;
@@ -1953,6 +1967,7 @@ fn capture_content_import(
 fn capture_large_import(
     request: &FilesystemImportRequest,
     limits: &ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportLimits,
+    content_tier: &ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits,
     source_root: &lillux::PinnedDirectory,
     configured_ignore: &ryeos_state::ignore::IgnoreMatcher,
     guard: &ryeos_state::CasMutationGuard,
@@ -1969,6 +1984,7 @@ fn capture_large_import(
             .min(ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES),
         max_file_bytes: limits.max_file_bytes.min(request.maximum_bytes),
         max_total_bytes: request.maximum_bytes,
+        max_blob_file_bytes: content_tier.max_file_bytes,
     };
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),
@@ -2384,6 +2400,12 @@ mod tests {
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 0,
                 };
+            let tier = ryeos_node_runtime::node_policy::sections::external_content::ContentTierLimits {
+                max_entries: 32,
+                max_file_bytes: 4096,
+                max_total_bytes: 4096,
+                max_manifest_bytes: 65536,
+            };
             let ignore = ryeos_state::ignore::IgnoreMatcher::from_config(
                 &ryeos_state::ignore::IgnoreConfig { patterns: vec![] },
             )
@@ -2402,6 +2424,7 @@ mod tests {
                 ImportStorage::Content => capture_content_import(
                     &request,
                     &limits,
+                    &tier,
                     &root,
                     &ignore,
                     &guard,
@@ -2417,6 +2440,7 @@ mod tests {
                     capture_large_import(
                         &request,
                         &limits,
+                        &tier,
                         &root,
                         &ignore,
                         &guard,

@@ -2299,6 +2299,7 @@ mod tests {
                 storage: ryeos_state::external_content::products::ProductStorage::Content,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),

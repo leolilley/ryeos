@@ -861,6 +861,7 @@ fn install_external_large_runtime_content(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap();

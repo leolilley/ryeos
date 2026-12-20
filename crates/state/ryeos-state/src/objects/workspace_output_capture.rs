@@ -79,6 +79,9 @@ pub struct WorkspaceOutputRoot {
     pub storage: ProductStorage,
     pub declared_bounds: ProductBounds,
     pub effective_bounds: ProductBounds,
+    /// The blob versus chunked switch this launch was sealed with: a file at
+    /// or under it is captured as a CAS blob, a larger one as large content.
+    pub effective_blob_file_bytes: u64,
 }
 
 impl WorkspaceOutputRoot {
@@ -99,6 +102,7 @@ impl WorkspaceOutputRoot {
                 maximum_file_bytes: effective.max_file_bytes,
                 maximum_total_bytes: effective.max_total_bytes,
             },
+            effective_blob_file_bytes: node_bounds.max_blob_file_bytes,
         };
         result.validate_against(declaration, node_bounds)?;
         Ok(result)
@@ -115,6 +119,9 @@ impl WorkspaceOutputRoot {
             || self.effective_bounds.maximum_total_bytes > self.declared_bounds.maximum_total_bytes
         {
             bail!("workspace output effective bounds widen authored bounds");
+        }
+        if self.effective_blob_file_bytes > super::MAX_LARGE_CONTENT_FILE_BYTES {
+            bail!("workspace output blob bound exceeds the manifest contract");
         }
         ensure_storage_bounds(self.storage, &self.declared_bounds)?;
         ensure_storage_bounds(self.storage, &self.effective_bounds)
@@ -150,6 +157,7 @@ impl WorkspaceOutputRoot {
                 maximum_file_bytes: effective.max_file_bytes,
                 maximum_total_bytes: effective.max_total_bytes,
             },
+            effective_blob_file_bytes: node_bounds.max_blob_file_bytes,
         })
     }
 
@@ -610,6 +618,7 @@ mod tests {
                     storage: ProductStorage::LargeContent,
                     declared_bounds: bounds(8192),
                     effective_bounds: bounds(4096),
+                    effective_blob_file_bytes: 32 * 1024 * 1024,
                 },
                 WorkspaceOutputRoot {
                     name: "runtime".into(),
@@ -617,6 +626,7 @@ mod tests {
                     storage: ProductStorage::LargeContent,
                     declared_bounds: bounds(8192),
                     effective_bounds: bounds(4096),
+                    effective_blob_file_bytes: 32 * 1024 * 1024,
                 },
             ],
             products: vec![product("runtime_debug", "products/runtime/debug")],

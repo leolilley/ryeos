@@ -41,15 +41,16 @@ pub(crate) fn derive_initial_partition(
     }
     let snapshot_hash =
         snapshot_hash.context("workspace outputs require an admitted pinned generation")?;
-    let node = &state
+    let record = state
         .node_policy
-        .require::<ExternalContentImportPolicyRecord>()?
-        .limits;
+        .require::<ExternalContentImportPolicyRecord>()?;
+    let node = &record.limits;
     let bounds = ryeos_state::LargeContentCaptureBounds {
         max_depth: node.max_depth,
         max_entries: node.max_entries,
         max_file_bytes: node.max_file_bytes,
         max_total_bytes: node.max_total_bytes,
+        max_blob_file_bytes: record.content_tier.max_file_bytes,
     };
     bounds.validate()?;
     let authority = state.state_store.pinned_state_authority()?;
@@ -477,6 +478,7 @@ mod tests {
                 storage: root.storage,
                 declared_bounds: root.bounds.clone(),
                 effective_bounds: root.bounds.clone(),
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             })
             .collect();
         let mut result = WorkspaceOutputPartition {

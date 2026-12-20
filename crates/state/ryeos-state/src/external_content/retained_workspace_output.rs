@@ -460,6 +460,7 @@ mod tests {
                     storage,
                     declared_bounds: bounds(),
                     effective_bounds: bounds(),
+                    effective_blob_file_bytes: 32 * 1024 * 1024,
                 }],
                 products: vec![declaration.clone()],
                 partition_identity: "0".repeat(64),
@@ -525,6 +526,9 @@ mod tests {
                 max_depth: 8,
                 max_file_bytes: 1024,
                 max_total_bytes: 4096,
+            },
+            max_blob_file_bytes: 32 * 1024 * 1024,
+        ob_file_bytes: 32 * 1024 * 1024,
             }
         }
     }

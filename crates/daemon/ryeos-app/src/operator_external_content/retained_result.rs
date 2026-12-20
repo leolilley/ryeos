@@ -105,6 +105,7 @@ fn import_inner(
         max_entries: policy.limits.max_entries,
         max_file_bytes: policy.limits.max_file_bytes.min(request.maximum_bytes),
         max_total_bytes: request.maximum_bytes,
+        max_blob_file_bytes: policy.content_tier.max_file_bytes,
     };
     if request.storage == ImportStorage::Content {
         bounds.max_depth = bounds.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH);

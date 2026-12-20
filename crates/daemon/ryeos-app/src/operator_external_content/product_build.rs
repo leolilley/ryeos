@@ -203,6 +203,7 @@ pub fn verify_current(
         max_depth: policy.limits.max_depth,
         max_file_bytes: policy.limits.max_file_bytes,
         max_total_bytes: policy.limits.max_total_bytes,
+        max_blob_file_bytes: policy.content_tier.max_file_bytes,
     };
     let mut witnesses = Vec::with_capacity(result.products.len());
     for product in &result.products {
