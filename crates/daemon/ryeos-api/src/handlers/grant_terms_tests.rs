@@ -116,6 +116,23 @@ fn register_core_bundle(state: &ryeos_app::state::AppState) {
         .join(".ryeos/node/identity/private_key.pem");
     std::fs::create_dir_all(key.parent().unwrap()).unwrap();
     std::fs::copy(&state.config.node_signing_key_path, &key).unwrap();
+    // The registry the stopped node loads trusts the keys the shipped bundle
+    // is signed by, as an initialised node's does.
+    let node_key = lillux::crypto::load_signing_key(&key).unwrap();
+    for publisher in [
+        ryeos_engine::test_support::platform_author_verifying_key(),
+        ryeos_engine::test_support::dev_publisher_verifying_key(),
+    ] {
+        ryeos_engine::test_support::pin_signer_chained(
+            &state.config.app_root,
+            &node_key,
+            &publisher,
+            "fixture publisher",
+            ryeos_engine::trust::SignerRole::Publisher,
+            ryeos_engine::trust::SignerScope::everywhere(),
+            None,
+        );
+    }
     // A registration is the node's signed record naming the bundle's path.
     let body = serde_yaml::to_string(&serde_json::json!({
         "kind": "node",
