@@ -132,6 +132,10 @@ pub struct ExternalContentImportRoot {
 #[serde(deny_unknown_fields)]
 pub struct ExternalContentImportLimits {
     pub max_depth: usize,
+    /// The most entries one import may hold. It counts every directory as well
+    /// as every file, and the import adds seven to ten entries of its own, so
+    /// the figure overstates the number of files in the tree: size it from the
+    /// tree's directories plus files plus ten, not from its file count.
     pub max_entries: usize,
     pub max_file_bytes: u64,
     pub max_total_bytes: u64,
