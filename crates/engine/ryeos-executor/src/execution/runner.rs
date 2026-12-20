@@ -188,6 +188,28 @@ fn record_deadline_cut(completion: &mut ExecutionCompletion, cut_at_deadline: bo
     completion.error = Some(error);
 }
 
+/// A tool stopped by a timeout while the daemon was still writing a project
+/// snapshot for it: the write is not cut by the stop, so say where its outcome
+/// will be readable. A tool that ended any other way is left as it is.
+fn record_snapshot_in_progress(completion: &mut ExecutionCompletion, snapshot_write_running: bool) {
+    let stopped = matches!(
+        completion.outcome_code.as_deref(),
+        Some("timeout") | Some(ryeos_app::run_deadline::TOOL_INTERRUPTED_OUTCOME)
+    );
+    if !snapshot_write_running || !stopped {
+        return;
+    }
+    let mut marker = serde_json::json!({});
+    ryeos_app::run_deadline::mark_snapshot_in_progress(&mut marker);
+    let mut error = match completion.error.take() {
+        Some(error) if error.is_object() => error,
+        Some(other) => serde_json::json!({ "message": other }),
+        None => serde_json::json!({}),
+    };
+    error["snapshot_in_progress"] = marker["snapshot_in_progress"].clone();
+    completion.error = Some(error);
+}
+
 /// Tracks execution state for explicit cleanup, with a conservative Drop net.
 ///
 /// Callers still invoke `cleanup()` (success/normal-error returns) or
@@ -7433,6 +7455,12 @@ pub async fn run_and_wait(
             }
             wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
+            record_snapshot_in_progress(
+                &mut c,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &running.thread_id,
+                ),
+            );
             c
         }
         Err(join_err) => {
@@ -9032,6 +9060,12 @@ async fn dispatch_detached_bg_task(
                 ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
             }
             record_deadline_cut(&mut completion, bg_deadline_cut);
+            record_snapshot_in_progress(
+                &mut completion,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &bg_thread_id,
+                ),
+            );
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(
                 &bg_state,
@@ -12221,6 +12255,36 @@ mod tests {
                 .as_str()
                 .is_some_and(|message| message.contains("side effects may have partially happened"))
         );
+    }
+
+    #[test]
+    fn a_tool_stopped_while_its_snapshot_write_runs_says_where_the_outcome_will_be() {
+        let mut stopped = timed_out_completion();
+        record_snapshot_in_progress(&mut stopped, true);
+        let error = stopped.error.expect("error");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert_eq!(error["stderr"], "partial");
+        // An error that is not an object is kept under `message`, not dropped.
+        let mut text = timed_out_completion();
+        text.error = Some(serde_json::json!("plain text"));
+        record_snapshot_in_progress(&mut text, true);
+        let error = text.error.expect("error");
+        assert_eq!(error["message"], "plain text");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        // No write running, or a tool that ended on its own, is left alone.
+        let mut idle = timed_out_completion();
+        record_snapshot_in_progress(&mut idle, false);
+        assert!(idle.error.unwrap().get("snapshot_in_progress").is_none());
+        let mut exited = timed_out_completion();
+        exited.outcome_code = Some("exit:0".to_owned());
+        record_snapshot_in_progress(&mut exited, true);
+        assert!(exited.error.unwrap().get("snapshot_in_progress").is_none());
     }
 
     #[test]

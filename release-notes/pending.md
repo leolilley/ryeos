@@ -263,6 +263,10 @@ How many offline requests an inbox holds, how long a request may live, and the l
 
 A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
 
+## Rotating an operator key whose grant states custody
+
+`ryeos node operator rotate` on a node whose operator grant states where the key is held (every node whose operator key is on its volume) always refused `rotation_custody_unknown`, because the new key is never on the volume and nothing stated where it is held. The command now takes `--custody` (`file`, `hardware_store` or `browser_non_extractable`), which the signed succession statement carries. The new grant records it as stated, unless the node's genesis or a pinned record for the new key says otherwise, in which case the rotation refuses `rotation_custody_conflict`. A statement never says the key file is on the node's volume. A rotation of a grant that states no custody needs none.
+
 ## The UI's pages refuse to be framed
 
 The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. A route declares that its pages carry the policy with `frame_policy: true` in its response (the UI bundle's index, assets and launch routes do; a route that is not a static or launch response refuses it). The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.

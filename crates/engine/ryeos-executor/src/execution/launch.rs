@@ -9538,6 +9538,9 @@ async fn run_claimed_thread_row_inner(
                             end_at_ms,
                             now_ms,
                             runtime_exit,
+                            ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                                &thread_id,
+                            ),
                         )
                     }
                     _ => fallback_finalization_with_exit(
