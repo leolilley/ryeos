@@ -476,17 +476,13 @@ async fn check_the_family() {
             service.starts_with("ui/seat/"),
             "{service}: names no capability and is not a seat service",
         );
-        assert_ne!(
-            cell(
-                &family,
-                &family.named_a,
-                service,
-                placeholder_params(schema)
-            )
-            .await,
-            "admit",
-            "{service}: a key with no browser session is not admitted",
-        );
+        for key in [&family.named_a, &family.own_a, &family.any] {
+            assert_ne!(
+                cell(&family, key, service, placeholder_params(schema)).await,
+                "admit",
+                "{service}: a key with no browser session is not admitted, whatever its scope",
+            );
+        }
     }
 
     let only = |thread: &str| BTreeSet::from([thread.to_owned()]);
