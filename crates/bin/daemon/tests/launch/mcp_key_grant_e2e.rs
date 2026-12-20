@@ -115,10 +115,13 @@ fn plant_role_grant(
         &GrantTerms {
             expires_at: GrantExpiry::At(4_102_444_800),
             authorized_by: AuthorizedBy::principal_request(&granter, None),
+            // The role's entries ask for a key held in a file; a key with no
+            // stated custody holds none of them.
             issued: ryeos_node_runtime::identity::Issuance::admission(
                 ryeos_node_runtime::grant_body::test_identity(),
                 "test-fixture",
-            ),
+            )
+            .with_receiver_custody(ryeos_engine::trust::KeyCustody::File),
         },
         &fixture.node,
     )?;
