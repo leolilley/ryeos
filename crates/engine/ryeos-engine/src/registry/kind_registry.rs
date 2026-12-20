@@ -1039,6 +1039,11 @@ pub struct ThreadProfileDecl {
     /// machine-only kinds opt out.
     #[serde(default = "default_true")]
     pub supports_operator_followup: bool,
+    /// Whether each thread's interrupt, follow-up and decline acts are the
+    /// ones its item signed and the launch sealed, rather than this kind's
+    /// constants. A kind that declares it reads them per thread.
+    #[serde(default)]
+    pub acts_from_item: bool,
     /// Whether terminal chains of this kind retire through a fenced
     /// retained-evidence manifest instead of immediate removal. Defaults
     /// `false`; only a kind that declares it is fenced.

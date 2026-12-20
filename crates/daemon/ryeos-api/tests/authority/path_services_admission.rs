@@ -1,9 +1,10 @@
 //! Services that take a host path from the request either admit it like any
 //! other live project path or are the operator's alone.
 //!
-//! Admitting services: a key that is not the operator gets one refusal for a
-//! path that does not exist and for an existing directory nobody registered to
-//! it, and the operator is not refused by admission. Reaching the success path
+//! Admitting services: a key whose grant holds the capabilities at scope own
+//! only gets one refusal for a path that does not exist and for an
+//! existing directory nobody registered to it, and the operator (whose grant
+//! holds everything at scope any) is not refused by admission. Reaching the success path
 //! for a registered checkout needs a registered owner, a signed manifest and a
 //! chain or snapshot per service, so that side is covered by the admission
 //! tests of `admit_live_project_path` itself; these tests pin the refusals and
@@ -44,6 +45,34 @@ fn another_local_key() -> HandlerContext {
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+}
+
+/// A verified local key that is not the operator and holds every capability
+/// at scope own only, so the paths it names reach only its own registered
+/// checkouts.
+fn a_key_at_scope_own() -> HandlerContext {
+    let key = format!("fp:{}", "b".repeat(64));
+    let identity = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&"b".repeat(64))
+        .unwrap()
+        .principal;
+    HandlerContext::new_with_authority(
+        key,
+        Vec::new(),
+        true,
+        Some(AuthorizedKeyPrincipalClass::LocalClient),
+        None,
+    )
+    .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+        identity: Some(identity),
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: "*".to_owned(),
+            scope: ryeos_runtime::grant_check::Scope::Own,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Direct,
+        }],
+    }))
 }
 
 /// A forwarded remote principal that does not speak for the operator's owner.
@@ -175,7 +204,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_missing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_at_scope_own(),
             request(missing.as_str()),
         )
         .await
@@ -183,15 +212,19 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_existing = call(
             state.clone(),
             endpoint,
-            another_local_key(),
+            a_key_at_scope_own(),
             request(existing.as_str()),
         )
         .await
         .expect_err(endpoint);
         let (missing_text, existing_text) =
             (format!("{for_missing:#}"), format!("{for_existing:#}"));
+        // A service whose item names the checkout's owner is refused by the
+        // gate (a scope-own grant does not reach a path nobody registered to
+        // the caller); any other by the live-path admission.
         assert!(
-            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER),
+            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER)
+                || missing_text.contains("which does not reach this owner"),
             "{endpoint}: {missing_text}"
         );
         assert_eq!(

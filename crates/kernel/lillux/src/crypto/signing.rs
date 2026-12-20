@@ -21,15 +21,10 @@ impl Ed25519SigningKey {
 
     /// The key a 32-byte seed names: the same key the library derives from
     /// the same bytes, so stored and fixed-seed keys keep their identity.
+    /// Outside Lillux its production callers are pinned by name and reason in
+    /// `crypto_library_types_guard`; the rest are test fixtures.
     pub fn from_seed(seed: &[u8; 32]) -> Self {
         Ed25519SigningKey(ed25519_dalek::SigningKey::from_bytes(seed))
-    }
-
-    /// The 32-byte seed, for the one reader that hands this key to a child
-    /// process it started. The seed is the whole secret: zeroed on drop, and
-    /// every caller is a named secret reader of the X-120b key-reader list.
-    pub fn expose_seed(&self) -> zeroize::Zeroizing<[u8; 32]> {
-        zeroize::Zeroizing::new(self.0.to_bytes())
     }
 
     /// The matching public key.

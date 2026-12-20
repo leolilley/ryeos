@@ -52,7 +52,7 @@ impl ContentQualificationEvidence {
         if attestation.claim != CONTENT_QUALIFICATION_CLAIM
             || attestation.policy != CONTENT_QUALIFICATION_ATTESTATION_POLICY
         {
-            bail!("attestation is not activated-content qualification testimony");
+            return Err(crate::caller_refusal::ATTESTATION_NOT_CONTENT_QUALIFICATION.into_error());
         }
         let evidence = Self::from_value(&attestation.evidence)?;
         if attestation.subject_hash != evidence.result.subject_manifest_hash {

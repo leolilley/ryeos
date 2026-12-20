@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:49Z:417b1e39dfdfe457c68ea26874e671cd72a5242c9b1ea4a494a9ff9b5e434334:ed25519./dwBizIR8ubnvAFk0Ph1cSpbQagrf0c2FJg5rEc0ThpkNYoZWderLZznZo4doxZsV2dOq8G80UEuodjT8AsfDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:41:09Z:ffea2e59d4f0a141969566228e094ab9f86794bb1b39acb6b4bee0d4359ca060:ed25519.aXi5/5aMhXBhgSxZiP7vVj0xtI7yo77anBDSo/ofmB10pYfNAQjjrcBOSmLAKGa1lkt3mMaWGap3KiAdoih1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: revisions.list
 owner:
-  none: true
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
 issues_authority: false
 availability: both
 ui_read_only: true

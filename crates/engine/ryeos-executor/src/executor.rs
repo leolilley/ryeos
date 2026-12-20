@@ -24,6 +24,25 @@ use ryeos_app::service_registry::ServiceDescriptor;
 use ryeos_app::standalone_audit;
 use ryeos_app::state::AppState;
 
+use crate::dispatch_error::DispatchError;
+
+/// A service called in a mode it is not available in: the caller is told which
+/// mode serves it. Travels through `anyhow` and is recovered as a typed error by
+/// the dispatch layer.
+fn service_availability_refusal(
+    refusal: ryeos_engine::caller_refusal::CallerRefusal,
+    message: String,
+) -> anyhow::Error {
+    DispatchError::LaunchPreparationFailed {
+        code: refusal.code.to_owned(),
+        message,
+        classification: "caller".to_owned(),
+        binding: None,
+        details: Box::default(),
+    }
+    .into()
+}
+
 /// Execution mode — determines which checks and audit path to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionMode {
@@ -1078,13 +1097,19 @@ pub async fn execute_service_verified(
         .map_err(|e| anyhow::anyhow!("{e:#}"))?;
     match (mode, avail) {
         (ExecutionMode::Standalone, ServiceAvailability::DaemonOnly) => {
-            bail!("{service_ref} is DaemonOnly; start the daemon and call /execute");
+            return Err(service_availability_refusal(
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_DAEMON,
+                format!("{service_ref} is DaemonOnly; start the daemon and call /execute"),
+            ));
         }
         (ExecutionMode::Live, ServiceAvailability::StoppedNodeOnly) => {
-            bail!(
-                "{service_ref} requires stopped-node authority; engine reload is unavailable; \
-                 run `ryeosd run-service {service_ref}` while daemon is stopped"
-            );
+            return Err(service_availability_refusal(
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_STOPPED_NODE,
+                format!(
+                    "{service_ref} requires stopped-node authority; engine reload is unavailable; \
+                     run `ryeosd run-service {service_ref}` while daemon is stopped"
+                ),
+            ));
         }
         _ => {}
     }
@@ -1386,6 +1411,10 @@ pub async fn execute_service_verified(
         let task_disclosure = disclosure.clone();
         let task_params = params.clone();
         let task_proof = proof.clone();
+        let task_gate_grant = ryeos_runtime::grant_check::CallerGrant::at_gate(
+            ctx.caller_grant.as_ref(),
+            &ctx.caller_scopes,
+        );
         let task = reservation.spawn(async move {
             let dispatch_result: Result<Value> = async {
                 let hctx = select_service_handler_context(
@@ -1409,7 +1438,8 @@ pub async fn execute_service_verified(
                 let scope = hctx.task_scope().cloned();
                 let call = handler(
                     task_params.clone(),
-                    hctx.with_gate_proof(task_proof.clone()),
+                    hctx.with_gate_proof(task_proof.clone())
+                        .with_gate_grant(task_gate_grant),
                     task_proof,
                     Arc::new(task_state.clone()),
                 );
@@ -1515,7 +1545,12 @@ pub async fn execute_service_verified(
             .clone();
         let result = handler(
             params,
-            hctx.with_gate_proof(proof.clone()),
+            hctx.with_gate_proof(proof.clone()).with_gate_grant(
+                ryeos_runtime::grant_check::CallerGrant::at_gate(
+                    ctx.caller_grant.as_ref(),
+                    &ctx.caller_scopes,
+                ),
+            ),
             proof,
             Arc::new(state.clone()),
         )

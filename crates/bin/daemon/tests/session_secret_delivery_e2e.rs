@@ -427,6 +427,13 @@ config:
     kind: session
   candidate_disposition: owner_decision
   workload_client_delegation_caps: []
+  thread_acts:
+    interrupt:
+      mode: none
+    followup:
+      mode: none
+    decline:
+      reason: none
 limits:
   duration_seconds: 3660
   spend_usd: "1"

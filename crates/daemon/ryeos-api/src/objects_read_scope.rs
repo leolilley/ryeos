@@ -252,6 +252,17 @@ fn resolve_project_head(
     Ok(ResolvedRoot::objects(head.into_iter().collect()))
 }
 
+/// Whether the call reaches a record owned by `owner`: a call that reaches
+/// every owner reaches all of them, any other call its own identity's.
+fn reaches_owner(
+    ctx: &HandlerContext,
+    trust: &ryeos_engine::trust::TrustStore,
+    owner: Option<&PrincipalId>,
+) -> bool {
+    ctx.reaches_every_owner()
+        || ryeos_runtime::grant_check::is_own(ctx.acting_identity(trust).as_ref(), owner)
+}
+
 fn resolve_thread_result(
     thread_id: &str,
     ctx: &HandlerContext,
@@ -264,7 +275,7 @@ fn resolve_thread_result(
         .ok_or_else(|| not_in_scope(&format!("thread {thread_id} is not readable")))?;
     let owner =
         ryeos_app::record_owner::thread_owner(state, &thread.chain_root_id, &thread.thread_id)?;
-    if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
+    if !reaches_owner(ctx, &state.engine.trust_store, owner.as_ref()) {
         return Err(not_in_scope(&format!("thread {thread_id} is not readable")));
     }
     let mut objects = Vec::new();
@@ -366,7 +377,7 @@ fn resolve_placement(
         .map_err(internal)?
     {
         let owner = ryeos_app::record_owner::session_owner(state, &session)?;
-        if !ctx.is_owner(&state.engine.trust_store, owner.as_ref()) {
+        if !reaches_owner(ctx, &state.engine.trust_store, owner.as_ref()) {
             return Err(refuse());
         }
         let mut objects = vec![session.admitted_capsule_hash.clone()];
@@ -728,7 +739,7 @@ impl ThreadRecordGate {
             Some(thread_id) => match self.owned.get(thread_id) {
                 Some(owned) => *owned,
                 None => {
-                    let owned = ctx.is_owner(trust, owner_of(thread_id)?.as_ref());
+                    let owned = reaches_owner(ctx, trust, owner_of(thread_id)?.as_ref());
                     self.owned.insert(thread_id.to_owned(), owned);
                     owned
                 }

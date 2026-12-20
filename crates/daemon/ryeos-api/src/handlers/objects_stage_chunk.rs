@@ -147,7 +147,16 @@ fn is_canonical_hash(hash: &str) -> bool {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+    // Staged chunks are node-wide objects: only a call that reaches every
+    // owner stages them.
+    if !ctx.reaches_every_owner() {
+        return Err(ryeos_app::handler_error::typed_refusal(
+            "scope_any_required",
+            403,
+            "objects/stage-chunk needs its capability at scope any",
+        )
+        .into());
+    }
     if ctx.fingerprint.is_empty() {
         bail!("objects/stage-chunk requires an authenticated owner");
     }

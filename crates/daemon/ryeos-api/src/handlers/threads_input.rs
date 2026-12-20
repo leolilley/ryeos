@@ -836,7 +836,8 @@ pub async fn handle(
         }
         if !state
             .threads
-            .supports_operator_followup_for_kind(&detail.kind)
+            .supports_operator_followup_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
         {
             return Ok(json!({
                 "thread_id": Value::Null,

@@ -1293,7 +1293,9 @@ impl DurableCasUploadStage {
     pub fn ensure_protects_object(&self, hash: &str) -> Result<()> {
         self.ensure_active()?;
         if !self.record.object_hashes.contains(hash) {
-            anyhow::bail!("publication root {hash} was not uploaded under this staging capability");
+            return Err(crate::caller_refusal::PUBLICATION_ROOT_NOT_STAGED
+                .into_error()
+                .context(format!("publication root {hash}")));
         }
         Ok(())
     }
@@ -3034,7 +3036,7 @@ impl RecoveryStore {
             .ok_or_else(|| anyhow::anyhow!("durable CAS upload record is absent"))?;
         let record = self.read_durable_upload_file(record_file, &record_path)?;
         if record.owner_principal != owner_principal {
-            anyhow::bail!("durable CAS upload capability belongs to another principal");
+            return Err(crate::caller_refusal::UPLOAD_CAPABILITY_OTHER_PRINCIPAL.into_error());
         }
         Ok(DurableCasUploadStage {
             recovery: self.clone(),
