@@ -7563,11 +7563,33 @@ mod tests {
         crate::offline_operation::deliver::Accepted,
         crate::offline_operation::deliver::DeliveryError,
     > {
-        use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
         let operator = lillux::crypto::load_signing_key(
             &ryeos_engine::roots::RuntimeRoot::new(state.to_path_buf()).operator_signing_key_path(),
         )
         .unwrap();
+        deliver_signed_by(
+            state,
+            &operator,
+            operation,
+            arguments,
+            expected_result,
+            lifetime_secs,
+        )
+    }
+
+    /// [`deliver_as_operator`] signed by `operator`.
+    fn deliver_signed_by(
+        state: &Path,
+        operator: &Ed25519SigningKey,
+        operation: &str,
+        arguments: serde_json::Value,
+        expected_result: BTreeMap<String, String>,
+        lifetime_secs: i64,
+    ) -> Result<
+        crate::offline_operation::deliver::Accepted,
+        crate::offline_operation::deliver::DeliveryError,
+    > {
+        use crate::offline_operation::contract::{REQUEST_SCHEMA, RequestBody, SignedRequest};
         let node = ryeos_node_runtime::identity::NodeIdentity::load(
             &state
                 .join(ryeos_engine::AI_DIR)
@@ -7597,7 +7619,7 @@ mod tests {
                 now.checked_add_signed(lifetime_secs).unwrap(),
             ),
         };
-        let request = SignedRequest::sign(body, &operator).unwrap();
+        let request = SignedRequest::sign(body, operator).unwrap();
         crate::offline_operation::deliver::accept(
             state,
             &node,
@@ -7607,6 +7629,122 @@ mod tests {
             now,
             true,
         )
+    }
+
+    #[test]
+    fn an_operator_rotation_keeps_the_recorded_offline_limits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let recorded = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 5,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(recorded),
+        )
+        .unwrap();
+
+        let prepared = crate::key_rotation::prepare_rotation_stating(
+            &state,
+            crate::key_rotation::RotatedKey::Operator,
+            Some(ryeos_engine::trust::KeyCustody::File),
+        )
+        .unwrap();
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        crate::key_rotation::rotate(
+            crate::key_rotation::RotatedKey::Operator,
+            crate::key_rotation::RotationRequest {
+                app_root: &state,
+                state_lock: &lock,
+                node_key: &node_key,
+                request_digest: &"1".repeat(64),
+                signer_fingerprint: &prepared.old_fingerprint,
+                signer: crate::apply_authority::DocumentSigner::Node(&node_key),
+                statement: std::str::from_utf8(&prepared.statement).unwrap(),
+                genesis: prepared.genesis.as_deref(),
+            },
+        )
+        .expect("the rotation completes");
+        drop(lock);
+
+        // The record the node now reads is the one it had, under the new
+        // operator, and a request signed by the new operator is judged by it.
+        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
+        let new_operator = lillux::crypto::load_signing_key(
+            &crate::key_rotation::RotatedKey::Operator
+                .staged_dir(&ryeos_engine::roots::RuntimeRoot::new(state.clone()))
+                .join("next")
+                .join("private_key.pem"),
+        )
+        .unwrap();
+        let too_long = deliver_signed_by(
+            &state,
+            &new_operator,
+            "node.allow-restart",
+            serde_json::json!({}),
+            BTreeMap::new(),
+            3600,
+        );
+        assert!(
+            matches!(
+                too_long,
+                Err(crate::offline_operation::deliver::DeliveryError::Refused(ref refusal))
+                    if refusal.reason == crate::offline_operation::contract::RefusalReason::InvalidLifetime
+            ),
+            "a request signed by the new operator is judged by the recorded limits"
+        );
+    }
+
+    #[test]
+    fn a_policy_update_keeps_the_limits_node_limits_set_recorded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let recorded = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 5,
+            max_request_lifetime_secs: 600,
+            default_request_lifetime_secs: 300,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(recorded),
+        )
+        .unwrap();
+
+        // The policy update's seal.
+        let digest = verify_init_completion(&state)
+            .unwrap()
+            .unwrap()
+            .policy_generation_digest;
+        let lock = ryeos_node_runtime::state_lock::StateLock::acquire(
+            &ryeos_node_runtime::state_lock::default_lock_path(&state),
+        )
+        .unwrap();
+        seal_init_completion_after_policy_update(
+            &state,
+            &digest,
+            &lock,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+        )
+        .unwrap();
+        drop(lock);
+        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(recorded));
     }
 
     #[test]
