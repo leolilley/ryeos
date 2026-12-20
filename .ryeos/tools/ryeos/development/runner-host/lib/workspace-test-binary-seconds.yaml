@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:23Z:0063f8027ee4b1914aff616930ab5ba408ca0c3ad1e9b5835c68d2ffad5a2be5:ed25519.PGhfo6pdriG5Hbt4LmLTvrtRAZ7wC3B0FeylqicA/ckxw2wjBBBpalGhXOideQWQImnItYrQJgirkl7F2wePDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T20:06:26Z:b3ce331e13fb3b177139498b5beb05443d8e346a2308939e2304427c6d5769da:ed25519.6Ch2WMa62W2NFo0rvxJDtLvUDWImVBWf61lExjUVFK20d988HLkruj1n3BlyWQqsDhYTQFdyiJ28P5TmUrE9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured test seconds per workspace test binary, summed over its tests.
 # The archive job balances its shards on these; each shard's summary prints a
 # fresh table to refresh this file from.
