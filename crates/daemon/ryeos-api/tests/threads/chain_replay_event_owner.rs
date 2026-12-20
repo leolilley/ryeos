@@ -15,6 +15,7 @@ use ryeos_api::handler_context::HandlerContext;
 use ryeos_api::handler_error::HandlerError;
 use ryeos_api::handlers::events_chain_replay;
 use ryeos_api::timeline_host::{ThreadFilter, chain_usage_for, visible_page};
+use ryeos_app::service_registry::ServiceLimits;
 use ryeos_app::state::AppState;
 use ryeos_app::state_store::{NewEventRecord, NewThreadRecord};
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
@@ -129,8 +130,21 @@ fn record_usage(state: &AppState, thread_id: &str, input_tokens: u64) {
         .unwrap();
 }
 
+/// The scan bound the signed item declares, large enough that no test chain
+/// but the bound's own reaches it.
+const SCAN_BOUND: u64 = 4096;
+
 fn user(key: &str) -> HandlerContext {
-    HandlerContext::new(key.to_owned(), Vec::new(), true).with_identity(Some(identity(key)))
+    bounded_user(key, SCAN_BOUND)
+}
+
+fn bounded_user(key: &str, max_scanned_events: u64) -> HandlerContext {
+    HandlerContext::new(key.to_owned(), Vec::new(), true)
+        .with_identity(Some(identity(key)))
+        .with_service_limits(ServiceLimits::from_bounds([(
+            "max_scanned_events",
+            max_scanned_events,
+        )]))
 }
 
 const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
@@ -224,7 +238,11 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
             Some(AuthorizedKeyPrincipalClass::LocalClient),
             None,
         )
-        .with_identity(Some(operator_identity.clone())),
+        .with_identity(Some(operator_identity.clone()))
+        .with_service_limits(ServiceLimits::from_bounds([(
+            "max_scanned_events",
+            SCAN_BOUND,
+        )])),
         &proof_at(&operator_identity, Scope::Any, &operator_identity),
         "O-root",
         None,
@@ -437,4 +455,146 @@ async fn the_cursor_is_the_position_of_the_last_event_the_reader_receives() {
         }
     }
     assert_eq!(read, expected);
+}
+
+async fn page_of(
+    state: &Arc<AppState>,
+    ctx: HandlerContext,
+    proof: &Proof,
+    after: Option<i64>,
+    limit: usize,
+) -> Value {
+    events_chain_replay::handle(
+        events_chain_replay::Request {
+            chain_root_id: "T-root".to_owned(),
+            after_chain_seq: after,
+            limit,
+        },
+        ctx,
+        proof,
+        state.clone(),
+    )
+    .await
+    .unwrap()
+}
+
+/// A chain whose root is A's, with one event of A's, then `theirs` events
+/// of B's descendant thread, then one more of A's.
+fn seed_long_chain(state: &AppState, theirs: u64) {
+    seed(state);
+    record_usage(state, "T-root", 1);
+    for n in 0..theirs {
+        record_usage(state, "T-theirs", 10 + n);
+    }
+    record_usage(state, "T-mine", 2);
+}
+
+/// Every event of the chain, as a scope-any reader with no bound in reach
+/// reads it.
+async fn whole_chain(state: &Arc<AppState>) -> Vec<(String, i64)> {
+    let proof = proof_at(&identity(B), Scope::Any, &identity(A));
+    seqs(&page_of(state, user(B), &proof, None, 200).await)
+}
+
+/// Pages through the chain with `ctx_of()` until the cursor ends, returning
+/// each page's events, cursor and stop reason.
+async fn pages(
+    state: &Arc<AppState>,
+    ctx_of: impl Fn() -> HandlerContext,
+    proof: &Proof,
+    most: usize,
+) -> Vec<(Vec<(String, i64)>, Option<i64>, Value)> {
+    let mut after = None;
+    let mut read = Vec::new();
+    for _ in 0..most {
+        let page = page_of(state, ctx_of(), proof, after, 200).await;
+        let cursor = page["next_cursor"].as_i64();
+        read.push((seqs(&page), cursor, page["truncated"].clone()));
+        match cursor {
+            Some(cursor) => {
+                assert!(
+                    after.is_none_or(|after| cursor > after),
+                    "the cursor moves on"
+                );
+                after = Some(cursor);
+            }
+            None => return read,
+        }
+    }
+    panic!("the chain did not end within {most} pages: {read:?}");
+}
+
+#[tokio::test]
+async fn a_reader_who_reaches_none_of_a_long_stretch_gets_empty_pages_that_move_on() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    let state = Arc::new(state);
+    let whole = whole_chain(&state).await;
+    let a = identity(A);
+    let read = pages(
+        &state,
+        || bounded_user(A, 4),
+        &proof_at(&a, Scope::Own, &a),
+        whole.len() + 2,
+    )
+    .await;
+
+    // Each page reads four of the chain's events and keeps A's; while the
+    // chain goes on, the cursor is the last event read, kept or not.
+    for (n, (events, cursor, truncated)) in read.iter().enumerate() {
+        let window: Vec<_> = whole.iter().skip(4 * n).take(4).cloned().collect();
+        let kept: Vec<_> = window
+            .iter()
+            .filter(|(thread, _)| thread != "T-theirs")
+            .cloned()
+            .collect();
+        assert_eq!(events, &kept, "page {n}");
+        if let Some(cursor) = cursor {
+            assert_eq!(
+                Some(*cursor),
+                window.last().map(|(_, seq)| *seq),
+                "page {n}"
+            );
+            assert_eq!(truncated, "scan_bound", "page {n}");
+        } else {
+            assert!(truncated.is_null(), "page {n}: {truncated}");
+        }
+    }
+    assert!(
+        read.iter()
+            .any(|(events, cursor, _)| events.is_empty() && cursor.is_some()),
+        "ten events of B's in a row leave one page empty with a cursor: {read:?}"
+    );
+    let all: Vec<_> = read.into_iter().flat_map(|(events, _, _)| events).collect();
+    let expected: Vec<_> = whole
+        .into_iter()
+        .filter(|(thread, _)| thread != "T-theirs")
+        .collect();
+    assert_eq!(all, expected);
+}
+
+#[tokio::test]
+async fn a_reader_who_reaches_everything_gets_the_bounds_worth_of_events_a_page() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    let state = Arc::new(state);
+    let whole = whole_chain(&state).await;
+    let b = identity(B);
+    let any = proof_at(&b, Scope::Any, &identity(A));
+    let named = proof_at(
+        &b,
+        Scope::NamedOwners(vec![identity(A), b.clone()]),
+        &identity(A),
+    );
+    for proof in [&any, &named] {
+        let read = pages(&state, || bounded_user(B, 5), proof, whole.len() + 2).await;
+        let (last, full) = read.split_last().unwrap();
+        for (events, _, truncated) in full {
+            assert_eq!(events.len(), 5, "{proof:?}: {read:?}");
+            assert_eq!(truncated, "scan_bound", "{proof:?}");
+        }
+        assert!(last.0.len() <= 5, "{proof:?}: {read:?}");
+        let all: Vec<_> = read.into_iter().flat_map(|(events, _, _)| events).collect();
+        assert_eq!(all, whole, "{proof:?}");
+    }
 }

@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:36:18Z:1772df7b9ab0aaddebddd3239ca358dc85a5230c0057b960a8650514ade45ebb:ed25519.kmZj+e96sQIoTmNNjA14nQefADKU9UxWYMGH0iPeMMGP6mFqwp8CVu5oUucaWuW9Fsupg7b+eQ2fF7ICie+nCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T15:31:33Z:ea5f4fc09b265011c6198ea7da0fa627c67fed4a0dc6777bb79cbea875823a7a:ed25519.cnKULPlHuMBI30l6EXt7Z/Vq7V1vy+ENXLnyMuxq0JiKWKKPTrcBhUMYM0prx1c+Y2vaEOqaPOP/sN3F8pMyCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "events"
 name: "chain_replay"
 kind: service
@@ -16,6 +16,8 @@ schema:
   chain_root_id: string
   after_chain_seq: integer?
   limit: integer?
+limits:
+  max_scanned_events: 4096
 description: "Replay events for a chain (by chain_root_id)"
 disclosure:
   principal:
@@ -31,6 +33,7 @@ disclosure:
     - "/events/*/prev_chain_event_hash"
     - "/events/*/prev_thread_event_hash"
     - "/next_cursor"
+    - "/truncated"
     - "/summary/status"
     - "/summary/input_tokens"
     - "/summary/output_tokens"
