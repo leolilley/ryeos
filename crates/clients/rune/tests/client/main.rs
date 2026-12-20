@@ -6,6 +6,9 @@
 //! share a process; a test that does stays its own binary with its reason in
 //! `Cargo.toml`.
 
+#[path = "../../fixtures/presentation.rs"]
+mod presentation;
+
 mod headless;
 mod layout_literals;
 mod layout_rects;
