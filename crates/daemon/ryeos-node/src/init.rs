@@ -1075,6 +1075,9 @@ fn run_init_under_lock_on_storage(
             detail,
         })
     };
+    // What the node recorded before this init changed anything: a policy
+    // generation replacement outdates the record before the new one is sealed.
+    let previous_offline_limits = sealed_offline_limits(&opts.app_root).ok().flatten();
     progress(InitPhase::PreparingLayout, None, None, None)?;
     // ── 0. Source exists? ──
     require_source_dir(opts)?;
@@ -2042,10 +2045,7 @@ fn run_init_under_lock_on_storage(
     };
     // A profile's limits replace differing sealed ones only by this explicit
     // choice, and the report names each old and new value.
-    let offline_limits_replacement = match (
-        sealed_offline_limits(&opts.app_root).ok().flatten(),
-        init_limits,
-    ) {
+    let offline_limits_replacement = match (previous_offline_limits, init_limits) {
         (Some(previous), Some(new)) if previous != new => {
             tracing::info!(
                 ?previous,
