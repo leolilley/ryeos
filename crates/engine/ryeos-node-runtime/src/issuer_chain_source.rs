@@ -67,7 +67,17 @@ fn direct(content: &GrantContent, capability: &GrantCapability) -> Holding {
         capability: capability.name.clone(),
         scope: capability.scope.for_check(),
         resources: capability.resources.clone(),
-        conditions: content.conditions.clone(),
+        // The grant's conditions and the entry's own: passing the entry on
+        // never sheds either.
+        conditions: {
+            let mut conditions = content.conditions.clone();
+            for condition in &capability.conditions {
+                if !conditions.contains(condition) {
+                    conditions.push(condition.clone());
+                }
+            }
+            conditions
+        },
         // A direct capability may be passed on unless its grant says it is
         // kept.
         pass_on: capability.pass_on,
