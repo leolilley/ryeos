@@ -48,6 +48,40 @@ impl ThreadActNotSupported {
     }
 }
 
+/// The stable code of the refusal for a command the thread's kind or status
+/// does not allow.
+pub const COMMAND_NOT_ALLOWED: &str = "command_not_allowed";
+
+/// A command the thread's kind and status do not allow (a cancel of a settled
+/// thread, an interrupt of a kind that takes none).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{COMMAND_NOT_ALLOWED}: command {command} is not allowed for thread {thread_id} in status {status}"
+)]
+pub struct CommandNotAllowed {
+    pub command: String,
+    pub thread_id: String,
+    pub status: String,
+}
+
+impl CommandNotAllowed {
+    /// The typed refusal a caller receives: 409, the stable code, and the
+    /// command and status in the body.
+    pub fn into_handler_error(&self) -> crate::handler_error::HandlerError {
+        crate::handler_error::HandlerError::Structured {
+            code: COMMAND_NOT_ALLOWED.to_owned(),
+            status: 409,
+            body: serde_json::json!({
+                "code": COMMAND_NOT_ALLOWED,
+                "error": self.to_string(),
+                "command": self.command,
+                "thread_status": self.status,
+                "retryable": false,
+            }),
+        }
+    }
+}
+
 /// The three acts' declared delivery, each exactly as the item wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SealedThreadActs {
