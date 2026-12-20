@@ -29,9 +29,12 @@ use crate::dispatch_error::DispatchError;
 /// A service called in a mode it is not available in: the caller is told which
 /// mode serves it. Travels through `anyhow` and is recovered as a typed error by
 /// the dispatch layer.
-fn service_availability_refusal(code: &str, message: String) -> anyhow::Error {
+fn service_availability_refusal(
+    refusal: ryeos_engine::caller_refusal::CallerRefusal,
+    message: String,
+) -> anyhow::Error {
     DispatchError::LaunchPreparationFailed {
-        code: code.to_owned(),
+        code: refusal.code.to_owned(),
         message,
         classification: "caller".to_owned(),
         binding: None,
@@ -1095,13 +1098,13 @@ pub async fn execute_service_verified(
     match (mode, avail) {
         (ExecutionMode::Standalone, ServiceAvailability::DaemonOnly) => {
             return Err(service_availability_refusal(
-                "service_requires_daemon",
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_DAEMON,
                 format!("{service_ref} is DaemonOnly; start the daemon and call /execute"),
             ));
         }
         (ExecutionMode::Live, ServiceAvailability::StoppedNodeOnly) => {
             return Err(service_availability_refusal(
-                "service_requires_stopped_node",
+                ryeos_engine::caller_refusal::SERVICE_REQUIRES_STOPPED_NODE,
                 format!(
                     "{service_ref} requires stopped-node authority; engine reload is unavailable; \
                      run `ryeosd run-service {service_ref}` while daemon is stopped"

@@ -462,6 +462,10 @@ declared figure therefore overstates the number of files. Nothing counted
 changes; only the wording in the profile comments, the node-policy field
 documentation and the activation guides does.
 
+## Typed refusals and one fixed internal line
+
+A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
+
 ## Cuts
 
 ### clean-cut

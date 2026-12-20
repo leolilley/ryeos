@@ -121,7 +121,7 @@ pub struct AcceptedTestimonyImmutable {
 }
 
 impl AcceptedTestimonyImmutable {
-    pub const CODE: &'static str = "accepted_testimony_immutable";
+    pub const CODE: &'static str = ryeos_state::caller_refusal::ACCEPTED_TESTIMONY_IMMUTABLE.code;
 
     pub fn new(coordinate_id: &str, incumbent_hash: &str) -> Self {
         Self {

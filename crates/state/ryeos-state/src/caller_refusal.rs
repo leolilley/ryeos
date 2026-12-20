@@ -159,6 +159,31 @@ pub const CONTENT_QUALIFICATION_NOT_PUBLISHED: CallerRefusal = CallerRefusal {
     message: "content qualification is not published at the exact coordinate",
 };
 
+/// A service that only a running daemon serves is called with the daemon down.
+pub const SERVICE_REQUIRES_DAEMON: CallerRefusal = CallerRefusal {
+    code: "service_requires_daemon",
+    class: RefusalClass::Caller,
+    message: "this service is served only by a running daemon",
+};
+
+/// A service that only a stopped node serves is called while the daemon is
+/// live.
+pub const SERVICE_REQUIRES_STOPPED_NODE: CallerRefusal = CallerRefusal {
+    code: "service_requires_stopped_node",
+    class: RefusalClass::Caller,
+    message: "this service is served only while the node is stopped",
+};
+
+/// A different testimony or acceptance policy is offered for a coordinate that
+/// already holds an acceptance. The app's own error carries the same code with
+/// a text that names the coordinate and the incumbent acceptance (both are
+/// content hashes), which a fixed text cannot.
+pub const ACCEPTED_TESTIMONY_IMMUTABLE: CallerRefusal = CallerRefusal {
+    code: "accepted_testimony_immutable",
+    class: RefusalClass::Conflict,
+    message: "a different remote qualification testimony or acceptance policy is already accepted at this coordinate; re-qualification at the origin is the remedy",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -169,6 +194,9 @@ pub const ALL: &[CallerRefusal] = &[
     ATTESTATION_NOT_CONTENT_QUALIFICATION,
     LARGE_OBJECT_CHUNK_OUT_OF_ORDER,
     CONTENT_QUALIFICATION_NOT_PUBLISHED,
+    SERVICE_REQUIRES_DAEMON,
+    SERVICE_REQUIRES_STOPPED_NODE,
+    ACCEPTED_TESTIMONY_IMMUTABLE,
     PUBLICATION_ROOT_NOT_STAGED,
     UPLOAD_CAPABILITY_OTHER_PRINCIPAL,
     LARGE_OBJECT_CHUNK_HASH_MISMATCH,

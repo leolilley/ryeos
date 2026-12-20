@@ -278,7 +278,9 @@ fn typed_operator_refusal(error: &(dyn std::error::Error + 'static)) -> Option<H
     {
         return Some(HandlerError::Structured {
             code: immutable.code().to_owned(),
-            status: 409,
+            status: ryeos_state::caller_refusal::ACCEPTED_TESTIMONY_IMMUTABLE
+                .class
+                .status(),
             body: serde_json::json!({
                 "code": immutable.code(),
                 "error": immutable.to_string(),
