@@ -21,7 +21,7 @@ A thread of a worker execution item now carries `acts` in its read: the `interru
 
 ## A worker thread takes an interrupt or a follow-up only as its item signed
 
-An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged.
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status.
 
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
@@ -277,6 +277,10 @@ A node initialised by an earlier build has a completion that records none, so it
 ## Rotating an operator key whose grant states custody
 
 `ryeos node operator rotate` on a node whose operator grant states where the key is held (every node whose operator key is on its volume) always refused `rotation_custody_unknown`, because the new key is never on the volume and nothing stated where it is held. The command now takes `--custody` (`file`, `hardware_store` or `browser_non_extractable`), which the signed succession statement carries. The new grant records it as stated, unless the node's genesis or a pinned record for the new key says otherwise, in which case the rotation refuses `rotation_custody_conflict`. A statement never says the key file is on the node's volume. A rotation of a grant that states no custody needs none.
+
+## A direct entry's own conditions ride on what it passes on
+
+A grant entry that names a capability directly and carries conditions of its own (for example the operator-socket condition) passed that capability on without them: the grant it wrote carried only the grant's conditions, so the receiver held the capability unconditioned. Passing a capability on now carries the entry's conditions as well as the grant's, as a role's entries already did, live and offline. A grant written earlier by passing on such an entry stops holding that name when it is used, because its issuer now holds the name only with the condition; re-issue it so it carries the condition. This reaches the operator-socket entries genesis writes for the offline operations that need the machine: a grant that passed one of those on without the operator-socket condition must be re-issued. A delegated remote signer that holds only `ryeos.offline.*` entries can no longer pass on other names offline: give it the names it passes on.
 
 ## The UI's pages refuse to be framed
 
