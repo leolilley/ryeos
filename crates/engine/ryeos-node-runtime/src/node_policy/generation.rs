@@ -1576,7 +1576,7 @@ mod tests {
         let app_root = tempfile::tempdir().unwrap();
         let mut profile = authored_profile("core").for_host_class("local").unwrap();
         let mut body = serde_json::json!({
-            "schema": 3,
+            "schema": 4,
             "roots": {},
             "declared_roots": {"inline": {"path": "{app_root}/imports/inline"}},
             "limits": {
@@ -1586,6 +1586,12 @@ mod tests {
                 "max_total_bytes": 1024,
                 "store_budget_bytes": 2048,
                 "minimum_free_bytes": 1024
+            },
+            "content_tier": {
+                "max_entries": 8,
+                "max_file_bytes": 1024,
+                "max_total_bytes": 1024,
+                "max_manifest_bytes": 4096
             },
             "managed_activation": {"enabled": false, "limits": null}
         });

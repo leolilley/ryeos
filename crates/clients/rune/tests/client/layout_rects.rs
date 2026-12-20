@@ -2,8 +2,7 @@
 //! checked in as text, and the guarantee that building a scene twice gives the
 //! same shell. Set `RYEOS_UPDATE_SNAPSHOTS=1` to rewrite the checked-in files.
 
-#[path = "../fixtures/presentation.rs"]
-mod presentation;
+use super::presentation;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

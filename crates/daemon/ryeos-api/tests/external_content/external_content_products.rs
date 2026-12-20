@@ -19,7 +19,8 @@ use ryeos_app::state::AppState;
 use ryeos_app::state_store::NodeIdentitySigner;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::external_content::{
-    ExternalContentImportLimits, ExternalContentImportPolicyRecord, ManagedExternalContentPolicy,
+    ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+    ManagedExternalContentPolicy,
 };
 use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy;
 use ryeos_state::external_content::products::publication::{
@@ -172,6 +173,12 @@ fn build_fixture_with_remote_owner(
                     max_total_bytes: import_ceiling,
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 1,
+                },
+                content_tier: ContentTierLimits{
+                    max_entries: 8,
+                    max_file_bytes: 1024,
+                    max_total_bytes: 1024,
+                    max_manifest_bytes: 4096,
                 },
                 managed_activation: ManagedExternalContentPolicy {
                     enabled: false,

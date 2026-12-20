@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T13:01:11Z:c3fc0df141a69c900749f552fae02bef65cc559b204f9f15a587bc8b8935f33e:ed25519.NhoJF8bR0J1AEOz6rVU6dDrwI/tG1YoLg3jaBx28aEeqKt5dRSEs88Yg3jCSEByFXeD+lR3/GAnR1jCwY2l7AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T21:34:03Z:991ea3d5ffe4348ca18b02606c7bf22ac3706bb84edee6cc62289c80b84cde9e:ed25519.Iy1pREm6ch1DgNcgI4W3+PdVosh8s+D8jwooJxRaWJMcZhLa0JsxKLgRKEpqyeNntHTd3WpgwXUGxg7C+pbGBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -492,7 +492,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     limits:
       max_depth: 8
@@ -501,6 +501,14 @@ policies:
       max_total_bytes: 536870912
       store_budget_bytes: 1073741824
       minimum_free_bytes: 1073741824
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:

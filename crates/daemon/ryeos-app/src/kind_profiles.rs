@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 use ryeos_engine::kind_registry::ThreadProfileDecl;
 use ryeos_state::FencedChainKinds;
 
+use crate::thread_acts::SealedThreadActs;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadKindProfile {
@@ -22,6 +24,10 @@ pub struct ThreadKindProfile {
     pub supports_interrupt: bool,
     pub supports_continuation: bool,
     pub supports_operator_followup: bool,
+    /// The acts of a thread of this kind are the ones its item signed and the
+    /// launch sealed, read per thread. Declared by the kind's signed profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acts_from_item: bool,
     /// Terminal chains of this kind retire through a fenced retained-evidence
     /// manifest instead of immediate removal. Declared by the kind's signed
     /// profile; the registry never names a kind.
@@ -40,6 +46,7 @@ impl From<&ThreadProfileDecl> for ThreadKindProfile {
             supports_interrupt: tp.supports_interrupt,
             supports_continuation: tp.supports_continuation,
             supports_operator_followup: tp.supports_operator_followup,
+            acts_from_item: tp.acts_from_item,
             retirement_fence: tp.retirement_fence,
             listing: tp.listing,
         }
@@ -133,6 +140,7 @@ impl KindProfileRegistry {
                 supports_interrupt: false,
                 supports_continuation: false,
                 supports_operator_followup: false,
+                acts_from_item: false,
                 retirement_fence: false,
                 listing: Default::default(),
             },
@@ -171,9 +179,30 @@ impl KindProfileRegistry {
     }
 
     /// Derive the list of allowed actions for a thread based on kind profile, status, and process state.
-    pub fn allowed_actions(&self, kind: &str, status: &str, has_process: bool) -> Vec<String> {
+    ///
+    /// A kind whose profile reads its acts from the item (`acts_from_item`)
+    /// takes interrupt and continue only when the thread's sealed acts say so;
+    /// a thread that sealed none takes neither. Any other kind uses the
+    /// profile's own flags and `acts` is ignored.
+    pub fn allowed_actions(
+        &self,
+        kind: &str,
+        status: &str,
+        has_process: bool,
+        acts: Option<&SealedThreadActs>,
+    ) -> Vec<String> {
         let Some(profile) = self.get(kind) else {
             return Vec::new();
+        };
+        let takes_interrupt = if profile.acts_from_item {
+            acts.is_some_and(SealedThreadActs::takes_interrupt)
+        } else {
+            profile.supports_interrupt
+        };
+        let takes_followup = if profile.acts_from_item {
+            acts.is_some_and(SealedThreadActs::takes_followup)
+        } else {
+            profile.supports_operator_followup
         };
 
         match status {
@@ -182,7 +211,7 @@ impl KindProfileRegistry {
                 if has_process {
                     actions.push("kill".to_string());
                 }
-                if profile.supports_interrupt {
+                if takes_interrupt {
                     actions.push("interrupt".to_string());
                 }
                 actions
@@ -192,7 +221,7 @@ impl KindProfileRegistry {
                 // operator follow-up, not mere (machine) continuation. A graph
                 // self-continues by machine from its running segment path, never
                 // by an operator continuing a settled turn.
-                if profile.supports_continuation && profile.supports_operator_followup {
+                if profile.supports_continuation && takes_followup {
                     vec!["continue".to_string()]
                 } else {
                     Vec::new()
@@ -223,15 +252,73 @@ mod tests {
     #[test]
     fn allowed_actions_running_with_process() {
         let reg = KindProfileRegistry::build(None);
-        let actions = reg.allowed_actions("system_task", "running", true);
+        let actions = reg.allowed_actions("system_task", "running", true, None);
         assert_eq!(actions, vec!["cancel", "kill"]);
     }
 
     #[test]
     fn allowed_actions_completed_no_continuation() {
         let reg = KindProfileRegistry::build(None);
-        let actions = reg.allowed_actions("system_task", "completed", false);
+        let actions = reg.allowed_actions("system_task", "completed", false, None);
         assert!(actions.is_empty());
+    }
+
+    fn item_acts_profile() -> KindProfileRegistry {
+        KindProfileRegistry::build(None).with_test_profile(
+            "item_run",
+            ThreadKindProfile {
+                root_executable: true,
+                // The constants are what a kind that reads acts from the item
+                // must ignore.
+                supports_interrupt: true,
+                supports_continuation: true,
+                supports_operator_followup: true,
+                acts_from_item: true,
+                retirement_fence: false,
+                listing: Default::default(),
+            },
+        )
+    }
+
+    fn acts(interrupt: &str, followup: &str) -> SealedThreadActs {
+        SealedThreadActs {
+            interrupt: interrupt.to_string(),
+            followup: followup.to_string(),
+            decline: "none".to_string(),
+        }
+    }
+
+    #[test]
+    fn an_item_kind_takes_the_acts_its_thread_sealed() {
+        let reg = item_acts_profile();
+        let taken = acts("mid_turn", "between_turns");
+        let running = reg.allowed_actions("item_run", "running", true, Some(&taken));
+        assert!(running.iter().any(|a| a == "interrupt"));
+        let settled = reg.allowed_actions("item_run", "completed", false, Some(&taken));
+        assert_eq!(settled, vec!["continue".to_string()]);
+    }
+
+    #[test]
+    fn an_item_kind_refuses_an_act_its_item_signed_as_none() {
+        let reg = item_acts_profile();
+        let none = acts("none", "none");
+        let running = reg.allowed_actions("item_run", "running", true, Some(&none));
+        assert!(!running.iter().any(|a| a == "interrupt"));
+        assert!(
+            reg.allowed_actions("item_run", "completed", false, Some(&none))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn an_item_kind_thread_that_sealed_nothing_takes_neither_act() {
+        let reg = item_acts_profile();
+        let running = reg.allowed_actions("item_run", "running", true, None);
+        assert!(!running.iter().any(|a| a == "interrupt"));
+        assert!(
+            reg.allowed_actions("item_run", "completed", false, None)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -243,6 +330,7 @@ mod tests {
             supports_interrupt: true,
             supports_continuation: false,
             supports_operator_followup: false,
+            acts_from_item: false,
             retirement_fence: true,
             listing: Default::default(),
         };
@@ -263,6 +351,7 @@ mod tests {
                 supports_interrupt: false,
                 supports_continuation: true,
                 supports_operator_followup: false,
+                acts_from_item: false,
                 retirement_fence: false,
                 listing: Default::default(),
             },
@@ -299,6 +388,7 @@ mod tests {
             supports_interrupt: false,
             supports_continuation: false,
             supports_operator_followup: false,
+            acts_from_item: false,
             retirement_fence: true,
             listing: Default::default(),
         }

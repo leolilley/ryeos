@@ -590,6 +590,8 @@ pub struct RigOptions<'a> {
     /// A script for a second stub, routed from the `CHILD_TIER` tier, so a
     /// child directive on that tier has its own model.
     pub child_script: Option<String>,
+    /// Environment values set on the daemon process, for test-support seams.
+    pub daemon_env: Vec<(String, String)>,
 }
 
 impl Default for RigOptions<'_> {
@@ -614,6 +616,7 @@ impl Default for RigOptions<'_> {
             directive_reasoning: None,
             long_service_window: false,
             child_script: None,
+            daemon_env: Vec::new(),
         }
     }
 }
@@ -687,7 +690,14 @@ pub fn lengthen_short_service_window(
 }
 
 pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Result<Rig> {
-    let stub = StubServer::start(Script::from_yaml_str(script_yaml)?).await;
+    // The project is made first so a script can name it: `{PROJECT_PATH}` in
+    // the script is replaced with the project's path.
+    let project = tempfile::tempdir()?;
+    let script_yaml = script_yaml.replace(
+        "{PROJECT_PATH}",
+        project.path().to_str().expect("utf-8 path"),
+    );
+    let stub = StubServer::start(Script::from_yaml_str(&script_yaml)?).await;
     let url = stub.base_url.clone();
     let child_stub = match opts.child_script.as_deref() {
         Some(script) => Some(StubServer::start(Script::from_yaml_str(script)?).await),
@@ -703,6 +713,7 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
     let (phase_gate, mut phase_child) = make_phase_gate(opts.phase_cut)?;
     let phase_stage = opts.phase_cut;
     let long_service_window = opts.long_service_window;
+    let daemon_env = opts.daemon_env.clone();
     let spawn_cell: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let spawn_cell_tweak = spawn_cell.clone();
     let started_at = Instant::now();
@@ -744,12 +755,14 @@ pub async fn start_rig(script_yaml: &str, opts: RigOptions<'_>) -> anyhow::Resul
             cmd.env("RUST_LOG", filter);
         }
         configure_phase_child(phase_child.as_mut(), phase_stage, cmd);
+        for (name, value) in &daemon_env {
+            cmd.env(name, value);
+        }
         *spawn_cell_tweak.lock().expect("spawn cell") = Some(Instant::now());
     })
     .await?;
     let spawn_at = spawn_cell.lock().expect("spawn cell").unwrap_or(started_at);
 
-    let project = tempfile::tempdir()?;
     let aux = tempfile::tempdir()?;
     let root = project.path();
     plant_routing(

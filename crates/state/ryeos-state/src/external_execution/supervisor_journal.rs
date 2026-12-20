@@ -12,7 +12,6 @@ use std::ffi::OsStr;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use lillux_sqlite::{
     OriginalNativeBoundMode, OriginalNativeConnection, OriginalNativeConnectionTerminal,
     OriginalNativeDestinationAuthority, OriginalNativeDomain, OriginalNativeFactory,
@@ -33,6 +32,11 @@ use crate::sqlite_schema::SchemaSqlDefinition;
 
 const DATABASE_NAME: &str = "external-supervisor.sqlite3";
 const APPLICATION_ID: i32 = 0x5259_4553; // RYES
+// Epochs 9 (relay) and 10 (HTTP) keep the supervisor's signing key as PKCS#8
+// PEM written by Lillux (`supervisor_signing_key_pem`); the epochs before them
+// held a base64 seed and are refused, never converted (cut-list row X-120b,
+// supervisor journal). The notes below describe the capture rules, which the
+// later epochs carry on.
 // HTTP epoch 8 retains the exact policy-bound network capture, including
 // whether each captured input was present or absent on the target (epoch 6
 // stored captures that could not say absent; epoch 7 belongs to the relay
@@ -41,13 +45,13 @@ const APPLICATION_ID: i32 = 0x5259_4553; // RYES
 // identity schema 4 and mailbox capture schema 1 stay unchanged; bootstrap
 // validation, not a journal migration, enforces the workload pair. Predecessor
 // stores remain historical evidence; recovery never recaptures.
-const HTTP_SCHEMA_EPOCH: i64 = 8;
-const RELAY_SCHEMA_EPOCH: i64 = 7;
+const HTTP_SCHEMA_EPOCH: i64 = 10;
+const RELAY_SCHEMA_EPOCH: i64 = 9;
 
 const SCHEMA: &str = r#"
 CREATE TABLE external_supervisor_meta (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-    schema_epoch INTEGER NOT NULL CHECK(schema_epoch=8),
+    schema_epoch INTEGER NOT NULL CHECK(schema_epoch=10),
     journal_nonce TEXT NOT NULL UNIQUE,
     directory_identity_json TEXT NOT NULL,
     database_identity_json TEXT NOT NULL,
@@ -55,7 +59,7 @@ CREATE TABLE external_supervisor_meta (
     bootstrap_json TEXT NOT NULL,
     capture_digest TEXT NOT NULL,
     capture_json TEXT NOT NULL,
-    supervisor_signing_seed_base64 TEXT NOT NULL,
+    supervisor_signing_key_pem TEXT NOT NULL,
     supervisor_public_key TEXT NOT NULL,
     attachment_request_digest TEXT NOT NULL UNIQUE,
     attachment_request_json TEXT NOT NULL,
@@ -91,7 +95,7 @@ WHEN NEW.singleton!=OLD.singleton OR NEW.schema_epoch!=OLD.schema_epoch
  OR NEW.database_identity_json!=OLD.database_identity_json
  OR NEW.bootstrap_digest!=OLD.bootstrap_digest OR NEW.bootstrap_json!=OLD.bootstrap_json
  OR NEW.capture_digest!=OLD.capture_digest OR NEW.capture_json!=OLD.capture_json
- OR NEW.supervisor_signing_seed_base64!=OLD.supervisor_signing_seed_base64
+ OR NEW.supervisor_signing_key_pem!=OLD.supervisor_signing_key_pem
  OR NEW.supervisor_public_key!=OLD.supervisor_public_key
  OR NEW.attachment_request_digest!=OLD.attachment_request_digest
  OR NEW.attachment_request_json!=OLD.attachment_request_json
@@ -371,7 +375,7 @@ impl PreparedExternalSupervisorJournal {
         let attachment_request_json = String::from_utf8(attachment_request.canonical_bytes()?)?;
         let supervisor_public_key =
             encode_channel_public_key(&supervisor_signing_key.public_key())?;
-        let signing_seed = Zeroizing::new(STANDARD.encode(*supervisor_signing_key.expose_seed()));
+        let signing_key_pem = supervisor_signing_key.to_pkcs8_pem()?;
         // SAFETY: this journal holds the directory's exclusive lifetime lock
         // for the whole capture; the caller's factory and destination come
         // from the process's one funded native host.
@@ -430,7 +434,7 @@ impl PreparedExternalSupervisorJournal {
                         &bootstrap_json,
                         &capture_digest,
                         &capture_json,
-                        signing_seed.as_str(),
+                        signing_key_pem.as_str(),
                         &supervisor_public_key,
                         &attachment_request_digest,
                         &attachment_request_json,
@@ -1129,7 +1133,7 @@ fn schema_for(epoch: i64) -> Result<String> {
                 "relay schema lost its binding table anchor"
             );
             Ok(SCHEMA
-                .replace("CHECK(schema_epoch=8)", "CHECK(schema_epoch=7)")
+                .replace("CHECK(schema_epoch=10)", "CHECK(schema_epoch=9)")
                 .replace(
                     binding_column,
                     "binding_json TEXT NOT NULL,\n    attach_response_digest TEXT NOT NULL\n);",
@@ -1188,7 +1192,7 @@ fn load_content(
         bootstrap_json,
         capture_digest,
         capture_json,
-        signing_seed_base64,
+        signing_key_pem,
         supervisor_public_key,
         attachment_request_digest,
         attachment_request_json,
@@ -1206,7 +1210,7 @@ fn load_content(
         String,
     ) = conn.query_row(
         "SELECT journal_nonce,bootstrap_digest,bootstrap_json,capture_digest,capture_json,
-                supervisor_signing_seed_base64,supervisor_public_key,
+                supervisor_signing_key_pem,supervisor_public_key,
                 attachment_request_digest,attachment_request_json,lifecycle
          FROM external_supervisor_meta WHERE singleton=1",
         [],
@@ -1232,7 +1236,7 @@ fn load_content(
             && bootstrap.digest()? == bootstrap_digest,
         "external supervisor bootstrap changed its canonical identity"
     );
-    let signing_seed_base64 = Zeroizing::new(signing_seed_base64);
+    let signing_key_pem = Zeroizing::new(signing_key_pem);
     let schema_epoch: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let transport_capture = match (schema_epoch, &bootstrap.controller) {
         (HTTP_SCHEMA_EPOCH, ExternalControllerTransportSelection::HttpJson(http)) => {
@@ -1263,16 +1267,9 @@ fn load_content(
         }
         _ => anyhow::bail!("external supervisor journal transport differs from schema epoch"),
     };
-    let signing_seed = Zeroizing::new(
-        STANDARD
-            .decode(signing_seed_base64.as_bytes())
-            .map_err(|_| anyhow::anyhow!("external supervisor signing seed is invalid"))?,
-    );
-    let signing_seed =
-        Zeroizing::new(<[u8; 32]>::try_from(signing_seed.as_slice()).map_err(|_| {
-            anyhow::anyhow!("external supervisor signing seed has the wrong length")
-        })?);
-    let supervisor_signing_key = lillux::crypto::signing_key_from_seed(&signing_seed);
+    let supervisor_signing_key =
+        lillux::crypto::Ed25519SigningKey::from_pkcs8_pem(&signing_key_pem)
+            .map_err(|_| anyhow::anyhow!("external supervisor signing key is invalid"))?;
     ensure!(
         encode_channel_public_key(&supervisor_signing_key.public_key())? == supervisor_public_key,
         "external supervisor signing key changed its public identity"
@@ -1474,6 +1471,7 @@ mod tests {
         external_tls_root_bundle_digest,
     };
     use crate::test_support::shared_test_host;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use lillux_sqlite::test_host::TestNativeHost;
 
     fn bootstrap() -> ExternalSupervisorBootstrap {
@@ -2121,7 +2119,7 @@ mod tests {
 
     /// The stored network-input contract versions move together. A change to
     /// the capture schema, the transport contract schema or either digest
-    /// domain needs the HTTP journal epoch bumped with it (relay epoch 7 does
+    /// domain needs the HTTP journal epoch bumped with it (relay epoch 9 does
     /// not store a network capture), then this tuple updated.
     #[test]
     fn network_input_contract_versions_and_journal_epochs_move_together() {
@@ -2135,7 +2133,7 @@ mod tests {
                 EXTERNAL_CAPTURED_NETWORK_INPUTS_SCHEMA,
                 EXTERNAL_CONTROLLER_TRANSPORT_CONTRACT_SCHEMA,
             ),
-            (8, 7, 2, 3),
+            (10, 9, 2, 3),
             "a change to a stored network-input version needs a journal epoch bump"
         );
         // The Ready frame has no version of its own: it rides under the channel
@@ -2177,7 +2175,7 @@ mod tests {
 
     #[test]
     fn relay_bootstrap_versions_do_not_change_the_journal_epoch() {
-        assert_eq!(RELAY_SCHEMA_EPOCH, 7);
+        assert_eq!(RELAY_SCHEMA_EPOCH, 9);
         assert_eq!(
             super::super::transport::EXTERNAL_SUPERVISOR_RELAY_BOOTSTRAP_SCHEMA,
             12
@@ -2187,10 +2185,13 @@ mod tests {
             13
         );
         let relay_schema = schema_for(RELAY_SCHEMA_EPOCH).unwrap();
-        assert!(relay_schema.contains("CHECK(schema_epoch=7)"));
+        assert!(relay_schema.contains("CHECK(schema_epoch=9)"));
         assert!(relay_schema.contains("attach_response_digest TEXT NOT NULL"));
         assert!(schema_for(6).is_err());
-        assert!(schema_for(9).is_err());
+        // The epochs that held the signing key as a base64 seed are refused.
+        assert!(schema_for(7).is_err());
+        assert!(schema_for(8).is_err());
+        assert!(schema_for(11).is_err());
     }
 
     #[test]
@@ -2413,8 +2414,11 @@ mod tests {
                 Mutation::SigningKey => {
                     conn.execute(
                         "UPDATE external_supervisor_meta
-                         SET supervisor_signing_seed_base64=?1 WHERE singleton=1",
-                        [STANDARD.encode([99_u8; 32])],
+                         SET supervisor_signing_key_pem=?1 WHERE singleton=1",
+                        [lillux::crypto::Ed25519SigningKey::from_seed(&[99_u8; 32])
+                            .to_pkcs8_pem()
+                            .unwrap()
+                            .to_string()],
                     )
                     .unwrap();
                 }

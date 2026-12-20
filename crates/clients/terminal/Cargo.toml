@@ -14,7 +14,6 @@ ryeos-ui-presentation-contract = { workspace = true }
 ryeos-client-base = { workspace = true }
 ryeos-client-runtime = { workspace = true }
 lillux = { workspace = true }
-ed25519-dalek = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "signal", "io-util", "net", "time", "sync"] }
 futures-util = { workspace = true }
 crossterm = { workspace = true, features = ["osc52"] }
