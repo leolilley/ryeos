@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T01:41:34Z:177608ff6d82cca35401cb3732408f4337a844a6aa4a927532f7afc1a0e13918:ed25519.A69GvJZuN8Y1tuT8lGHwjOsveNUSWtx8XujgKlyal0RCJ/FnOskfJWFGteG14NHQzSRnQkWFBkE6Eho+P91HBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T02:32:06Z:e7296a9bd92ce122bcd5b1990c21e9723a0aae0a6c212fdf4473c6bb922e3fc2:ed25519.K4O/xHlOuUIUioI+31tSfws3cfJGCVmtnvXSnQ8bZ4KNElh3RPmjZdnHiuqmc4YyDnl5hZyiWHdG/ech4A9ZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -221,11 +221,24 @@ esac
 expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 
 # 3. Unpin: bob is a key of his own.
+note "bob's identity before the unpin: $(as_key bob identity/grants/list '{}' | cut -c1-400)"
 stopped_step "record unpinned" unpin_record "" unpin
+trust_list="$(as_key operator trust/list '{}')"
+python3 -I - "$principal" "$bob_fp" "${trust_list#* }" <<'PY' \
+    && pass "3. trust list no longer lists the withdrawn record's owner" \
+    || fail_check "3. trust list still lists the withdrawn record's owner"
+import json, sys
+principal, bob, text = sys.argv[1:4]
+owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
+sys.exit(0 if bob not in keys else 1)
+PY
+note "bob's identity after the unpin: $(as_key bob identity/grants/list '{}' | cut -c1-400)"
 listed="$(as_key bob threads/list '{}')"
+note "bob's list after the unpin: ${listed:0:600}"
 [[ "$listed" == 200\ * && "$listed" != *"$thread"* ]] \
-    && pass "3. after the unpin alice's thread is not in bob's list: ${listed:0:200}" \
-    || fail_check "3. bob's list after the unpin: '${listed:0:300}'"
+    && pass "3. after the unpin alice's thread is not in bob's list" \
+    || fail_check "3. alice's thread is still in bob's list after the unpin"
 after="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "3. after the unpin bob is refused alice's thread" "404 " "$after"
 
