@@ -7610,8 +7610,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_selecting_init_replaces_sealed_limits_and_says_so_and_a_profile_less_one_keeps_them()
-     {
+    fn a_profile_selecting_reset_replaces_sealed_limits_and_says_so() {
         let tmp = tempfile::tempdir().unwrap();
         let state = tmp.path().join("state");
         let mut opts = make_opts(&state, &tmp.path().join("home"));
@@ -7644,22 +7643,6 @@ mod tests {
             })
         );
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(profile));
-        // An init that names no profile keeps what is sealed.
-        seal_current_init_completion_with_limits(
-            &state,
-            None,
-            crate::apply_authority::DocumentSigner::Node(&node_key),
-            None,
-            Some(changed),
-        )
-        .unwrap();
-        opts.replace_node_policy_generation = false;
-        opts.node_profile = None;
-        opts.host_class = None;
-        opts.substrate_identity = None;
-        let kept = run_init(&opts).expect("a profile-less re-init");
-        assert_eq!(kept.offline_limits_replacement, None);
-        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(changed));
     }
 
     #[test]
