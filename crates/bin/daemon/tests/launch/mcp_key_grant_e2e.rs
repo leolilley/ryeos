@@ -119,7 +119,7 @@ fn plant_role_grant(
             // stated custody holds none of them.
             issued: ryeos_node_runtime::identity::Issuance::admission(
                 ryeos_node_runtime::grant_body::test_identity(),
-                "test-fixture",
+                "admission:mcp-role-fixture",
             )
             .with_receiver_custody(ryeos_engine::trust::KeyCustody::File),
         },
