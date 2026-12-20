@@ -28,6 +28,10 @@ pub const RUNTIME_REF: &str = "tool:fixtures/ordinary-direct/runtime";
 pub const PROTOCOL_REF: &str = "protocol:ryeos/core/opaque";
 pub const BINDING_ID: &str = "ordinary-direct";
 pub const RECORDED_GRAPH_REF: &str = "graph:fixtures/ordinary-direct/recorded";
+/// The recorded graph whose one action carries a caller-chosen marker, so a
+/// new marker is a new action digest and so a new effect identity. Its
+/// recorded node publishes a new record on every run that changes the marker.
+pub const VARIED_GRAPH_REF: &str = "graph:fixtures/ordinary-direct/varied";
 
 #[derive(Clone, Copy)]
 enum ConsumerEffects {
@@ -40,6 +44,16 @@ impl ConsumerEffects {
         match self {
             Self::Live => "live",
             Self::Recorded => "recorded",
+        }
+    }
+
+    /// The run tool's parameter schema. Only the recorded variant takes the
+    /// optional marker the varied graph passes; the live variant takes none.
+    fn run_schema(self) -> Value {
+        match self {
+            Self::Live => json!({"type":"object","properties":{},"additionalProperties":false}),
+            Self::Recorded => json!({"type":"object",
+                "properties":{"marker":{"type":"string"}},"additionalProperties":false}),
         }
     }
 }
@@ -65,6 +79,21 @@ fn recorded_graph_definition() -> Value {
             }
         }
     })
+}
+
+/// The recorded graph with a marker input passed to its one action. Each
+/// distinct marker is a different action, so the node Misses on every run
+/// that changes it; the same marker replays.
+fn varied_graph_definition() -> Value {
+    let mut graph = recorded_graph_definition();
+    graph["description"] = json!("Record one ordinary externally placed Tool action per marker");
+    graph["config"]["config_schema"] = json!({
+        "type":"object","properties":{"marker":{"type":"string"}},
+        "required":["marker"],"additionalProperties":false
+    });
+    graph["config"]["nodes"]["run"]["action"] =
+        json!({"item_id":TOOL_REF,"ref_bindings":{},"params":{"marker":"${inputs.marker}"}});
+    graph
 }
 
 fn ordinary_execution_policy() -> Value {
@@ -257,6 +286,11 @@ pub fn write_recorded_consumer(
         &project.join(".ryeos/graphs/fixtures/ordinary-direct/recorded.yaml"),
         &recorded_graph_definition(),
         &fixture.publisher,
+    )?;
+    write_signed_new(
+        &project.join(".ryeos/graphs/fixtures/ordinary-direct/varied.yaml"),
+        &varied_graph_definition(),
+        &fixture.publisher,
     )
 }
 
@@ -314,7 +348,7 @@ fn write_consumer_with_effects(
                 "stdout_max_bytes":4096,"stderr_max_bytes":4096},
             "external_content":[{"id":"runtime","kind":"tree","mode":"pinned",
                 "digest":captured.manifest_hash,"mount_root":"project","mount":"vendor/runtime"}],
-            "config_schema":{"type":"object","properties":{},"additionalProperties":false}
+            "config_schema":effects.run_schema()
         }),
         &fixture.publisher,
     )
@@ -352,9 +386,40 @@ pub fn recorded_request(
     Ok(value)
 }
 
+/// A launch of the varied graph with this marker, on the same snapshot.
+pub fn varied_request(
+    project: &Path,
+    snapshot_hash: &str,
+    response: ExecutionResponse,
+    marker: &str,
+) -> Result<Value> {
+    let mut value = request(project, snapshot_hash, response)?;
+    value["item_ref"] = json!(VARIED_GRAPH_REF);
+    value["parameters"] = json!({"marker":marker});
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn varied_graph_passes_its_marker_to_the_one_recorded_action() {
+        let graph = varied_graph_definition();
+        let nodes = graph["config"]["nodes"].as_object().unwrap();
+        assert_eq!(nodes["run"]["effects"], "recorded");
+        assert_eq!(
+            nodes["run"]["action"]["params"],
+            json!({"marker":"${inputs.marker}"})
+        );
+        assert!(ConsumerEffects::Recorded.run_schema()["properties"]["marker"].is_object());
+        assert!(
+            ConsumerEffects::Live.run_schema()["properties"]
+                .as_object()
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn ordinary_recorded_companion_keeps_one_exact_uncached_action() {

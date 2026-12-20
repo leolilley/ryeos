@@ -2586,11 +2586,25 @@ async fn ordinary_recorded_pass(
     Value,
     String,
 )> {
-    let mut request = ordinary_direct::recorded_request(
+    let request = ordinary_direct::recorded_request(
         fixture.project.path(),
         &fixture.snapshot_hash,
         ExecutionResponse::Accepted,
     )?;
+    ordinary_recorded_pass_of(fixture, launch_id, request).await
+}
+
+/// The same observation for any recorded graph launch request.
+async fn ordinary_recorded_pass_of(
+    fixture: &OrdinaryPublicFixture,
+    launch_id: &str,
+    mut request: Value,
+) -> anyhow::Result<(
+    Value,
+    ryeos_runtime::callback_contract::RuntimeDispatchEvidence,
+    Value,
+    String,
+)> {
     request["launch_id"] = json!(launch_id);
     // Ingress observation is never retried, including timeout or lost ACK.
     let (status, accepted) = tokio::time::timeout(
@@ -2755,6 +2769,7 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     assert_eq!(replayed.record_hash, executed.record_hash);
     assert_eq!(replayed.replayed_from, executed.record_hash);
     assert_eq!(second.pointer("/result/result/result"), Some(first_result));
+
     fixture.harness.kill_daemon().await?;
     let replay_children = ordinary_linked_children(&fixture.harness.state_path, &second_root);
     verify_ordinary_chain(&second_chain, &second_root, &replay_children)?;
@@ -2764,6 +2779,73 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
         contacts,
         "effect replay contacted provider lifecycle"
     );
+
+    // The checks above are over. The varied launches below execute and so
+    // contact the provider; they come after the replay's own no-contact claim.
+    fixture.harness.respawn_with(|_| {}).await?;
+    // The replay report and `ryeos node doctor`'s graph_replay row, read on
+    // this recorded graph. The graph above ran twice: a Miss, then a Replay.
+    // Any replay among a node's newest observed runs clears it, so neither
+    // names the node.
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    assert_eq!(report["never_replayed_after_runs"], 3, "{report:#}");
+    assert_eq!(
+        report["nodes"],
+        json!([]),
+        "replayed node named: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "ok", "{row:#}");
+    assert_eq!(row["detail"]["nodes"], json!([]), "{row:#}");
+
+    // A second recorded graph whose one action carries a different marker on
+    // each run, so its effect identity is new every time: three Misses and no
+    // Replay. The never-replayed finding comes from the varied marker, so a
+    // later change to what the effect identity covers fails this test on
+    // purpose. The report and doctor name its node `run` by id.
+    for (launch, marker) in [
+        ("L-f87889391aeb628e19d2cf0ab3444503", "first"),
+        ("L-f87889391aeb628e19d2cf0ab3444504", "second"),
+        ("L-f87889391aeb628e19d2cf0ab3444505", "third"),
+    ] {
+        let request = ordinary_direct::varied_request(
+            fixture.project.path(),
+            &fixture.snapshot_hash,
+            ExecutionResponse::Accepted,
+            marker,
+        )?;
+        let (_, miss, _, _) = ordinary_recorded_pass_of(&fixture, launch, request).await?;
+        assert_eq!(miss.source, RuntimeDispatchSource::Executed, "{marker}");
+        assert_eq!(
+            miss.publication,
+            RuntimeDispatchPublication::Inserted,
+            "{marker}"
+        );
+    }
+    let report =
+        production_service(&fixture.harness, "service:graph/replay-report", json!({})).await?;
+    let named = report["nodes"].as_array().context("report nodes")?;
+    assert_eq!(
+        named.len(),
+        1,
+        "exactly the varied graph's node: {report:#}"
+    );
+    assert_eq!(named[0]["node"], "run", "{report:#}");
+    assert_eq!(named[0]["runs_observed"], 3, "{report:#}");
+    assert_eq!(named[0]["misses"], 3, "{report:#}");
+    assert!(
+        named[0]["graph"]
+            .as_str()
+            .is_some_and(|graph| graph.contains("ordinary-direct/varied")),
+        "the finding names the varied graph, not the replayed one: {report:#}"
+    );
+    let row = doctor_graph_replay_row(&fixture.harness);
+    assert_eq!(row["status"], "warn", "{row:#}");
+    let doctor_nodes = row["detail"]["nodes"].as_array().context("doctor nodes")?;
+    assert_eq!(doctor_nodes.len(), 1, "{row:#}");
+    assert_eq!(doctor_nodes[0]["node"], "run", "{row:#}");
+    assert_eq!(doctor_nodes[0]["graph"], named[0]["graph"], "{row:#}");
     eprintln!(
         "recorded external replay summary: {}",
         json!({
@@ -3176,6 +3258,40 @@ async fn public_retained_runtime_capture_uses_real_pinned_producer() -> anyhow::
     harness.retain_evidence_on_drop(false);
     project.disable_cleanup(false);
     Ok(())
+}
+
+/// The `graph_replay` row of the real `ryeos node doctor` for this daemon's
+/// node, the check an operator runs.
+fn doctor_graph_replay_row(harness: &DaemonHarness) -> Value {
+    let output = std::process::Command::new(common::ryeos_binary())
+        .args([
+            "node",
+            "doctor",
+            "--no-bundles",
+            "--json",
+            "--app-root",
+            harness.state_path.to_str().expect("utf-8 app root"),
+        ])
+        .env("RYEOS_APP_ROOT", &harness.state_path)
+        .env("RYEOSD_BIN", common::ryeosd_binary())
+        .env("HOME", harness.user_space.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn ryeos node doctor");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "doctor printed no JSON ({error}): stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    report["checks"]
+        .as_array()
+        .expect("doctor checks")
+        .iter()
+        .find(|row| row["name"] == "graph_replay")
+        .unwrap_or_else(|| panic!("doctor has no graph_replay row: {report:#}"))
+        .clone()
 }
 
 async fn production_service(
