@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T17:30:16Z:89562fff54c8365d8d40d21613948c0ebd89e723c8a2fe3c3893a5e06fdf2ac1:ed25519.CRwoSzOejlGhS/STwiFzKbmMZv0h6c5U57bo343QKsSlLaJFyavSjbAsxb4JEdiO3Ivrrf6oLLZZpb6ShGjPDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T18:32:25Z:0413bfcec872cf2a720e4722cad16b24c7c527e9c17922b46123e5f0d1c732cb:ed25519.FD0W+8qdItWRVD5Iww91l0LrB6c8fMlrN1pPT/t8DfFpwN4OMRr5sKcCPgWlGH/YCQDVtwHyOtSUW0bAIcJaAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -26,7 +26,7 @@
 #      person vouched for: alice is pinned as a project author for the
 #      person's project `own:ih25-project`, and two tools there are signed by
 #      her. While she stands, bob launches both. After bob revokes her, both
-#      launches are refused with principal_key_revoked. A third record adds a
+#      launches are refused as a revoked key's item the record does not vouch for. A third record adds a
 #      vouch event for one tool's exact digest: that tool launches again and
 #      the other is still refused.
 #
@@ -299,7 +299,7 @@ expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/g
 
 for tool in vouched unvouched; do
     got="$(project_tool "$tool")"
-    [[ "$got" == refused:* && "$got" == *principal_key_revoked* ]] \
+    [[ "$got" == refused:* && "$got" == *"the record does not vouch for this item"* ]] \
         && pass "2. after the revoke the $tool tool alice signed is refused: ${got:0:200}" \
         || fail_check "2. the $tool tool after the revoke: ${got:0:600}"
 done
@@ -310,7 +310,7 @@ got="$(project_tool vouched)"
 [[ "$got" == ok ]] && pass "4. the vouched tool launches again after the vouch" \
     || fail_check "4. the vouched tool after the vouch: ${got:0:600}"
 got="$(project_tool unvouched)"
-[[ "$got" == refused:* && "$got" == *principal_key_revoked* ]] \
+[[ "$got" == refused:* && "$got" == *"the record does not vouch for this item"* ]] \
     && pass "4. the tool not vouched for is still refused: ${got:0:200}" \
     || fail_check "4. the unvouched tool after the vouch: ${got:0:600}"
 
