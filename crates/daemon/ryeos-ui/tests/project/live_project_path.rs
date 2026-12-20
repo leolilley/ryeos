@@ -239,7 +239,10 @@ fn capability_free_call(
             source: ryeos_runtime::grant_check::EntrySource::Direct,
         }],
     };
-    ryeos_app::handler_context::HandlerContext::new(BETA.to_owned(), Vec::new(), true)
+    // A context carries the names of its grant's unnarrowed scope-any
+    // entries as its scopes, as admission writes them.
+    let scopes = grant.unnarrowed_names();
+    ryeos_app::handler_context::HandlerContext::new(BETA.to_owned(), scopes, true)
         .with_caller_grant(Some(grant))
 }
 
