@@ -16,6 +16,38 @@ use ryeos_state::objects::{AdmittedExecutionClosure, AdmittedLaunchCapsule};
 /// The value of a mode or reason that says the act is not taken.
 pub const NOT_TAKEN: &str = "none";
 
+/// The stable code of the refusal for an act a thread does not take.
+pub const THREAD_ACT_NOT_SUPPORTED: &str = "thread_act_not_supported";
+
+/// An act (`interrupt` or `continue`) the thread's sealed acts do not take.
+/// `mode` is `none` when its item signed the act as not taken, and `not_sealed`
+/// when the thread's launch sealed no acts at all.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{THREAD_ACT_NOT_SUPPORTED}: {act} is not taken by thread {thread_id} (mode {mode})")]
+pub struct ThreadActNotSupported {
+    pub act: String,
+    pub thread_id: String,
+    pub mode: &'static str,
+}
+
+impl ThreadActNotSupported {
+    /// The typed refusal a caller receives: 409, the stable code, and the
+    /// mode and act in the body.
+    pub fn into_handler_error(&self) -> crate::handler_error::HandlerError {
+        crate::handler_error::HandlerError::Structured {
+            code: THREAD_ACT_NOT_SUPPORTED.to_owned(),
+            status: 409,
+            body: serde_json::json!({
+                "code": THREAD_ACT_NOT_SUPPORTED,
+                "error": self.to_string(),
+                "act": self.act,
+                "mode": self.mode,
+                "retryable": false,
+            }),
+        }
+    }
+}
+
 /// The three acts' declared delivery, each exactly as the item wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SealedThreadActs {
