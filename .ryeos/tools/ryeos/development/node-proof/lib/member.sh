@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:18Z:346ed20accc095085593584e3ae989669a821a1f247cde0e7f744962e19cf715:ed25519.7feEf3P8NA7oGuZlzw7qECS5Rq0uh93FFCYVO068dy1IMYKhVmZ618DYT5UBLy2F7TjpWIqWbj0saRhXgId9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T11:58:44Z:5aa720f304fc799c64890f0171d92861407575609b91f1b6dc9e2dc9fdba94a0:ed25519.wbPVRJJzbmKAfgPZ8tW8ljmUETgyTB8Pf3VE7hd9sjbtfAFDgc4FWIOazPdISRgosDAlRa9apyWb53w+26VFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -16,13 +16,14 @@
 # operator holds, so the operator holds every entry with leave to pass it on
 # and may mint a token for the role. An entry that launches (a tool,
 # directive or graph, or a wildcard reaching them) also asks that the node's
-# host class enforce a member's tool limits. The node reads the role at each
+# host class enforce a member's tool limits, unless MEMBER_ROLE_NO_HOST_LIMITS
+# is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
 # check, so no restart is needed.
 member_role() {
     local node_pem="$app_root/.ryeos/node/identity/private_key.pem"
     mkdir -p "$app_root/.ryeos/node/roles"
     python3 -I - "$1" "$node_pem" "$work" "$app_root/.ryeos/node/roles/member.yaml" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
+import base64, datetime, hashlib, os, subprocess, sys, tempfile
 scopes, node_pem, work, path = sys.argv[1].split(","), sys.argv[2], sys.argv[3], sys.argv[4]
 def launches(scope):
     return scope.split(".")[:3] in (
@@ -33,7 +34,7 @@ def entry(scope):
     return (
         f'  - name: "{name}"\n    scope: {reach or "any"}\n    conditions:\n'
         "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
-        + ("      - fact: host_enforces_tool_limits\n" if launches(name) else "")
+        + ("      - fact: host_enforces_tool_limits\n" if launches(name) and not os.environ.get("MEMBER_ROLE_NO_HOST_LIMITS") else "")
         + "    pass_on: false\n"
     )
 body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"
@@ -52,13 +53,16 @@ public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "
                         capture_output=True, check=True).stdout[-32:]
 node_fp = hashlib.sha256(public).hexdigest()
 digest = hashlib.sha256(body.encode()).hexdigest()
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# The signature covers the item line's envelope: the digest of the item
+# domain, the time, the content hash, the signer and the key type.
+signed = hashlib.sha256(f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n".encode()).hexdigest()
 with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
+    message.write(signed.encode())
     message.flush()
     signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
                                capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
+line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
 with open(path, "w") as out:
     out.write(line + "\n" + body)
 PY

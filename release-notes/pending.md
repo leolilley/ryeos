@@ -21,7 +21,7 @@ A thread of a worker execution item now carries `acts` in its read: the `interru
 
 ## A worker thread takes an interrupt or a follow-up only as its item signed
 
-An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged.
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500.
 
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release

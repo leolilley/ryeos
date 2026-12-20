@@ -121,11 +121,12 @@ impl CommandService {
                 } else {
                     "not_sealed"
                 };
-                bail!(
-                    "thread_act_not_supported: {} is not taken by thread {} (mode {mode})",
-                    params.command_type,
-                    params.thread_id
-                );
+                return Err(crate::thread_acts::ThreadActNotSupported {
+                    act: params.command_type.clone(),
+                    thread_id: params.thread_id.clone(),
+                    mode,
+                }
+                .into());
             }
             bail!(
                 "command {} is not allowed for thread {} in status {}",
