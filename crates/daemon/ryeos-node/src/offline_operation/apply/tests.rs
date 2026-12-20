@@ -27,6 +27,9 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    crate::offline_operation::limits::test_limits::set(Some(
+        crate::offline_operation::limits::test_limits::FIXTURE,
+    ));
     let root = tempfile::tempdir().unwrap();
     let runtime = RuntimeRoot::new(root.path().to_path_buf());
     let node = NodeIdentity::create(&runtime.node_signing_key_path()).unwrap();
@@ -55,6 +58,12 @@ fn fixture() -> Fixture {
 /// The grant genesis writes for the node's first holder: the full role and
 /// every offline operation as a direct capability, its key on the volume.
 /// The custody rule of the full role the fixture installs.
+/// A name the fixture operator holds but may not pass on.
+const KEPT_NAME: &str = "ryeos.execute.service.objects/kept";
+/// A name the fixture operator holds only for a request that shows the
+/// operator socket.
+const CONDITIONED_NAME: &str = "ryeos.execute.service.objects/conditioned";
+
 fn full_role_rule() -> ryeos_node_runtime::condition::Condition {
     use ryeos_node_runtime::condition::KeyCustody;
     ryeos_node_runtime::condition::Condition::Custody {
@@ -111,11 +120,32 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &E
     crate::init::genesis::write_genesis_grant(
         &directory,
         &operator.public_key(),
-        &crate::init::genesis::first_holder_content(
-            &operator_identity(app_root, operator),
-            "full",
-            Some(&full_role_rule()),
-        ),
+        &{
+            // The fixture has no installed bundles, so no role can be read:
+            // the names its grant operations pass on are direct entries.
+            let mut content = crate::init::genesis::first_holder_content(
+                &operator_identity(app_root, operator),
+                "full",
+                Some(&full_role_rule()),
+            );
+            content.capabilities.extend(
+                [
+                    "ryeos.execute.service.external-content/product-offer",
+                    "ryeos.execute.service.objects/get",
+                    "ryeos.execute.service.objects/stage-chunk",
+                    "ryeos.execute.service.remote/run",
+                ]
+                .map(ryeos_node_runtime::grant_body::GrantCapability::any),
+            );
+            content
+                .capabilities
+                .push(ryeos_node_runtime::grant_body::GrantCapability::any(KEPT_NAME).kept());
+            content.capabilities.push(
+                ryeos_node_runtime::grant_body::GrantCapability::any(CONDITIONED_NAME)
+                    .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
+            );
+            content
+        },
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
         &ryeos_node_runtime::grant_body::test_identity(),
         node.signing_key(),
@@ -1737,6 +1767,7 @@ fn an_alone_operation_waits_behind_anything_applied_before_it() {
         store: &fx.store,
         lock: &lock,
         clock: lillux::time::unix_secs_now,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
         bumped: RefCell::new(BTreeMap::new()),
         notes: RefCell::new(Vec::new()),
     };
@@ -2325,6 +2356,54 @@ fn authorize_client_operation_merges_scopes() {
 }
 
 #[test]
+fn authorize_client_operation_passes_on_only_what_the_signer_holds() {
+    // A name the signer holds with no leave to pass it on, and one it does
+    // not hold at all, are refused; neither writes a grant.
+    for scope in [KEPT_NAME, "ryeos.execute.service.objects/unheld"] {
+        let fx = fixture();
+        let peer = lillux::crypto::generate_signing_key();
+        let report = apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));
+        assert!(grant_failed(&report), "{scope}: {report:?}");
+        assert!(
+            ryeos_node_runtime::identity::load_verified_authorized_key(
+                &fingerprint(&peer),
+                &authorized_keys_dir(fx.path()),
+                &fx.node,
+            )
+            .unwrap()
+            .is_none(),
+            "{scope}"
+        );
+    }
+}
+
+#[test]
+fn authorize_client_operation_carries_the_conditions_of_the_entry_it_passes_on() {
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(&peer, &[CONDITIONED_NAME], "remote_node", false),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let grant = ryeos_node_runtime::identity::load_verified_authorized_key(
+        &fingerprint(&peer),
+        &authorized_keys_dir(fx.path()),
+        &fx.node,
+    )
+    .unwrap()
+    .expect("the grant was written");
+    assert!(
+        grant
+            .content
+            .conditions
+            .contains(&ryeos_node_runtime::condition::Condition::LocalSocket {}),
+        "{:?}",
+        grant.content.conditions
+    );
+}
+
+#[test]
 fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
     for scope in ["ryeos.offline.node.allow-restart", "ryeos.execute.*"] {
         let fx = fixture();
@@ -2563,6 +2642,7 @@ fn check_at(fx: &Fixture, request: &SignedRequest) -> Result<(), Refusal> {
         now: lillux::time::unix_secs_now(),
         enforce_clock: false,
         arrived_local: false,
+        limits: crate::offline_operation::limits::read(fx.path()).unwrap(),
     }
     .check(request)
 }

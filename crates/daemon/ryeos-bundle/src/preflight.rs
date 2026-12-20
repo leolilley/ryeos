@@ -3253,6 +3253,81 @@ optional: {}
         assert!(msg.contains("mode"), "field path: {msg}");
     }
 
+    /// The worker execution kind's own contract, as its signed schema writes
+    /// it, and a shipped item's parsed value.
+    fn worker_execution_contract_and_item() -> (String, serde_json::Value) {
+        let root = ryeos_engine::test_support::workspace_root();
+        let schema: serde_json::Value = serde_yaml::from_str(
+            &fs::read_to_string(root.join(
+                "bundles/core/.ryeos/node/engine/kinds/worker_execution/worker_execution.kind-schema.yaml",
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let contract = serde_yaml::to_string(&schema["composed_value_contract"]).unwrap();
+        let item = serde_yaml::from_str(
+            &fs::read_to_string(
+                root.join("bundles/codex/.ryeos/worker-executions/codex/bounded-turn.yaml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        (contract, item)
+    }
+
+    #[test]
+    fn a_bundle_whose_worker_execution_item_declares_no_thread_acts_is_refused_at_admission() {
+        let (contract, mut item) = worker_execution_contract_and_item();
+        item["config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("thread_acts");
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(&layout, IDENTITY_COMPOSER, &contract, item);
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("missing_required_field"), "{err}");
+        assert!(err.contains("config.thread_acts"), "{err}");
+    }
+
+    #[test]
+    fn a_bundle_whose_worker_execution_item_names_an_unknown_act_mode_is_refused_at_admission() {
+        let (contract, mut item) = worker_execution_contract_and_item();
+        item["config"]["thread_acts"]["interrupt"]["mode"] = serde_json::json!("whenever");
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(&layout, IDENTITY_COMPOSER, &contract, item);
+        let err = preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("enum_mismatch"), "{err}");
+        assert!(err.contains("thread_acts"), "{err}");
+    }
+
+    #[test]
+    fn a_bundle_whose_worker_execution_item_declares_its_acts_is_admitted() {
+        let (contract, item) = worker_execution_contract_and_item();
+        let layout = BundleLayout::new("test-bundle");
+        add_real_preflight_fixture(&layout, IDENTITY_COMPOSER, &contract, item);
+        preflight_verify_bundle_report_in_context(
+            &layout.source,
+            &[],
+            &layout.app_root,
+            Arc::new(ryeos_engine::isolation::IsolationRuntime::disabled_for_authoring()),
+        )
+        .expect("an item that declares its acts loads");
+    }
+
     #[test]
     fn preflight_returns_the_typed_refusal_for_an_oversized_item_file() {
         let layout = BundleLayout::new("test-bundle");

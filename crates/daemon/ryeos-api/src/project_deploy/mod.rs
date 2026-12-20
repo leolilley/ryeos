@@ -352,8 +352,8 @@ impl ProjectScheduleSession for NoSchedulerProjectSession {
                     .transpose()?
                     .is_some()
                 {
-                    anyhow::bail!(
-                        "this project declares schedules but the selected composition has no scheduler service"
+                    return Err(
+                        ryeos_engine::caller_refusal::PROJECT_SCHEDULES_NEED_SCHEDULER.into_error(),
                     );
                 }
             }

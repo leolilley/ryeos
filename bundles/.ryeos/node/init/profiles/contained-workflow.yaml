@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:23Z:124acfa9289c6267b79f4bff84ab9df2703cdf93ea0f9feabab417e5160feeca:ed25519.N1Z5XB+MoSIHkLs+4F166kgoWnTCfTiy1GgGZ5ds3GGAhqUTVB2H9RBjFcErrnSWcJ/WdeKD7E0OdhMvCVkFBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T04:47:42Z:0c1b26b9726fe874c4a1b4e7c2b7ae8946eb489d277079f1d1e73a49e6816f41:ed25519.Uf1riUh367PWxNjiChJDFDgTHZbUOHTMtK4wamGPUjVFJHedbg0n0TRNPpfMk+bsse8wJ2hKUQrpvCj97jA4Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - codex
@@ -14,6 +14,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2
@@ -518,18 +524,28 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     limits:
       max_depth: 11
       # Hosted development selects the same retained platform and vendor
       # products as the local development profile. The aggregate bound must
       # admit those exact manifests; other profiles remain unchanged.
+      # The figure counts every directory as well as every file, plus seven to
+      # ten entries the import adds, so it overstates the file count.
       max_entries: 61000
       max_file_bytes: 1503300328
       max_total_bytes: 2147483648
       store_budget_bytes: 4294967296
       minimum_free_bytes: 2147483648
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:

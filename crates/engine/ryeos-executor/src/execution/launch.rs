@@ -4607,7 +4607,7 @@ fn capture_managed_descriptor_document(
         || header.signer_fingerprint != expected_signer
     {
         return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-            "admitted descriptor {} contradicts its verified identity",
+            "admitted descriptor {} contradicts its admitted content digest",
             path.display()
         )));
     }
@@ -6499,7 +6499,15 @@ fn read_launch_secret_env(
             BuildAndLaunchError::Internal(anyhow::anyhow!("vault read refused: {error}"))
         }
         VaultReadError::Internal(error) => {
-            BuildAndLaunchError::Internal(anyhow::anyhow!("vault read failed: {error:#}"))
+            let failed = anyhow::anyhow!("vault read failed: {error:#}");
+            // A refusal declared below (a sealed store holding a blocked name)
+            // stays in the chain so the dispatch layer answers it by its code.
+            match ryeos_engine::caller_refusal::CallerRefusal::in_chain(&error) {
+                Some(refusal) => {
+                    BuildAndLaunchError::Internal(refusal.into_error().context(failed))
+                }
+                None => BuildAndLaunchError::Internal(failed),
+            }
         }
     })
 }
@@ -9538,6 +9546,9 @@ async fn run_claimed_thread_row_inner(
                             end_at_ms,
                             now_ms,
                             runtime_exit,
+                            ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                                &thread_id,
+                            ),
                         )
                     }
                     _ => fallback_finalization_with_exit(
@@ -13718,6 +13729,13 @@ async fn launch_follow_resume_successor_with_claim(
         .canonical_owner()
         .map_err(BuildAndLaunchError::Internal)?;
 
+    // The followed child's terminal is stored on the ready waiter and this
+    // launcher holds the successor's claim, but nothing has reached the
+    // suspended parent: no splice, no successor launch. A restart here must
+    // deliver the stored terminal exactly once.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_follow_delivery_crash_cut().await;
+
     let result = launch_follow_resume_claimed(&state, &waiter, &successor_id).await;
 
     match result {
@@ -13769,6 +13787,24 @@ async fn launch_follow_resume_successor_with_claim(
             Err(e)
         }
     }
+}
+
+/// Park the delivering task forever at the terminal-stored-but-undelivered
+/// boundary when the qualification environment selects it, after announcing it
+/// on stderr. The harness SIGKILLs the daemon there, so neither the splice nor
+/// the successor launch can run after the waiter's durable terminal.
+#[cfg(feature = "crash-qualification-test-support")]
+async fn reach_follow_delivery_crash_cut() {
+    const BOUNDARY: &str = "terminal_marked";
+    let selected = std::env::var_os(ryeos_app::env_contract::FOLLOW_DELIVERY_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(BOUNDARY)) {
+        return;
+    }
+    eprintln!(
+        "{}follow_delivery:{BOUNDARY}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    std::future::pending::<()>().await;
 }
 
 fn append_follow_terminal_envelope(

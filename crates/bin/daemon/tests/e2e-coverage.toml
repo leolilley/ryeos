@@ -523,6 +523,10 @@ paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
 
+[tests.snapshot_outlasts_run_e2e]
+covers = ["ryeos-app", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs", "crates/daemon/ryeos-app/src/run_deadline.rs"]
+
 [tests.interpreter_rule_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/engine/ryeos-engine/src/authority/isolation.rs", "crates/engine/ryeos-engine/src/error.rs", "crates/daemon/ryeos-app/src/thread_lifecycle/direct_execution.rs"]
@@ -887,6 +891,7 @@ paths = [
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/app_state_tasks.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
@@ -907,6 +912,9 @@ paths = [
 
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
+# A Rust file that builds its execution isolation through one of these test
+# constructors is a fixture the native probe runs, wherever it lives.
+tokens = ["load_test_execution_isolation", "load_test_daemon_execution_isolation"]
 paths = [
     "crates/bin/daemon/src/handoff_gates.rs",
     "crates/bin/daemon/src/reconcile.rs",
@@ -933,7 +941,7 @@ paths = [
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
-    "crates/engine/ryeos-node-runtime/src/node_policy/sections/isolation.rs",
+    "crates/engine/ryeos-node-runtime/src/node_policy/**",
     "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
     "crates/kernel/lillux/src/host_service/**",
     "crates/kernel/lillux/src/process_control.rs",

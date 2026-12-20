@@ -1017,7 +1017,9 @@ impl LargeObjectStore {
             Some(file) => file,
             None => {
                 if offset > 0 {
-                    bail!("large-object chunk is out of order: expected offset 0, got {offset}");
+                    return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_OUT_OF_ORDER
+                        .into_error()
+                        .context(format!("expected offset 0, got {offset}")));
                 }
                 self.staging
                     .open_regular_create(&staging_name, true, false, 0o600)?
@@ -1029,7 +1031,9 @@ impl LargeObjectStore {
             staged_len = 0;
         }
         if offset > staged_len {
-            bail!("large-object chunk is out of order: expected offset {staged_len}, got {offset}");
+            return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_OUT_OF_ORDER
+                .into_error()
+                .context(format!("expected offset {staged_len}, got {offset}")));
         }
 
         let original_len = staged_len;
@@ -1167,7 +1171,9 @@ impl LargeObjectStore {
                 if declared != Some(&actual) {
                     staged.set_len(start)?;
                     staged.sync_data()?;
-                    bail!("chunk {index} of the large object failed its hash");
+                    return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_HASH_MISMATCH
+                        .into_error()
+                        .context(format!("chunk {index} of the large object failed its hash")));
                 }
             }
             index += 1;

@@ -144,6 +144,8 @@ async fn sign_operation(h: &DaemonHarness, operation: &str, arguments: Value) ->
             inputs: Default::default(),
             expected_result: Default::default(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)
+                .expect("the node records offline limits"),
             lifetime_minutes: None,
             remote: None,
         },

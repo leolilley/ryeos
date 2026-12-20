@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:29Z:f0d567bc71e1ab0fccc3e7d9bf4f517592cd28fa1f2a018be50779eba7e70263:ed25519.hDt7WfLrxKvIKkooTqtxx22B2BZ5mMZM2VJYNHy/CqcA2IjJpI8jMJxi7uWo2NT0aDQyKPSHmBKDiOVrZeMtAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:19Z:4ac3aa21d24e4f7ff3d280be49efb3b63ec358b7a649ba0da6ed12a84ffbffae:ed25519.Vnq8Q1H7JJGCwEEUfSJFfaB598l8ed6Lql73MwdLD/UXHQ6Zo6ZAgVveG+StctOhAabVGxGYYXPYkL5pwiQgCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "0.1.0"
 category: claude-code
 description: "Continue the upstream Claude Code conversation of a completed predecessor with one completion-fenced read-write turn, and retain its private candidate for owner review."
@@ -27,6 +27,12 @@ config:
   candidate_disposition: retained_for_review
   # The worker never calls back into RyeOS tools.
   workload_client_delegation_caps: []
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

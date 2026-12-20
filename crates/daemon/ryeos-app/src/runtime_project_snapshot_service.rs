@@ -72,6 +72,48 @@ struct SnapshotContext<'a> {
 
 pub struct RuntimeProjectSnapshotService;
 
+/// Threads with a snapshot write in flight, with how many. A thread whose run
+/// ends while it is set learns that the write goes on and where its outcome
+/// will be readable. The mark is in memory: a daemon restart ends the write
+/// and the mark together.
+static WRITES_IN_FLIGHT: std::sync::Mutex<BTreeMap<String, usize>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// Marks `thread_id` as having a snapshot write in flight until dropped.
+struct WriteInFlight(String);
+
+impl WriteInFlight {
+    fn mark(thread_id: &str) -> Self {
+        let mut marks = WRITES_IN_FLIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *marks.entry(thread_id.to_owned()).or_default() += 1;
+        Self(thread_id.to_owned())
+    }
+}
+
+impl Drop for WriteInFlight {
+    fn drop(&mut self) {
+        let mut marks = WRITES_IN_FLIGHT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = marks.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                marks.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Whether a snapshot write for `thread_id` is running now.
+pub fn snapshot_write_in_flight(thread_id: &str) -> bool {
+    WRITES_IN_FLIGHT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains_key(thread_id)
+}
+
 fn authorize_snapshot_operation(
     authorizer: &Authorizer,
     project_capability_ceiling: &[String],
@@ -178,7 +220,27 @@ impl RuntimeProjectSnapshotService {
         match request.operation {
             ProjectSnapshotOperation::Status => status(&ctx, &params),
             ProjectSnapshotOperation::Log => log(&ctx, params.limit.unwrap_or(20).max(1)),
-            ProjectSnapshotOperation::Create => create(&ctx, params.message, params.allow_empty),
+            ProjectSnapshotOperation::Create => {
+                let _in_flight = WriteInFlight::mark(&request.thread_id);
+                #[cfg(feature = "test-support")]
+                if let Some(delay) = std::env::var(crate::env_contract::SNAPSHOT_SLOW_TEST_ENV)
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+                let created = create(&ctx, params.message, params.allow_empty);
+                // The caller may have stopped waiting; its answer then goes
+                // nowhere, so a failed write is recorded here.
+                if let Err(error) = &created {
+                    tracing::warn!(
+                        thread_id = %request.thread_id,
+                        error = %format!("{error:#}"),
+                        "project snapshot write failed"
+                    );
+                }
+                created
+            }
             ProjectSnapshotOperation::Show => show(
                 &ctx,
                 params
@@ -876,6 +938,19 @@ mod tests {
         // A key no record adds is its own person.
         assert_ne!(by_stranger.owner_component, by_operator.owner_component);
         assert!(by_added.owner_component.starts_with("pid-v1-"));
+    }
+
+    #[test]
+    fn a_thread_is_marked_while_its_snapshot_write_runs() {
+        assert!(!snapshot_write_in_flight("T-mark"));
+        let first = WriteInFlight::mark("T-mark");
+        let second = WriteInFlight::mark("T-mark");
+        assert!(snapshot_write_in_flight("T-mark"));
+        assert!(!snapshot_write_in_flight("T-other"));
+        drop(first);
+        assert!(snapshot_write_in_flight("T-mark"));
+        drop(second);
+        assert!(!snapshot_write_in_flight("T-mark"));
     }
 
     #[test]

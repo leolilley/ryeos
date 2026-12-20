@@ -26,8 +26,8 @@ use serde_json::Value;
 use crate::signed_chain::{bounded_names, remove, write_private};
 
 use super::contract::{
-    MAX_INBOX_REQUESTS, MAX_REQUEST_BYTES, REFUSAL_SCHEMA, Refusal, RefusalBody, RefusalReason,
-    SignedRefusal, SignedRequest, is_digest,
+    MAX_REQUEST_BYTES, REFUSAL_SCHEMA, Refusal, RefusalBody, RefusalReason, SignedRefusal,
+    SignedRequest, is_digest,
 };
 
 pub const DIRECTORY: &str = "offline-operations";
@@ -172,7 +172,11 @@ impl Store {
     /// The requests to consider this round: the first few by name. An inbox
     /// with more names than the listing bound is read as far as the bound and
     /// no further; it never fails for being full.
-    pub fn list_inbox(&self) -> Result<Inbox> {
+    ///
+    /// `limit` is the inbox bound the node's init completion records; a node
+    /// that records none lists as far as the listing bound.
+    pub fn list_inbox(&self, limit: Option<usize>) -> Result<Inbox> {
+        let limit = limit.unwrap_or(MAX_INBOX_LISTING);
         let names = bounded_names(&self.inbox_dir(), MAX_INBOX_LISTING)?;
         let mut requests: Vec<String> = names
             .entries
@@ -182,8 +186,8 @@ impl Store {
             .filter(|stem| is_digest(stem))
             .map(str::to_owned)
             .collect();
-        let overflow = requests.len() > MAX_INBOX_REQUESTS || names.truncated;
-        requests.truncate(MAX_INBOX_REQUESTS);
+        let overflow = requests.len() > limit || names.truncated;
+        requests.truncate(limit);
         Ok(Inbox { requests, overflow })
     }
 
@@ -567,7 +571,7 @@ mod tests {
         std::fs::write(inbox.join("notes.json"), b"{}").unwrap();
         std::fs::write(inbox.join(format!("{}.json.tmp", "c".repeat(64))), b"{}").unwrap();
         std::fs::create_dir(inbox.join(format!("{}.json", "d".repeat(64)))).unwrap();
-        let listing = store.list_inbox().unwrap();
+        let listing = store.list_inbox(Some(16)).unwrap();
         assert_eq!(listing.requests, ["a".repeat(64)]);
         assert!(!listing.overflow);
     }
@@ -584,8 +588,8 @@ mod tests {
             )
             .unwrap();
         }
-        let listing = store.list_inbox().unwrap();
-        assert_eq!(listing.requests.len(), MAX_INBOX_REQUESTS);
+        let listing = store.list_inbox(Some(16)).unwrap();
+        assert_eq!(listing.requests.len(), 16);
         assert!(listing.overflow);
     }
 

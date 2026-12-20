@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:23Z:59bd26c48c0bcf2786900324a2fe64587e2fa6504bb934ebeab213c4046d3a5e:ed25519.qI2FKJH9f5Mvy6twEArHCfQ2TBqDYyJByWemSjoEeXfqXZkjQZYV+VALHQRomZU6uXFPW3E4gdI3+NXgGYXVAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T21:34:03Z:a9daa96510db44b0639720512cbd8a6d535df7dba0efe87b4e4cab3ba344b204:ed25519.WVCcivMYYqX7pQ2YbErM6rSLa9jDLqPehsOa9YmAzdGOo0CgbUw7cBv2OISxiEE/QaLn0ldGpLs4HzS5IBjGBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - central-auth
@@ -14,6 +14,12 @@ exact_bundles:
 genesis_roles:
   first_holder: full
   node: node-own
+# The bounds on offline requests the node starts with, recorded in its signed
+# init completion. Read at init only; `node.limits.set` changes them after.
+offline_limits:
+  max_inbox_requests: 16
+  max_request_lifetime_secs: 86400
+  default_request_lifetime_secs: 3600
 policies:
   bundle_publication:
     schema: 2
@@ -522,7 +528,7 @@ policies:
       - "node_modules/"
       - "target/"
   external_content:
-    schema: 3
+    schema: 4
     roots: {}
     limits:
       max_depth: 8
@@ -531,6 +537,14 @@ policies:
       max_total_bytes: 536870912
       store_budget_bytes: 1073741824
       minimum_free_bytes: 1073741824
+    # The ordinary CAS-content tier's own bounds (entries, bytes of one file,
+    # bytes in total, bytes of the manifest). A figure here may be zero, and
+    # a node raising one raises it on every node that reads its objects.
+    content_tier:
+      max_entries: 10000
+      max_file_bytes: 33554432
+      max_total_bytes: 268435456
+      max_manifest_bytes: 1048576
     managed_activation:
       enabled: true
       limits:

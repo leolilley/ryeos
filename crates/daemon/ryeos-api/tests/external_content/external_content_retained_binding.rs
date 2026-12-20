@@ -10,7 +10,8 @@ use ryeos_app::operator_external_content::{ImportRequest, RetainedBindingImportR
 use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::{AuthorizedKeyPrincipalClass, NodeIdentity, WildcardPolicy};
 use ryeos_node_runtime::node_policy::sections::external_content::{
-    ExternalContentImportLimits, ExternalContentImportPolicyRecord, ManagedExternalContentPolicy,
+    ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+    ManagedExternalContentPolicy,
 };
 use ryeos_state::objects::{ExternalContentBinding, ExternalContentConsumerAuthority};
 use serde_json::json;
@@ -67,6 +68,12 @@ fn fixture_on(
                     max_total_bytes: 4096,
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 1,
+                },
+                content_tier: ContentTierLimits{
+                    max_entries: 8,
+                    max_file_bytes: 1024,
+                    max_total_bytes: 1024,
+                    max_manifest_bytes: 4096,
                 },
                 managed_activation: ManagedExternalContentPolicy {
                     enabled: false,
@@ -441,6 +448,12 @@ async fn bind_through_managed_activation_owner(
                     max_total_bytes: 4096,
                     store_budget_bytes: 8192,
                     minimum_free_bytes: 1,
+                },
+                content_tier: ContentTierLimits{
+                    max_entries: 8,
+                    max_file_bytes: 1024,
+                    max_total_bytes: 1024,
+                    max_manifest_bytes: 4096,
                 },
                 managed_activation: ManagedExternalContentPolicy {
                     enabled: false,

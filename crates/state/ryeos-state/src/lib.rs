@@ -14,6 +14,7 @@ pub mod admission;
 pub mod backend_stamp;
 pub mod bundle_events;
 pub mod bundle_outbox;
+pub mod caller_refusal;
 pub mod capability;
 pub mod chain;
 pub mod event_types;

@@ -100,6 +100,13 @@ pub const SCHEDULER_RESET_TEST_CUT_ENV: &str = "RYEOS_SCHEDULER_RESET_TEST_CUT";
 #[cfg(feature = "test-support")]
 pub const CALLER_ERROR_FAULT_TEST_ENV: &str = "RYEOS_CALLER_ERROR_FAULT_TEST";
 
+/// Test-only delay, in milliseconds, a project snapshot write waits before it
+/// starts, so a test can make a snapshot outlast its run. Read in-process by the
+/// daemon only in a build with `test-support`, never forwarded into any spawned
+/// child environment and absent from production builds.
+#[cfg(feature = "test-support")]
+pub const SNAPSHOT_SLOW_TEST_ENV: &str = "RYEOS_SNAPSHOT_SLOW_TEST_MS";
+
 /// Test-only crash-cut selector for the detached spawn: the boundary after the
 /// reservation is sealed and before the child's birth transaction. Read
 /// in-process by the daemon itself; never forwarded into any spawned child
@@ -181,6 +188,23 @@ fn pending_removal_cut(source: &std::ffi::OsStr, _quarantine: &std::ffi::OsStr) 
         std::thread::park();
     }
 }
+/// Test-only crash-cut selector for delivering a followed child's terminal to
+/// its suspended parent: the boundary after the terminal is stored on the
+/// ready waiter and the parent's resume successor is claimed, before the
+/// terminal is spliced into that successor and it launches. Read in-process by
+/// the daemon itself; never forwarded into any spawned child environment and
+/// absent from production builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const FOLLOW_DELIVERY_TEST_CUT_ENV: &str = "RYEOS_FOLLOW_DELIVERY_TEST_CUT";
+
+/// Test-only crash-cut selector for an owner's candidate publication, as one
+/// boundary: `publishing_reserved` (the reservation is rooted and the session
+/// is `publishing`, HEAD not yet contacted) or `head_advanced` (HEAD names the
+/// candidate, no result fact yet). Read in-process by the daemon itself; never
+/// forwarded into any spawned child environment and absent from production
+/// builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const CANDIDATE_PUBLICATION_TEST_CUT_ENV: &str = "RYEOS_CANDIDATE_PUBLICATION_TEST_CUT";
 
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
@@ -744,6 +768,17 @@ mod tests {
         assert!(!map.contains_key(CALLER_ERROR_FAULT_TEST_ENV));
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_slow_snapshot_selector_is_never_forwarded() {
+        let env = EnvContractBuilder::new()
+            .with_base_allowlist(host_env(&[(SNAPSHOT_SLOW_TEST_ENV, "100")]))
+            .unwrap()
+            .build();
+        let map: BTreeMap<_, _> = env.into_iter().collect();
+        assert!(!map.contains_key(SNAPSHOT_SLOW_TEST_ENV));
+    }
+
     #[cfg(feature = "crash-qualification-test-support")]
     #[test]
     fn in_process_crash_cut_selectors_are_never_forwarded() {
@@ -755,6 +790,8 @@ mod tests {
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
                 (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
                 (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
+                (CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved"),
+                (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
             ]))
             .unwrap()
             .build();
@@ -765,6 +802,8 @@ mod tests {
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
         assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
         assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
+        assert!(!map.contains_key(CANDIDATE_PUBLICATION_TEST_CUT_ENV));
+        assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
     }
 
     #[test]
