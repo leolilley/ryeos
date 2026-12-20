@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T07:32:14Z:d0d872e0eed8b41a590ff3fd816884af033e47fccef40f83a2b49aff99c91265:ed25519.2aClxFTPKGWKOmCHePWW7MfL+rnVygRuS9IouOp5GxWfUPk14Ak3B1JmmzgWohh6PK8+r0uEIq5YiDHUh8HnBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T09:33:38Z:37687ccd21647fc7a7a0e2853761c61d25b064a25c54104e8820f1ad47aa197a:ed25519.LzRe3etpQNORbaoMVjsStzAHDUQOD8YvOHqNWak9nKu0LtaXBVAONMzzZm+b5lpoxQq9w+TiuRLj8qD0KFE8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -156,8 +156,11 @@ fi
 launch="ryeos.execute.tool.core/snapshot-create"
 own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.project/status@own,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/result@own,ryeos.execute.service.objects/closure/get@own"
 member_role "$launch,$own"
+# A claimed token writes its --scopes as direct entries at scope any beside
+# the role, so only the node-wide launch is named there; every project entry
+# comes from the role, at scope own.
 for who in second other; do
-    admit_member "$who" "$launch,${own//@own/}"
+    admit_member "$who" "$launch"
     note "$who admitted: $(tr -d '\n' <"$work/$who.claim.json" | cut -c1-300)"
 done
 
@@ -167,7 +170,7 @@ snapshot() {
     local key_env=() rc=0
     [[ "$1" == operator ]] || key_env=(RYEOS_CLIENT_KEY="$work/$1.pem")
     (cd "$2" && env RYEOS_APP_ROOT="$app_root" "${key_env[@]}" timeout 300 "$ryeos" snapshot create \
-        --project "$2" --message "project owner proof" --json \
+        --project "$2" --message "project owner proof" --no-operator-vault --json \
         </dev/null >"$work/$1.snap.json" 2>"$work/$1.snap.err") || rc=$?
     {
         printf 'snapshot %s %s rc %s stdout: %s\n' "$1" "$2" "$rc" "$(head -c 2000 "$work/$1.snap.json")"
