@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:18Z:346ed20accc095085593584e3ae989669a821a1f247cde0e7f744962e19cf715:ed25519.7feEf3P8NA7oGuZlzw7qECS5Rq0uh93FFCYVO068dy1IMYKhVmZ618DYT5UBLy2F7TjpWIqWbj0saRhXgId9Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T07:58:14Z:7d15428be7f181745bbc50cc8999669eb36010648ff30b73e9ac13afee0a47a9:ed25519.LhkjPNCwZ0MdqVs04cImLKpl7kYpExb+QAVZs7ChOvIQZ2nO6a+bGJCMVhrKInV7hqFhcH5GGOQr58fqPUWFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -52,13 +52,18 @@ public = subprocess.run(["openssl", "pkey", "-in", pem, "-pubout", "-outform", "
                         capture_output=True, check=True).stdout[-32:]
 node_fp = hashlib.sha256(public).hexdigest()
 digest = hashlib.sha256(body.encode()).hexdigest()
+# The signature line binds, under one signature, the item domain, the signing
+# time, the content hash, the signer's fingerprint and the algorithm tag; the
+# signer signs the SHA-256 hex digest of that payload.
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+payload = f"ryeos-item-line-v1\n{stamp}\n{digest}\n{node_fp}\ned25519\n"
+signed = hashlib.sha256(payload.encode()).hexdigest()
 with tempfile.NamedTemporaryFile(dir=work) as message:
-    message.write(digest.encode())
+    message.write(signed.encode())
     message.flush()
     signature = subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", pem, "-in", message.name],
                                capture_output=True, check=True).stdout
-stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-line = f"# ryeos:signed:{stamp}:{digest}:{base64.b64encode(signature).decode()}:{node_fp}"
+line = f"# ryeos:signed:{stamp}:{digest}:ed25519.{base64.b64encode(signature).decode()}:{node_fp}"
 with open(path, "w") as out:
     out.write(line + "\n" + body)
 PY
