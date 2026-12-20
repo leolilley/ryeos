@@ -219,8 +219,12 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         .expect_err(endpoint);
         let (missing_text, existing_text) =
             (format!("{for_missing:#}"), format!("{for_existing:#}"));
+        // A service whose item names the checkout's owner is refused by the
+        // gate (a scope-own grant does not reach a path nobody registered to
+        // the caller); any other by the live-path admission.
         assert!(
-            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER),
+            missing_text.contains(LIVE_PROJECT_NOT_REGISTERED_TO_CALLER)
+                || missing_text.contains("which does not reach this owner"),
             "{endpoint}: {missing_text}"
         );
         assert_eq!(
