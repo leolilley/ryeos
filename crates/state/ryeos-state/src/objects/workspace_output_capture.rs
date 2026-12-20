@@ -574,6 +574,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_root_sealed_under_one_blob_figure_keeps_it_after_policy_is_lowered() {
+        let declaration = WorkspaceOutputRootDeclaration {
+            name: "runtime".into(),
+            path: "products/runtime".into(),
+            storage: ProductStorage::LargeContent,
+            bounds: bounds(2048),
+        };
+        let node = |blob| crate::external_content::LargeContentCaptureBounds {
+            max_entries: 8,
+            max_depth: 4,
+            max_file_bytes: 1024,
+            max_total_bytes: 2048,
+            max_blob_file_bytes: blob,
+        };
+        let sealed = WorkspaceOutputRoot::admit(&declaration, &node(512)).unwrap();
+        assert_eq!(sealed.effective_blob_file_bytes, 512);
+        // The owner lowers the figure: the sealed root still reads and
+        // validates under the figure it was sealed with, and a new launch
+        // seals the new one.
+        sealed.validate().unwrap();
+        assert_eq!(sealed.effective_blob_file_bytes, 512);
+        let later = WorkspaceOutputRoot::admit(&declaration, &node(256)).unwrap();
+        assert_eq!(later.effective_blob_file_bytes, 256);
+        // A figure above the format's ceiling is refused.
+        let mut above = sealed;
+        above.effective_blob_file_bytes = crate::objects::MAX_LARGE_CONTENT_FILE_BYTES + 1;
+        assert!(above.validate().is_err());
+    }
+
     fn product(name: &str, path: &str) -> ProductDeclaration {
         ProductDeclaration {
             name: name.into(),
