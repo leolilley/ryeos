@@ -7918,7 +7918,13 @@ mod tests {
         // The same profile, authored without its limits section.
         let source = tmp.path().join("source");
         fs::create_dir_all(&source).unwrap();
-        copy_dir_recursive(&workspace_root().join("bundles/core"), &source.join("core")).unwrap();
+        for entry in fs::read_dir(workspace_root().join("bundles")).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
+                copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+            }
+        }
         copy_source_seed(&source);
         let profiles = source.join(".ryeos/node/init/profiles");
         let raw = fs::read_to_string(profiles.join("standard.yaml")).unwrap();
