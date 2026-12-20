@@ -93,6 +93,8 @@ struct Service {
     id: String,
     /// `None` when the item has no `required_caps` line.
     required_caps: Option<Vec<String>>,
+    /// Whether the item declares an owner (any `owner` but `none`).
+    owned: bool,
     schema: Value,
 }
 
@@ -124,9 +126,13 @@ fn services() -> Vec<Service> {
                     .map(|cap| cap.as_str().expect("a capability string").to_owned())
                     .collect()
             });
+            let owned = body
+                .get("owner")
+                .is_some_and(|owner| owner.get("none").and_then(Value::as_bool) != Some(true));
             found.push(Service {
                 id,
                 required_caps,
+                owned,
                 schema: body.get("schema").cloned().unwrap_or(Value::Null),
             });
         }
@@ -271,7 +277,7 @@ async fn live_rows(
             ..
         } = &node;
         let caps = service.required_caps.clone().unwrap_or_default();
-        plant_grants(&api.app, keys, &caps);
+        plant_grants(&api.app, keys, &caps, service.owned);
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
@@ -347,17 +353,20 @@ fn header() -> String {
     }
     text.push_str(
         "#\n\
-         # The `after` column judges each capability with its scope: g01_full,\n\
-         # g02_exact, g05_second_key, g06_remote_principal and g08_class at scope\n\
-         # own of the first identity, the owner of every object the table plants;\n\
-         # g04_other at scope own of the second identity; g07_remote_node as its\n\
-         # grant states, scope own of the remote node's own identity. The table\n\
-         # plants no object of another identity, so a wider g01_full scope would\n\
-         # change no cell. A shape whose scope does not reach an object's owner\n\
-         # gets the answer a missing object gets. Each differing row's `why` names\n\
-         # its rule: a node object with no owner, an object of the first identity,\n\
-         # an owned object the row names none of, a list, an object made for the\n\
-         # caller, or input refused before the owner is read.\n",
+         # Each shape but g01_full and g03_none holds a capability at scope any\n\
+         # where its service item declares no owner and at scope own of the\n\
+         # shape's identity where it declares one. g02_exact, g05_second_key,\n\
+         # g06_remote_principal and g08_class act for the first identity, the\n\
+         # owner of every object the table plants, through its pinned principal\n\
+         # record; g04_other and g07_remote_node act for their own identities.\n\
+         # g01_full holds `*` at scope any. The `after` column judges with the\n\
+         # same scopes. The table plants no object of another identity, so a\n\
+         # wider g01_full scope would change no cell. A shape whose scope does\n\
+         # not reach an object's owner gets the answer a missing object gets.\n\
+         # Each differing row's `why` names its rule: a node object with no\n\
+         # owner, an object of the first identity, an owned object the row\n\
+         # names none of, a list, an object made for the caller, or input\n\
+         # refused before the owner is read.\n",
     );
     text
 }

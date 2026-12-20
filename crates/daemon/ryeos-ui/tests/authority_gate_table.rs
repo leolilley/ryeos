@@ -399,7 +399,7 @@ async fn live_probes() -> Vec<Probe> {
         keys,
         operator_id: _,
     } = planted_node();
-    plant_grants(&state, &keys, &[PROBE_CAP.to_owned()]);
+    plant_grants(&state, &keys, &[PROBE_CAP.to_owned()], false);
     let operator_key = format!("fp:{}", fingerprint(&keys.operator));
     let mut cells: BTreeMap<&'static str, BTreeMap<String, String>> = BTreeMap::new();
     for ((shape, _), signer) in SHAPES.iter().zip(shapes::signers(&keys)) {
