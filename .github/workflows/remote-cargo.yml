@@ -405,7 +405,7 @@ jobs:
             cargo build "${build[@]}"
             export RYEOS_TEST_SYNTHETIC_BIN_DIR="$PWD/target/debug"
             echo "RYEOS_TEST_SYNTHETIC_BIN_DIR=$RYEOS_TEST_SYNTHETIC_BIN_DIR"
-            ls -l "$RYEOS_TEST_SYNTHETIC_BIN_DIR"/ryeos-synthetic-* | grep -v '\.d$'
+            for name in "${synthetic[@]}"; do ls -l "$RYEOS_TEST_SYNTHETIC_BIN_DIR/$name"; done
           fi
           read -r -a extra <<<"$CARGO_ARGS"
           manifest=()
