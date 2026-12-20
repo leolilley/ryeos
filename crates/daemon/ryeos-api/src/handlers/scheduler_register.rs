@@ -270,9 +270,10 @@ pub async fn handle(
     if ctx.fingerprint.is_empty() {
         bail!("scheduler.register requires verified caller context (executor must inject _ctx)");
     }
-    if ctx.scopes.is_empty() {
-        bail!("scheduler.register requires verified caller context with non-empty scopes");
-    }
+    // The caller's authority is its grant, judged below for every capability
+    // the schedule fires with. A key whose entries are all at scope own holds
+    // no scope-any names, so the names list is not a test of a verified
+    // caller.
     let requested_capabilities = req.capabilities.clone();
     let mut capabilities = requested_capabilities.clone();
     capabilities.sort();
