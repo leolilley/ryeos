@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T06:54:03Z:b28430cec2cde82c7ea02fdaa2fa1b18560edc538469dc062d95499d94e95601:ed25519.tQnOa0/HsQ488na/hATHNQm5CsAxzA5bT1MdtziXjoLXyZwdyO4ikXblw7WmCfO1o3JNY9FgWTgwc61S6cFFBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T09:33:36Z:4f0b36541f2e8af8be8b0adb32f5eb975586f5cb5f1d85630e88643975e4c856:ed25519.7ck/07WxM5V6rcxU2DuwqOqm8wsTS2p0Y+fvYh2XY2iUTsoR8xRuFYHEcdf4hQsIIkevaVepUetOIr5sRdynDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,8 +7,8 @@
 # A two-key principal record pinned on a node makes both keys one owner. A
 # person's record names two keys, `alice` (the root) and `bob` (added by an
 # add_key event both keys sign). It is pinned with `ryeos trust principal pin`
-# while the node is stopped. Both keys hold the thread reads at scope own
-# (role `member`), so a key reads only threads its identity owns. Shown:
+# while the node is stopped. Both keys are granted
+# before the pin, and a thread read answers by its owner. Shown:
 #
 #   0. a negative control first: with no record pinned, bob is refused alice's
 #      thread and it is not in his list;
@@ -145,29 +145,48 @@ stopped_step() { # LABEL FUNCTION [ARG]
     fi
 }
 
-# Both keys are admitted under the `member` role, whose thread reads are at
-# scope own: a key reads a thread only when its identity owns it. (A grant
-# written by authorize-client passes every name on at scope any, which would
-# let either key read every thread whatever the record says.)
-launch_scope="ryeos.execute.service.node/locality"
-own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
-member_role "$launch_scope,$own_reads"
-admit_member alice "$launch_scope,${own_reads//@own/}"
-admit_member bob "${own_reads//@own/}"
+# Both keys are granted before any record is pinned, so each grant is made
+# for a key that is its own identity. The grants are by authorize-client; a
+# thread read still answers by its owner (a key of another identity gets the
+# answer for a thread that does not exist, see owner-identity.sh).
+launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
+read_scopes="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result"
+grant() { # NAME SCOPES_CSV
+    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
+        --scopes "$2" --label "ih25-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
+        || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
+    note "$1 granted: $(tr -d '\n' <"$work/$1.grant.json" | cut -c1-200)"
+}
+grant alice "$launch_scope,$read_scopes"
+grant bob "$read_scopes"
 
-# Alice makes a thread: a service call records one under her identity.
-as_key alice node/locality '{}' >/dev/null
-alice_list="$(as_key alice threads/list '{}')"
-thread="$(python3 -I - "${alice_list#* }" <<'PY'
+# Alice launches a thread. With no record pinned, bob does not read it.
+RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
+    tool:ryeos/core/identity/public_key --no-project --async --no-stream \
+    </dev/null >"$work/launch.json" 2>"$work/launch.err" || true
+thread="$(python3 -I - "$work/launch.json" <<'PY'
 import json, sys
+def find(value):
+    if isinstance(value, dict):
+        if isinstance(value.get("thread_id"), str):
+            return value["thread_id"]
+        for inner in value.values():
+            found = find(inner)
+            if found:
+                return found
+    if isinstance(value, list):
+        for inner in value:
+            found = find(inner)
+            if found:
+                return found
+    return None
 try:
-    rows = json.loads(sys.argv[1]).get("rows", [])
-    print(rows[0]["thread_id"] if rows else "")
+    print(find(json.load(open(sys.argv[1]))) or "")
 except Exception:
     print("")
 PY
 )"
-[[ -n "$thread" ]] || { note "FAIL alice has no thread after a service call: ${alice_list:0:400}"; exit 1; }
+[[ -n "$thread" ]] || { note "FAIL alice's launch gave no thread id: $(head -c 400 "$work/launch.json") $(tail -c 400 "$work/launch.err")"; exit 1; }
 note "alice's thread: $thread"
 neg="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "0. no pin: bob is refused alice's thread (negative control)" "404 " "$neg"
