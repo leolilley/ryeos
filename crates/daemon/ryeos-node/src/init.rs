@@ -7632,8 +7632,10 @@ mod tests {
             Some(changed),
         )
         .unwrap();
-        // The same init again names the profile: its limits win, said aloud.
-        let again = run_init(&opts).expect("a profile-selecting init");
+        // A policy generation reset names the profile: its limits win, said
+        // aloud.
+        opts.replace_node_policy_generation = true;
+        let again = run_init(&opts).expect("a profile-selecting reset");
         assert_eq!(
             again.offline_limits_replacement,
             Some(OfflineLimitsReplacement {
@@ -7651,6 +7653,7 @@ mod tests {
             Some(changed),
         )
         .unwrap();
+        opts.replace_node_policy_generation = false;
         opts.node_profile = None;
         opts.host_class = None;
         opts.substrate_identity = None;
