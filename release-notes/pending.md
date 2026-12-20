@@ -21,7 +21,7 @@ A thread of a worker execution item now carries `acts` in its read: the `interru
 
 ## A worker thread takes an interrupt or a follow-up only as its item signed
 
-An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status.
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status. An operator follow-up on a worker thread whose item signed `none` (or that sealed nothing) is refused through `threads/input` with the same `thread_act_not_supported` 409, naming the mode, not the earlier kind-based notice.
 
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
@@ -495,6 +495,14 @@ documentation and the activation guides does.
 ## Typed refusals and one fixed internal line
 
 A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
+
+## A chain replay page stops after its item's scan bound
+
+`events/chain_replay` now reads at most `limits.max_scanned_events` of the chain's events for one page, kept or not, a bound its signed item must declare (core declares 4096); a service item that lacks a limit its handler reads, or declares one no handler reads, is refused when the node starts (`service_limit_missing`, `service_limit_unknown`). A page the bound stops answers `truncated: "scan_bound"` with `next_cursor` at the last event read, so a page may be empty and still carry a cursor; a page the replay byte budget stops answers `truncated: "byte_budget"`. A client pages on while `next_cursor` is set.
+
+Detector: none: an answer field and an item limit; no stored record changes
+Operator steps:
+- None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
 
 ## Cuts
 

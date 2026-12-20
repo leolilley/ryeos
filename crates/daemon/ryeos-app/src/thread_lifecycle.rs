@@ -6585,6 +6585,35 @@ impl ThreadLifecycleService {
             .is_some_and(|acts| acts.takes_followup()))
     }
 
+    /// The refusal for an operator follow-up on a thread of a kind that reads
+    /// its acts from the item and whose sealed acts do not take it: mode `none`
+    /// when the item signed it so, `not_sealed` when the launch sealed none.
+    /// `None` when the kind does not read its acts from the item (its own facts
+    /// decide) or the thread takes the follow-up.
+    pub fn follow_up_refusal_for_thread(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::ThreadActNotSupported>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
+        }
+        let mode = match self.sealed_acts_of(kind, thread_id)? {
+            Some(acts) if acts.takes_followup() => return Ok(None),
+            Some(_) => "none",
+            None => "not_sealed",
+        };
+        Ok(Some(crate::thread_acts::ThreadActNotSupported {
+            act: "follow_up".to_string(),
+            thread_id: thread_id.to_string(),
+            mode,
+        }))
+    }
+
     /// The acts sealed with a thread's launch, for a kind whose profile reads
     /// them per item; `None` for any other kind and for a thread that sealed
     /// none.
