@@ -472,8 +472,7 @@ mod judge_stated_custody_tests {
     #[test]
     fn a_genesis_that_does_not_read_is_the_nodes_records_disagreeing() {
         let root = tempfile::tempdir().unwrap();
-        let path = ryeos_engine::roots::RuntimeRoot::new(root.path().to_path_buf())
-            .operator_genesis_path();
+        let path = crate::node_genesis::node_genesis_path(root.path());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "not a genesis").unwrap();
         let trust = ryeos_engine::trust::TrustStore::empty();
