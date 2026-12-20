@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T12:45:50Z:927929fea82d43a3d257cc93468289bb820f52ba8b4e7236b6b8a781e7d21eef:ed25519.4mbN+/Kp77itaGibNYubwj4Pxh0wLCe8t31frIJkNuAIljzfBKhsrd34os8WjACZ19MHYX8d96LhGwyaE/yeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T13:48:57Z:176c5bfe508a459ae7c336f83ffdab56245427f6e5a9655d8b8b8034d12deeba:ed25519.NRWpwLbZUolfl6I4BhFdvqO70jMbBJnFN3EQZwqtBykdBh76GY8Wk63onHRk4ebRIYOUCpNskVz5RMS2sdq5Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -184,8 +184,9 @@ snapshot() {
 }
 path_input() { json_of project_path "$1"; }
 rev_input() { json_of project_path "$1" item_ref "tool:project-owner/none"; }
+# closure_input THREAD HASH: the closure of HASH read under THREAD's result.
 closure_input() {
-    python3 -I -c 'import json,sys; print(json.dumps({"root": {"kind": "thread_result", "thread_id": sys.argv[1]}, "roots": []}))' "$1"
+    python3 -I -c 'import json,sys; print(json.dumps({"root": {"kind": "thread_result", "thread_id": sys.argv[1]}, "roots": [sys.argv[2]], "allow_incomplete": True}))' "$1" "$2"
 }
 # reads NAME PATH: NAME's project reads on PATH, one line each.
 reads() {
@@ -232,7 +233,8 @@ except Exception:
     print("")
 PY
 )"
-note "second's snapshot thread: ${thread:-none}"
+snapshot_hash="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result", {}).get("snapshot_hash", ""))' "$work/second.snap.json" 2>/dev/null || true)"
+note "second's snapshot thread: ${thread:-none}; snapshot: ${snapshot_hash:-none}"
 second_reads="$(reads second "$checkout")"
 [[ "$(cut -d' ' -f1,2 <<<"$second_reads")" == "$(cut -d' ' -f1,2 <<<"$operator_reads")" \
     && "$second_reads" != *" 403 "* && "$second_reads" != *" 404 "* ]] \
@@ -240,7 +242,7 @@ second_reads="$(reads second "$checkout")"
     || fail_check "1. second's reads '${second_reads:0:400}' differ from the operator's '${operator_reads:0:400}'"
 if [[ -n "$thread" ]]; then
     expect_prefix "1. second pulls its snapshot thread's result closure" "200 " \
-        "$(as_key second objects/closure/get "$(closure_input "$thread")")"
+        "$(as_key second objects/closure/get "$(closure_input "$thread" "$snapshot_hash")")"
 else
     fail_check "1. second's list names no snapshot thread: ${second_list:0:300}"
 fi
@@ -262,8 +264,8 @@ expect_same "2. other's reads of the operator's checkout answer as on an unregis
     "$other_reads" "$(reads other "$unregistered")"
 absent_thread="T-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 if [[ -n "$thread" ]]; then
-    on_thread="$(as_key other objects/closure/get "$(closure_input "$thread")")"
-    on_absent="$(as_key other objects/closure/get "$(closure_input "$absent_thread")")"
+    on_thread="$(as_key other objects/closure/get "$(closure_input "$thread" "$snapshot_hash")")"
+    on_absent="$(as_key other objects/closure/get "$(closure_input "$absent_thread" "$snapshot_hash")")"
     case "$on_thread" in
         200\ *) fail_check "2. other reads second's snapshot thread closure: ${on_thread:0:300}" ;;
         *) pass "2. other is refused second's snapshot thread closure: ${on_thread:0:200}" ;;
