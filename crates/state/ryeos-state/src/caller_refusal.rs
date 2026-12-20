@@ -158,6 +158,14 @@ pub const ADMISSION_ISSUER_MISMATCH: CallerRefusal = CallerRefusal {
     message: "remote admission attestation issuer mismatch",
 };
 
+/// A content qualification is named that is not published at the exact
+/// coordinate.
+pub const CONTENT_QUALIFICATION_NOT_PUBLISHED: CallerRefusal = CallerRefusal {
+    code: "content_qualification_not_published",
+    class: RefusalClass::Conflict,
+    message: "content qualification is not published at the exact coordinate",
+};
+
 /// Every declared refusal.
 pub const ALL: &[CallerRefusal] = &[
     VAULT_STORE_REFUSED,
@@ -167,6 +175,7 @@ pub const ALL: &[CallerRefusal] = &[
     ATTESTATION_NOT_PRODUCT_QUALIFICATION,
     ATTESTATION_NOT_CONTENT_QUALIFICATION,
     LARGE_OBJECT_CHUNK_OUT_OF_ORDER,
+    CONTENT_QUALIFICATION_NOT_PUBLISHED,
     PUBLICATION_ROOT_NOT_STAGED,
     UPLOAD_CAPABILITY_OTHER_PRINCIPAL,
     LARGE_OBJECT_CHUNK_HASH_MISMATCH,

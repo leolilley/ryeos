@@ -1576,7 +1576,8 @@ async fn content_testimony_is_accepted_only_when_the_policy_lists_the_content_la
         !status.is_success()
             && body
                 .to_string()
-                .contains("content qualification is not published at the exact coordinate"),
+                .contains("content qualification is not published at the exact coordinate")
+            && body["code"] == "content_qualification_not_published",
         "export of an unheld content qualification did not name the absence: {status} {body}"
     );
 
