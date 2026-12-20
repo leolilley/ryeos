@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T16:30:20Z:f7c3728ac039483d2bff34dc88b92cb2c93b569ef36325bdb5ef00c7439dd2a9:ed25519.lMBZxEpTdRGjHBif44uvqAOxpSVMdNrG1PUrcwBDbxnnnFmDg/BcHqRFT0b4ORwk6m9SpjmfwrMILUIGX1S8Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T17:30:22Z:9aaff194491d16ec2653397010b3c294b737f4907daedaaa862bf9e05104f9a7:ed25519.FQ8242n2uAS2upLgT2SExL8ZMCgPjw3ATS2dZqb1PS8BrWGHYaLt8ZJNbRiF6aqWgPkdEogKkp0VXRa3OZDZBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -233,19 +233,30 @@ PY
 [[ -n "$snapshot_hash" ]] \
     && pass "1. second's push created snapshot $snapshot_hash" \
     || fail_check "1. second's push created no snapshot: ${snap:0:600}"
-# A waited launch answers with the result only: the snapshot thread is the
-# newest snapshot-create thread in second's own list.
+# A waited launch answers with the result only, and second's list holds the
+# operator's threads too (second acts for that identity): the snapshot thread
+# is the snapshot-create thread whose result names the snapshot second pushed.
 second_list="$(as_key second threads/list '{}')"
-thread="$(python3 -I - "${second_list#* }" <<'PY'
+thread=""
+second_result=""
+for candidate in $(python3 -I - "${second_list#* }" <<'PY'
 import json, sys
 try:
     rows = json.loads(sys.argv[1]).get("rows", [])
-    tool = [row for row in rows if row.get("item_ref") == "tool:core/snapshot-create"]
-    print(tool[0]["thread_id"] if tool else "")
+    for row in rows:
+        if row.get("item_ref") == "tool:core/snapshot-create":
+            print(row["thread_id"])
 except Exception:
-    print("")
+    pass
 PY
-)"
+); do
+    answer="$(as_key second threads/result "$(thread_input "$candidate")")"
+    if [[ -n "$snapshot_hash" && "$answer" == "200 "* && "$answer" == *"\"snapshot_hash\":\"$snapshot_hash\""* ]]; then
+        thread="$candidate"
+        second_result="$answer"
+        break
+    fi
+done
 note "second's snapshot thread: ${thread:-none}"
 second_reads="$(reads second "$checkout")"
 [[ "$(cut -d' ' -f1,2 <<<"$second_reads")" == "$(cut -d' ' -f1,2 <<<"$operator_reads")" \
@@ -253,13 +264,9 @@ second_reads="$(reads second "$checkout")"
     && pass "1. second pulls the checkout's status and revisions as the operator does: ${second_reads:0:300}" \
     || fail_check "1. second's reads '${second_reads:0:400}' differ from the operator's '${operator_reads:0:400}'"
 if [[ -n "$thread" ]]; then
-    second_result="$(as_key second threads/result "$(thread_input "$thread")")"
-    expect_prefix "1. second pulls its snapshot thread's result" "200 " "$second_result"
-    [[ -n "$snapshot_hash" && "$second_result" == *"$snapshot_hash"* ]] \
-        && pass "1. the result names the pushed snapshot" \
-        || fail_check "1. the result does not name snapshot '${snapshot_hash}': ${second_result:0:600}"
+    pass "1. second pulls its snapshot thread's result, which names the pushed snapshot: ${second_result:0:300}"
 else
-    fail_check "1. second's list names no snapshot-create thread: ${second_list:0:600}"
+    fail_check "1. no snapshot-create thread in second's list answers second's snapshot: ${second_list:0:600}"
 fi
 
 # 2. Another identity, on every step.
