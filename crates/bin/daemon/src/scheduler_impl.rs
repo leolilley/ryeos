@@ -188,16 +188,22 @@ impl AppSchedulerContext {
                 let state = self.0.as_ref().clone();
                 let principal = spec.execution.principal_id().to_owned();
                 // The path was admitted when the schedule was registered. It is
-                // judged again now against the registering key's authority, so a
-                // stored path never outlives the right to use it. The key is the
-                // operator only if it is the node's configured local operator.
-                let operator = ryeos_node_runtime::operator_identity::OperatorPublicIdentity::load(
-                    &state.config.app_root,
-                )
-                .map(|operator| operator.is_key(principal.as_str()))
-                .unwrap_or(false);
+                // judged again now against the registering key's live grant, so
+                // a stored path never outlives the right to use it: only a grant
+                // that still holds the schedule's capabilities at scope any
+                // reaches beyond the key's own registered checkouts.
+                let every_owner =
+                    ryeos_app::scheduled_execution_authority::live_grant_reaches_every_owner(
+                        &ryeos_app::scheduled_execution_authority::ScheduleAuthorityParts::from_state(
+                            &state,
+                        ),
+                        &spec.execution,
+                    );
                 ryeos_app::live_project_path::admit_live_project_path(
-                    &state, &principal, operator, &root,
+                    &state,
+                    &principal,
+                    every_owner,
+                    &root,
                 )
                 .map_err(|refusal| {
                     anyhow::anyhow!("scheduled_live_project_not_admitted: {refusal}")
@@ -501,7 +507,6 @@ impl SchedulerContext for AppSchedulerContext {
                     ryeos_api::routes::response_modes::execute_mode::authorize_terminal_publication(
                         &execution.policy,
                         context.current_head_destination.as_ref(),
-                        execution.principal_id(),
                         &handler_context.scopes,
                         handler_context.caller_grant.as_ref(),
                         context.snapshot_hash.as_deref(),

@@ -14,7 +14,7 @@ pub(super) fn import(
     context: HandlerContext,
     request: RetainedBindingImportRequest,
 ) -> anyhow::Result<ImportResponse> {
-    let operator = crate::operator_authority::require_local_configured_operator(&state, &context)?;
+    let operator = super::require_every_owner(&context)?;
     validate_request(&request)?;
     let policy = state
         .node_policy
