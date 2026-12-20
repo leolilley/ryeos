@@ -42,3 +42,21 @@ fn a_malformed_sealed_block_is_an_error_not_a_default() {
         assert!(SealedThreadActs::from_runtime_launch(&capsule).is_err());
     }
 }
+
+#[test]
+fn an_act_not_taken_is_a_typed_409_with_its_mode() {
+    let refused = ThreadActNotSupported {
+        act: "interrupt".to_string(),
+        thread_id: "T-1".to_string(),
+        mode: "not_sealed",
+    };
+    match refused.into_handler_error() {
+        crate::handler_error::HandlerError::Structured { code, status, body } => {
+            assert_eq!(code, "thread_act_not_supported");
+            assert_eq!(status, 409);
+            assert_eq!(body["mode"], "not_sealed");
+            assert_eq!(body["act"], "interrupt");
+        }
+        other => panic!("expected a structured refusal, got {other:?}"),
+    }
+}
