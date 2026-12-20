@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T14:53:56Z:8e752e4af38a92d3f602cafaf4a223c1380a267d946c4e32670ca1fb95519089:ed25519.2TGMdtRv1zgbHHPNiTHeArvSjfP/6iEcn2G5g6J81b+v8Dr++DN4uLKuRJrusqcC+vMWJOccscWR0M4Cf0YpAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T16:30:20Z:f7c3728ac039483d2bff34dc88b92cb2c93b569ef36325bdb5ef00c7439dd2a9:ed25519.lMBZxEpTdRGjHBif44uvqAOxpSVMdNrG1PUrcwBDbxnnnFmDg/BcHqRFT0b4ORwk6m9SpjmfwrMILUIGX1S8Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -17,7 +17,7 @@
 #   1. the record pinned: `second` pushes the checkout into the node
 #      (the snapshot-create tool `ryeos snapshot create` runs, executed
 #      without the operator vault) and pulls it back (project/status,
-#      revisions/list and the snapshot thread's result closure), answering as
+#      revisions/list and the snapshot thread's result), answering as
 #      the operator does;
 #   2. `other` is refused every step on the operator's checkout and on the
 #      snapshot thread, byte-identical to the same call on an unregistered
@@ -155,7 +155,7 @@ fi
 # snapshot tool itself is a node-wide item, held at scope any; what it writes
 # is judged by the live-write entry at scope own.
 launch="ryeos.execute.tool.core/snapshot-create"
-own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.project/status@own,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own,ryeos.execute.service.objects/closure/get@own"
+own="ryeos.write.project.live@own,ryeos.read.project.live@own,ryeos.execute.service.project/status@own,ryeos.execute.service.revisions/list@own,ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
 member_role "$launch,$own"
 # A claimed token writes its --scopes as direct entries at scope any beside
 # the role, so only the node-wide launch is named there; every project entry
@@ -184,10 +184,7 @@ snapshot() {
 }
 path_input() { json_of project_path "$1"; }
 rev_input() { json_of project_path "$1" item_ref "tool:project-owner/none"; }
-# closure_input THREAD HASH: the closure of HASH read under THREAD's result.
-closure_input() {
-    python3 -I -c 'import json,sys; print(json.dumps({"root": {"kind": "thread_result", "thread_id": sys.argv[1]}, "roots": [sys.argv[2]], "allow_incomplete": True}))' "$1" "$2"
-}
+thread_input() { json_of thread_id "$1"; }
 # reads NAME PATH: NAME's project reads on PATH, one line each.
 reads() {
     printf 'status %s\n' "$(as_key "$1" project/status "$(path_input "$2")")"
@@ -219,44 +216,50 @@ else
     note "FAIL pinning the operator's record with the second key: $(tail -c 600 "$work/pin.err")"
     exit 1
 fi
+# A change in the checkout, so second's push writes a new snapshot rather
+# than answering that the head already holds the tree.
+printf 'pushed by the second key\n' >"$checkout/second.txt"
 snap="$(snapshot second "$checkout")"
 expect_prefix "1. second pushes the operator's checkout (snapshot create)" "200 " "$snap"
+snapshot_hash="$(python3 -I - "$work/second.snap.json" <<'PY'
+import json, sys
+try:
+    result = json.load(open(sys.argv[1])).get("result", {})
+    print(result.get("snapshot_hash", "") if result.get("created") else "")
+except Exception:
+    print("")
+PY
+)"
+[[ -n "$snapshot_hash" ]] \
+    && pass "1. second's push created snapshot $snapshot_hash" \
+    || fail_check "1. second's push created no snapshot: ${snap:0:600}"
 # A waited launch answers with the result only: the snapshot thread is the
-# newest in second's own list.
+# newest snapshot-create thread in second's own list.
 second_list="$(as_key second threads/list '{}')"
 thread="$(python3 -I - "${second_list#* }" <<'PY'
 import json, sys
 try:
     rows = json.loads(sys.argv[1]).get("rows", [])
-    print(rows[0]["thread_id"] if rows else "")
+    tool = [row for row in rows if row.get("item_ref") == "tool:core/snapshot-create"]
+    print(tool[0]["thread_id"] if tool else "")
 except Exception:
     print("")
 PY
 )"
-snapshot_hash="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result", {}).get("snapshot_hash", ""))' "$work/second.snap.json" 2>/dev/null || true)"
-# The thread result root anchors at the thread's own result snapshot and its
-# admitted launch capsule, so the pull names whichever the thread record holds.
-thread_get="$(as_key second threads/get "$(json_of thread_id "${thread:-none}")")"
-anchor="$(python3 -I - "${thread_get#* }" <<'PY2'
-import json, sys
-try:
-    t = json.loads(sys.argv[1]).get("thread", {})
-    print(t.get("result_project_snapshot_hash") or t.get("admitted_launch_capsule_hash") or "")
-except Exception:
-    print("")
-PY2
-)"
-note "second's snapshot thread: ${thread:-none}; snapshot: ${snapshot_hash:-none}; closure anchor: ${anchor:-none}"
+note "second's snapshot thread: ${thread:-none}"
 second_reads="$(reads second "$checkout")"
 [[ "$(cut -d' ' -f1,2 <<<"$second_reads")" == "$(cut -d' ' -f1,2 <<<"$operator_reads")" \
     && "$second_reads" != *" 403 "* && "$second_reads" != *" 404 "* ]] \
     && pass "1. second pulls the checkout's status and revisions as the operator does: ${second_reads:0:300}" \
     || fail_check "1. second's reads '${second_reads:0:400}' differ from the operator's '${operator_reads:0:400}'"
-if [[ -n "$thread" && -n "$anchor" ]]; then
-    expect_prefix "1. second pulls its snapshot thread's result closure" "200 " \
-        "$(as_key second objects/closure/get "$(closure_input "$thread" "$anchor")")"
+if [[ -n "$thread" ]]; then
+    second_result="$(as_key second threads/result "$(thread_input "$thread")")"
+    expect_prefix "1. second pulls its snapshot thread's result" "200 " "$second_result"
+    [[ -n "$snapshot_hash" && "$second_result" == *"$snapshot_hash"* ]] \
+        && pass "1. the result names the pushed snapshot" \
+        || fail_check "1. the result does not name snapshot '${snapshot_hash}': ${second_result:0:600}"
 else
-    fail_check "1. no snapshot thread or closure anchor: ${second_list:0:200} ${thread_get:0:300}"
+    fail_check "1. second's list names no snapshot-create thread: ${second_list:0:600}"
 fi
 
 # 2. Another identity, on every step.
@@ -276,11 +279,11 @@ expect_same "2. other's reads of the operator's checkout answer as on an unregis
     "$other_reads" "$(reads other "$unregistered")"
 absent_thread="T-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 if [[ -n "$thread" ]]; then
-    on_thread="$(as_key other objects/closure/get "$(closure_input "$thread" "$anchor")")"
-    on_absent="$(as_key other objects/closure/get "$(closure_input "$absent_thread" "$anchor")")"
+    on_thread="$(as_key other threads/result "$(thread_input "$thread")")"
+    on_absent="$(as_key other threads/result "$(thread_input "$absent_thread")")"
     case "$on_thread" in
-        200\ *) fail_check "2. other reads second's snapshot thread closure: ${on_thread:0:300}" ;;
-        *) pass "2. other is refused second's snapshot thread closure: ${on_thread:0:200}" ;;
+        200\ *) fail_check "2. other reads second's snapshot thread result: ${on_thread:0:300}" ;;
+        *) pass "2. other is refused second's snapshot thread result: ${on_thread:0:200}" ;;
     esac
     expect_same "2. other on the snapshot thread answers as on a thread that does not exist" \
         "$(sed "s#$thread#<thread>#g" <<<"$on_thread")" "$(sed "s#$absent_thread#<thread>#g" <<<"$on_absent")"
