@@ -252,27 +252,34 @@ impl RuntimeProjectSnapshotService {
     }
 }
 
-/// Configured-local-operator status using the node's existing state owner.
+/// A checkout's snapshot status, using the node's existing state owner. The
+/// service gate has judged the caller at the owner of the project the path
+/// names, so a key of that owner, or one whose scope reaches it, is admitted.
 ///
 /// The Both-mode service supplies live AppState or its normal
 /// read_only_existing standalone equivalent. Never recreate configuration,
 /// private identities, policy, or projection state in a terminal Tool merely
 /// to make offline status work. Runtime callers continue through execute()
 /// and its sealed project plus manifest-backed callback authority.
-pub fn local_operator_status(
+pub fn checkout_status(
     state: &AppState,
     caller: &crate::handler_context::HandlerContext,
     project_path: &Path,
     include_unchanged: bool,
     time_budget_ms: u64,
 ) -> Result<Value> {
-    crate::operator_authority::require_local_configured_operator(state, caller)
-        .context("snapshot status requires the configured local operator")?;
+    caller
+        .require_verified()
+        .map_err(|error| anyhow!(error))
+        .context("snapshot status requires a verified caller")?;
     // Authenticate before canonicalization or any other path observation.
     if !project_path.is_absolute() {
         bail!("snapshot status project_path must be an absolute path");
     }
-    let project_path = canonical_project_path(project_path)?;
+    // The path names a live directory on the host, so it is admitted like any
+    // other live project path.
+    let project_path =
+        crate::live_project_path::admit_handler_live_path(state, caller, project_path)?.canonical;
     let canonical = project_path
         .to_str()
         .ok_or_else(|| anyhow!("canonical project_path is not valid UTF-8"))?;

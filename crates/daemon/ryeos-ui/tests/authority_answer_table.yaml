@@ -1312,13 +1312,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -1335,6 +1335,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: bundle/stage-clear
   gap: none
@@ -3801,13 +3802,13 @@ rows:
     project_path: /answer-table/project
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:live_project_not_registered_to_caller
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3824,6 +3825,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets; no family row names this service yet'
   changes_with: unassigned
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`live project_path cannot be resolved`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: launch/cancel
   gap: none
@@ -4233,13 +4235,13 @@ rows:
     roots: []
   today:
     g01_full: stopped:object_closure_roots_required
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:object_not_in_scope
+    g04_other: stopped:object_closure_roots_required
     g05_second_key: stopped:object_closure_roots_required
-    g06_remote_principal: refuse:object_not_in_scope
-    g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g06_remote_principal: stopped:object_closure_roots_required
+    g07_remote_node: stopped:object_closure_roots_required
+    g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4256,6 +4258,7 @@ rows:
   differs: true
   why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`object_closure_roots_required`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/closure/get
   gap: none
@@ -4266,13 +4269,13 @@ rows:
     roots: []
   today:
     g01_full: stopped:object_closure_roots_required
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:object_closure_roots_required
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:object_not_in_scope
+    g04_other: stopped:object_closure_roots_required
     g05_second_key: stopped:object_closure_roots_required
-    g06_remote_principal: refuse:object_not_in_scope
-    g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g06_remote_principal: stopped:object_closure_roots_required
+    g07_remote_node: stopped:object_closure_roots_required
+    g08_class: stopped:object_closure_roots_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4289,6 +4292,7 @@ rows:
   differs: true
   why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`object_closure_roots_required`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/get
   gap: none
@@ -4298,13 +4302,13 @@ rows:
       thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: stopped:objects_get_request_empty
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: stopped:objects_get_request_empty
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:object_not_in_scope
+    g04_other: stopped:objects_get_request_empty
     g05_second_key: stopped:objects_get_request_empty
-    g06_remote_principal: refuse:object_not_in_scope
-    g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g06_remote_principal: stopped:objects_get_request_empty
+    g07_remote_node: stopped:objects_get_request_empty
+    g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4321,18 +4325,19 @@ rows:
   differs: true
   why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`objects_get_request_empty`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/get-any
   gap: none
   today:
     g01_full: stopped:objects_get_request_empty
-    g02_exact: refuse:operator_required
+    g02_exact: stopped:objects_get_request_empty
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_required
-    g05_second_key: refuse:operator_required
-    g06_remote_principal: refuse:operator_required
-    g07_remote_node: refuse:operator_required
-    g08_class: refuse:operator_required
+    g04_other: stopped:objects_get_request_empty
+    g05_second_key: stopped:objects_get_request_empty
+    g06_remote_principal: stopped:objects_get_request_empty
+    g07_remote_node: stopped:objects_get_request_empty
+    g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4346,9 +4351,10 @@ rows:
     g08_class: stopped:objects_get_request_empty
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
+  differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`objects_get_request_empty`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/has
   gap: none
@@ -4360,13 +4366,13 @@ rows:
       thread_id: T-00000000-0000-4000-8000-0000000000a1
   today:
     g01_full: admit
-    g02_exact: refuse:object_not_in_scope
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:object_not_in_scope
+    g04_other: admit
     g05_second_key: admit
-    g06_remote_principal: refuse:object_not_in_scope
-    g07_remote_node: refuse:object_not_in_scope
-    g08_class: refuse:object_not_in_scope
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4427,13 +4433,13 @@ rows:
     total_size: 1
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4450,6 +4456,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`durable CAS upload lock is absent`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: offline-operations/facts
   gap: none
@@ -4573,13 +4580,13 @@ rows:
     snapshot_hash: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4596,6 +4603,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: project/owner
   gap: none
@@ -4629,13 +4637,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4652,18 +4660,19 @@ rows:
   differs: true
   why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`snapshot status project_path must be an absolute path`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: project/status
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -4680,6 +4689,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: projection/rebuild
   gap: none
@@ -5798,13 +5808,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5821,6 +5831,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-12a
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: remote/reconcile-project-head
   gap: none
@@ -6141,13 +6152,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6164,18 +6175,19 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: revisions/list
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6192,6 +6204,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: scheduler/deregister
   gap: none
@@ -7143,13 +7156,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:live_project_not_registered_to_caller
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: refuse:live_project_not_registered_to_caller
-    g06_remote_principal: refuse:live_project_not_registered_to_caller
-    g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -7166,6 +7179,7 @@ rows:
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
+  not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: trace/branch
   gap: none

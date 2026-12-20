@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T12:31:19Z:e55660b14e9ac8fa9f001211642dbcda930b757fc673cf59835dcffe35e5990b:ed25519.xlkiEG0oqwERrSNJPrWDJDuzrZBfCo+DV2JV8eQowDj1XlwBjobWUABj9hzfNC0R6VKvngniTRNr3Y4H7EuIBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T01:31:57Z:cc5213890d95fdf0e51b150a3e9ff3d250917c0a0f9eb96d2f62881c5102f5bc:ed25519.+3rKubofTwXfFj6cMrS3DBkXxgvYYKx5Wb1PeWFDbz2gBS3vWB4UbBvhaqfV+7UBWbFjFQwEmVSoTM2rvYDhCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "engine/kinds/worker_execution"
 inventory_policy:
   admission:
@@ -24,6 +24,9 @@ execution:
     supports_interrupt: false
     supports_continuation: true
     supports_operator_followup: false
+    # The acts a thread takes are the ones its item signed and its launch
+    # sealed (`config.thread_acts`), read per thread.
+    acts_from_item: true
   hooks:
     authored_path: [hooks]
     plan_derived: effective_hook_plan

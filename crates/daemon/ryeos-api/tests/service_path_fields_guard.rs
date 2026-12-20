@@ -463,9 +463,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "project/snapshot-status",
         "project_path",
-        Class::OperatorOnly,
+        Class::Admitted,
         "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
-        "require_local_configured_operator(",
+        "admit_handler_live_path(",
     ),
     (
         "project/status",

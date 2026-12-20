@@ -177,8 +177,8 @@ impl ReferenceRoots for InPlaceRoots {
 mod tests {
     use super::*;
     use crate::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportRoot, InPlaceRootPolicy,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportRoot,
+        InPlaceRootPolicy, ManagedExternalContentPolicy,
     };
 
     fn policy_with(
@@ -209,6 +209,12 @@ mod tests {
                 max_total_bytes: 1024,
                 store_budget_bytes: 2048,
                 minimum_free_bytes: 1024,
+            },
+            content_tier: ContentTierLimits {
+                max_entries: 8,
+                max_file_bytes: 1024,
+                max_total_bytes: 1024,
+                max_manifest_bytes: 4096,
             },
             managed_activation: ManagedExternalContentPolicy {
                 enabled: false,
