@@ -698,6 +698,10 @@ config:
     max_uncontacted_attempts: 1
   candidate_disposition: retained_for_review
   workload_client_delegation_caps: []
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   duration_seconds: 360
 requires:
