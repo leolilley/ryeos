@@ -390,3 +390,7 @@ pub(crate) fn issuance_terms(
 pub(crate) fn expiry_text(expiry: GrantExpiry) -> String {
     expiry.to_grant_text()
 }
+
+#[cfg(test)]
+#[path = "grant_terms_tests.rs"]
+mod tests;
