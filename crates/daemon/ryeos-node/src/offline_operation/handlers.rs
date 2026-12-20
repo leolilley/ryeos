@@ -2950,6 +2950,11 @@ limits:
   max_total_bytes: 2147483648
   store_budget_bytes: 4294967296
   minimum_free_bytes: 2147483648
+content_tier:
+  max_entries: 10000
+  max_file_bytes: 33554432
+  max_total_bytes: 268435456
+  max_manifest_bytes: 1048576
 managed_activation:
   enabled: false
 "#,
