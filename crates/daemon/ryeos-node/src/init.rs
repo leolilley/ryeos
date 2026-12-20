@@ -1075,8 +1075,8 @@ fn run_init_under_lock_on_storage(
             detail,
         })
     };
-    // What the node recorded before this init changed anything: a policy
-    // generation replacement outdates the record before the new one is sealed.
+    // What the node recorded before this init changed anything: step 7 removes
+    // the completion on every init, so the record can only be read here.
     // A record that fails its integrity check is an error here, never "no
     // limits": sealing nothing would drop every limit offline requests are
     // judged by.
@@ -2044,7 +2044,8 @@ fn run_init_under_lock_on_storage(
             .as_ref()
             .and_then(|profile| profile.offline_limits),
         previous_offline_limits,
-    ); // A profile's limits replace differing sealed ones only by this explicit
+    );
+    // A profile's limits replace differing sealed ones only by this explicit
     // choice, and the report names each old and new value.
     let offline_limits_replacement = match (previous_offline_limits, init_limits) {
         (Some(previous), Some(new)) if previous != new => {
@@ -2846,15 +2847,9 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
     }))
 }
 
-/// The offline limits the node's init completion records, read from a
-/// document whose integrity is proven and whose live-state match is not
-/// asked. A node whose policy, bundles or capacity have drifted from the
-/// record still has limits: the operations that repair that drift are offline
-/// requests judged by them. `None` is a node that has no completion or whose
-/// completion records none.
 /// The limits a new completion carries: the chosen profile's, else what the
-/// node recorded before this init changed anything (never a second read, which
-/// a policy generation replacement has already outdated).
+/// node recorded before this init changed anything (step 7 removes the
+/// completion on every init, so a later read finds nothing).
 fn chosen_offline_limits(
     profile: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
     previous: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
@@ -2862,6 +2857,12 @@ fn chosen_offline_limits(
     profile.or(previous)
 }
 
+/// The offline limits the node's init completion records, read from a
+/// document whose integrity is proven and whose live-state match is not
+/// asked. A node whose policy, bundles or capacity have drifted from the
+/// record still has limits: the operations that repair that drift are offline
+/// requests judged by them. `None` is a node that has no completion or whose
+/// completion records none.
 pub fn sealed_offline_limits(
     app_root: &Path,
 ) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
@@ -7891,6 +7892,65 @@ mod tests {
             chosen_offline_limits(Some(profile), Some(recorded)),
             Some(profile)
         );
+    }
+
+    #[test]
+    fn an_init_naming_a_profile_without_limits_keeps_the_limits_the_node_recorded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let mut opts = make_opts(&state, &tmp.path().join("home"));
+        run_init(&opts).expect("initial generation");
+        let node_key = load_node_signing_key(&state).unwrap();
+        let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 3,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 600,
+        };
+        seal_current_init_completion_with_limits(
+            &state,
+            None,
+            crate::apply_authority::DocumentSigner::Node(&node_key),
+            None,
+            Some(changed),
+        )
+        .unwrap();
+
+        // The same profile, authored without its limits section.
+        let source = tmp.path().join("source");
+        fs::create_dir_all(&source).unwrap();
+        copy_dir_recursive(&workspace_root().join("bundles/core"), &source.join("core")).unwrap();
+        copy_source_seed(&source);
+        let profiles = source.join(".ryeos/node/init/profiles");
+        let raw = fs::read_to_string(profiles.join("standard.yaml")).unwrap();
+        let body = lillux::signature::strip_signature_lines(&raw);
+        let without: String = body
+            .lines()
+            .scan(false, |inside, line| {
+                if line.starts_with("offline_limits:") {
+                    *inside = true;
+                    return Some(None);
+                }
+                if *inside && line.starts_with(' ') {
+                    return Some(None);
+                }
+                *inside = false;
+                Some(Some(format!("{line}\n")))
+            })
+            .flatten()
+            .collect();
+        assert!(!without.contains("offline_limits"), "{without}");
+        fs::write(
+            profiles.join("standard.yaml"),
+            lillux::signature::sign_content(&without, &development_signing_key(), "#", None),
+        )
+        .unwrap();
+
+        opts.source_dir = source;
+        opts.substrate_identity = None;
+        opts.replace_node_policy_generation = true;
+        let again = run_init(&opts).expect("a profile that declares no limits");
+        assert_eq!(again.offline_limits_replacement, None);
+        assert_eq!(sealed_offline_limits(&state).unwrap(), Some(changed));
     }
 
     #[test]
