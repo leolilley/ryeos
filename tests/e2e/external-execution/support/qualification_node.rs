@@ -351,8 +351,8 @@ fn install_bundle_engine(
     publisher: Option<&ryeos_engine::trust::TrustedSigner>,
 ) {
     use ryeos_node_runtime::node_policy::sections::external_content::{
-        ExternalContentImportLimits, ExternalContentImportPolicyRecord, ExternalContentImportRoot,
-        ManagedExternalContentPolicy,
+        ContentTierLimits, ExternalContentImportLimits, ExternalContentImportPolicyRecord,
+        ExternalContentImportRoot, ManagedExternalContentPolicy,
     };
 
     let mut roots = BTreeMap::new();
@@ -391,6 +391,12 @@ fn install_bundle_engine(
             max_total_bytes: 1024 * 1024 * 1024,
             store_budget_bytes: 2 * 1024 * 1024 * 1024,
             minimum_free_bytes: 64 * 1024 * 1024,
+        },
+        content_tier: ContentTierLimits {
+            max_entries: 16,
+            max_file_bytes: 512 * 1024 * 1024,
+            max_total_bytes: 1024 * 1024 * 1024,
+            max_manifest_bytes: 1024 * 1024,
         },
         managed_activation,
     };

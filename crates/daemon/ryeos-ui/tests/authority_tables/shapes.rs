@@ -120,7 +120,7 @@ pub fn local_grant(
     expiry: GrantExpiry,
 ) {
     let content = ryeos_node_runtime::identity::GrantContent::for_tests("answer-table", scopes);
-    write_local_grant(state, key, &content, expiry);
+    write_grant(state, key, &content, expiry);
 }
 
 /// The operator's full grant, held by the identity that owns the operator
@@ -137,7 +137,7 @@ pub fn operator_grant(state: &AppState, key: &Ed25519SigningKey) {
         "answer-table",
         &["*".to_owned()],
     );
-    write_local_grant(state, key, &content, GrantExpiry::None);
+    write_grant(state, key, &content, GrantExpiry::None);
 }
 
 /// A grant held by the identity `key` acts for, giving each of `caps`
@@ -183,10 +183,11 @@ pub fn scoped_grant_until(
             .collect(),
         conditions: Vec::new(),
     };
-    write_local_grant(state, key, &content, expiry);
+    write_grant(state, key, &content, expiry);
 }
 
-fn write_local_grant(
+/// Write `content` as a local-client grant of `key`, signed by the node.
+pub fn write_grant(
     state: &AppState,
     key: &Ed25519SigningKey,
     content: &ryeos_node_runtime::identity::GrantContent,

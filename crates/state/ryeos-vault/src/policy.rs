@@ -57,6 +57,15 @@ pub fn is_internal_vault_key(key: &str) -> bool {
     is_internal_runtime_vault_key(key) || key.starts_with(INTERNAL_PLACEMENT_VAULT_PREFIX)
 }
 
+/// A sealed store that holds a name the policy refuses. The caller of a
+/// dispatch is told the typed refusal with a fixed text; the key and the store
+/// path stay in this error's context, which the dispatch layer writes to the node log.
+fn refused_store(detail: String) -> anyhow::Error {
+    ryeos_engine::caller_refusal::VAULT_STORE_REFUSED
+        .into_error()
+        .context(detail)
+}
+
 pub fn validate_decrypted_keys(map: &HashMap<String, String>, store_path: &Path) -> Result<()> {
     if map.len() > MAX_VAULT_ENTRIES {
         bail!(
@@ -78,17 +87,17 @@ pub fn validate_decrypted_keys(map: &HashMap<String, String>, store_path: &Path)
             );
         }
         if !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            bail!(
+            return Err(refused_store(format!(
                 "vault: invalid key `{key}` in sealed store {} (must match [A-Za-z0-9_]+)",
                 store_path.display()
-            );
+            )));
         }
         if is_blocked_name(key) {
-            bail!(
+            return Err(refused_store(format!(
                 "vault: key `{key}` in sealed store {} is on the OS-protected \
                  blocked list and would shadow inherited environment",
                 store_path.display()
-            );
+            )));
         }
         validate_secret_value(value)?;
         plaintext_content_bytes = plaintext_content_bytes

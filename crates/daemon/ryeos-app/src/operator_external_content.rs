@@ -23,11 +23,11 @@ use ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosure
 /// the service required at scope any. A browser seat never does: the
 /// capability names it was minted with carry no owner scope. The answer is
 /// the calling key's bare fingerprint, the form upload stages are owned by.
-pub(crate) fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
+pub fn require_every_owner(context: &HandlerContext) -> anyhow::Result<String> {
     context
         .require_verified()
         .map_err(|error| anyhow::anyhow!(error))?;
-    if context.has_seat_reader() || !context.gate_reaches_every_owner() {
+    if !context.reaches_every_owner() {
         return Err(crate::handler_error::typed_refusal(
             "scope_any_required",
             403,

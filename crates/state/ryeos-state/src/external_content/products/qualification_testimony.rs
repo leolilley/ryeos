@@ -406,7 +406,9 @@ impl RemoteQualificationTestimonyBody {
         }
         if attestation_hash(&self.qualification_attestation)? != self.qualification_attestation_hash
         {
-            bail!("remote qualification attestation hash differs from the embedded attestation");
+            return Err(
+                crate::caller_refusal::QUALIFICATION_ATTESTATION_HASH_MISMATCH.into_error(),
+            );
         }
         RemoteQualificationEvidence::decode(self.lane, &self.qualification_attestation)?;
         bounded(

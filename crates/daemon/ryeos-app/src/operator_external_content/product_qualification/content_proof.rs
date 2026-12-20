@@ -97,7 +97,9 @@ pub(crate) fn load_current_qualified_content(
                 limits,
                 guard,
             )?
-            .context("content qualification is not published at the exact coordinate")
+            .ok_or_else(|| {
+                ryeos_state::caller_refusal::CONTENT_QUALIFICATION_NOT_PUBLISHED.into_error()
+            })
         })
     };
     let published = lookup(&authority)?;

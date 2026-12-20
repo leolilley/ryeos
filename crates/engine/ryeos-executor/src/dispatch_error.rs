@@ -600,6 +600,10 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.http_status(),
             _ => {}
         }
+        if let Some(refusal) = caller_refusal(self) {
+            return StatusCode::from_u16(refusal.class.status())
+                .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        }
         if source_owner_trust_refusal(self).is_some() || signer_standing_refusal(self).is_some() {
             return StatusCode::FORBIDDEN;
         }
@@ -718,6 +722,9 @@ impl DispatchError {
             Self::PreBirthAdmissionRefused(error) => return error.code(),
             _ => {}
         }
+        if let Some(refusal) = caller_refusal(self) {
+            return refusal.code;
+        }
         if native_headroom_refusal(self).is_some() {
             return ryeos_app::native_headroom::NativeHeadroomInsufficient::CODE;
         }
@@ -828,6 +835,19 @@ impl DispatchError {
             Self::LaunchPreparationFailed { classification, .. } => classification == "unavailable",
             _ => false,
         }
+    }
+}
+
+/// A declared caller refusal raised below the dispatch layer travels as an
+/// internal error's cause; it answers its own code and fixed text.
+pub(crate) fn caller_refusal(
+    error: &DispatchError,
+) -> Option<&ryeos_engine::caller_refusal::CallerRefusal> {
+    match error {
+        DispatchError::Internal(error) => {
+            ryeos_engine::caller_refusal::CallerRefusal::in_chain(error)
+        }
+        _ => None,
     }
 }
 

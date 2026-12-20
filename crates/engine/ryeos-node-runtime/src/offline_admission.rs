@@ -184,3 +184,174 @@ fn no_role_offline(name: &str) -> crate::role_gate::RoleRefusal {
         name: name.to_owned(),
     })
 }
+
+/// The roles of the stopped node read the one way the live engine reads
+/// them ([`ryeos_engine::role_source::read_role_in`]): over the node-config
+/// root and the registered bundles, built once for one request. A role that
+/// cannot be read holds nothing, and the first refusal is kept so the answer
+/// can name it.
+struct OfflineRoles {
+    kinds: Option<ryeos_engine::kind_registry::KindRegistry>,
+    roots: Option<ryeos_engine::item_resolution::ResolutionRoots>,
+    trust: TrustStore,
+    node_fingerprint: String,
+    unreadable: Option<String>,
+    refusal: std::cell::RefCell<Option<String>>,
+}
+
+type RoleSources = (
+    ryeos_engine::kind_registry::KindRegistry,
+    ryeos_engine::item_resolution::ResolutionRoots,
+);
+
+impl OfflineRoles {
+    fn load(app_root: &Path, node_fingerprint: &str, trust: TrustStore) -> Self {
+        let (kinds, roots, unreadable) = match Self::build(app_root, &trust) {
+            Ok((kinds, roots)) => (Some(kinds), Some(roots), None),
+            Err(cause) => (None, None, Some(cause)),
+        };
+        Self {
+            kinds,
+            roots,
+            trust,
+            node_fingerprint: node_fingerprint.to_owned(),
+            unreadable,
+            refusal: std::cell::RefCell::new(None),
+        }
+    }
+
+    fn build(app_root: &Path, trust: &TrustStore) -> Result<RoleSources, String> {
+        use ryeos_engine::contracts::{LogicalProject, LogicalProjectAbsence};
+        let records = crate::bundle_bootstrap::BundleBootstrapLoader {
+            app_root,
+            trust_store: trust,
+        }
+        .load_registrations()
+        .map_err(|error| format!("read the bundle registrations: {error:#}"))?;
+        let generation = crate::engine_init::VerifiedBundleGeneration::capture(records, trust)
+            .map_err(|error| format!("the registered bundles: {error:#}"))?;
+        let schema_roots: Vec<_> = generation
+            .records()
+            .iter()
+            .filter(|record| record.lane.is_none())
+            .map(|record| {
+                record
+                    .path
+                    .join(ryeos_engine::AI_DIR)
+                    .join(ryeos_engine::KIND_SCHEMAS_DIR)
+            })
+            .filter(|dir| dir.is_dir())
+            .collect();
+        let kinds = ryeos_engine::kind_registry::KindRegistry::load_base(&schema_roots, trust)
+            .map_err(|error| format!("load the bundles' kind schemas: {error}"))?;
+        let roots = ryeos_engine::item_resolution::ResolutionRoots::from_registered(
+            None,
+            &generation.registered_roots(),
+            LogicalProject::Absent(LogicalProjectAbsence::Projectless),
+        );
+        let roots = ryeos_engine::engine::launch_config_roots_for(Some(app_root), &roots)
+            .map_err(|error| error.to_string())?;
+        Ok((kinds, roots))
+    }
+
+    fn read(&self, name: &str) -> Result<Role, String> {
+        let hold_nothing = |code: &str, cause: String| {
+            self.refusal
+                .borrow_mut()
+                .get_or_insert_with(|| format!("{code}: {cause}"));
+            Ok(Role::holding_nothing(name))
+        };
+        let (Some(kinds), Some(roots)) = (&self.kinds, &self.roots) else {
+            return hold_nothing(
+                "roles_unreadable",
+                self.unreadable.clone().unwrap_or_default(),
+            );
+        };
+        match ryeos_engine::role_source::read_role_in(
+            kinds,
+            roots,
+            &self.trust,
+            name,
+            &self.node_fingerprint,
+        ) {
+            Ok(source) => match Role::parse(name, &source.body) {
+                Ok(role) => Ok(role),
+                Err(error) => hold_nothing("role_unreadable", error.to_string()),
+            },
+            Err(refusal) => hold_nothing(refusal.code(), refusal.to_string()),
+        }
+    }
+}
+
+/// The conditions a grant passing each of `names` on at scope any through
+/// the key `issuer_key` carries, once the issuer's identity is proved to
+/// hold each of them now with leave to pass it on: the live rule, over the
+/// issuer's grants and roles read as the live engine reads them. A role that
+/// cannot be read holds nothing, and the refusal says why
+/// (`issuer_not_holding`, naming the role refusal).
+pub fn offline_pass_on_conditions(
+    app_root: &Path,
+    authorized_keys_dir: &Path,
+    node: &NodeIdentity,
+    now: u64,
+    issuer_key: &str,
+    names: &[String],
+) -> Result<Vec<crate::condition::Condition>, OfflineRefusal> {
+    use crate::issuer_chain::{Holding, conditions_passed_on, issuer_holds, live_holdings};
+    use ryeos_runtime::grant_check::Scope;
+
+    let trust = TrustStore::load_node_registry(app_root).map_err(|error| {
+        OfflineRefusal::Unavailable(format!("load the signer registry: {error}"))
+    })?;
+    let issuer = crate::identity::identity_of_key(&trust, issuer_key)
+        .map_err(|error| OfflineRefusal::Unavailable(format!("{error:#}")))?;
+    let roles = OfflineRoles::load(app_root, node.fingerprint(), trust.clone());
+    let mut source = DirectoryIssuerGrants::new(
+        authorized_keys_dir,
+        node,
+        now,
+        |key| issuer_identity(&trust, key),
+        |name| roles.read(name),
+    )
+    .map_err(OfflineRefusal::Unavailable)?;
+    let held = match live_holdings(&issuer, &mut source) {
+        Ok((live, _)) => live,
+        Err(IssuerRefusal::Store(cause)) => return Err(OfflineRefusal::Unavailable(cause)),
+        Err(_) => Vec::new(),
+    };
+    let mut carried = Vec::new();
+    for name in names {
+        for condition in conditions_passed_on(&held, name) {
+            if !carried.contains(&condition) {
+                carried.push(condition);
+            }
+        }
+    }
+    for name in names {
+        let passed = Holding {
+            capability: name.clone(),
+            scope: Scope::Any,
+            resources: None,
+            conditions: carried.clone(),
+            pass_on: true,
+            max_hops: None,
+        };
+        if !issuer_holds(&issuer, &held, &passed) {
+            let mut detail = format!(
+                "{name} cannot be passed on: {issuer} does not hold it now at scope any, \
+                 or may not pass it on"
+            );
+            if let Some(refusal) = roles.refusal.borrow().as_ref() {
+                detail.push_str(&format!(
+                    "; a role could not be read (role_refusal {refusal}): repair the bundles \
+                     with `node.bundle.replace`, or run authorize-client on the live node"
+                ));
+            }
+            return Err(OfflineRefusal::Refused {
+                code: "issuer_not_holding",
+                detail,
+            });
+        }
+    }
+    Ok(carried)
+}
