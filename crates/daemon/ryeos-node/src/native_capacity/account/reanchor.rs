@@ -670,6 +670,9 @@ pub fn reanchor_capacity(request: ReanchorRequest<'_>) -> Result<ReanchorReport>
     };
     // The completion now embeds the re-anchored binding and names the
     // document; until it is resealed boot still honours the previous one.
+    // The reseal carries the recorded offline limits forward, as every other
+    // completion operation's does; a seal path of its own would need its own
+    // survive test.
     crate::init::seal_current_init_completion(app_root, None, signer, None)?;
     append_evidence_once(
         &state,
