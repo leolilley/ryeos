@@ -106,6 +106,8 @@ fn write_operator_grant(state: &ryeos_app::state::AppState, with_role: bool) {
 /// the fixture registers the bundle its engine was built over.
 fn register_core_bundle(state: &ryeos_app::state::AppState) {
     let core = ryeos_engine::test_support::core_bundle_root();
+    let directory = state.config.app_root.join(".ryeos/node/bundles");
+    std::fs::create_dir_all(&directory).unwrap();
     let registration = ryeos_app::bundle_transaction::prepare_signed_bundle_registration(
         &state.config.app_root,
         &state.engine.trust_store,
@@ -113,8 +115,6 @@ fn register_core_bundle(state: &ryeos_app::state::AppState) {
         &state.config.node_signing_key_path,
     )
     .unwrap();
-    let directory = state.config.app_root.join(".ryeos/node/bundles");
-    std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("core.yaml"), registration).unwrap();
 }
 
