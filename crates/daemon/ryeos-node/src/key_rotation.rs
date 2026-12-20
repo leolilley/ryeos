@@ -675,9 +675,12 @@ fn rotated_issuance(
         )
         .map_err(|refusal| match refusal {
             CustodyRefusal::Unknown => anyhow::anyhow!(
-                "rotation_custody_conflict: the custody stated for the new key \
-                     {new_fingerprint} is not one this node knows, or its records for the key \
-                     disagree"
+                "rotation_custody_unknown_value: the custody stated for the new key \
+                 {new_fingerprint} is not one this node knows"
+            ),
+            CustodyRefusal::RecordsDisagree => anyhow::anyhow!(
+                "rotation_custody_conflict: the node's own records for the new key \
+                 {new_fingerprint} disagree about where it is held"
             ),
             CustodyRefusal::Conflict { known, proof } => anyhow::anyhow!(
                 "rotation_custody_conflict: the new key {new_fingerprint} is stated as \

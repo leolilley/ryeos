@@ -247,6 +247,19 @@ pub(crate) fn receiver_custody(
                 "custody names a value this node does not know".to_owned(),
             ));
         }
+        Err(ryeos_node_runtime::condition::CustodyRefusal::RecordsDisagree) => {
+            return Err(HandlerError::Structured {
+                code: "grant_custody_conflict".to_owned(),
+                status: 409,
+                body: serde_json::json!({
+                    "error": format!(
+                        "the node's own records for the receiving key fp:{receiver} disagree \
+                         about where it is held"
+                    ),
+                    "error_code": "grant_custody_conflict",
+                }),
+            });
+        }
         Err(ryeos_node_runtime::condition::CustodyRefusal::Conflict { known, proof }) => {
             return Err(HandlerError::Structured {
                 code: "grant_custody_conflict".to_owned(),
