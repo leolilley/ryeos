@@ -3213,7 +3213,7 @@ jobs:
     # the authority smoke tests); shard 7 runs the other half. Shards 2 to 6
     # split the matrix's cases. Both splits are by measured time
     # (handoff-matrix-shards.py); shard 2 also runs the Claude Code follow
-    # suite. The report job below checks that every case and every test ran
+    # suite and shard 3 the launch thread acts suite. The report job below checks that every case and every test ran
     # exactly once.
     strategy:
       fail-fast: false
