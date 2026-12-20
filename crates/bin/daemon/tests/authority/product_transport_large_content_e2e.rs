@@ -1049,6 +1049,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
             "remote admission attestation issuer mismatch",
             "admission signed by an unpinned key",
         );
+        assert_refused(
+            status,
+            &text,
+            "origin_admission_unverified",
+            "admission signed by an unpinned key: its code",
+        );
     }
 
     // The honest offer opens the stage the remaining refusals address.
@@ -1069,8 +1075,18 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        &format!("large-object chunk is out of order: expected offset 0, got {out_of_order}"),
+        "large-object chunk is out of order",
         "chunk past the staged length",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_out_of_order",
+        "chunk past the staged length: its code",
+    );
+    assert!(
+        !text.contains(&format!("got {out_of_order}")),
+        "the offsets belong in the node log, not the answer: {text}"
     );
 
     // A manifest the stage does not protect is refused.
@@ -1082,6 +1098,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "was not uploaded under this staging capability",
         "manifest the stage does not protect",
+    );
+    assert_refused(
+        status,
+        &text,
+        "publication_root_not_staged",
+        "manifest the stage does not protect: its code",
     );
 
     // Another principal cannot reopen the stage.
@@ -1097,6 +1119,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "durable CAS upload capability belongs to another principal",
         "stage reopened by a different owner",
+    );
+    assert_refused(
+        status,
+        &text,
+        "upload_capability_other_principal",
+        "stage reopened by a different owner: its code",
     );
 
     // Accepting while the large object is still absent is refused.
@@ -1118,8 +1146,14 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
     assert_refused(
         status,
         &text,
-        "chunk 0 of the large object failed its hash",
+        "a chunk of the large object failed its hash",
         "tampered chunk",
+    );
+    assert_refused(
+        status,
+        &text,
+        "large_object_chunk_hash_mismatch",
+        "tampered chunk: its code",
     );
     let after = pair.offer_progress(&client, &record, &staging_id).await?;
     assert_eq!(after["large_objects"][0]["staged_bytes"], 0);
@@ -1146,6 +1180,12 @@ async fn transport_refuses_forged_misowned_and_incomplete_offers() -> Result<()>
         &text,
         "same configured operator",
         "offer from a different operator principal",
+    );
+    assert_refused(
+        status,
+        &text,
+        "product_transfer_other_operator",
+        "offer from a different operator principal: its code",
     );
     Ok(())
 }
