@@ -978,7 +978,12 @@ async fn local_operator_explicitly_imports_an_admitted_remote_owned_binding() {
     )
     .await
     .unwrap_err();
-    assert!(format!("{error:#}").contains("local_client configured operator"));
+    // Refused by the binding's own rule (another key authorized it), not by
+    // the caller's class.
+    assert!(
+        !format!("{error:#}").contains("local_client configured operator"),
+        "{error:#}"
+    );
 }
 
 #[tokio::test]
@@ -1002,14 +1007,8 @@ async fn binding_reuse_refuses_nonowner_remote_stale_grant_and_byte_overclaims()
             .await
             .is_err()
     );
-    let mut remote = context.clone();
-    remote.authorized_key_class = Some(AuthorizedKeyPrincipalClass::RemotePrincipal);
-    remote.authenticated_origin_site_id = Some("site:other".to_owned());
-    assert!(
-        external_content_import::handle(request(&hash, 11), remote, Arc::clone(&state))
-            .await
-            .is_err()
-    );
+    // A forwarded remote principal is judged as any key: by the scope its
+    // proof holds, not by its class or origin, so it is no case of its own.
     assert!(
         external_content_import::handle(
             request(&"d".repeat(64), 11),

@@ -1,8 +1,8 @@
 //! Services that take a host path from the request either admit it like any
 //! other live project path or are the operator's alone.
 //!
-//! Admitting services: a key whose grant does not hold live project reads at
-//! scope any gets one refusal for a path that does not exist and for an
+//! Admitting services: a key whose grant holds the capabilities at scope own
+//! only gets one refusal for a path that does not exist and for an
 //! existing directory nobody registered to it, and the operator (whose grant
 //! holds everything at scope any) is not refused by admission. Reaching the success path
 //! for a registered checkout needs a registered owner, a signed manifest and a
@@ -47,16 +47,32 @@ fn another_local_key() -> HandlerContext {
     )
 }
 
-/// A verified local key that is not the operator and holds no capability, so
-/// nothing it names reaches beyond its own registered checkouts.
-fn a_key_without_live_reads() -> HandlerContext {
+/// A verified local key that is not the operator and holds every capability
+/// at scope own only, so the paths it names reach only its own registered
+/// checkouts.
+fn a_key_at_scope_own() -> HandlerContext {
+    let key = format!("fp:{}", "b".repeat(64));
+    let identity = ryeos_engine::trust::SuccessionGraph::default()
+        .ownership_of(&"b".repeat(64))
+        .unwrap()
+        .principal;
     HandlerContext::new_with_authority(
-        format!("fp:{}", "b".repeat(64)),
+        key,
         Vec::new(),
         true,
         Some(AuthorizedKeyPrincipalClass::LocalClient),
         None,
     )
+    .with_caller_grant(Some(ryeos_runtime::grant_check::CallerGrant {
+        identity: Some(identity),
+        entries: vec![ryeos_runtime::grant_check::GrantEntry {
+            capability: "*".to_owned(),
+            scope: ryeos_runtime::grant_check::Scope::Own,
+            resources: None,
+            conditions: ryeos_runtime::grant_check::Judged::Met,
+            source: ryeos_runtime::grant_check::EntrySource::Direct,
+        }],
+    }))
 }
 
 /// A forwarded remote principal that does not speak for the operator's owner.
@@ -188,7 +204,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_missing = call(
             state.clone(),
             endpoint,
-            a_key_without_live_reads(),
+            a_key_at_scope_own(),
             request(missing.as_str()),
         )
         .await
@@ -196,7 +212,7 @@ async fn admitting_services_refuse_a_non_operator_the_same_way_for_every_path() 
         let for_existing = call(
             state.clone(),
             endpoint,
-            a_key_without_live_reads(),
+            a_key_at_scope_own(),
             request(existing.as_str()),
         )
         .await
