@@ -151,13 +151,6 @@ pub const PRODUCT_TRANSFER_OTHER_OPERATOR: CallerRefusal = CallerRefusal {
     message: "product transfer requires the same configured operator",
 };
 
-/// A remote admission attestation was issued by a key other than the one pinned.
-pub const ADMISSION_ISSUER_MISMATCH: CallerRefusal = CallerRefusal {
-    code: "admission_issuer_mismatch",
-    class: RefusalClass::Caller,
-    message: "remote admission attestation issuer mismatch",
-};
-
 /// A content qualification is named that is not published at the exact
 /// coordinate.
 pub const CONTENT_QUALIFICATION_NOT_PUBLISHED: CallerRefusal = CallerRefusal {
@@ -180,7 +173,6 @@ pub const ALL: &[CallerRefusal] = &[
     UPLOAD_CAPABILITY_OTHER_PRINCIPAL,
     LARGE_OBJECT_CHUNK_HASH_MISMATCH,
     PRODUCT_TRANSFER_OTHER_OPERATOR,
-    ADMISSION_ISSUER_MISMATCH,
 ];
 
 #[cfg(test)]

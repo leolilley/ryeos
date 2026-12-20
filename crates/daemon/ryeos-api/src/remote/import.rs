@@ -408,12 +408,11 @@ pub fn verify_remote_attestation_record(
         anyhow::bail!("remote admission attestation is not accepted");
     }
     if record.issuer != expected_issuer {
-        return Err(ryeos_state::caller_refusal::ADMISSION_ISSUER_MISMATCH
-            .into_error()
-            .context(format!(
-                "remote admission attestation issuer mismatch: expected {}, got {}",
-                expected_issuer, record.issuer
-            )));
+        anyhow::bail!(
+            "remote admission attestation issuer mismatch: expected {}, got {}",
+            expected_issuer,
+            record.issuer
+        );
     }
     let canonical = lillux::canonical_json(&record.attestation)?;
     let actual = lillux::sha256_hex(canonical.as_bytes());
