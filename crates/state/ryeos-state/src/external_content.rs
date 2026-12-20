@@ -37,9 +37,12 @@ pub struct VerifiedExternalContentClosure {
     verified_blob_sizes: BTreeMap<String, u64>,
 }
 
-pub const MAX_CAPTURE_ENTRIES: usize = crate::objects::MAX_EXTERNAL_CONTENT_ENTRIES;
-pub const MAX_CAPTURE_BYTES: u64 = crate::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES;
-pub const MAX_CAPTURE_FILE_BYTES: u64 = crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES;
+/// What the format allows a capture to hold, not a node's policy: a capture
+/// that has a node policy in hand takes its figures from there and clamps
+/// them to these ceilings.
+pub const MAX_CAPTURE_ENTRIES: usize = crate::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES;
+pub const MAX_CAPTURE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_TOTAL_BYTES;
+pub const MAX_CAPTURE_FILE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_FILE_BYTES;
 pub const MAX_CAPTURE_DEPTH: usize = 64;
 
 /// Meaning-blind filesystem shape selected by an authored external-content
@@ -188,8 +191,10 @@ pub struct LaunchCaptureBudget {
     remaining_bytes: u64,
 }
 
-impl Default for LaunchCaptureBudget {
-    fn default() -> Self {
+impl LaunchCaptureBudget {
+    /// A budget at the format's own ceilings, for a caller with no node
+    /// policy in reach. A caller that has the policy uses `bounded`.
+    pub fn at_format_ceilings() -> Self {
         Self {
             max_depth: MAX_CAPTURE_DEPTH,
             max_file_bytes: MAX_CAPTURE_FILE_BYTES,
@@ -808,7 +813,7 @@ pub fn capture_tree_exact(
 pub fn observe_external_content_tree_exact(
     root: &lillux::PinnedDirectory,
 ) -> anyhow::Result<ExternalContentManifestObject> {
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut sink = DigestOnlyExternalContentSink;
     capture_tree_exact(root, &mut budget, &mut sink)
 }
@@ -1309,7 +1314,7 @@ mod tests {
         std::fs::write(&path, b"exact-owner").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500)).unwrap();
         let pinned = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
-        let mut budget = LaunchCaptureBudget::default();
+        let mut budget = LaunchCaptureBudget::at_format_ceilings();
         let mut sink = DigestOnlyExternalContentSink;
         let captured = capture_file_at(
             &pinned,
@@ -1349,7 +1354,7 @@ mod tests {
         })
         .unwrap();
         let policy = ExternalCapturePolicy::new("fixture".to_owned(), &ignore).unwrap();
-        let mut budget = LaunchCaptureBudget::default();
+        let mut budget = LaunchCaptureBudget::at_format_ceilings();
         let mut sink = DigestOnlyExternalContentSink;
         let observed = capture_tree(&pinned, &[], &policy, &mut budget, &mut sink).unwrap();
         let observed_hash = external_content_manifest_digest(&observed).unwrap();
@@ -1373,7 +1378,7 @@ mod tests {
         let policy = ExternalCapturePolicy::new("fixture".to_owned(), &ignore).unwrap();
         let observe = || {
             let pinned = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
-            let mut budget = LaunchCaptureBudget::default();
+            let mut budget = LaunchCaptureBudget::at_format_ceilings();
             let mut sink = DigestOnlyExternalContentSink;
             let manifest = capture_tree(&pinned, &[], &policy, &mut budget, &mut sink).unwrap();
             external_content_manifest_digest(&manifest).unwrap()

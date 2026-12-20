@@ -404,7 +404,7 @@ mod tests {
             &root,
             &[],
             &super::super::ExternalCapturePolicy::new("dist/runtime".into(), &ignore).unwrap(),
-            &mut super::super::LaunchCaptureBudget::default(),
+            &mut super::super::LaunchCaptureBudget::at_format_ceilings(),
             &mut super::super::DigestOnlyExternalContentSink,
         )
         .unwrap();

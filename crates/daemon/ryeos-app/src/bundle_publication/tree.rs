@@ -44,7 +44,7 @@ pub fn inspect_bundle_tree(root: &Path) -> anyhow::Result<ExternalContentManifes
         .with_context(|| format!("bundle tree is absent: {}", root.display()))?;
     let ignore = IgnoreMatcher::from_config(&IgnoreConfig { patterns: vec![] })?;
     let policy = ExternalCapturePolicy::new("bundle".to_owned(), &ignore)?;
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut sink = BundleAuditSink(DigestOnlyExternalContentSink);
     let manifest = ryeos_state::capture_tree(&root, &[], &policy, &mut budget, &mut sink)?;
     validate_native_bundle_tree(&manifest)?;
@@ -67,7 +67,7 @@ pub fn capture_bundle_tree(
         .with_context(|| format!("bundle tree is absent: {}", root_path.display()))?;
     let ignore = IgnoreMatcher::from_config(&IgnoreConfig { patterns: vec![] })?;
     let policy = ExternalCapturePolicy::new("bundle".to_owned(), &ignore)?;
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut sink = BundleCasBlobSink { cas };
     let manifest = ryeos_state::capture_tree(&root, &[], &policy, &mut budget, &mut sink)?;
     validate_native_bundle_tree(&manifest)?;

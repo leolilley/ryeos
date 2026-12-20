@@ -537,7 +537,7 @@ pub(crate) fn preview_external_content_declarations(
         .kinds
         .get(kind)
         .and_then(|schema| schema.external_content_contract());
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut sink = DigestOnlyExternalContentSink;
     let mut previews = Vec::with_capacity(declarations.len());
     let mut ready_for_admission = true;
@@ -1194,7 +1194,7 @@ fn admit_declarations_in_publication(
         .as_mut()
         .expect("external admission initialized its publication")
         .staged_roots_mut();
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut realized =
         Vec::with_capacity(declarations.len() + inherited.map(|set| set.iter().len()).unwrap_or(0));
     let mut sink = GuardedCasBlobSink {
