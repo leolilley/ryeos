@@ -1328,16 +1328,16 @@ rows:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: refuse:live_project_not_registered_to_caller
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-10
+  differs: false
+  why: 'The item declares no owner, so every shape holds it at scope any and stops on the placeholder input before any directory is read; who reaches which directory is proved in live_project_path and authority_family_projects.'
+  changes_with: ''
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: bundle/stage-clear
@@ -1454,8 +1454,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: HandlerContext::require_owner on the command's thread, after the command lookup; no command is planted, so the lookup stops every call; the owner check's own gate probe carries it
 - kind: service
   id: commands/list
@@ -1483,8 +1483,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: commands/submit
   gap: none
@@ -1506,7 +1506,7 @@ rows:
     g01_full: stopped:internal
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
+    g04_other: stopped:not_found
     g05_second_key: stopped:internal
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
@@ -1514,8 +1514,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
-  changes_with: ''
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: HandlerContext::require_owner on the command's thread (commands_submit.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread is in status created, where the command is not allowed, so the call stops, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: commands/wait
@@ -1543,8 +1543,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no hand check in the handler (commands_wait.rs); the command lookup stops every call
 - kind: service
   id: credential-profiles/abandon-login
@@ -1858,8 +1858,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: events/replay
@@ -1887,8 +1887,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: external-content/accept-qualification-testimony
@@ -3973,7 +3973,7 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g02_exact and g08_class now reach the handler, which stops at the thread''s missing model binding.'
   changes_with: AR-16b
   not_reached: HandlerContext::require_owner on the thread (models_options.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread has no model binding, so the call stops typed `thread_has_no_model_binding` (not a defect); the gate probe of ctx.require_owner carries the check
 - kind: service
@@ -4259,8 +4259,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
-  changes_with: AR-10
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`object_closure_roots_required`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/closure/get
@@ -4293,8 +4293,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
-  changes_with: AR-10
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`object_closure_roots_required`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/get
@@ -4326,8 +4326,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
-  changes_with: AR-10
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`objects_get_request_empty`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/get-any
@@ -4356,7 +4356,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: false
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-10
+  changes_with: ''
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`objects_get_request_empty`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: objects/has
@@ -4390,8 +4390,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets'
-  changes_with: AR-10
+  why: 'a object in a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:object_not_in_scope, the answer a object in a project that does not exist gets g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: objects/put
   gap: none
@@ -4447,18 +4447,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-10
+  differs: false
+  why: 'Every shape stops on the input (no upload lock); the operator is shown the node''s own answer (stopped:internal), every other caller the fixed stopped:service_failed one.'
+  changes_with: ''
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`durable CAS upload lock is absent`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: offline-operations/facts
@@ -4594,18 +4594,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-10
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: project/owner
@@ -4651,18 +4651,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
-  changes_with: AR-10
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`snapshot status project_path must be an absolute path`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: project/status
@@ -4693,6 +4693,8 @@ rows:
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
   changes_with: AR-10
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
+  params:
+    project_path: $first_checkout
 - kind: service
   id: projection/rebuild
   gap: none
@@ -4862,7 +4864,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: false
   why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
-  changes_with: AR-10
+  changes_with: ''
   not_reached: no caller check in the handler past the service gate, which judges the item's capability before the handler runs; the input is an opening selection and placement this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: projects/resolve
@@ -6166,18 +6168,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-10
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: revisions/list
@@ -6195,18 +6197,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: refuse:live_project_not_registered_to_caller
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-10
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: scheduler/deregister
@@ -6226,18 +6228,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/explain
@@ -6265,8 +6267,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: scheduler/explain_fire
@@ -6294,8 +6296,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's request names no fire_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: scheduler/list
@@ -6323,8 +6325,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; the table's node runs no scheduler service, so the handler stops `selected scheduler service is unavailable`; the scheduler e2e tests (node_misc scheduler_owner_identity_e2e) judge the listing by scope
 - kind: service
   id: scheduler/pause
@@ -6344,18 +6346,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/reauthorize
@@ -6375,18 +6377,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/register
@@ -6435,18 +6437,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Shapes at scope own stop at the owner lookup''s typed 503 (stopped:authority_unavailable) on a node that runs no scheduler; scope any stops at stopped:internal, the worse answer, which should become the same typed 503. g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: 'the handler''s own caller check, HandlerContext::require_owner on the schedule''s principal (its answer per shape is that check''s gate probe), runs after the schedule is looked up; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: scheduler/show_fires
@@ -6474,8 +6476,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's request names no schedule_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; the scheduler e2e tests (scheduler_authority_e2e, node_misc scheduler_owner_identity_e2e) judge real schedules
 - kind: service
   id: sync/jobs/inspect
@@ -6679,8 +6681,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/cancel
@@ -6702,7 +6704,7 @@ rows:
     g01_full: admit
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
+    g04_other: stopped:not_found
     g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
@@ -6710,8 +6712,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
-  changes_with: ''
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: threads/chain
   gap: none
@@ -6738,8 +6740,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/children
@@ -6767,8 +6769,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/diagnostics
@@ -6825,8 +6827,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/input
@@ -6851,7 +6853,7 @@ rows:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
     g06_remote_principal: admit
     g07_remote_node: admit
@@ -6859,8 +6861,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
-  changes_with: ''
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: threads/list
   gap: none
@@ -6887,8 +6889,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: threads/receipts
   gap: none
@@ -6915,8 +6917,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/result
@@ -6944,8 +6946,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/run_chains
@@ -6973,8 +6975,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/set_facet
@@ -6998,7 +7000,7 @@ rows:
     g01_full: stopped:internal
     g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
+    g04_other: stopped:not_found
     g05_second_key: stopped:internal
     g06_remote_principal: stopped:internal
     g07_remote_node: stopped:internal
@@ -7006,8 +7008,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets'
-  changes_with: ''
+  why: 'a thread of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get stopped:not_found, the answer a thread that does not exist gets g04_other''s scope own does not reach the first identity''s thread, which is hidden from it (stopped:not_found). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: HandlerContext::require_owner on the thread (threads_set_facet.rs) is the hand check, and g02's not_found is its refusal of a non-owner; for the owner the planted thread accepts no more events, so the call stops `event append refused`, an answer an owner could act on, typed `internal` (a product defect); the gate probe of ctx.require_owner carries the check
 - kind: service
   id: threads/tail
@@ -7035,8 +7037,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/timeline
@@ -7064,8 +7066,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/tree
@@ -7093,8 +7095,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: threads/usage/summary
   gap: none
@@ -7172,16 +7174,16 @@ rows:
     g01_full: stopped:method_invalid_arg
     g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:live_project_not_registered_to_caller
+    g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: refuse:live_project_not_registered_to_caller
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-10
+  differs: false
+  why: 'The item declares no owner, so every shape holds it at scope any and stops on the placeholder input before any directory is read; who reaches which directory is proved in live_project_path and authority_family_projects.'
+  changes_with: ''
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: trace/branch
@@ -7209,8 +7211,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: HandlerContext::require_owner on the parent thread, after the event lookup; the input names recorded events, which the planted threads do not have, so the parse stops every call; the owner check's own gate probe carries it
 - kind: service
   id: trace/inspect
@@ -7238,8 +7240,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: the table's request names neither thread_id nor chain_root_id, so after the capability check the gate's owner lookup refuses it as request_field_missing; authority_family_threads reads planted threads
 - kind: service
   id: trust/list
@@ -7438,8 +7440,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/projects/list
@@ -7467,8 +7469,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/projects/resolve
   gap: none
@@ -7495,8 +7497,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/config/get
@@ -7524,8 +7526,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/config/update
   gap: none
@@ -7598,18 +7600,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: refuse:service_refused/compiled_browser_ui_dispatch_required
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/execution/occurrence
   gap: none
@@ -7668,8 +7670,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/definition
@@ -7697,8 +7699,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the item's owner is the thread its request names and this table's input names none, so every call the capability admits stops at the gate's request_field_missing (not a defect)
 - kind: service
   id: ui/ryeos-ui/field/execution
@@ -7726,8 +7728,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/field/project
   gap: none
@@ -7744,18 +7746,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: admit
-    g05_second_key: admit
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: admit
     g07_remote_node: admit
-    g08_class: admit
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/field/runs
   gap: none
@@ -7772,18 +7774,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
-    g02_exact: admit
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: admit
-    g05_second_key: admit
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: admit
     g07_remote_node: admit
-    g08_class: admit
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/files/list
   gap: none
@@ -7800,18 +7802,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/files/read
@@ -7829,18 +7831,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/files/tree
@@ -7858,18 +7860,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a seat project root; the table plants none, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/gc/status
@@ -7915,18 +7917,18 @@ rows:
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:not_found
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
     g06_remote_principal: stopped:method_invalid_arg
     g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g08_class: stopped:not_found
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'Scope own reaches no planted checkout or record named by this placeholder input, so those shapes get a missing object''s answer (stopped:not_found); the admit at scope own is proved by the family tests (authority_family_projects, live_project_path, the ui family tables). g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a canonical item ref this table does not build, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/node/activity
@@ -7954,8 +7956,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/node/capabilities/wording
   gap: none
@@ -8038,8 +8040,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/projects/add
   gap: none
@@ -8094,8 +8096,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/projects/list
@@ -8123,8 +8125,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/projects/resolve
   gap: none
@@ -8151,8 +8153,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/recent/list
@@ -8180,8 +8182,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/recent/touch
   gap: none
@@ -8208,8 +8210,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: no caller check in the handler past the service gate, which judges the item's capability (and, where the item names one, its owner) before the handler runs; the input names a registered local_id the table does not plant, so every call stops at input (not a defect)
 - kind: service
   id: ui/ryeos-ui/remotes/list
@@ -8293,8 +8295,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
   not_reached: 'no caller check in the handler past the service gate, which judges the item''s capability (and, where the item names one, its owner) before the handler runs; the table''s node runs no scheduler service, so every call stops `selected scheduler service is unavailable`, typed `internal` (a harness gap: the test node starts no scheduler)'
 - kind: service
   id: ui/ryeos-ui/surfaces/resume
@@ -8501,8 +8503,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/work/attention
   gap: none
@@ -8529,8 +8531,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/ryeos-ui/work/candidate
   gap: none
@@ -8587,8 +8589,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
 - kind: service
   id: ui/seat/append
   gap: no-caps

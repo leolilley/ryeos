@@ -505,3 +505,38 @@ pub fn signers(keys: &Keys) -> [Option<&Ed25519SigningKey>; 10] {
         None,
     ]
 }
+
+/// A checkout registered on the node for the identity `key` acts for, as
+/// `node.project.register` registers one, with its canonical path.
+pub fn register_project(
+    state: &AppState,
+    key: &Ed25519SigningKey,
+    name: &str,
+) -> (tempfile::TempDir, String) {
+    let checkout = tempfile::tempdir().expect("a checkout");
+    let canonical = checkout.path().canonicalize().expect("canonical checkout");
+    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
+    std::fs::write(
+        canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
+        format!("name: {name}\n"),
+    )
+    .expect("declare the project name");
+    let owner = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(key))
+        .expect("the key's identity")
+        .principal;
+    let identity =
+        ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse().expect("a name"));
+    ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
+        app_root: &state.config.app_root,
+        node: &state.identity,
+        request_digest: &"0".repeat(64),
+        path: &canonical,
+        identity: &identity,
+    })
+    .expect("register the checkout");
+    let path = canonical.to_str().expect("a UTF-8 path").to_owned();
+    (checkout, path)
+}

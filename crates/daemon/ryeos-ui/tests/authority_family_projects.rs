@@ -23,7 +23,9 @@ mod route;
 #[path = "authority_tables/shapes.rs"]
 mod shapes;
 use route::{api_state, call, request_body};
-use shapes::{Planted, fingerprint, key, local_grant, planted_node, scoped_grant_until};
+use shapes::{
+    Planted, fingerprint, key, local_grant, planted_node, register_project, scoped_grant_until,
+};
 
 /// Services that read the checkout their `project_path` names.
 const BY_PROJECT: [&str; 2] = ["project/status", "project/snapshot-status"];
@@ -162,41 +164,6 @@ fn plant() -> Family {
         _owner,
         _tmp,
     }
-}
-
-/// A checkout registered on the node for the identity `key` acts for, as
-/// `node.project.register` registers one, with its canonical path.
-fn register_project(
-    state: &ryeos_app::state::AppState,
-    key: &Ed25519SigningKey,
-    name: &str,
-) -> (tempfile::TempDir, String) {
-    let checkout = tempfile::tempdir().expect("a checkout");
-    let canonical = checkout.path().canonicalize().expect("canonical checkout");
-    std::fs::create_dir_all(canonical.join(".ryeos")).expect("the checkout's .ryeos");
-    std::fs::write(
-        canonical.join(ryeos_state::project_identity::PROJECT_DECLARATION_PATH),
-        format!("name: {name}\n"),
-    )
-    .expect("declare the project name");
-    let owner = state
-        .engine
-        .trust_store
-        .owner_for(&fingerprint(key))
-        .expect("the key's identity")
-        .principal;
-    let identity =
-        ryeos_state::project_identity::ProjectIdentity::new(owner, name.parse().expect("a name"));
-    ryeos_node::project_registry::register(&ryeos_node::project_registry::RegistrationChange {
-        app_root: &state.config.app_root,
-        node: &state.identity,
-        request_digest: &"0".repeat(64),
-        path: &canonical,
-        identity: &identity,
-    })
-    .expect("register the checkout");
-    let path = canonical.to_str().expect("a UTF-8 path").to_owned();
-    (checkout, path)
 }
 
 /// B's grant: each capability at scope own, and again at A's identity

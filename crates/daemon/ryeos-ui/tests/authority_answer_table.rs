@@ -27,7 +27,7 @@ mod shapes;
 use route::{api_state, call, placeholder_params, plant_thread, request_body};
 use shapes::{
     EXACT_SEED, Keys, ORIGIN_SITE, Planted, SHAPES, fingerprint, key, plant_grants, planted_node,
-    repo, signers,
+    register_project, repo, signers,
 };
 
 const TABLE: &str = "tests/authority_answer_table.yaml";
@@ -155,20 +155,28 @@ fn gap_of(service: &Service) -> String {
     }
 }
 
+/// The values a row's `params` may name that only the run knows.
+struct RunValues {
+    /// The operator's principal id.
+    operator: String,
+    /// The path of the checkout registered to the first identity.
+    checkout: String,
+}
+
 /// A `params` string naming a value the run decides: `$operator` (the
 /// operator's principal id), `$exact_grant` (the fingerprint of shape g02's
-/// planted key) or `$ui_binding_contract_revision`.
-fn substitute(value: &mut Value, operator: &str) {
+/// planted key), `$first_checkout` (the path of the checkout registered to
+/// the first identity) or `$ui_binding_contract_revision`.
+fn substitute(value: &mut Value, run: &RunValues) {
     match value {
-        Value::String(text) if text == "$operator" => *text = operator.to_owned(),
+        Value::String(text) if text == "$operator" => *text = run.operator.clone(),
+        Value::String(text) if text == "$first_checkout" => *text = run.checkout.clone(),
         Value::String(text) if text == "$exact_grant" => *text = fingerprint(&key(EXACT_SEED)),
         Value::String(text) if text == "$ui_binding_contract_revision" => {
             *text = ryeos_ui::UI_BINDING_CONTRACT_REVISION.to_owned()
         }
-        Value::Array(items) => items.iter_mut().for_each(|item| substitute(item, operator)),
-        Value::Object(fields) => fields
-            .values_mut()
-            .for_each(|field| substitute(field, operator)),
+        Value::Array(items) => items.iter_mut().for_each(|item| substitute(item, run)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| substitute(field, run)),
         _ => {}
     }
 }
@@ -178,13 +186,13 @@ fn substitute(value: &mut Value, operator: &str) {
 fn execute_body(
     service: &Service,
     params: Option<&Value>,
-    operator: &str,
+    run: &RunValues,
     origin: Option<&str>,
 ) -> Vec<u8> {
     let parameters = match params {
         Some(params) => {
             let mut params = params.clone();
-            substitute(&mut params, operator);
+            substitute(&mut params, run);
             params
         }
         None => placeholder_params(&service.schema),
@@ -221,7 +229,8 @@ const SERVICES_PER_NODE: usize = 80;
 struct Node {
     api: ApiState,
     keys: Keys,
-    operator_id: String,
+    run: RunValues,
+    _checkout: tempfile::TempDir,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
 }
@@ -238,10 +247,15 @@ fn plant_node() -> Node {
     for thread in PLANTED_THREADS {
         plant_thread(&state, thread, &operator_id);
     }
+    let (checkout, checkout_path) = register_project(&state, &keys.operator, "answer-table");
     Node {
         api: api_state(state),
         keys,
-        operator_id,
+        run: RunValues {
+            operator: operator_id,
+            checkout: checkout_path,
+        },
+        _checkout: checkout,
         _owner,
         _tmp,
     }
@@ -270,19 +284,14 @@ async fn live_rows(
         }
         served += 1;
         this_family.clone_into(&mut family);
-        let Node {
-            api,
-            keys,
-            operator_id,
-            ..
-        } = &node;
+        let Node { api, keys, run, .. } = &node;
         let caps = service.required_caps.clone().unwrap_or_default();
         plant_grants(&api.app, keys, &caps, service.owned);
         let params = checked_in
             .and_then(|table| table.rows.iter().find(|row| row.id == service.id))
             .and_then(|row| row.params.clone());
-        let body = execute_body(service, params.as_ref(), operator_id, None);
-        let forwarded = execute_body(service, params.as_ref(), operator_id, Some(ORIGIN_SITE));
+        let body = execute_body(service, params.as_ref(), run, None);
+        let forwarded = execute_body(service, params.as_ref(), run, Some(ORIGIN_SITE));
         let mut today = BTreeMap::new();
         for ((shape, _), signer) in SHAPES.iter().zip(signers(keys)) {
             let forwarder = (*shape == "g06_remote_principal").then_some(&keys.forwarder);
