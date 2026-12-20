@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T07:58:14Z:7d15428be7f181745bbc50cc8999669eb36010648ff30b73e9ac13afee0a47a9:ed25519.LhkjPNCwZ0MdqVs04cImLKpl7kYpExb+QAVZs7ChOvIQZ2nO6a+bGJCMVhrKInV7hqFhcH5GGOQr58fqPUWFCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T11:09:48Z:46c6ca27eb56a530ad9b285fda976e4126cce551cd8b1d7ff28fdbddcaf1570b:ed25519.Y653QDB9D97ITuKBlFZB2H1Q2XnAnIalHWoDdGo1ma/fXAFGUxSPAZApfIwteYYoeQpje1YmLXGyuaCnQP3nDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof helper in the development bundle; lib/ beside
 # proofs/ is sourced by proofs, not an admitted Tool. It grants no RyeOS
 # authority.
@@ -16,13 +16,14 @@
 # operator holds, so the operator holds every entry with leave to pass it on
 # and may mint a token for the role. An entry that launches (a tool,
 # directive or graph, or a wildcard reaching them) also asks that the node's
-# host class enforce a member's tool limits. The node reads the role at each
+# host class enforce a member's tool limits, unless MEMBER_ROLE_NO_HOST_LIMITS
+# is set (a proof on a local node whose point is not the tool limits). The node reads the role at each
 # check, so no restart is needed.
 member_role() {
     local node_pem="$app_root/.ryeos/node/identity/private_key.pem"
     mkdir -p "$app_root/.ryeos/node/roles"
     python3 -I - "$1" "$node_pem" "$work" "$app_root/.ryeos/node/roles/member.yaml" <<'PY'
-import base64, datetime, hashlib, subprocess, sys, tempfile
+import base64, datetime, hashlib, os, subprocess, sys, tempfile
 scopes, node_pem, work, path = sys.argv[1].split(","), sys.argv[2], sys.argv[3], sys.argv[4]
 def launches(scope):
     return scope.split(".")[:3] in (
@@ -33,7 +34,7 @@ def entry(scope):
     return (
         f'  - name: "{name}"\n    scope: {reach or "any"}\n    conditions:\n'
         "      - fact: custody\n        accepted: [file, hardware_store, node_volume_file]\n"
-        + ("      - fact: host_enforces_tool_limits\n" if launches(name) else "")
+        + ("      - fact: host_enforces_tool_limits\n" if launches(name) and not os.environ.get("MEMBER_ROLE_NO_HOST_LIMITS") else "")
         + "    pass_on: false\n"
     )
 body = "capabilities:\n" + "".join(entry(scope) for scope in scopes) + "expiry_required: false\n"

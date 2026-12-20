@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T10:37:25Z:a9248ee51f69bfce8e37f5d3fac23bec17bb19f0055ec49303fc42a9f636e39f:ed25519.M+bEDzqx0+f4RVW/ghpfVWj9FHbSb8q1m8Xesb/cE32WkvfQt5AiJ0T9XdswNVyf7yZiAEq3g32aKqh1JVE1Cg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T11:09:48Z:a8cde42ea8117e5ba61f7473557d5fdde8e6f8cc94a9be0a9ca99906de97ce5d:ed25519.nRQ9n6x6l161L5debjJCg9AjQbRjAq6IGRnCcfnk7/bM3kKA/YOiv8C74yZ6fQhAozWFNcN+0mAiRFCPvv/3Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -149,17 +149,15 @@ stopped_step() { # LABEL FUNCTION [ARG]
 # under the `member` role whose thread reads are at scope own: a key reads a
 # thread only when its identity owns it. (A grant written by authorize-client
 # passes every name on at scope any, which reads every identity's threads.)
-# Alice also gets the tool launch by authorize-client, merged into her grant.
+# Alice's role also holds the tool launch, at scope any, so that she can make a
+# thread of her own. The node here is local, so the role asks for no host that
+# enforces a member's tool limits (that is not what this proof is about).
 launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
 own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
 reads="${own_reads//@own/}"
-member_role "$own_reads"
-admit_member alice "$reads"
+MEMBER_ROLE_NO_HOST_LIMITS=1 member_role "$launch_scope,$own_reads"
+admit_member alice "$launch_scope,$reads"
 admit_member bob "$reads"
-RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 alice)" \
-    --scopes "$launch_scope" --merge-scopes --label "ih25-alice-launch" </dev/null >"$work/alice.launch-grant.json" 2>"$work/alice.launch-grant.err" \
-    || { note "FAIL launch grant for alice: $(tail -c 400 "$work/alice.launch-grant.err")"; exit 1; }
-note "alice launch grant: $(tr -d '\n' <"$work/alice.launch-grant.json" | cut -c1-200)"
 
 # Alice launches a thread. With no record pinned, bob does not read it.
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
