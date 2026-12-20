@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T09:33:38Z:37687ccd21647fc7a7a0e2853761c61d25b064a25c54104e8820f1ad47aa197a:ed25519.LzRe3etpQNORbaoMVjsStzAHDUQOD8YvOHqNWak9nKu0LtaXBVAONMzzZm+b5lpoxQq9w+TiuRLj8qD0KFE8Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T10:37:27Z:ed68af881fa292ecc530d5cd1eedcb35f0b6b7f5ddc12cd794078240f149e40e:ed25519.3cnAc/BO/kq9qDkKyWBfezXWbipl2zrCVF6NuV+T8xDnQmbj0qYPZc81Tuh6aEEve4tG6fK05t9XCGulmfaRBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -15,7 +15,8 @@
 #      snapshot of the operator's checkout, and its project reads there answer
 #      as on a checkout nobody registered;
 #   1. the record pinned: `second` pushes the checkout into the node
-#      (`ryeos snapshot create`) and pulls it back (project/status,
+#      (the snapshot-create tool `ryeos snapshot create` runs, executed
+#      without the operator vault) and pulls it back (project/status,
 #      revisions/list and the snapshot thread's result closure), answering as
 #      the operator does;
 #   2. `other` is refused every step on the operator's checkout and on the
@@ -169,8 +170,9 @@ done
 snapshot() {
     local key_env=() rc=0
     [[ "$1" == operator ]] || key_env=(RYEOS_CLIENT_KEY="$work/$1.pem")
-    (cd "$2" && env RYEOS_APP_ROOT="$app_root" "${key_env[@]}" timeout 300 "$ryeos" snapshot create \
-        --project "$2" --message "project owner proof" --no-operator-vault --json \
+    (cd "$2" && env RYEOS_APP_ROOT="$app_root" "${key_env[@]}" timeout 300 "$ryeos" execute \
+        tool:core/snapshot-create --project "$2" --no-operator-vault --no-stream \
+        --input "$(json_of project_path "$2" message "project owner proof")" \
         </dev/null >"$work/$1.snap.json" 2>"$work/$1.snap.err") || rc=$?
     {
         printf 'snapshot %s %s rc %s stdout: %s\n' "$1" "$2" "$rc" "$(head -c 2000 "$work/$1.snap.json")"
