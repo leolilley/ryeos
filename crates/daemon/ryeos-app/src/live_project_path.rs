@@ -165,7 +165,8 @@ fn registered_to_reached_owner(
 /// live on every call. A key the node cannot resolve to an owner, a retired
 /// or revoked key, and a registry that cannot be read are all "no".
 fn registered_to_key(state: &AppState, key: &str, canonical: &Path) -> bool {
-    let Ok(owner) = state.engine.trust_store.owner_for(key) else {
+    let Ok(owner) = crate::handler_context::acting_identity_of_key(&state.engine.trust_store, key)
+    else {
         return false;
     };
     match crate::project_registry::load_registrations(
@@ -173,7 +174,7 @@ fn registered_to_key(state: &AppState, key: &str, canonical: &Path) -> bool {
         state.identity.verifying_key(),
     ) {
         Ok(registrations) => registrations.iter().any(|loaded| {
-            loaded.registration.identity.owner() == &owner.principal
+            loaded.registration.identity.owner() == &owner
                 && loaded
                     .registration
                     .paths

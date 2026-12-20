@@ -3259,7 +3259,7 @@ mod head_write_tests {
     }
 
     #[test]
-    fn an_advance_is_judged_at_the_head_owner_for_every_grant_shape() {
+    fn an_advance_is_judged_at_the_head_owner_on_every_grant_shape() {
         let authorizer = ryeos_runtime::authorizer::Authorizer::new();
         let (mine, theirs) = (pid('a'), pid('b'));
         let own = own_grant(&mine);
