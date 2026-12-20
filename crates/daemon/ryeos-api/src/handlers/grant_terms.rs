@@ -218,7 +218,7 @@ pub(crate) fn receiver_custody(
     carried: &[ryeos_node_runtime::condition::Condition],
     stated: Option<ryeos_node_runtime::condition::KeyCustody>,
 ) -> Result<Option<ryeos_node_runtime::condition::KeyCustody>, HandlerError> {
-    use ryeos_node_runtime::condition::{KeyCustody, key_custody, names_custody};
+    use ryeos_node_runtime::condition::names_custody;
     let Some(stated) = stated else {
         if names_custody(carried) {
             return Err(HandlerError::Structured {
