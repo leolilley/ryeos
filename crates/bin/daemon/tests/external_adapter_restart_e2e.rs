@@ -499,7 +499,12 @@ async fn prepare_public_ordinary_fixture(recorded: bool) -> anyhow::Result<Ordin
             &loader.load_bundle_section()?,
             policy.require::<ryeos_node_runtime::node_policy::sections::command_registration::CommandRegistrationAuthority>()?,
             &table)?;
-        anyhow::ensure!(config.external_execution.len() == 1, "expected one installed fixture binding");
+        anyhow::ensure!(
+            config.external_execution.len() == 1,
+            "expected one installed fixture binding, found {}: {:?}",
+            config.external_execution.len(),
+            config.external_execution.iter().map(|binding| format!("{binding:?}").chars().take(200).collect::<String>()).collect::<Vec<_>>()
+        );
         ryeos_app::node_config::sections::external_execution::provision_installed_test_placement_credential(
             state, &config.external_execution[0], credential)
     }, |_| {}).await?;
