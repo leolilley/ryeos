@@ -271,6 +271,9 @@ How many offline requests an inbox holds, how long a request may live, and the l
 
 A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
 
+## Offline authorize-client refuses what its signer does not hold
+
+`ryeos node authorize-client` on a stopped node now passes on only what the signing key holds at that moment with leave to pass it on, as the live command does, and the grant it writes carries the conditions of the entries that give it. It no longer writes any scope the signer asks for. A name the signer holds only through a role is passed on only while the node's installed bundles can be read; if they cannot (a missing, ambiguous or untrusted role, or a bundle that does not load), the command refuses with `issuer_not_holding` naming the role refusal. Repair the bundles with `node.bundle.replace`, or run authorize-client on the live node.
 ## Rotating an operator key whose grant states custody
 
 `ryeos node operator rotate` on a node whose operator grant states where the key is held (every node whose operator key is on its volume) always refused `rotation_custody_unknown`, because the new key is never on the volume and nothing stated where it is held. The command now takes `--custody` (`file`, `hardware_store` or `browser_non_extractable`), which the signed succession statement carries. The new grant records it as stated, unless the node's genesis or a pinned record for the new key says otherwise, in which case the rotation refuses `rotation_custody_conflict`. A statement never says the key file is on the node's volume. A rotation of a grant that states no custody needs none.
@@ -1595,3 +1598,9 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
+
+Detector: none: a new role item; no stored record changes
+Operator steps:
+- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
