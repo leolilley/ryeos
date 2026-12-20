@@ -1614,8 +1614,30 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
     let applied = apply_at_restart(&mut hosted).await?;
     assert!(
         applied.contains(&node_grant),
-        "refusals: {}",
-        refusal_receipts(&hosted.state_path)
+        "refusals: {} / pass-on judged directly: {:?}",
+        refusal_receipts(&hosted.state_path),
+        {
+            let node = ryeos_node_runtime::identity::NodeIdentity::load(
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/identity/private_key.pem"),
+            )?;
+            ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+                &hosted.state_path,
+                &hosted
+                    .state_path
+                    .join(ryeos_engine::AI_DIR)
+                    .join("node/auth/authorized_keys"),
+                &node,
+                lillux::time::unix_secs_now(),
+                &lillux::signature::compute_fingerprint(&origin_operator.public_key()),
+                &ORIGIN_NODE_SCOPES
+                    .iter()
+                    .map(|scope| (*scope).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        }
     );
 
     // 3. Add the push scopes to ORIGIN's operator's own grant.
