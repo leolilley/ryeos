@@ -237,7 +237,19 @@ fn authorize_remote_principal(
         &authorized_keys_dir(state_path),
         &fingerprint(remote_principal),
         &public_key,
-        &ryeos_node_runtime::identity::GrantContent::for_tests(
+        &ryeos_node_runtime::identity::GrantContent::direct_any(
+            // The identity the registry gives the key once it is pinned, so a
+            // grant it passes on is judged as its holder's.
+            ryeos_engine::trust::TrustStore::load_node_registry(state_path)
+                .ok()
+                .and_then(|trust| {
+                    ryeos_node_runtime::identity::identity_of_key(
+                        &trust,
+                        &fingerprint(remote_principal),
+                    )
+                    .ok()
+                })
+                .unwrap_or_else(ryeos_node_runtime::grant_body::test_identity),
             "product-transport-operator",
             &scope_strings(scopes),
         ),
@@ -1569,8 +1581,8 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
                 .collect::<std::collections::BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            authorize_remote_principal(state_path, &origin_operator, &origin_site, &held)?;
-            register_hosted_operator(state_path, &origin_operator)
+            register_hosted_operator(state_path, &origin_operator)?;
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, &held)
         },
         |_| {},
     )
