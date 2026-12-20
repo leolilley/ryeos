@@ -15,6 +15,10 @@ Operator steps: re-install each bundle from a release of this version, and re-si
 
 Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
 
+## A worker thread's read shows the acts its item signed
+
+A thread of a worker execution item now carries `acts` in its read: the `interrupt` and `followup` modes and the `decline` reason its item signed, sealed with the launch. A thread launched before this release sealed none, so its read leaves `acts` out; absent is not `none`. Nothing yet changes what a caller may do.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
