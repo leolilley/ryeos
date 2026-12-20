@@ -803,7 +803,7 @@ fn validate_node(name: &str, node: &GraphNode, config: &GraphConfig) -> Result<(
     {
         bail!(
             "node `{name}`: retrying a live action on tool failure can repeat its side \
-             effects; declare retry.idempotent: true if it is safe"
+             effects; declare retry.idempotent: true if a retry is idempotent"
         );
     }
     if let Some(target) = &node.on_error

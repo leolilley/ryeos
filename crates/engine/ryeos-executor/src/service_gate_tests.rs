@@ -68,6 +68,43 @@ fn the_gate_admits_own_on_the_callers_object_and_refuses_it_on_anothers() {
     ));
 }
 
+/// A collection of the caller's records is reached by a named-owners entry
+/// that does not name the caller: the gate admits it at that scope, and the
+/// service narrows what it lists to the named owners.
+#[test]
+fn a_named_owners_holder_reaches_a_collection_at_its_named_scope() {
+    let named = Scope::NamedOwners(vec![pid('a')]);
+    let grant = CallerGrant {
+        identity: Some(pid('b')),
+        entries: vec![GrantEntry {
+            capability: LIST.to_owned(),
+            scope: named.clone(),
+            resources: None,
+            conditions: Judged::Met,
+            source: EntrySource::Direct,
+        }],
+    };
+    let proof = gate(Some(&grant), &[], &Target::reachable()).unwrap();
+    assert_eq!(proof.scope_of(LIST), Some(&named));
+
+    let own = holding_own(pid('b'));
+    let proof = gate(Some(&own), &[], &Target::reachable()).unwrap();
+    assert_eq!(proof.scope_of(LIST), Some(&Scope::Own));
+
+    let refused = gate(
+        None,
+        &["ryeos.execute.tool.*".to_owned()],
+        &Target::reachable(),
+    );
+    assert!(matches!(
+        refused.unwrap_err(),
+        DispatchError::ServiceCapDenied {
+            reason_code: "capability_missing",
+            ..
+        }
+    ));
+}
+
 #[test]
 fn a_context_with_no_grant_is_judged_by_its_scopes_as_before() {
     let target = Target::undeclared();

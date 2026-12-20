@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::remote::config::{LoadedRemote, ProjectSyncScope, ResolvedRemote, TargetSiteError};
 use crate::route_error::{RouteConfigError, RouteDispatchError};
-use crate::routes::caller_check::{check_caller, launch_target};
+use crate::routes::caller_check::{check_caller, check_launch_head, launch_target};
 use crate::routes::compile::{
     CompiledResponseMode, CompiledRoute, ResponseMode, RouteDispatchContext,
 };
@@ -1794,12 +1794,12 @@ async fn admit_execution_with_publication(
         })?;
         let required_cap = ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute");
         let policy = AuthorizationPolicy::require(&required_cap);
-        check_caller(
+        check_launch_head(
             &state.authorizer,
             caller_grant.as_ref(),
             &caller_scopes,
+            kind,
             &policy,
-            &launch_target(caller_grant.as_ref()),
         )
         .map_err(|_| {
             // A name refused because the chain it was passed on through
