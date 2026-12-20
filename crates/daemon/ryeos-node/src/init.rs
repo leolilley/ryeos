@@ -7875,6 +7875,7 @@ mod tests {
         let state = tmp.path().join("state");
         let mut opts = make_opts(&state, &tmp.path().join("home"));
         opts.node_profile = None;
+        opts.substrate_identity = None;
         run_init(&opts).expect("initial generation without a profile");
         let node_key = load_node_signing_key(&state).unwrap();
         let changed = ryeos_node_runtime::offline_limits::OfflineLimits {
