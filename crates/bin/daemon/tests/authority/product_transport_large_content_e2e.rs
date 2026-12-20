@@ -1538,7 +1538,17 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         hosted_node_key(),
         hosted_operator_key(),
         |state_path, _, _| {
-            authorize_remote_principal(state_path, &origin_operator, &origin_site, WIRING_SCOPES)?;
+            // A delegated signer passes on only what it holds: the wiring
+            // operations plus every scope it grants.
+            let held: Vec<&str> = WIRING_SCOPES
+                .iter()
+                .chain(ORIGIN_NODE_SCOPES)
+                .chain(PUSH_SCOPES)
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            authorize_remote_principal(state_path, &origin_operator, &origin_site, &held)?;
             register_hosted_operator(state_path, &origin_operator)
         },
         |_| {},
