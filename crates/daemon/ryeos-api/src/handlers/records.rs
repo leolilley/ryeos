@@ -697,7 +697,7 @@ pub struct KindsRequest {
 
 /// Whether the caller may read a record that failed verification: the one
 /// check, at no owner, so only a scope-any entry for the capability admits.
-fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
+pub(super) fn holds_unverified_cap(ctx: &HandlerContext, state: &AppState) -> bool {
     state
         .authorizer
         .check(

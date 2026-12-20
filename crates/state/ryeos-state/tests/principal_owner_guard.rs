@@ -29,9 +29,7 @@ const SOLO_PRINCIPAL_PRODUCERS: &[&str] = &[
 
 /// Files that may ask whether a key speaks for a principal: the resolver,
 /// the trust store and its endorsement ledger, and the project-ownership
-/// sites (head advances, checkout registration, resume re-checks, and the
-/// thread read rule, where a stated project's threads are read by the keys
-/// of its owner).
+/// sites (checkout registration and resume re-checks).
 const SPEAKS_FOR_CALLERS: &[&str] = &[
     "crates/engine/ryeos-engine/src/authority/trust.rs",
     "crates/engine/ryeos-engine/src/authority/trust/ownership.rs",
@@ -41,10 +39,7 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs",
     "crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs",
-    "crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs",
-    "crates/engine/ryeos-executor/src/execution/runner.rs",
     "crates/daemon/ryeos-app/src/worker_handoff.rs",
-    "crates/daemon/ryeos-app/src/seat_authority.rs",
     // A `remote_principal` is an admitted operator only if its key speaks for
     // the node operator's owner (Review's ruling 2026-11-26): the one place
     // ownership decides an operator-class answer.
@@ -55,22 +50,17 @@ const SPEAKS_FOR_CALLERS: &[&str] = &[
     "crates/daemon/ryeos-ui/tests/authority_tables/walker.rs",
 ];
 
-/// The thread read rule asks speaks_for in exactly these arms of
-/// `ThreadReader::admits`, all behind its active-key gate: the
-/// project-authored source, the stated seat and the projectless seat reading
-/// a stated project's thread. A new call is a new authority question and
-/// must be reviewed, not added silently.
-const SEAT_AUTHORITY_SPEAKS_FOR_CALLS: usize = 3;
-
+/// The thread read rule compares the reading key's resolved identity with a
+/// stated project's owner; it never asks whether a key speaks for one.
 #[test]
-fn the_thread_read_rule_asks_speaks_for_only_in_its_stated_project_arms() {
+fn the_thread_read_rule_compares_identities_and_never_asks_speaks_for() {
     let path = workspace_root().join("crates/daemon/ryeos-app/src/seat_authority.rs");
     let text = std::fs::read_to_string(&path).expect("read seat_authority.rs");
     let production = rust_source_text::production_text("seat_authority.rs", &text);
     assert_eq!(
         production.matches(concat!("speaks_", "for(")).count(),
-        SEAT_AUTHORITY_SPEAKS_FOR_CALLS,
-        "seat_authority.rs changed how often it asks speaks_for"
+        0,
+        "seat_authority.rs asks speaks_for"
     );
 }
 

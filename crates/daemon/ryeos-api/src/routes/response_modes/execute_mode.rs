@@ -717,7 +717,6 @@ pub fn resolve_execution_contract_with_posture(
     authorize_terminal_publication(
         policy,
         project_ctx.current_head_destination.as_ref(),
-        acting_principal,
         caller_scopes,
         caller_grant,
         project_ctx.snapshot_hash.as_deref(),
@@ -1172,7 +1171,6 @@ pub fn admission_signer_project(
 pub fn authorize_terminal_publication(
     policy: &ExecutionPolicy,
     current_head_destination: Option<&project_source::ResolvedCurrentHeadDestination>,
-    acting_principal: &str,
     caller_scopes: &[String],
     caller_grant: Option<&CallerGrant>,
     resolved_snapshot_hash: Option<&str>,
@@ -1193,14 +1191,12 @@ pub fn authorize_terminal_publication(
         return Ok(());
     };
 
-    // The only head an advance may name is the acting principal's own head
-    // the current-head lookup admitted; nothing is rebuilt from a path.
+    // The only head an advance may name is the one the current-head lookup
+    // admitted; nothing is rebuilt from a path. Whose it may be is the one
+    // check's, at the head's owner, below.
     let destination = current_head_destination.ok_or_else(|| {
         anyhow::anyhow!("advance-head publication requires a current-head project source")
     })?;
-    if !ryeos_app::project_owner::speaks_for(state, acting_principal, destination.head.owner()) {
-        anyhow::bail!("advance-head destination is not the acting principal's own head");
-    }
     let admitted_head_ref = destination.head.ref_path();
     if head_ref != &admitted_head_ref {
         anyhow::bail!(
@@ -1996,14 +1992,26 @@ async fn admit_execution_with_publication(
                         .into());
                 }
                 if live_source {
-                    let operator = ryeos_app::operator_authority::require_admitted_operator(
-                        &state, &principal,
-                    )
-                    .is_ok();
+                    // A launch reaches every owner's checkouts, and paths no
+                    // registration holds, only when the caller holds the
+                    // item's execute capability at scope any: the one check,
+                    // at no declared owner.
+                    let every_owner = item_ref.split_once(':').is_some_and(|(kind, subject)| {
+                        check_caller(
+                            &state.authorizer,
+                            caller_grant.as_ref(),
+                            &caller_scopes,
+                            &AuthorizationPolicy::require(
+                                &ryeos_runtime::authorizer::canonical_cap(kind, subject, "execute"),
+                            ),
+                            &Target::undeclared(),
+                        )
+                        .is_ok()
+                    });
                     match ryeos_app::live_project_path::admit_live_project_path(
                         &state,
                         &caller_principal_id,
-                        operator,
+                        every_owner,
                         &path,
                     ) {
                         Ok(admitted) => admitted.canonical,

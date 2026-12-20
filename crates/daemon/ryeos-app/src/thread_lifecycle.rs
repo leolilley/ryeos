@@ -455,6 +455,11 @@ pub struct ThreadView {
     #[serde(flatten)]
     pub thread: ThreadDetail,
     pub execution: ExecutionFacts,
+    /// The acts the thread's item signed and its launch sealed, for a kind
+    /// that declares them per item. Left out when nothing is sealed, which is
+    /// not the same as `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acts: Option<crate::thread_acts::SealedThreadActs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<FollowFact>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -6558,6 +6563,28 @@ impl ThreadLifecycleService {
             .is_some_and(|p| p.supports_continuation && p.supports_operator_followup)
     }
 
+    /// The acts sealed with a thread's launch, for a kind whose profile reads
+    /// them per item; `None` for any other kind and for a thread that sealed
+    /// none.
+    fn sealed_acts_of(
+        &self,
+        kind: &str,
+        thread_id: &str,
+    ) -> Result<Option<crate::thread_acts::SealedThreadActs>> {
+        if !self
+            .kind_profiles()
+            .get(kind)
+            .is_some_and(|profile| profile.acts_from_item)
+        {
+            return Ok(None);
+        }
+        let Some(capsule) = self.state_store.admitted_launch_capsule(thread_id)? else {
+            return Ok(None);
+        };
+        crate::thread_acts::SealedThreadActs::from_capsule(&capsule)
+            .with_context(|| format!("read the acts sealed for thread {thread_id}"))
+    }
+
     fn execution_facts(&self, kind: &str) -> ExecutionFacts {
         ExecutionFacts {
             supports_continuation: self.supports_continuation_for_kind(kind),
@@ -6616,6 +6643,7 @@ impl ThreadLifecycleService {
     /// `decorate_list_items`, which batches the follow-waiter read.
     fn decorate_thread(&self, thread: ThreadDetail) -> Result<ThreadView> {
         let execution = self.execution_facts(&thread.kind);
+        let acts = self.sealed_acts_of(&thread.kind, &thread.thread_id)?;
         let follow = self.follow_fact_for(
             &thread.thread_id,
             &thread.status,
@@ -6630,6 +6658,7 @@ impl ThreadLifecycleService {
         Ok(ThreadView {
             thread,
             execution,
+            acts,
             follow,
             project,
             pending,

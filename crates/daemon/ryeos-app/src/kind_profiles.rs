@@ -22,6 +22,10 @@ pub struct ThreadKindProfile {
     pub supports_interrupt: bool,
     pub supports_continuation: bool,
     pub supports_operator_followup: bool,
+    /// The acts of a thread of this kind are the ones its item signed and the
+    /// launch sealed, read per thread. Declared by the kind's signed profile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acts_from_item: bool,
     /// Terminal chains of this kind retire through a fenced retained-evidence
     /// manifest instead of immediate removal. Declared by the kind's signed
     /// profile; the registry never names a kind.
@@ -40,6 +44,7 @@ impl From<&ThreadProfileDecl> for ThreadKindProfile {
             supports_interrupt: tp.supports_interrupt,
             supports_continuation: tp.supports_continuation,
             supports_operator_followup: tp.supports_operator_followup,
+            acts_from_item: tp.acts_from_item,
             retirement_fence: tp.retirement_fence,
             listing: tp.listing,
         }
@@ -133,6 +138,7 @@ impl KindProfileRegistry {
                 supports_interrupt: false,
                 supports_continuation: false,
                 supports_operator_followup: false,
+                acts_from_item: false,
                 retirement_fence: false,
                 listing: Default::default(),
             },
@@ -243,6 +249,7 @@ mod tests {
             supports_interrupt: true,
             supports_continuation: false,
             supports_operator_followup: false,
+            acts_from_item: false,
             retirement_fence: true,
             listing: Default::default(),
         };
@@ -263,6 +270,7 @@ mod tests {
                 supports_interrupt: false,
                 supports_continuation: true,
                 supports_operator_followup: false,
+                acts_from_item: false,
                 retirement_fence: false,
                 listing: Default::default(),
             },
@@ -299,6 +307,7 @@ mod tests {
             supports_interrupt: false,
             supports_continuation: false,
             supports_operator_followup: false,
+            acts_from_item: false,
             retirement_fence: true,
             listing: Default::default(),
         }
