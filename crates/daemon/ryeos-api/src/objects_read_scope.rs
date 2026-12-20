@@ -252,15 +252,24 @@ fn resolve_project_head(
     Ok(ResolvedRoot::objects(head.into_iter().collect()))
 }
 
-/// Whether the call reaches a record owned by `owner`: a call that reaches
-/// every owner reaches all of them, any other call its own identity's.
+/// Whether the call reaches a record owned by `owner`, by the scope the gate
+/// admitted it at.
 fn reaches_owner(
     ctx: &HandlerContext,
     trust: &ryeos_engine::trust::TrustStore,
     owner: Option<&PrincipalId>,
 ) -> bool {
-    ctx.reaches_every_owner()
-        || ryeos_runtime::grant_check::is_own(ctx.acting_identity(trust).as_ref(), owner)
+    // The one owner filter: every capability the gate judged must reach the
+    // owner under the scope that admitted it (any, own or named owners). A
+    // call with no proof reaches no one's records.
+    let Some(proof) = ctx.gate_proof.as_ref() else {
+        return false;
+    };
+    !proof.clauses().is_empty()
+        && proof.clauses().iter().all(|clause| {
+            crate::owner_filter::OwnerFilter::for_call(ctx, trust, proof, &clause.required)
+                .admits(owner)
+        })
 }
 
 fn resolve_thread_result(
@@ -874,9 +883,38 @@ mod tests {
             .unwrap()
     }
 
+    /// `ctx` as the gate admits it for a read at scope own of `identity`.
+    fn judged_own(ctx: HandlerContext, identity: Option<PrincipalId>) -> HandlerContext {
+        let capability = "ryeos.execute.service.objects/get";
+        let grant = ryeos_runtime::grant_check::CallerGrant {
+            identity,
+            entries: vec![ryeos_runtime::grant_check::GrantEntry {
+                capability: capability.to_owned(),
+                scope: ryeos_runtime::grant_check::Scope::Own,
+                resources: None,
+                conditions: ryeos_runtime::grant_check::Judged::Met,
+                source: ryeos_runtime::grant_check::EntrySource::Direct,
+            }],
+        };
+        let proof = ryeos_runtime::authorizer::Authorizer::new()
+            .check(
+                &grant,
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &ryeos_runtime::grant_check::Target::reachable(),
+            )
+            .ok();
+        match proof {
+            Some(proof) => ctx.with_gate_proof(proof),
+            None => ctx,
+        }
+    }
+
     fn caller(digit: char) -> HandlerContext {
-        HandlerContext::new_with_authority(format!("fp:{digit}"), Vec::new(), true, None, None)
-            .with_identity(Some(pid(digit)))
+        judged_own(
+            HandlerContext::new_with_authority(format!("fp:{digit}"), Vec::new(), true, None, None)
+                .with_identity(Some(pid(digit))),
+            Some(pid(digit)),
+        )
     }
 
     fn event(thread_id: &str, text: &str) -> Value {
@@ -971,14 +1009,17 @@ mod tests {
         let hash = "ab".repeat(32);
         let record = event("T-1", "fine");
         // Another key of the owning identity reads the record.
-        let other_key = HandlerContext::new_with_authority(
-            "fp:second-key".to_owned(),
-            Vec::new(),
-            true,
-            None,
-            None,
-        )
-        .with_identity(Some(pid('a')));
+        let other_key = judged_own(
+            HandlerContext::new_with_authority(
+                "fp:second-key".to_owned(),
+                Vec::new(),
+                true,
+                None,
+                None,
+            )
+            .with_identity(Some(pid('a'))),
+            Some(pid('a')),
+        );
         ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
             .admit_with(
                 &ryeos_engine::trust::TrustStore::empty(),
@@ -990,8 +1031,10 @@ mod tests {
             .unwrap();
         // A key that acts for no identity owns nothing, even the record whose
         // owner field would once have named it.
-        let no_identity =
-            HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None);
+        let no_identity = judged_own(
+            HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None),
+            None,
+        );
         assert!(
             ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
                 .admit_with(
