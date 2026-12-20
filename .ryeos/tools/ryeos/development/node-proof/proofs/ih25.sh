@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T02:32:06Z:e7296a9bd92ce122bcd5b1990c21e9723a0aae0a6c212fdf4473c6bb922e3fc2:ed25519.K4O/xHlOuUIUioI+31tSfws3cfJGCVmtnvXSnQ8bZ4KNElh3RPmjZdnHiuqmc4YyDnl5hZyiWHdG/ech4A9ZDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T05:18:52Z:c2b93edbfb562470fe6c12ac995fa796891e049fb22ed58fdfd25745fcb5b3e0:ed25519.wmc04BB2rX0n5fnrKYcqTjJPTJeC+FPyMb8JK0U6QXXsNB3vwLzOfNMqGrPthIy9NTC0ADCp8fikrynPrfF7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -241,6 +241,15 @@ note "bob's list after the unpin: ${listed:0:600}"
     || fail_check "3. alice's thread is still in bob's list after the unpin"
 after="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "3. after the unpin bob is refused alice's thread" "404 " "$after"
+
+# Diagnostic, not a check: authorize bob afresh now that nothing joins him to
+# alice, and read alice's thread under that second grant. It shows whether the
+# first grant kept the identity bob had when it was made.
+RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 bob)" \
+    --scopes "$read_scopes" --merge-scopes --label "ih25-bob-again" </dev/null >"$work/bob.again.json" 2>"$work/bob.again.err" \
+    && note "bob authorized again: $(tr -d '\n' <"$work/bob.again.json" | cut -c1-200)" \
+    || note "bob could not be authorized again: $(tail -c 400 "$work/bob.again.err")"
+note "bob reads alice's thread after the second grant: $(as_key bob threads/get "$(json_of thread_id "$thread")" | cut -c1-120)"
 
 if ((failed)); then
     note "IH-25 proof FAILED"
