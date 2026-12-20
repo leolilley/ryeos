@@ -7640,7 +7640,7 @@ mod tests {
                 app_root: &state,
                 state_lock: &lock,
                 node_key: &node_key,
-                request_digest: "rotate-1",
+                request_digest: &"1".repeat(64),
                 signer_fingerprint: &prepared.old_fingerprint,
                 signer: crate::apply_authority::DocumentSigner::Node(&node_key),
                 statement: std::str::from_utf8(&prepared.statement).unwrap(),
