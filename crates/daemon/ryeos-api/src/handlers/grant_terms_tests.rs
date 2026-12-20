@@ -108,6 +108,14 @@ fn register_core_bundle(state: &ryeos_app::state::AppState) {
     let core = ryeos_engine::test_support::core_bundle_root();
     let directory = state.config.app_root.join(".ryeos/node/bundles");
     std::fs::create_dir_all(&directory).unwrap();
+    // The stopped node finds its key where a node initialised by `ryeos init`
+    // keeps it.
+    let key = state
+        .config
+        .app_root
+        .join(".ryeos/node/identity/private_key.pem");
+    std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+    std::fs::copy(&state.config.node_signing_key_path, &key).unwrap();
     // A registration is the node's signed record naming the bundle's path.
     let body = serde_yaml::to_string(&serde_json::json!({
         "kind": "node",
