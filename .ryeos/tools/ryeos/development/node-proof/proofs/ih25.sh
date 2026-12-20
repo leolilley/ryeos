@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-20T05:18:52Z:c2b93edbfb562470fe6c12ac995fa796891e049fb22ed58fdfd25745fcb5b3e0:ed25519.wmc04BB2rX0n5fnrKYcqTjJPTJeC+FPyMb8JK0U6QXXsNB3vwLzOfNMqGrPthIy9NTC0ADCp8fikrynPrfF7Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T05:22:10Z:b54182f806fc3bdc6933693cd456b7c01cb4b9fb0e676bb1857e4d8b210236ba:ed25519.O9hY1nQ4Xuk0Q9eQUPnIJ5XtQYBXERhpTzD1ZG3L5GqpPv7/Qut6yNpeyAF2DRmeVk0FMZPXLXk//wt6HGN+Bw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -7,8 +7,11 @@
 # A two-key principal record pinned on a node makes both keys one owner. A
 # person's record names two keys, `alice` (the root) and `bob` (added by an
 # add_key event both keys sign). It is pinned with `ryeos trust principal pin`
-# while the node is stopped, and four things are shown:
+# while the node is stopped. Both keys hold the thread reads at scope own
+# (role `member`), so a key reads only threads its identity owns. Shown:
 #
+#   0. a negative control first: with no record pinned, bob is refused alice's
+#      thread and it is not in his list;
 #   1. the record pinned: `ryeos trust list` shows one owner holding both
 #      keys, and bob reads the thread alice launched (one owner);
 #   2. a key revoked by the other: a second record, whose revoke_key event is
@@ -142,32 +145,17 @@ stopped_step() { # LABEL FUNCTION [ARG]
     fi
 }
 
-read_scopes="ryeos.execute.service.threads/get,ryeos.execute.service.threads/list,ryeos.execute.service.threads/result,ryeos.execute.service.identity/grants/list"
+# Both keys are admitted under the `member` role, whose thread reads are at
+# scope own: a key reads a thread only when its identity owns it. (A grant
+# written by authorize-client passes every name on at scope any, which would
+# let either key read every thread whatever the record says.)
 launch_scope="ryeos.execute.tool.ryeos/core/identity/public_key"
-grant() { # NAME SCOPES_CSV
-    RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 "$1")" \
-        --scopes "$2" --label "ih25-$1" </dev/null >"$work/$1.grant.json" 2>"$work/$1.grant.err" \
-        || { note "FAIL grant for $1: $(tail -c 400 "$work/$1.grant.err")"; exit 1; }
-    note "$1 granted: $(tr -d '\n' <"$work/$1.grant.json" | cut -c1-200)"
-}
-grant alice "$launch_scope,$read_scopes"
-grant bob "$read_scopes"
+own_reads="ryeos.execute.service.threads/get@own,ryeos.execute.service.threads/list@own,ryeos.execute.service.threads/result@own"
+member_role "$launch_scope,$own_reads"
+admit_member alice "$launch_scope,${own_reads//@own/}"
+admit_member bob "${own_reads//@own/}"
 
-# 1. The two-key record pinned.
-stopped_step "two-key record pinned" pin_record record1 pin
-trust_list="$(as_key operator trust/list '{}')"
-note "trust list: ${trust_list:0:1200}"
-python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
-    && pass "1. trust list shows one owner holding both keys" \
-    || fail_check "1. trust list does not show one owner holding both keys"
-import json, sys
-principal, alice, bob, text = sys.argv[1:5]
-owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
-keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
-sys.exit(0 if len(owners) == 1 and {alice, bob} <= keys else 1)
-PY
-
-# Alice launches a thread; bob (the same owner) reads it.
+# Alice launches a thread. With no record pinned, bob does not read it.
 RYEOS_APP_ROOT="$app_root" RYEOS_CLIENT_KEY="$work/alice.pem" timeout 300 "$ryeos" execute \
     tool:ryeos/core/identity/public_key --no-project --async --no-stream \
     </dev/null >"$work/launch.json" 2>"$work/launch.err" || true
@@ -195,6 +183,28 @@ PY
 )"
 [[ -n "$thread" ]] || { note "FAIL alice's launch gave no thread id: $(head -c 400 "$work/launch.json") $(tail -c 400 "$work/launch.err")"; exit 1; }
 note "alice's thread: $thread"
+neg="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
+expect_prefix "0. no pin: bob is refused alice's thread (negative control)" "404 " "$neg"
+listed="$(as_key bob threads/list '{}')"
+[[ "$listed" == 200\ * && "$listed" != *"$thread"* ]] \
+    && pass "0. no pin: alice's thread is not in bob's list" || fail_check "0. no pin: bob's list: '${listed:0:300}'"
+as_alice="$(as_key alice threads/get "$(json_of thread_id "$thread")")"
+expect_prefix "0. no pin: alice reads her own thread" "200 " "$as_alice"
+
+# 1. The two-key record pinned.
+stopped_step "two-key record pinned" pin_record record1 pin
+trust_list="$(as_key operator trust/list '{}')"
+note "trust list: ${trust_list:0:1200}"
+python3 -I - "$principal" "$alice_fp" "$bob_fp" "${trust_list#* }" <<'PY' \
+    && pass "1. trust list shows one owner holding both keys" \
+    || fail_check "1. trust list does not show one owner holding both keys"
+import json, sys
+principal, alice, bob, text = sys.argv[1:5]
+owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") == principal]
+keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
+sys.exit(0 if len(owners) == 1 and {alice, bob} <= keys else 1)
+PY
+
 expect_prefix "1. bob reads alice's thread (one owner)" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 listed="$(as_key bob threads/list '{}')"
 [[ "$listed" == 200\ * && "$listed" == *"$thread"* ]] \
@@ -213,7 +223,7 @@ owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") ==
 keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
 sys.exit(0 if len(owners) == 1 and bob in keys and alice not in keys else 1)
 PY
-alice_call="$(as_key alice identity/grants/list '{}')"
+alice_call="$(as_key alice threads/list '{}')"
 case "$alice_call" in
     200\ *) fail_check "2. alice's grants still answer after the revoke: ${alice_call:0:300}" ;;
     *) pass "2. alice's call is refused after the revoke: ${alice_call:0:200}" ;;
@@ -221,7 +231,6 @@ esac
 expect_prefix "2. bob still reads alice's thread" "200 " "$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 
 # 3. Unpin: bob is a key of his own.
-note "bob's identity before the unpin: $(as_key bob identity/grants/list '{}' | cut -c1-400)"
 stopped_step "record unpinned" unpin_record "" unpin
 trust_list="$(as_key operator trust/list '{}')"
 python3 -I - "$principal" "$bob_fp" "${trust_list#* }" <<'PY' \
@@ -233,7 +242,6 @@ owners = [o for o in json.loads(text).get("owners", []) if o.get("principal") ==
 keys = {k.removeprefix("fp:") for o in owners for k in o.get("current_keys", [])}
 sys.exit(0 if bob not in keys else 1)
 PY
-note "bob's identity after the unpin: $(as_key bob identity/grants/list '{}' | cut -c1-400)"
 listed="$(as_key bob threads/list '{}')"
 note "bob's list after the unpin: ${listed:0:600}"
 [[ "$listed" == 200\ * && "$listed" != *"$thread"* ]] \
@@ -241,15 +249,6 @@ note "bob's list after the unpin: ${listed:0:600}"
     || fail_check "3. alice's thread is still in bob's list after the unpin"
 after="$(as_key bob threads/get "$(json_of thread_id "$thread")")"
 expect_prefix "3. after the unpin bob is refused alice's thread" "404 " "$after"
-
-# Diagnostic, not a check: authorize bob afresh now that nothing joins him to
-# alice, and read alice's thread under that second grant. It shows whether the
-# first grant kept the identity bob had when it was made.
-RYEOS_APP_ROOT="$app_root" timeout 120 "$ryeos" authorize-client --custody file --public-key "$(public_key_b64 bob)" \
-    --scopes "$read_scopes" --merge-scopes --label "ih25-bob-again" </dev/null >"$work/bob.again.json" 2>"$work/bob.again.err" \
-    && note "bob authorized again: $(tr -d '\n' <"$work/bob.again.json" | cut -c1-200)" \
-    || note "bob could not be authorized again: $(tail -c 400 "$work/bob.again.err")"
-note "bob reads alice's thread after the second grant: $(as_key bob threads/get "$(json_of thread_id "$thread")" | cut -c1-120)"
 
 if ((failed)); then
     note "IH-25 proof FAILED"
