@@ -338,22 +338,6 @@ pub fn admit_handler_live_path(
     let required: Vec<&str> = required.iter().map(String::as_str).collect();
     let grant = ctx.grant_at_gate();
     let reaches = |owner: &ryeos_state::principal_id::PrincipalId, canonical: &Path| {
-        eprintln!(
-            "PROBE reach owner={owner:?} canonical={canonical:?} required={required:?} grant={grant:?} ctx_grant={:?} scopes={:?} answer={:?}",
-            ctx.caller_grant,
-            ctx.scopes,
-            state
-                .authorizer
-                .check(
-                    &grant,
-                    &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&required),
-                    &ryeos_runtime::grant_check::Target {
-                        owner: ryeos_runtime::grant_check::Owner::Known(owner.clone()),
-                        resource: Some(canonical.to_string_lossy().into_owned()),
-                    },
-                )
-                .err()
-        );
         !ctx.has_seat_reader()
             && !required.is_empty()
             && state
