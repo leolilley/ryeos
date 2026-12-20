@@ -1522,6 +1522,27 @@ fn deliver_to_inbox(
 
 /// Restart HOSTED so its startup applies the inbox, then stop it again, and
 /// return the request digests in its ledger.
+/// The refusal receipts the node wrote, for a failure message.
+fn refusal_receipts(state_path: &Path) -> String {
+    fn walk(dir: &Path, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.to_string_lossy().ends_with(".refusal.json") {
+                out.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&state_path.join(ryeos_engine::AI_DIR), &mut out);
+    walk(&state_path.join("state"), &mut out);
+    out.join("\n")
+}
+
 async fn apply_at_restart(hosted: &mut DaemonHarness) -> Result<Vec<String>> {
     hosted.respawn_with(|_| {}).await?;
     hosted.kill_daemon().await?;
@@ -1590,7 +1611,12 @@ async fn a_hosted_node_wired_by_delegated_offline_operations_takes_a_push() -> R
         }),
         &[],
     )?;
-    assert!(apply_at_restart(&mut hosted).await?.contains(&node_grant));
+    let applied = apply_at_restart(&mut hosted).await?;
+    assert!(
+        applied.contains(&node_grant),
+        "refusals: {}",
+        refusal_receipts(&hosted.state_path)
+    );
 
     // 3. Add the push scopes to ORIGIN's operator's own grant.
     let operator_grant = deliver_to_inbox(
