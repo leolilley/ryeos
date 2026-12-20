@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-18T16:24:19Z:20023d19f6c33d24620344e389a8a335457c0947da73b83951595b59c0846f34:ed25519.rTOf1BPV+INsv87hTzS8Jdwv5CTM+1qFJmaj+Wij1nL1+n8d6bqxDzfalIh93OWT20nZ/3yDeNL8Vbn855lABg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T16:14:05Z:8f6babdcfd02322ef97cd2d4cc42284bf4a1495a3814daefb5abe054b6265d18:ed25519.XOmpvozg+HBa/qsvESSTxUyI/2/WuezEQzqAFBQU4uGaweyWchXkKE3gn0aOcQqMcOCyToA7p6ygTHhTOM95Cw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -62,12 +62,17 @@
 #   app root is <work>/app.
 #   --init-arg adds one argument to `ryeos init`, after the ones named below
 #   (for example `--init-arg --holder --init-arg <key file>=file`).
+#   --hold-bind-after-check takes the node's port with another listener after
+#   the bind check above has passed and just before `ryeos start`, so the start
+#   is refused and the supervisor keeps restarting the service; the listener
+#   outlives this script and is for a proof of node-down's retry only.
 
 set -euo pipefail
 export LC_ALL=C
 
 name=""
 bind=""
+hold_bind_after_check=0
 profile=""
 host_class=""
 source_dir=""
@@ -106,6 +111,7 @@ while (($#)); do
         --ryeosd) ryeosd_src="${2:-}"; shift 2 ;;
         --work) work="${2:-}"; shift 2 ;;
         --init-arg) extra_init_args+=("${2:-}"); shift 2 ;;
+        --hold-bind-after-check) hold_bind_after_check=1; shift ;;
         --node-memory-bytes) node_memory_bytes="${2:-}"; shift 2 ;;
         --controller-reserve-bytes) controller_reserve_bytes="${2:-}"; shift 2 ;;
         *) printf 'unknown argument: %s\n' "$1" >&2; usage ;;
@@ -406,6 +412,22 @@ timeout 180 "$ryeos_bin" node host setup --confirm --app-root "$app_root" \
 service_log_dir="$(comm -13 <(printf '%s\n' "$logs_before") <(service_log_dirs) | head -n 1)"
 save_state
 
+if ((hold_bind_after_check)); then
+    # Another listener takes the port now that node-up's own check has passed;
+    # the daemon's bind is then refused. Detached, with no stdio, so the caller
+    # reading this script's output is not held open by it.
+    setsid python3 -I -c '
+import socket, sys, time
+host, port = sys.argv[1].rsplit(":", 1)
+family = socket.AF_INET6 if ":" in host else socket.AF_INET
+s = socket.socket(family, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind((host.strip("[]"), int(port)))
+s.listen()
+time.sleep(3600)
+' "$bind" </dev/null >/dev/null 2>&1 &
+    sleep 2
+fi
 start_unix="$(date +%s)"
 save_state
 timeout 300 "$ryeos_bin" start >"$work/start.log" 2>&1 || {

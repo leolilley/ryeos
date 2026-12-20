@@ -38,6 +38,10 @@ on:
         description: Hold the first node's bind with another listener before it comes up (shows the bind refusal)
         type: boolean
         default: false
+      hold_bind_after_check:
+        description: Take the first node's port after node-up's bind check and before its start (shows node-down's retry of a refused, supervisor-restarted start)
+        type: boolean
+        default: false
       host_class:
         description: Host class every node is initialised with (the profile must declare it, e.g. member declares only hosted)
         type: string
@@ -68,6 +72,7 @@ env:
   NODE_PROOF_PROFILE: ${{ inputs.profile }}
   NODE_PROOF_BIND_HOST: ${{ inputs.bind_host }}
   NODE_PROOF_HOLD_FIRST_BIND: ${{ inputs.hold_first_bind }}
+  NODE_PROOF_HOLD_BIND_AFTER_CHECK: ${{ inputs.hold_bind_after_check }}
   NODE_PROOF_BUILD: ${{ inputs.build }}
   NODE_PROOF_HOST_CLASS: ${{ inputs.host_class }}
   NODE_PROOF_NODE_MEMORY_BYTES: ${{ inputs.node_memory_bytes }}
@@ -183,6 +188,7 @@ jobs:
           PROFILE: ${{ env.NODE_PROOF_PROFILE }}
           BIND_HOST: ${{ env.NODE_PROOF_BIND_HOST }}
           HOLD_FIRST_BIND: ${{ env.NODE_PROOF_HOLD_FIRST_BIND }}
+          HOLD_BIND_AFTER_CHECK: ${{ env.NODE_PROOF_HOLD_BIND_AFTER_CHECK }}
         run: |
           # App roots live under TMPDIR, the loop volume prepare-runner.sh
           # mounts: a node refuses an app root on the root disk.
@@ -205,7 +211,10 @@ jobs:
           for n in $(seq 1 "$NODES"); do
             bind="$BIND_HOST:$((7470 + n))"
             install -d -m 0700 "$root/$n"
+            hold_args=()
+            [[ "$HOLD_BIND_AFTER_CHECK" == true && "$n" == 1 ]] && hold_args=(--hold-bind-after-check)
             line="$(./.ryeos/tools/ryeos/development/node-proof/lib/node-up.sh \
+              "${hold_args[@]}" \
               --name "node-$n" \
               --bind "$bind" \
               --profile "$PROFILE" \
