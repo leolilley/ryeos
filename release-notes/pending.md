@@ -19,6 +19,10 @@ Every worker execution item now carries `config.thread_acts`, a required block n
 
 A thread of a worker execution item now carries `acts` in its read: the `interrupt` and `followup` modes and the `decline` reason its item signed, sealed with the launch. A thread launched before this release sealed none, so its read leaves `acts` out; absent is not `none`. Nothing yet changes what a caller may do.
 
+## A worker thread takes an interrupt or a follow-up only as its item signed
+
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
@@ -485,6 +489,10 @@ well as every file in the tree, plus seven to ten entries the import adds. The
 declared figure therefore overstates the number of files. Nothing counted
 changes; only the wording in the profile comments, the node-policy field
 documentation and the activation guides does.
+
+## Typed refusals and one fixed internal line
+
+A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
 
 ## Cuts
 
@@ -1594,3 +1602,9 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
+
+Detector: none: a new role item; no stored record changes
+Operator steps:
+- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
