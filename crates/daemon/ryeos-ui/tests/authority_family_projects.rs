@@ -40,12 +40,15 @@ fn cap(service: &str) -> String {
     format!("ryeos.execute.service.{service}")
 }
 
-/// The services' capabilities and live project reads, which a resumed live
-/// run's readmission judges.
 fn every_cap() -> Vec<String> {
-    BY_PROJECT
-        .into_iter()
-        .map(cap)
+    BY_PROJECT.into_iter().map(cap).collect()
+}
+
+/// [`every_cap`] and live project reads, which a resumed live run's
+/// readmission judges.
+fn with_live_reads(caps: &[String]) -> Vec<String> {
+    caps.iter()
+        .cloned()
         .chain([ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY.to_owned()])
         .collect()
 }
@@ -116,9 +119,21 @@ fn plant() -> Family {
     let of_b = register(&b, "family-b");
 
     for signer in [&a, &a_second, &a_retired] {
-        scoped_grant_until(&state, signer, &caps, GrantScope::Own, UNTIL);
+        scoped_grant_until(
+            &state,
+            signer,
+            &with_live_reads(&caps),
+            GrantScope::Own,
+            UNTIL,
+        );
     }
-    scoped_grant_until(&state, &any, &caps, GrantScope::Any, UNTIL);
+    scoped_grant_until(
+        &state,
+        &any,
+        &with_live_reads(&caps),
+        GrantScope::Any,
+        UNTIL,
+    );
     local_grant(&state, &none, &[], UNTIL);
     shared_grant(&state, &b, &caps, &identity_a, &shared_of_a);
 
