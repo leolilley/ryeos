@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:30Z:470a5b03ca8c9410d40b02d5e51a8753a8d1bde65f3927b7ba5e2b7e42ddd001:ed25519.jHJ/fCb3EUE4P9Yq8rtRzlQrP6RcHr80quW+T0c79wJsrqyNGjduxv2/PTtkh2tHgeECeeA9jyLbmUiG8eR5CQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:31:19Z:1ffb2af66c38abda3f25b678165b2178e56ec9ca177a6b9fc2f95a4e6629bbd4:ed25519.V1KwJAQVtyGGfBHFbg/cW0gBJenv2W9fXhXAFDC5PdmDQTVZN12ukuvtcthYdQaLJIlloR2j1m+uYF4bJBvmCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 version: "1.0.0"
 category: codex
 description: Run one completion-fenced Codex turn, require a recovered worker epoch, and retain its private candidate for owner review.
@@ -27,6 +27,12 @@ config:
   candidate_disposition: retained_for_review
   workload_client_delegation_caps:
     - ryeos.execute.tool.*
+  # What a thread of this item takes: none of the three acts is delivered by
+  # its adapter today.
+  thread_acts:
+    interrupt: {mode: none}
+    followup: {mode: none}
+    decline: {reason: none}
 limits:
   turns: 1
   duration_seconds: 15000

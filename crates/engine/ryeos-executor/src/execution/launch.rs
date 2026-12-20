@@ -4607,7 +4607,7 @@ fn capture_managed_descriptor_document(
         || header.signer_fingerprint != expected_signer
     {
         return Err(BuildAndLaunchError::Internal(anyhow::anyhow!(
-            "admitted descriptor {} contradicts its verified identity",
+            "admitted descriptor {} contradicts its admitted content digest",
             path.display()
         )));
     }
@@ -9538,6 +9538,9 @@ async fn run_claimed_thread_row_inner(
                             end_at_ms,
                             now_ms,
                             runtime_exit,
+                            ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                                &thread_id,
+                            ),
                         )
                     }
                     _ => fallback_finalization_with_exit(

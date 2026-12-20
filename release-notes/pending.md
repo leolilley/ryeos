@@ -11,6 +11,10 @@ A signed item line now carries a signature over a domain-framed payload (the kin
 Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
 Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
 
+## A worker execution item declares how its threads take an interrupt, a follow-up and a decline
+
+Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
@@ -262,6 +266,9 @@ A node initialised by an earlier build has a completion that records none, so it
 ## Offline authorize-client refuses what its signer does not hold
 
 `ryeos node authorize-client` on a stopped node now passes on only what the signing key holds at that moment with leave to pass it on, as the live command does, and the grant it writes carries the conditions of the entries that give it. It no longer writes any scope the signer asks for. A name the signer holds only through a role is passed on only while the node's installed bundles can be read; if they cannot (a missing, ambiguous or untrusted role, or a bundle that does not load), the command refuses with `issuer_not_holding` naming the role refusal. Repair the bundles with `node.bundle.replace`, or run authorize-client on the live node.
+## Rotating an operator key whose grant states custody
+
+`ryeos node operator rotate` on a node whose operator grant states where the key is held (every node whose operator key is on its volume) always refused `rotation_custody_unknown`, because the new key is never on the volume and nothing stated where it is held. The command now takes `--custody` (`file`, `hardware_store` or `browser_non_extractable`), which the signed succession statement carries. The new grant records it as stated, unless the node's genesis or a pinned record for the new key says otherwise, in which case the rotation refuses `rotation_custody_conflict`. A statement never says the key file is on the node's volume. A rotation of a grant that states no custody needs none.
 
 ## The UI's pages refuse to be framed
 
@@ -440,6 +447,8 @@ Every core thread service now requires its own capability, `ryeos.execute.servic
 
 The event and command services follow the same rule. `events/replay`, `events/chain_replay` and `commands/list` now require their capabilities; `events/chain_replay` gives each thread of the chain only to a caller whose scope reaches that thread's owner (a scope-any holder reads the whole chain, where before only the configured operator key did), `commands/get`, `commands/submit` and `commands/wait` are judged at the owner of the command's thread, and `commands/wait` now admits a scope-own holder for its own identity's commands.
 
+A service call is judged once, by the service gate, at the owner its item declares. `/execute` no longer judges a service call at a new thread of the caller first, so a key holding a service capability for named owners that leave out its own identity, or narrowed to some records, now reaches the records it names. A listing of the caller's records admits a named-owners holder and lists the named owners' records. `events/chain_replay` builds its page and `next_cursor` from the events the caller receives, so the cursor is never the position of another owner's event.
+
 ## Scheduler services are judged by capability scope
 
 Every scheduler service now requires its own capability, `ryeos.execute.service.scheduler/<name>`, and the node judges it at the owner of the schedule the request names (for `scheduler/explain_fire`, the schedule of the fire). The reads that needed none before (`scheduler/explain`, `explain_fire`, `list` and `show_fires`) now refuse a caller without it (`missing_required_capability`). A grant at scope own reaches its own identity's schedules, at scope named owners those identities', and at scope any every schedule, node-owned ones included; a schedule outside the caller's scope answers exactly as one that does not exist. `scheduler/list` lists the schedules the caller's scope reaches, and reports `identity_filtered: false` and `node_owned_included: true` only at scope any. The configured operator key no longer reads node-owned schedules by key alone; its full grant (`*`) holds every scheduler capability at scope any, so the operator's own use is unchanged and it now also reads and acts on other identities' schedules. Registering over an existing schedule, and a project sync reconciling one, is still refused unless the caller acts for the schedule's owner, whatever its scope. A client key that read its own schedules without a grant entry for these reads needs one; re-issue its grant with the capabilities it uses.
@@ -451,6 +460,14 @@ Every scheduler service now requires its own capability, `ryeos.execute.service.
 ## A stopped daemon leaves its cause
 
 A daemon now keeps a `last-stop-cause` file in its state directory: a panic or a fatal signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE) writes one line to it, and the next start copies that line into the `node.exit_inferred_unclean` journal record as a `cause` field, then removes the file. A stop no handler can see (SIGKILL, the kernel's out-of-memory kill, power loss) records the statement that no in-process cause was recorded. `ryeos node doctor` shows the newest recorded end of a run and its cause under `node_journal.last_stop`. Journal records written before this release have no `cause`; they read as "no cause recorded". An older daemon on the same node reads a journal with `cause` fields without trouble, since detail keys are open.
+
+## External content entry limit
+
+The `max_entries` limit of an external-content import counts every directory as
+well as every file in the tree, plus seven to ten entries the import adds. The
+declared figure therefore overstates the number of files. Nothing counted
+changes; only the wording in the profile comments, the node-policy field
+documentation and the activation guides does.
 
 ## Cuts
 

@@ -387,6 +387,9 @@ fn validate_execution_config(
         "mode",
         "candidate_disposition",
         "workload_client_delegation_caps",
+        // Carried into the sealed config; the kind's contract judges its
+        // shape when the item loads.
+        "thread_acts",
     ];
     // Optional signed pins on named routes; see `route_fixed_params`.
     const OPTIONAL_KEYS: &[&str] = &["route_fixed_params"];
@@ -1299,7 +1302,12 @@ mod tests {
             "recover_upstream_session": true,
             "mode": {"kind":"session"},
             "candidate_disposition":"owner_decision",
-            "workload_client_delegation_caps": []
+            "workload_client_delegation_caps": [],
+            "thread_acts": {
+                "interrupt": {"mode": "none"},
+                "followup": {"mode": "none"},
+                "decline": {"reason": "none"}
+            }
         })
     }
 
@@ -1920,6 +1928,7 @@ mod tests {
             "mode",
             "candidate_disposition",
             "workload_client_delegation_caps",
+            "thread_acts",
         ] {
             let mut missing = config.clone();
             missing.as_object_mut().unwrap().remove(required_field);
