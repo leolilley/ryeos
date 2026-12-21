@@ -191,6 +191,10 @@ pub fn registry() -> OwnerResolvers {
             "qualification_termination",
             qualification_termination as ResolveOwner,
         ),
+        (
+            "remote_worker_workflow",
+            crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
+        ),
         ("snapshot_operation", snapshot_operation as ResolveOwner),
         ("thread", thread as ResolveOwner),
     ];
@@ -234,38 +238,22 @@ mod tests {
     #[test]
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
+        let mut expected = vec![
+            "bootstrap_operation",
+            "bootstrap_termination",
+            "command",
+            "producing_key",
+            "project",
+            "qualification_operation",
+            "qualification_termination",
+            "remote_worker_workflow",
+            "snapshot_operation",
+            "thread",
+        ];
         if cfg!(feature = "scheduling") {
-            assert_eq!(
-                kinds,
-                [
-                    "bootstrap_operation",
-                    "bootstrap_termination",
-                    "command",
-                    "fire",
-                    "producing_key",
-                    "project",
-                    "qualification_operation",
-                    "qualification_termination",
-                    "schedule",
-                    "snapshot_operation",
-                    "thread"
-                ]
-            );
-        } else {
-            assert_eq!(
-                kinds,
-                [
-                    "bootstrap_operation",
-                    "bootstrap_termination",
-                    "command",
-                    "producing_key",
-                    "project",
-                    "qualification_operation",
-                    "qualification_termination",
-                    "snapshot_operation",
-                    "thread"
-                ]
-            );
+            expected.extend(["fire", "schedule"]);
         }
+        expected.sort_unstable();
+        assert_eq!(kinds, expected);
     }
 }

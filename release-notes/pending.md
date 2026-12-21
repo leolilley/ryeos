@@ -422,7 +422,7 @@ is checked against what the node already knows of the key
 (`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
 is refused. `ryeos policy-apply membership` is refused with
 `node_policy_section_unknown`. A remote node or remote principal claim states
-no custody, so a token for such a key names a role whose entries ask for none.
+custody the same way (see `remote admit` states where the claiming key is held).
 
 A grant or role entry can require `fact: host_enforces_tool_limits`: met only
 when the node's running host class enforces what a member's tool needs (an
@@ -538,11 +538,43 @@ Declaring or removing a machine, `maintenance/gc`, the provider inventory and th
 
 ## Having the node's key sign needs the node-signature capability
 
-A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the calling key is the node's own key. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
+A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the node's own key calls directly; a request another node forwards under a delegation from the node's key needs the capability among the names that delegation lends. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
 
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
+
+## A delegation's tombstone is revoked by its delegator's identity or at scope any
+
+`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A caller holding the service's capability at scope any revokes any delegation; otherwise the caller's key must act for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused).
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds the capability at scope any.
+
+## Head reconcile and worker-result pulls judge the requesting identity
+
+`remote/reconcile-project-head` no longer checks for the configured operator: the requesting key's identity must own the local project head it reconciles. `remote/pull-worker-result` compares the delegator's identity with the local head's owner through the same key-to-identity rule instead of a separate speaks-for lookup, so any active key of the owning identity passes and a retired key is refused.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's own keys act for the identity that owns the operator's projects.
+
+## Remote-worker workflows belong to the key that starts them; remote run and execute judge named items at the caller's identity
+
+`remote-worker-workflows/start`, `resume` and `query` no longer check for the configured operator. A workflow belongs to the key that starts it; any active key of that key's identity may resume or query it, and another identity's key gets the not-found answer. `remote/run` and `remote/execute` judge each named item's execute capability by the caller's whole grant at a new thread the caller owns, so a scope-own entry passes where a scope-any one did before.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: workflows the operator started stay the operator's.
+
+## `remote admit` states where the claiming key is held
+
+`ryeos remote admit` now states custody in the claim it signs, so a token whose role asks where the holder's key is held (the full role does) can be claimed on a remote. As the node, the claim states where the node finds its own key: a key file on its own volume, stated to the remote as `file`, since a stated `node_volume_file` names the remote's own volume and is never accepted there. With `--as-principal`, the claim states what `--custody file|hardware_store` names, with no default. The remote judges the statement by its usual custody rule: missing is refused `grant_custody_missing`, one that contradicts what the remote knows of the key `grant_custody_conflict`, and an accepted one is recorded on the grant.
+
+Detector: none: a claim field the remote already reads; no stored record changes
+Operator steps:
+- An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
 ## Cuts
 

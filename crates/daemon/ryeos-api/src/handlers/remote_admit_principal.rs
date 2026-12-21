@@ -52,6 +52,11 @@ pub struct Request {
     /// response carries the facts the caller needs to build the claim.
     #[serde(default)]
     pub signature: Option<String>,
+    /// Where the caller's key is held, as the caller states it and signed
+    /// into the claim. Absent: the claim states none, and the remote refuses
+    /// a token whose conditions ask for custody.
+    #[serde(default)]
+    pub custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 /// The signed fields of a claim, as the principal presented them.
@@ -61,6 +66,7 @@ struct SignedClaim<'a> {
     signed_at: u64,
     nonce: &'a str,
     signature: &'a str,
+    custody: Option<ryeos_node_runtime::condition::KeyCustody>,
 }
 
 /// `ed25519:<base64>` of a verifying key, the form a claim names it in.
@@ -106,7 +112,7 @@ fn cosigned_claim_body(
         &scopes,
         claim.signed_at,
         claim.nonce,
-        None,
+        claim.custody,
     );
     let claim_digest = lillux::cas::sha256_hex(claim_text.as_bytes());
     crate::signature_check::verify_base64(
@@ -153,6 +159,10 @@ fn cosigned_claim_body(
     });
     if let Some(label) = label {
         body["label"] = Value::String(label.to_owned());
+    }
+    if let Some(custody) = claim.custody {
+        body["custody"] = serde_json::to_value(custody)
+            .map_err(|error| HandlerError::Internal(format!("{error:#}")))?;
     }
     Ok(body)
 }
@@ -212,6 +222,7 @@ pub async fn handle(
             signed_at,
             nonce,
             signature,
+            custody: req.custody,
         },
     )?;
 
@@ -298,6 +309,7 @@ mod tests {
         key: &Ed25519SigningKey,
         audience: &str,
         scopes: &[String],
+        custody: Option<ryeos_node_runtime::condition::KeyCustody>,
     ) -> (String, u64, String) {
         let public_key = public_key_text(&key.public_key());
         let (signed_at, nonce) = (lillux::time::unix_secs_now(), "claim-nonce".to_string());
@@ -310,7 +322,7 @@ mod tests {
             scopes,
             signed_at,
             &nonce,
-            None,
+            custody,
         );
         let digest = lillux::cas::sha256_hex(text.as_bytes());
         let signature = key.sign(digest.as_bytes());
@@ -332,7 +344,7 @@ mod tests {
         let scopes = vec!["ryeos.execute.service.remote/run".to_string()];
 
         // A claim signed by another key is refused: a caller admits only itself.
-        let (signature, signed_at, nonce) = signed_claim(&state, &other, audience, &scopes);
+        let (signature, signed_at, nonce) = signed_claim(&state, &other, audience, &scopes, None);
         let forged = cosigned_claim_body(
             &state,
             &fingerprint,
@@ -344,13 +356,14 @@ mod tests {
                 signed_at,
                 nonce: &nonce,
                 signature: &signature,
+                custody: None,
             },
         );
         assert!(matches!(forged, Err(HandlerError::Forbidden(_))));
 
         // The caller's own claim is co-signed, and the co-signature verifies
         // under the same rule the admitting node applies.
-        let (signature, signed_at, nonce) = signed_claim(&state, &caller, audience, &scopes);
+        let (signature, signed_at, nonce) = signed_claim(&state, &caller, audience, &scopes, None);
         let body = cosigned_claim_body(
             &state,
             &fingerprint,
@@ -362,6 +375,7 @@ mod tests {
                 signed_at,
                 nonce: &nonce,
                 signature: &signature,
+                custody: None,
             },
         )
         .expect("the caller's own claim is co-signed");
@@ -411,7 +425,8 @@ mod tests {
             "ryeos.execute.service.remote/run".to_string(),
             "ryeos.execute.service.objects/has".to_string(),
         ];
-        let (signature, signed_at, nonce) = signed_claim(&state, &caller, "fp:audience", &scopes);
+        let (signature, signed_at, nonce) =
+            signed_claim(&state, &caller, "fp:audience", &scopes, None);
         let refused = cosigned_claim_body(
             &state,
             &fingerprint,
@@ -423,8 +438,60 @@ mod tests {
                 signed_at,
                 nonce: &nonce,
                 signature: &signature,
+                custody: None,
             },
         );
         assert!(matches!(refused, Err(HandlerError::BadRequest(_))));
+    }
+
+    /// The custody the caller states is signed into the claim and carried on
+    /// the body the remote judges; a statement the caller did not sign is
+    /// refused before co-signing.
+    #[test]
+    fn stated_custody_is_signed_into_the_claim_and_carried_on_the_body() {
+        use ryeos_node_runtime::condition::KeyCustody;
+        let (_tmp, _owner, state) = build_test_state();
+        admit_self_as_origin_node(&state);
+        let caller = Ed25519SigningKey::from_seed(&[44u8; 32]);
+        let fingerprint = principal(&state, &caller);
+        let audience = "fp:remote-node-audience";
+        let scopes = vec!["ryeos.execute.service.remote/run".to_string()];
+
+        let (signature, signed_at, nonce) =
+            signed_claim(&state, &caller, audience, &scopes, Some(KeyCustody::File));
+        let body = cosigned_claim_body(
+            &state,
+            &fingerprint,
+            audience,
+            None,
+            &SignedClaim {
+                token: "principal-token",
+                scopes: &scopes,
+                signed_at,
+                nonce: &nonce,
+                signature: &signature,
+                custody: Some(KeyCustody::File),
+            },
+        )
+        .expect("a claim with its custody signed is co-signed");
+        assert_eq!(body["custody"], "file");
+
+        // The same signature presented with a custody it did not cover.
+        let (signature, signed_at, nonce) = signed_claim(&state, &caller, audience, &scopes, None);
+        let unsigned = cosigned_claim_body(
+            &state,
+            &fingerprint,
+            audience,
+            None,
+            &SignedClaim {
+                token: "principal-token",
+                scopes: &scopes,
+                signed_at,
+                nonce: &nonce,
+                signature: &signature,
+                custody: Some(KeyCustody::HardwareStore),
+            },
+        );
+        assert!(matches!(unsigned, Err(HandlerError::Forbidden(_))));
     }
 }
