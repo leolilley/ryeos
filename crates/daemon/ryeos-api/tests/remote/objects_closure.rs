@@ -69,8 +69,7 @@ fn store_fixture(state: &ryeos_app::state::AppState) -> (String, String, Vec<u8>
             "message": null,
             "parent_hashes": [],
             "created_at": "2026-05-29T00:00:00Z",
-            "source": "test",
-        }))
+            "source": "test", "restored_from": null, }))
         .unwrap();
 
     (snapshot_hash, blob_hash, blob)

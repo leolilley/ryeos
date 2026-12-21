@@ -414,12 +414,12 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -434,160 +434,166 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (invalid arg for method ''bundle-release.authority-calibrate'': missing field python_runtime), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/authority-measure
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/bootstrap
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/catalog-remote-publish
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/catalog-request-publication
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/core-seed-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/core-seed-capture
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -602,48 +608,50 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (invalid arg for method ''bundle-release.core-seed-capture'': missing field catalog_namespace), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/core-seed-inspect
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/core-seed-qualify
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
@@ -658,413 +666,428 @@ rows:
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (invalid arg for method ''bundle-release.core-seed-qualify'': missing field catalog_namespace), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/generation-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/generation-capture
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/generation-finalize
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/generation-qualify
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/genesis-set-compose
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/input-inspect
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/request-authorization
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/request-tree-signing
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/set-compose
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/status
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/submit
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/substrate-build
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/substrate-qualify
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
     g08_class: refuse:service_cap_denied
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/substrate-release-authorization
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (the node could not complete the request; its log names the cause), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle-release/substrate-release-finalize
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -1078,9 +1101,10 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-14
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: 'the table''s placeholder request names no release, record or project on the node, and every shape that passes the gate stops on the input itself (invalid arg for method ''bundle-release.substrate-release-finalize'': missing field kind), an answer an owner could act on; the release services are node-wide at scope any, so no owner decides it'
 - kind: service
   id: bundle/export
   gap: none
@@ -3632,13 +3656,13 @@ rows:
     delegator: answer-table
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:service_refused/the_service_refused_the_request
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
     g06_remote_principal: refuse:service_refused/the_service_refused_the_request
     g07_remote_node: refuse:service_refused/the_service_refused_the_request
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -3647,14 +3671,15 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:method_invalid_arg
     g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
+    g06_remote_principal: refuse:service_refused/the_service_refused_the_request
+    g07_remote_node: refuse:service_refused/the_service_refused_the_request
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-11a
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the handler's own check (the delegator's identity against the caller's, or the capability at scope any) runs after the request is parsed, and the table's placeholder names no canonical delegator key, so every shape that passes the gate stops on the input itself (`delegator is not a canonical principal`), an answer an owner could act on; who may revoke is tested in authority/delegation_revoke
 - kind: service
   id: identity/revoke-key
   gap: none
@@ -4925,6 +4950,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/list
   gap: none
@@ -4979,9 +5005,9 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
-  not_reached: the handler holds no caller check of its own: the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
+  why: 'the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before'
+  changes_with: AR-42a1
+  not_reached: the handler's own checks come after the gate, which needs the manifest hash of the record to name its owner; the table sends no record, so every call stops `request_field_missing`, a typed answer an owner could act on; the verifier's owner and key checks are tested in the engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/retire
   gap: none
@@ -5010,6 +5036,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id, an answer an owner could act on; the owner's retire is tested in `authority_family_publication`
 - kind: service
   id: records/get
   gap: none
@@ -5211,7 +5238,7 @@ rows:
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler holds no caller check of its own: the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id. Retiring by the owner, by a scope-any holder and by another identity is tested in `authority_family_publication`
 - kind: service
   id: remote/admit-principal
   gap: none
@@ -5842,7 +5869,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-12a
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: remote/reconcile-project-head
@@ -5854,13 +5881,13 @@ rows:
     winner: local
   today:
     g01_full: stopped:project_path_not_absolute
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:project_path_not_absolute
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:project_path_not_absolute
+    g05_second_key: stopped:project_path_not_absolute
+    g06_remote_principal: stopped:project_path_not_absolute
+    g07_remote_node: stopped:project_path_not_absolute
+    g08_class: stopped:project_path_not_absolute
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5874,9 +5901,10 @@ rows:
     g08_class: stopped:project_path_not_absolute
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
-  changes_with: AR-12a
+  differs: false
+  why: ''
+  changes_with: ''
+  not_reached: the head reconciled is the one the requesting key's identity owns, read after the route is resolved, which needs an absolute project path the placeholder does not give, so every shape that passes the gate stops on the input itself (`project_path_not_absolute`), an answer an owner could act on
 - kind: service
   id: remote/revoke
   gap: none
@@ -6810,6 +6838,35 @@ rows:
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
   id: threads/get
+  gap: none
+  today:
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: true
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
+- kind: service
+  id: threads/graph-state
   gap: none
   today:
     g01_full: stopped:not_found

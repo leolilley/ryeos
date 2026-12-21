@@ -110,6 +110,7 @@ pub const EXCLUDED_EVENT_TYPES: &[(&str, &str)] = &[
     ("graph_completed", GRAPH_LIFECYCLE),
     ("graph_foreach_started", GRAPH_LIFECYCLE),
     ("graph_node_retry", STATE),
+    ("graph_state_recorded", STATE),
     ("graph_follow_suspended", STATE),
     ("approval.expired", CLOCK),
     ("hosted_session.approval_expired", CLOCK),
