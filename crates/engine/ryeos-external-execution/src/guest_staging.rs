@@ -995,6 +995,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-09-26T00:00:00Z".into(),
             source: "guest-staging-test".into(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
         let transfer = ryeos_project_capture::prepare_project_snapshot_transfer(

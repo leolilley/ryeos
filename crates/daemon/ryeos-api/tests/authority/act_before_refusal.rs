@@ -15,10 +15,7 @@ use ryeos_app::state::AppState;
 use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use serde_json::{Value, json};
 
-const SERVICES: &[&str] = &[
-    "external-execution.settle-unknown-allocation",
-    "bundle-release.submit",
-];
+const SERVICES: &[&str] = &["external-execution.settle-unknown-allocation"];
 
 fn context(
     fingerprint: String,

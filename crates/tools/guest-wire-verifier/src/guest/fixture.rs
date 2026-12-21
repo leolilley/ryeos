@@ -181,6 +181,7 @@ fn base_snapshot(
             parent_hashes: Vec::new(),
             created_at: "2026-10-23T00:00:00Z".into(),
             source: "guest-wire-probe".into(),
+            restored_from: None,
         }
         .to_value(),
     )?;
