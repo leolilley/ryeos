@@ -383,3 +383,94 @@ async fn file_handlers_refuse_a_project_root_that_exposes_the_node_app_root() {
         }
     }
 }
+
+/// Seed a project at `root` into the hosted registry of the identity `key` acts for, the
+/// registry a seat bound to `key` reads.
+async fn seed_hosted_project(
+    state: &ryeos_app::state::AppState,
+    key: &str,
+    root: &std::path::Path,
+) -> String {
+    let resolver = ryeos_app::principal::HostedPrincipalResolver::for_app_root(
+        &state.config.app_root,
+        &state.engine.trust_store,
+    );
+    let store = ryeos_app::principal::PrincipalStore::locked_with(&resolver, key)
+        .await
+        .expect("the member's hosted registry");
+    let mut projects: ryeos_ui::handlers::ui_projects::ProjectsFile = store
+        .load_yaml(&store.paths().projects_config())
+        .expect("the member's projects");
+    let local_id = format!("prj_{}", uuid::Uuid::new_v4().simple());
+    projects
+        .projects
+        .push(ryeos_ui::handlers::ui_projects::ProjectEntry {
+            local_id: local_id.clone(),
+            name: "Member".into(),
+            root: root.canonicalize().unwrap().display().to_string(),
+            added_at: lillux::time::iso8601_now(),
+            tags: vec![],
+        });
+    store
+        .write_yaml(&store.paths().projects_config(), &projects)
+        .expect("write the member's projects");
+    local_id
+}
+
+/// A second identity's seat that forgets the first identity's project gets
+/// exactly the answer a project registered to no one gets, and the first
+/// identity still has it; the same seat forgets a project of its own.
+#[tokio::test]
+async fn another_identitys_seat_forgets_none_of_its_projects() {
+    let (_tmp, _state_owner, state) = build_test_state();
+    let alpha_checkout = tempfile::TempDir::new().expect("A's checkout");
+    let beta_checkout = tempfile::TempDir::new().expect("B's checkout");
+    let alpha = local_operator_context(&state, vec!["*".into()]).fingerprint;
+    let beta = test_state::test_member_principal();
+    let alpha_id = test_state::add_fixture_project(&state, alpha_checkout.path()).await;
+    let beta_id = seed_hosted_project(&state, &beta, beta_checkout.path()).await;
+    // B's seat is bound to A's own checkout: the path is no authority over
+    // A's registration.
+    let beta_seat = crate::ui_two_principal_reads::seat_on(&state, &beta, alpha_checkout.path());
+    let state = Arc::new(state);
+    let forget = |seat: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+                  local_id: &str| {
+        crate::ui_two_principal_reads::call_service(
+            &ryeos_ui::handlers::ui_projects::RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
+            &state,
+            seat,
+            json!({"local_id": local_id}),
+        )
+    };
+    let alpha_root = alpha_checkout
+        .path()
+        .canonicalize()
+        .unwrap()
+        .display()
+        .to_string();
+    assert_ne!(alpha, beta, "two identities");
+
+    let foreign = forget(beta_seat.clone(), &alpha_id)
+        .await
+        .expect("a foreign id is answered");
+    let missing = forget(beta_seat.clone(), "prj_00000000000000000000000000000000")
+        .await
+        .expect("an unregistered id is answered");
+    assert_eq!(
+        serde_json::to_vec(&foreign).unwrap(),
+        serde_json::to_vec(&missing).unwrap(),
+        "A's project answers B exactly as a project registered to no one"
+    );
+    assert_eq!(foreign, json!({"removed": 0}));
+    assert!(
+        test_state::seat_registered_roots(&state)
+            .await
+            .contains(&alpha_root),
+        "A still lists its project"
+    );
+
+    let own = forget(beta_seat, &beta_id)
+        .await
+        .expect("B forgets its own project");
+    assert_eq!(own["removed"], 1, "B's own project is forgotten: {own}");
+}
