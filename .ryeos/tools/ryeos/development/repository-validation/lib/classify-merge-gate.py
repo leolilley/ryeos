@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-21T09:44:54Z:8b81888aa24300114b573dc99ab84c813f85825724130d2e6495762442c277f8:ed25519.4XX3mZgDup6fESM/fp/gVqaBZKF2PjP7EX8CyFdh2t55Pg/Fm7pj8wYTamN907UE34lhJ0WQN56atvyNxV5qAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:50:23Z:fc9a2ac7160a7c41f0761900021fa3d076e40d1fa6ac5f89e64e026c4d0b0caa:ed25519.m/bPOYsbfXBnADUeWcbb5eK7gBgHf13hTxet8mxu+5FyDKGR3jNEP2Jj3nDNt+aE+RLV+wtpz6ed+6rz526wAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -1163,6 +1163,13 @@ def check_e2e_coverage(root: str) -> tuple[list[str], list[str]]:
         coverage = load_e2e_coverage(top)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
         return [f"{E2E_COVERAGE}: {error}"], []
+    # The gate's shard settings are read at classification and a fault there falls back to the
+    # whole-workspace form, so a missing or bad key would cost every gate silently: fail it here.
+    try:
+        sharded_budget(top)
+        shard_policy(top)
+    except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
+        faults.append(f"{E2E_COVERAGE}: {error}")
     layout = e2e_layout(top)
     names = set(layout)
     packages = workspace_packages(top)

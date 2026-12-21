@@ -267,6 +267,7 @@ class E2ESelection(unittest.TestCase):
         '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/a/src/lib.rs"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**", "crates/bin/daemon/tests/two_e2e.rs"]\n'
+        '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
@@ -421,6 +422,25 @@ class E2ESelection(unittest.TestCase):
         self.assertTrue(g("a/**").match("a/b/c"))
         self.assertFalse(g("a/*.rs").match("a/b/c.rs"))
         self.assertFalse(g("a/b").match("a/bc"))
+
+    def test_selection_marks_a_shared_build_input_whole_repository_and_an_ordinary_change_not(self):
+        seconds = {str(classify_mod.TEST_SECONDS): "seconds:\n  pkg-a: 100.0\n  pkg-b: 200.0\n"}
+        whole, _ = self.repo({**seconds, "Cargo.lock": "# lock\n"})
+        sel = classify_mod.selection(whole, "origin/next", ["Cargo.lock"], "full", "narrow", "x")
+        self.assertEqual((sel["test_whole"], sel["test_shard_total"]), ("true", 8))
+        ordinary, _ = self.repo({**seconds, "crates/a/src/lib.rs": "pub fn f() { /* edit */ }\n"})
+        sel = classify_mod.selection(ordinary, "origin/next", ["crates/a/src/lib.rs"], "full", "wide", "x")
+        self.assertEqual(sel["test_whole"], "false", sel["whole_reason"])
+        self.assertEqual(sel["test_shard_total"], 2)  # 100 s selected, the floor
+
+    def test_the_static_check_fails_a_coverage_map_missing_a_shard_setting(self):
+        for key in ("shard_target_seconds", "shard_count_min", "shard_count_max", "sharded_budget_seconds"):
+            lacking = "".join(line + "\n" for line in self.MAP.splitlines() if not line.startswith(key))
+            root, _ = self.repo({"crates/bin/daemon/tests/e2e-coverage.toml": lacking})
+            faults = classify_mod.check_e2e_coverage(root)[0]
+            self.assertTrue(any(key in f for f in faults), (key, faults))
+        root, _ = self.repo({})
+        self.assertEqual(classify_mod.check_e2e_coverage(root)[0], [])
 
     def test_lint(self):
         root, _ = self.repo({})
@@ -843,6 +863,7 @@ class AuthoritySelection(unittest.TestCase):
         '[tests.two_e2e]\ncovers = []\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "r"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.crash]\nreason = "r"\npaths = ["crates/k/src/lib.rs"]\n'
+        '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
@@ -986,6 +1007,7 @@ class DeltaSince(unittest.TestCase):
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
     BASE_FILES = {
         "Cargo.toml": '[workspace]\nmembers = ["crates/a", "crates/b", "crates/k", "crates/bin/daemon"]\n',
@@ -1164,6 +1186,7 @@ class DeltaSince(unittest.TestCase):
         '[tests.one_e2e]\ncovers = ["pkg-a"]\n\n'
         '[full_ci.crash]\nreason = "crash cut points"\npaths = ["crates/k/src/proc/**", "tools/proc/**"]\n\n'
         '[full_ci.process_scope]\nreason = "isolation"\npaths = ["crates/k/src/proc/**"]\n'
+        '\n[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 3000\nshard_count_min = 2\nshard_count_max = 8\n'
     )
 
     def test_dependency_edge_regates_in_either_direction(self):
