@@ -25,7 +25,7 @@ pub mod pin;
 mod store;
 pub mod trim;
 
-pub use store::AuthorityLog;
+pub use store::{AuthorityLog, FirstWindow};
 
 /// The `prev` of the first entry a log ever holds.
 pub const GENESIS_PREV: &str = "0000000000000000000000000000000000000000000000000000000000000000";

@@ -35,6 +35,7 @@ pub mod sign;
 mod store;
 pub mod table;
 
+pub use act::settle_authority_acts;
 pub use apply::{
     ApplyOptions, ApplyReport, LocalApplied, LocalDraft, ReceiptsRead, StopReason, apply_local,
     apply_pending_offline_operations, apply_with_options, read_facts, read_ledger,

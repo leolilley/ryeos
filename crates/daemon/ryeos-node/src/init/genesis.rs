@@ -408,7 +408,7 @@ fn logged_genesis_keys(
         app_root,
         held: state_lock,
         node_key,
-        retention,
+        retention: Some(retention),
         now: unix_now()?,
     }
     .entries()?;
@@ -470,7 +470,7 @@ pub(super) fn write_genesis_log(
         app_root,
         held: state_lock,
         node_key,
-        retention,
+        retention: Some(retention),
         now,
     }
     .genesis(expected)

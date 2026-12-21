@@ -36,15 +36,17 @@ pub(super) fn apply_each(ctx: &HandlerContext<'_>, acts: Vec<Act>) -> Result<Vec
             ctx.request.signer_fingerprint
         )
     })?;
+    // An act carries the window the log's head states, so a node whose
+    // policy generation does not load still applies it.
     let retention = AuthorityLogPolicy::load_offline(ctx.app_root, ctx.node)
-        .context("read the authority log's retention")?
-        .retention();
+        .ok()
+        .map(|policy| policy.retention());
     let scope = spec.scope();
     Applier {
         app_root: ctx.app_root,
         held: ctx.state_lock,
         node_key: ctx.node.signing_key(),
-        retention: &retention,
+        retention: retention.as_ref(),
         now: lillux::time::unix_secs_now(),
     }
     .apply_each(
@@ -85,14 +87,29 @@ pub(super) fn recover(
         return Ok(Default::default());
     }
     let retention = AuthorityLogPolicy::load_offline(app_root, node)
-        .context("read the authority log's retention")?
-        .retention();
+        .ok()
+        .map(|policy| policy.retention());
     Applier {
         app_root,
         held,
         node_key: node.signing_key(),
-        retention: &retention,
+        retention: retention.as_ref(),
         now: lillux::time::unix_secs_now(),
     }
     .recover()
+}
+
+/// Settle what a crash left between an authority act's steps on the node
+/// at `app_root`, under the state lock `held`, before anything reads its
+/// grants, roles or policy. The daemon calls it at start, before it
+/// serves, so a logged revocation whose removal was still staged is in
+/// force from the first request. A node with no identity yet has no acts.
+pub fn settle_authority_acts(
+    app_root: &std::path::Path,
+    held: &dyn ryeos_node_runtime::state_lock::HeldStateLock,
+) -> Result<ryeos_node_runtime::act_applier::RecoverReport> {
+    match super::apply::node_identity(app_root).map_err(|error| anyhow!(error))? {
+        Some(node) => recover(app_root, &node, held),
+        None => Ok(Default::default()),
+    }
 }

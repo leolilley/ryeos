@@ -29,7 +29,7 @@ pub(crate) fn trim_authority_log(state: &AppState, now: u64, result: &mut GcResu
         app_root,
         held,
         node_key,
-        retention: &retention,
+        retention: Some(&retention),
         now,
     }
     .checkpoint(&genesis.node.identity)

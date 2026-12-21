@@ -29,7 +29,7 @@ use lillux::crypto::Ed25519SigningKey;
 use serde_json::Value;
 
 use crate::authority_log::trim::{Retention, TrimReport};
-use crate::authority_log::{AuthorityLog, Body, Entry, Envelope};
+use crate::authority_log::{AuthorityLog, Body, Entry, Envelope, FirstWindow};
 use crate::grant_body::PrincipalId;
 use crate::identity::{NodeIdentity, VerifiedAuthorizedKeyGrant};
 use crate::state_lock::HeldStateLock;
@@ -158,24 +158,43 @@ pub enum ActRefusal {
 
 /// The node's own write context for an act: the app root, the state lock
 /// the caller holds, the node key that signs the log head, the log's
-/// retention, and the time.
+/// retention when the node's policy declares one, and the time.
+///
+/// An act needs no retention: its entry carries the window the log's head
+/// already states. Only the log's first head (genesis) and a trim read it,
+/// so an act still applies on a node whose policy does not load.
 pub struct Applier<'a> {
     pub app_root: &'a Path,
     pub held: &'a dyn HeldStateLock,
     pub node_key: &'a Ed25519SigningKey,
-    pub retention: &'a Retention,
+    pub retention: Option<&'a Retention>,
     pub now: u64,
 }
 
 impl Applier<'_> {
+    fn first_window(&self) -> FirstWindow {
+        FirstWindow(
+            self.retention
+                .map(|retention| retention.envelope_retention_secs),
+        )
+    }
+
     fn open_log(&self) -> Result<AuthorityLog> {
         AuthorityLog::open(
             self.app_root,
             self.held,
             self.node_key,
-            self.retention,
+            self.first_window(),
             self.now,
         )
+    }
+
+    /// Open the log to write it, after settling what a crash left staged,
+    /// so no entry is ever appended over an unsettled act.
+    fn open_settled(&self) -> Result<AuthorityLog> {
+        let log = self.open_log()?;
+        recover::recover(self.app_root, &log)?;
+        Ok(log)
     }
 
     /// The log's entries, read under the held lock.
@@ -198,7 +217,7 @@ impl Applier<'_> {
         acts: Vec<Act>,
     ) -> Result<Vec<Envelope>, ActRefusal> {
         self.judge(&admission)?;
-        let mut log = self.open_log()?;
+        let mut log = self.open_settled()?;
         acts.into_iter()
             .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
             .collect()
@@ -302,7 +321,7 @@ impl Applier<'_> {
             return log.append(
                 self.held,
                 self.node_key,
-                self.retention,
+                self.first_window(),
                 self.now,
                 &kind,
                 body,
@@ -352,11 +371,12 @@ impl Applier<'_> {
             }
             recover::sync_dir(&staging)
         })();
+        let staged_ok = staged.is_ok();
         let appended = staged.and_then(|()| {
             log.append(
                 self.held,
                 self.node_key,
-                self.retention,
+                self.first_window(),
                 self.now,
                 &kind,
                 Body {
@@ -368,12 +388,17 @@ impl Applier<'_> {
                 },
             )
         });
-        let envelope = match appended {
-            Ok(envelope) => envelope,
-            Err(error) => {
+        let envelope = match (staged_ok, appended) {
+            (_, Ok(envelope)) => envelope,
+            (false, Err(error)) => {
+                // Nothing was appended: the partial staging is dropped.
                 let _ = std::fs::remove_dir_all(&staging);
                 return Err(error);
             }
+            // The entry may be durable though the head was not written: the
+            // staging stays for recover, which publishes it if the entry is
+            // there and drops it if not.
+            (true, Err(error)) => return Err(error),
         };
         for (n, (relative, _, _, change)) in planned.iter().enumerate() {
             let staged = staging.join(n.to_string());
@@ -401,7 +426,7 @@ impl Applier<'_> {
                 "this node's first run has completed; genesis is written once".to_owned(),
             ));
         }
-        let mut log = self.open_log()?;
+        let mut log = self.open_settled()?;
         let held = log.entries().len();
         let is_prefix = held <= bodies.len()
             && log.entries().iter().zip(&bodies).all(|(entry, want)| {
@@ -423,7 +448,7 @@ impl Applier<'_> {
             log.append(
                 self.held,
                 self.node_key,
-                self.retention,
+                self.first_window(),
                 self.now,
                 GENESIS_GRANT_KIND,
                 body,
@@ -436,8 +461,12 @@ impl Applier<'_> {
     /// node maintenance admits the trim and a checkpoint changes no grant,
     /// role or policy. `node` is the node's identity, the checkpoint's actor.
     pub fn checkpoint(&self, node: &PrincipalId) -> Result<TrimReport> {
-        let mut log = self.open_log()?;
-        log.trim(self.held, self.node_key, node, *self.retention, self.now)
+        let retention = self.retention.context(
+            "authority_log_retention_unknown: trimming the authority log waits for a node \
+             policy generation that loads",
+        )?;
+        let mut log = self.open_settled()?;
+        log.trim(self.held, self.node_key, node, *retention, self.now)
     }
 
     /// Finish or discard what a crash left between an act's steps.
@@ -472,9 +501,11 @@ fn relative_target(target: &Path) -> Result<PathBuf> {
     Ok(target.to_path_buf())
 }
 
-/// The digest of a directory: of each entry's name with, for a regular
-/// file, the digest of its bytes, in name order; none when it does not
-/// exist. Only its direct entries count: a grant namespace is flat.
+/// The digest of a flat directory: of each entry's name with the digest of
+/// its bytes, in name order; none when it does not exist. A directory an
+/// act puts in place is flat by design, so an entry that is not a regular
+/// file is refused (`authority_act_tree_not_flat`) rather than named
+/// without its content.
 pub fn tree_digest(path: &Path) -> Result<Option<String>> {
     let read = match std::fs::read_dir(path) {
         Ok(read) => read,
@@ -485,12 +516,14 @@ pub fn tree_digest(path: &Path) -> Result<Option<String>> {
     for item in read {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();
-        lines.push(if item.file_type()?.is_file() {
-            let digest = file_digest(&item.path())?.unwrap_or_default();
-            format!("file:{name}:{digest}")
-        } else {
-            format!("other:{name}")
-        });
+        if !item.file_type()?.is_file() {
+            bail!(
+                "authority_act_tree_not_flat: {} holds {name}, which is not a regular file",
+                path.display()
+            );
+        }
+        let digest = file_digest(&item.path())?.unwrap_or_default();
+        lines.push(format!("file:{name}:{digest}"));
     }
     lines.sort();
     Ok(Some(lillux::cas::sha256_hex(lines.join("\n").as_bytes())))

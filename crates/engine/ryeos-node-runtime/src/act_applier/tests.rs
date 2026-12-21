@@ -39,7 +39,7 @@ impl Node {
             app_root: &self.root,
             held: &self.lock,
             node_key: &self.key,
-            retention: &RETENTION,
+            retention: Some(&RETENTION),
             now,
         }
     }
@@ -358,7 +358,6 @@ fn a_tree_act_exchanges_the_directory_whole_under_one_entry() {
     let target = ".ryeos/keys/authorized";
     std::fs::create_dir_all(node.root.join(target)).unwrap();
     std::fs::write(node.root.join(target).join("old.toml"), b"old").unwrap();
-    std::fs::create_dir(node.root.join(target).join("junk")).unwrap();
     let before = tree_digest(&node.root.join(target)).unwrap();
     let applier = node.applier(10);
     let mut log = applier.open_log().unwrap();
@@ -412,4 +411,82 @@ fn recover_exchanges_a_logged_tree_or_drops_the_retired_one() {
     assert!(node.root.join(target).join("op.toml").exists());
     assert!(!built.exists());
     assert!(node.pending().is_empty());
+}
+
+#[test]
+fn a_tree_that_is_not_flat_is_refused() {
+    let node = node();
+    let target = ".ryeos/keys/authorized";
+    std::fs::create_dir_all(node.root.join(target).join("nested")).unwrap();
+    let error = format!("{:#}", tree_digest(&node.root.join(target)).unwrap_err());
+    assert!(error.contains("authority_act_tree_not_flat"), "{error}");
+}
+
+#[test]
+fn a_failed_head_write_leaves_the_staging_for_recover_to_publish() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    // The head cannot be written: its path is a directory.
+    let head = authority_log_dir(&node.root).join("head.json");
+    std::fs::create_dir_all(&head).unwrap();
+    assert!(
+        applier
+            .write(&mut log, file_act(target, None, b"new"))
+            .is_err()
+    );
+    assert_eq!(node.pending(), ["1"], "the staging stays for recover");
+    assert!(!node.root.join(target).exists());
+    std::fs::remove_dir(&head).unwrap();
+    let report = node.applier(11).recover().unwrap();
+    assert_eq!(report.finished, vec![1]);
+    assert_eq!(std::fs::read(node.root.join(target)).unwrap(), b"new");
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn an_append_settles_what_a_crash_staged_before_it_takes_the_next_seq() {
+    let node = node();
+    // A crash after staging and before the append: no entry names it.
+    let staging = recover::staging_dir(&node.root, 1);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("0"), b"never logged").unwrap();
+    node.applier(10)
+        .genesis(vec![genesis_body(1)])
+        .expect("the stale staging is settled first");
+    assert_eq!(node.entries().len(), 1);
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn an_act_carries_the_heads_window_and_needs_no_retention() {
+    let node = node();
+    node.applier(10).genesis(vec![genesis_body(1)]).unwrap();
+    let window = |node: &Node| {
+        AuthorityLog::open_read(&node.root, &node.key.public_key())
+            .unwrap()
+            .head()
+            .unwrap()
+            .body
+            .envelope_window_secs
+    };
+    let before = window(&node);
+    let applier = Applier {
+        retention: None,
+        ..node.applier(11)
+    };
+    let mut log = applier.open_settled().unwrap();
+    applier
+        .write(
+            &mut log,
+            file_act(".ryeos/node/roles/member.yaml", None, b"new"),
+        )
+        .unwrap();
+    assert_eq!(node.entries().len(), 2);
+    assert_eq!(window(&node), before, "the window is the head's, unchanged");
+    assert!(
+        applier.checkpoint(&identity(1)).is_err(),
+        "a trim needs the policy's retention"
+    );
 }

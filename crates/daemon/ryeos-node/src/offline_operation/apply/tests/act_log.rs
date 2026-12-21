@@ -149,3 +149,72 @@ fn an_offline_pass_finishes_an_act_a_crash_left_before_applying_any() {
         report.problems
     );
 }
+
+fn head_window(fx: &Fixture) -> u64 {
+    ryeos_node_runtime::authority_log::AuthorityLog::open_read(fx.path(), fx.node.verifying_key())
+        .unwrap()
+        .head()
+        .expect("a signed head")
+        .body
+        .envelope_window_secs
+}
+
+#[test]
+fn an_offline_revocation_applies_on_a_node_whose_policy_does_not_load() {
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.execute.service.objects/get"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let window = head_window(&fx);
+    let before = log_entries(&fx).len();
+    // The policy generation is damaged: its authority log member is gone.
+    let policies = ryeos_node_runtime::node_policy::generation::policy_directory(fx.path());
+    std::fs::write(policies.join("authority_log.yaml"), b"damaged").unwrap();
+    let target = fingerprint(&peer);
+    fx.drop_request(&fx.sign(fx.body(
+        "node.authorization.revoke",
+        json!({ "fingerprint": target, "reason": "key compromised" }),
+    )));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    assert_eq!(log_entries(&fx).len(), before + 1);
+    assert_eq!(
+        head_window(&fx),
+        window,
+        "the entry carries the head's window"
+    );
+}
+
+#[test]
+fn the_daemons_start_settles_a_revocation_a_crash_left_staged() {
+    let fx = fixture();
+    let (key, _) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let target = fingerprint(&key);
+    let grant = authorized_keys_dir(fx.path()).join(format!("{target}.toml"));
+    let bytes = std::fs::read(&grant).unwrap();
+    fx.drop_request(&revoke_request(&fx, &target, "key compromised"));
+    assert_eq!(fx.run().applied.len(), 1);
+    let seq = log_entries(&fx).last().unwrap().envelope.seq;
+    std::fs::write(&grant, &bytes).unwrap();
+    let staging = ryeos_node_runtime::authority_log::authority_log_dir(fx.path())
+        .join("pending")
+        .join(seq.to_string());
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("1"), b"").unwrap();
+    // What the daemon runs under its state lock before it serves.
+    let lock = StateLock::acquire(&default_lock_path(fx.path())).unwrap();
+    let settled = crate::offline_operation::settle_authority_acts(fx.path(), &lock).unwrap();
+    assert_eq!(settled.finished, vec![seq]);
+    assert!(
+        !grant.exists(),
+        "the revoked grant is gone before the first request"
+    );
+}
