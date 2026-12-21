@@ -19,6 +19,7 @@ const ACT_PATH: &[&str] = &[
     "crates/daemon/ryeos-app/src/command_service.rs",
     "crates/daemon/ryeos-app/src/kind_profiles.rs",
     "crates/daemon/ryeos-app/src/thread_acts.rs",
+    "crates/daemon/ryeos-app/src/thread_lifecycle.rs",
     "crates/daemon/ryeos-api/src/handlers/commands_submit.rs",
     "crates/daemon/ryeos-api/src/handlers/threads_input.rs",
 ];
