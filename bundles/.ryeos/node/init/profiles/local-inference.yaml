@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T10:18:21Z:dccf8c745e89a08dd38328b1d993d0400d96bd17d5b171dc9a6f603ffd219a10:ed25519.LhfMO2PaMzjs4U1UporQi4UzV0vvfQd3kYJOs+eAUBtoo81WteLfPaJJqZOhycYHwuluSp6cgkkuiEJaZdZqDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:40:53Z:4c797b26a6864f9ff9fbc5acea07578f75ae9bde21950edaddefc73030c9051d:ed25519.FnBlsd5TBsBAyParABY6TSGy5tz4RfqIsROBVFDCiyLu3JUrju9oLKiKK+k6FYtGJqpZ7TYIUPR47WQdvWfbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 schema: 1
 exact_bundles:
   - core
@@ -555,8 +555,12 @@ policies:
     schema: 4
     roots: {}
     limits:
-      max_depth: 11
-      max_entries: 4480
+      # The deepest directory of the runtime archive sits eleven levels below the
+      # imported root; a limit of twelve admits it and one level more is refused.
+      max_depth: 12
+      # The runtime archive holds 4481 entries, directories included; the import
+      # adds up to ten more, so the limit is the archive plus that margin.
+      max_entries: 4491
       max_file_bytes: 1503300328
       max_total_bytes: 1514745854
       store_budget_bytes: 4294967296
