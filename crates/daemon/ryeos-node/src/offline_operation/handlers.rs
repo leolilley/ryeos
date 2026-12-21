@@ -1079,15 +1079,34 @@ fn plan_policy_apply(
     // class the node's signed substrate identity binds.
     let substrate = crate::load_verified_substrate_identity(app_root)
         .context("verify the node's substrate identity for policy apply")?;
-    let update = ryeos_node_runtime::node_policy::generation::prepare_policy_member_replacement(
-        app_root,
-        &trust_store,
-        &table,
-        substrate.bound_host_class()?,
-        section,
-        body,
-        Path::new("offline-operation-input/policy"),
-    )?;
+    // Where the authority log records the generation's files, every member
+    // but this section's must be the file it records, and this section's
+    // own file is replaced whole: it may be the hand edit `ryeos node
+    // sign-edit` queued this request for.
+    let source = Path::new("offline-operation-input/policy");
+    let update = match super::node_space_edit::policy::logged_node_policies(app_root)? {
+        Some(logged) => {
+            ryeos_node_runtime::node_policy::generation::prepare_logged_policy_member_replacement(
+                app_root,
+                &trust_store,
+                &table,
+                substrate.bound_host_class()?,
+                section,
+                body,
+                source,
+                &logged,
+            )?
+        }
+        None => ryeos_node_runtime::node_policy::generation::prepare_policy_member_replacement(
+            app_root,
+            &trust_store,
+            &table,
+            substrate.bound_host_class()?,
+            section,
+            body,
+            source,
+        )?,
+    };
     Ok((trust_store, update))
 }
 
