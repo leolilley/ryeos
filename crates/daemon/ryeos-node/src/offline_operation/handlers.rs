@@ -981,6 +981,37 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         .iter()
         .map(|document| seed_relative(&seed.root, document))
         .collect::<Result<Vec<_>>>()?;
+    // The replacement generation is put in place by the act applier, with
+    // its log entry, once initialization has staged it.
+    let publish = |staged: &Path| -> Result<()> {
+        let policies = ryeos_node_runtime::node_policy::generation::policy_directory(ctx.app_root);
+        let relative = |path: &Path| {
+            path.strip_prefix(ctx.app_root)
+                .map(Path::to_path_buf)
+                .context("the node policy generation is under the app root")
+        };
+        super::act::apply(
+            ctx,
+            ryeos_node_runtime::act_applier::Act {
+                kind: "policy_change".to_owned(),
+                actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+                subject: None,
+                act: json!({
+                    "change": "reset_generation",
+                    "operation": ctx.request.operation,
+                    "node_profile": arguments.node_profile,
+                    "generation": expected,
+                    "request_digest": ctx.request_digest,
+                }),
+                writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                    relative(&policies)?,
+                    relative(staged)?,
+                    ryeos_node_runtime::act_applier::tree_digest(&policies)?,
+                )],
+            },
+        )?;
+        Ok(())
+    };
     let report = crate::init::run_init_under_lock(
         &crate::InitOptions {
             app_root: ctx.app_root.to_path_buf(),
@@ -1000,7 +1031,7 @@ pub(super) fn reset_policy_generation(ctx: &HandlerContext<'_>) -> Result<Value>
         },
         ctx.state_lock,
         Some(expected),
-        crate::init::InitAuthority::Request(ctx.sealing_signer()),
+        crate::init::InitAuthority::RequestAct(ctx.sealing_signer(), &publish),
     )
     .context("replace the node policy generation in a locked initialization")?;
     // The pinned generation was checked before anything changed.
