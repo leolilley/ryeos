@@ -3606,7 +3606,9 @@ fn build_service_registry() -> Result<ryeos_app::service_registry::ServiceRegist
 }
 
 enum ServiceCatalogCheck {
-    Healthy,
+    /// The verified item's signed `limits`, kept so start can hand a bound
+    /// that other code reads to the service that owns it.
+    Healthy(ryeos_app::service_registry::ServiceLimits),
     Failed(String),
 }
 
@@ -3722,7 +3724,13 @@ fn check_service_catalog_entry(
         %endpoint,
         "operational service verified"
     );
-    ServiceCatalogCheck::Healthy
+    match ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra) {
+        Ok(limits) => ServiceCatalogCheck::Healthy(limits),
+        Err(error) => ServiceCatalogCheck::Failed(format!(
+            "service_limit_invalid: {}: {error:#}",
+            desc.service_ref
+        )),
+    }
 }
 
 fn installed_service_refs(
@@ -4675,6 +4683,9 @@ async fn run(
             // Self-check: verify every registered service resolves and is trusted.
             // Every service must resolve, verify, extract an endpoint, AND have a
             // registered handler. Any failure prevents daemon start (fail-closed).
+            // The replay byte bound that every internal replay shares, read
+            // from the signed `events/replay` item while the catalog verifies.
+            let shared_replay_budget = std::cell::Cell::new(None::<u64>);
             let catalog_health = engine.with_checked_bundle_generation(
                 |generation| -> anyhow::Result<ryeos_app::state::CatalogHealth> {
                     // Signed installed service items define the operational
@@ -4785,7 +4796,12 @@ async fn run(
                             &installed_namespaces,
                         );
                         match check {
-                            ServiceCatalogCheck::Healthy => {}
+                            ServiceCatalogCheck::Healthy(limits) => {
+                                if service_ref == event_store_service::SHARED_REPLAY_BUDGET_SERVICE {
+                                    shared_replay_budget
+                                        .set(limits.get(event_store_service::MAX_REPLAY_BYTES_LIMIT));
+                                }
+                            }
                             ServiceCatalogCheck::Failed(error) => {
                                 failed.push((service_ref.to_owned(), error));
                             }
@@ -5138,6 +5154,14 @@ async fn run(
             };
 
             let events = Arc::new(EventStoreService::new(state_store.clone()));
+            // Bundle install needs a stopped node, so the bound read at start
+            // holds for the daemon's life. An unset bound refuses each
+            // internal replay with a typed 503.
+            if let Some(bytes) = shared_replay_budget.get() {
+                events.set_shared_replay_budget(
+                    usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+                )?;
+            }
             // The hub is shared with the lifecycle service so its create/start/
             // finalize/continuation writes publish live (persist-then-publish),
             // and stored as `event_streams` for the SSE endpoints + events.append.
@@ -9373,6 +9397,30 @@ fn with_structured_service_body(error: anyhow::Error) -> anyhow::Error {
 ///
 /// Performs bootstrap: load config, build engine + trust store,
 /// load full node-config, build service registry, acquire state lock, dispatch via shared executor.
+/// The shared replay byte bound for a stopped-node service run, read from the
+/// signed `events/replay` item. A node without that item, or with one that
+/// does not verify, leaves the bound unset, so an internal replay refuses
+/// typed instead of taking a number from code.
+fn standalone_shared_replay_budget(
+    engine: &ryeos_engine::engine::Engine,
+    plan_ctx: &ryeos_engine::contracts::PlanContext,
+) -> Option<u64> {
+    let canonical = ryeos_engine::canonical_ref::CanonicalRef::parse(
+        event_store_service::SHARED_REPLAY_BUDGET_SERVICE,
+    )
+    .ok()?;
+    let verified = engine
+        .resolve(plan_ctx, &canonical)
+        .and_then(|resolved| engine.verify(plan_ctx, resolved))
+        .map_err(|error| {
+            tracing::warn!(%error, "shared replay byte bound unread: events/replay did not verify");
+        })
+        .ok()?;
+    ryeos_app::service_registry::extract_service_limits(&verified.resolved.metadata.extra)
+        .ok()?
+        .get(event_store_service::MAX_REPLAY_BYTES_LIMIT)
+}
+
 async fn run_service_standalone(
     config: &config::Config,
     service_ref: &str,
@@ -9692,6 +9740,11 @@ async fn run_service_standalone(
     let events = Arc::new(event_store_service::EventStoreService::new(
         state_store.clone(),
     ));
+    if let Some(bytes) = standalone_shared_replay_budget(&engine, &standalone_plan_ctx) {
+        events.set_shared_replay_budget(
+            usize::try_from(bytes).context("events/replay max_replay_bytes")?,
+        )?;
+    }
     let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
     let threads = match thread_lifecycle::ThreadLifecycleService::new(
         state_store.clone(),

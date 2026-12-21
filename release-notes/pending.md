@@ -508,6 +508,14 @@ Detector: none: an answer field and an item limit; no stored record changes
 Operator steps:
 - None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
 
+## Replay byte budgets come from the signed items
+
+The most serialized event bytes one replay page returns is no longer a number in the daemon. `events/replay` and `events/chain_replay` each read `limits.max_replay_bytes` from their own signed item (core declares 6291456 for both), and every replay the node makes for itself (trace, `items/effective`, run chains, the timeline, the event stream routes and the attachment scan) reads `events/replay`'s value once, when the node starts; a change takes effect at the next start. A service item that lacks the limit is refused at start (`service_limit_missing`). While the node holds no value, as on a stopped node without the `events/replay` item, an internal replay answers 503 `event_replay_budget_unset`.
+
+Detector: none: an item limit; no stored record changes
+Operator steps:
+- None: core's items declare the bound. A replaced `events/replay` or `events/chain_replay` item must declare `limits.max_replay_bytes`.
+
 ## A key at scope own registers its own schedules
 
 `scheduler/register` now names the schedule it acts on (`owner: {record_kind: schedule, request_field: schedule_id, when_record_absent: creates}`), so a capability at scope own admits registering a schedule id that does not exist yet, owned by the caller's identity, and updating the caller's own schedules; a schedule of another identity answers `not_found`, and a schedule that exists with no owner is still reached only at scope any. A service item may declare `when_record_absent: creates` only beside one required request field; any other form is refused when the node starts (`service_when_record_absent_not_allowed`). The register answer no longer carries `spec_path`, and the `schedule_id_reuse_refused` message no longer names the fire-history path.

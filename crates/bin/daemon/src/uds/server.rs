@@ -2793,6 +2793,7 @@ mod tests {
                 ),
         );
         let events = Arc::new(EventStoreService::new(state_store.clone()));
+        events.set_shared_replay_budget(6_291_456).unwrap();
         let event_streams = Arc::new(ThreadEventHub::new(DEFAULT_EVENT_STREAM_CAPACITY));
         let threads = Arc::new(
             ThreadLifecycleService::new_for_test_with_site_id(
@@ -6229,6 +6230,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 10,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         let events = replay.events;
@@ -6357,6 +6359,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(
@@ -6431,6 +6434,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(
@@ -6491,6 +6495,7 @@ mod tests {
                 after_chain_seq: None,
                 limit: 100,
                 event_types: None,
+                byte_budget: state.events.shared_replay_budget().unwrap(),
             })
             .unwrap();
         assert!(

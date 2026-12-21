@@ -138,13 +138,24 @@ fn user(key: &str) -> HandlerContext {
     bounded_user(key, SCAN_BOUND)
 }
 
+/// The byte budget core's signed item declares.
+const BYTE_BUDGET: u64 = 6_291_456;
+
 fn bounded_user(key: &str, max_scanned_events: u64) -> HandlerContext {
+    limited_user(key, max_scanned_events, BYTE_BUDGET)
+}
+
+fn limited_user(key: &str, max_scanned_events: u64, max_replay_bytes: u64) -> HandlerContext {
     HandlerContext::new(key.to_owned(), Vec::new(), true)
         .with_identity(Some(identity(key)))
-        .with_service_limits(ServiceLimits::from_bounds([(
-            "max_scanned_events",
-            max_scanned_events,
-        )]))
+        .with_service_limits(item_limits(max_scanned_events, max_replay_bytes))
+}
+
+fn item_limits(max_scanned_events: u64, max_replay_bytes: u64) -> ServiceLimits {
+    ServiceLimits::from_bounds([
+        ("max_scanned_events", max_scanned_events),
+        ("max_replay_bytes", max_replay_bytes),
+    ])
 }
 
 const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
@@ -239,10 +250,7 @@ async fn the_root_owner_reads_only_the_events_of_threads_they_requested() {
             None,
         )
         .with_identity(Some(operator_identity.clone()))
-        .with_service_limits(ServiceLimits::from_bounds([(
-            "max_scanned_events",
-            SCAN_BOUND,
-        )])),
+        .with_service_limits(item_limits(SCAN_BOUND, BYTE_BUDGET)),
         &proof_at(&operator_identity, Scope::Any, &operator_identity),
         "O-root",
         None,
@@ -596,5 +604,136 @@ async fn a_reader_who_reaches_everything_gets_the_bounds_worth_of_events_a_page(
         assert!(last.0.len() <= 5, "{proof:?}: {read:?}");
         let all: Vec<_> = read.into_iter().flat_map(|(events, _, _)| events).collect();
         assert_eq!(all, whole, "{proof:?}");
+    }
+}
+
+/// A budget that holds about two of the long chain's events: each event's
+/// serialized size, plus the store's framing allowance, twice over.
+fn two_events_budget(whole: &Value) -> u64 {
+    let largest = whole["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::to_vec(event).unwrap().len())
+        .max()
+        .unwrap();
+    u64::try_from(2 * (largest + 512)).unwrap()
+}
+
+#[tokio::test]
+async fn a_lower_byte_budget_in_chain_replays_item_moves_only_its_page() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    let state = Arc::new(state);
+    let whole = whole_chain(&state).await;
+    let b = identity(B);
+    let any = proof_at(&b, Scope::Any, &identity(A));
+    let whole_page = page_of(&state, user(B), &any, None, 200).await;
+    let budget = two_events_budget(&whole_page);
+    let named = proof_at(
+        &b,
+        Scope::NamedOwners(vec![identity(A), b.clone()]),
+        &identity(A),
+    );
+    for proof in [&any, &named] {
+        let read = pages(
+            &state,
+            || limited_user(B, SCAN_BOUND, budget),
+            proof,
+            whole.len() + 2,
+        )
+        .await;
+        assert!(read.len() > 2, "{proof:?}: {read:?}");
+        let (last, full) = read.split_last().unwrap();
+        for (events, _, truncated) in full {
+            assert!(
+                !events.is_empty() && events.len() < 5,
+                "{proof:?}: {read:?}"
+            );
+            assert_eq!(truncated, "byte_budget", "{proof:?}");
+        }
+        assert!(last.2.is_null(), "{proof:?}: {read:?}");
+        let all: Vec<_> = read.into_iter().flat_map(|(events, _, _)| events).collect();
+        assert_eq!(all, whole, "{proof:?}");
+    }
+    // The bound every other replay takes is events/replay's, untouched.
+    assert_eq!(
+        state.events.shared_replay_budget().unwrap(),
+        usize::try_from(BYTE_BUDGET).unwrap()
+    );
+    let mut judged = std::collections::HashMap::new();
+    let timeline = visible_page(&state, "T-root", None, None, &mut judged).unwrap();
+    assert_eq!(timeline.events.len(), whole.len());
+}
+
+#[tokio::test]
+async fn a_chain_replay_item_without_the_byte_budget_is_refused() {
+    let (_tmp, _state_owner, state) = test_state::build_test_state();
+    seed(&state);
+    let state = Arc::new(state);
+    let a = identity(A);
+    let unbudgeted = HandlerContext::new(A.to_owned(), Vec::new(), true)
+        .with_identity(Some(a.clone()))
+        .with_service_limits(ServiceLimits::from_bounds([(
+            "max_scanned_events",
+            SCAN_BOUND,
+        )]));
+    assert!(
+        replay_chain(
+            state,
+            unbudgeted,
+            &proof_at(&a, Scope::Own, &a),
+            "T-root",
+            None
+        )
+        .await
+        .is_err()
+    );
+}
+
+#[test]
+fn an_internal_replay_takes_the_shared_budget_and_refuses_typed_without_one() {
+    use ryeos_app::event_store_service::{EventStoreService, ReplayBudgetUnset};
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    seed_long_chain(&state, 10);
+    let mut judged = std::collections::HashMap::new();
+    let full = visible_page(&state, "T-root", None, None, &mut judged).unwrap();
+    assert!(full.next.is_none(), "one page holds the whole chain");
+
+    // A lower events/replay value stops the timeline's page earlier.
+    let largest = full
+        .events
+        .iter()
+        .map(|event| serde_json::to_vec(event).unwrap().len())
+        .max()
+        .unwrap();
+    let lower = Arc::new(EventStoreService::new(state.state_store.clone()));
+    lower.set_shared_replay_budget(2 * (largest + 512)).unwrap();
+    state.events = lower;
+    let short = visible_page(&state, "T-root", None, None, &mut judged).unwrap();
+    assert!(
+        !short.events.is_empty() && short.events.len() < full.events.len(),
+        "{} of {}",
+        short.events.len(),
+        full.events.len()
+    );
+    assert!(short.next.is_some());
+
+    // Before the start sets the value, every internal replay refuses typed.
+    state.events = Arc::new(EventStoreService::new(state.state_store.clone()));
+    let Err(unset) = visible_page(&state, "T-root", None, None, &mut judged) else {
+        panic!("an internal replay with no budget set answers");
+    };
+    assert!(
+        format!("{unset:#}").contains(ReplayBudgetUnset::CODE),
+        "{unset:#}"
+    );
+    assert_eq!(state.events.shared_replay_budget(), Err(ReplayBudgetUnset));
+    match ReplayBudgetUnset.refusal() {
+        HandlerError::Structured { code, status, .. } => {
+            assert_eq!(code, ReplayBudgetUnset::CODE);
+            assert_eq!(status, 503);
+        }
+        other => panic!("not a typed refusal: {other:?}"),
     }
 }

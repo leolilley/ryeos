@@ -26,6 +26,20 @@ pub const TERMINAL_EVENT_TYPES: &[&str] = &[
     "thread_continued",
 ];
 
+/// The byte budget of a stream's replay, which no replay service asks for:
+/// `events/replay`'s signed `max_replay_bytes`, read at start. Before the
+/// start has read it the route refuses with a typed 503.
+pub fn shared_replay_budget(
+    events: &ryeos_app::event_store_service::EventStoreService,
+) -> Result<usize, RouteDispatchError> {
+    events
+        .shared_replay_budget()
+        .map_err(|unset| RouteDispatchError::ServiceUnavailable {
+            code: ryeos_app::event_store_service::ReplayBudgetUnset::CODE.to_owned(),
+            message: unset.to_string(),
+        })
+}
+
 pub fn is_terminal(event_type: &str) -> bool {
     TERMINAL_EVENT_TYPES.contains(&event_type)
 }
