@@ -516,6 +516,10 @@ Detector: none: an item owner form and an answer field; no stored record changes
 Operator steps:
 - None: a key that registered at scope any keeps doing so.
 
+## Node machine, maintenance, doctor, logs and status are judged by their capability
+
+Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
+
 ## Cuts
 
 ### clean-cut
