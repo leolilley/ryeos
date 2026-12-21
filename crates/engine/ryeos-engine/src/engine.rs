@@ -356,12 +356,18 @@ fn resolution_error_to_engine(
             subject: requested_root.to_string(),
             detail: reason,
         },
-        ResolutionError::IntegrityFailure { item_ref, reason } => {
-            EngineError::EffectiveItemUntrusted {
-                canonical_ref: item_ref,
-                fingerprint: reason,
-            }
-        }
+        // A key its principal's record revoked keeps its typed refusal, so
+        // the answer carries `principal_key_revoked` and not only wording.
+        ResolutionError::IntegrityFailure {
+            refusal: Some(refusal),
+            ..
+        } => EngineError::Shared(refusal),
+        ResolutionError::IntegrityFailure {
+            item_ref, reason, ..
+        } => EngineError::EffectiveItemUntrusted {
+            canonical_ref: item_ref,
+            fingerprint: reason,
+        },
         ResolutionError::MissingItem { item_ref, .. } => EngineError::EffectiveItemNotFound {
             canonical_ref: item_ref,
         },

@@ -374,6 +374,7 @@ pub async fn push_project_ai_only(
                 .collect(),
             created_at: lillux::time::iso8601_now(),
             source: "remote_ai_sync".to_string(),
+            restored_from: None,
         };
         let (snapshot_hash, upload_closure) = {
             let guard = authority.acquire_shared_guard()?;
@@ -525,6 +526,7 @@ pub async fn push_project(
                 .collect(),
             created_at: lillux::time::iso8601_now(),
             source: ProjectSnapshot::SOURCE_PUSH.to_string(),
+            restored_from: None,
         };
         let (snapshot_hash, upload_closure) = {
             let guard = authority.acquire_shared_guard()?;
@@ -1260,6 +1262,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-11-30T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         }
         .to_value();
         superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);

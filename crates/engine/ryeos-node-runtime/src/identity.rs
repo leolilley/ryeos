@@ -316,9 +316,8 @@ pub fn matches_only_by_wildcard(scopes: &[String], required: &str) -> bool {
             .any(|scope| ryeos_runtime::authorizer::cap_matches(scope, required))
 }
 
-/// Refuse every scope under the offline-operation prefix. Writers that act
-/// for anyone but the node's local operator use this: only the local operator
-/// may put an offline scope into a grant.
+/// Refuse every scope under the offline-operation prefix. A delegation uses
+/// this: offline scopes are grant-only and are never lent.
 pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
     if let Some(scope) = scopes
         .iter()
@@ -1476,13 +1475,20 @@ fn publish_authorized_key_bytes(
     }
 }
 
-/// Reconcile and publish one client or node grant under a single pinned
-/// directory lock. The requested subject is explicit so scope maintenance can
-/// never accidentally convert a remote node into an operator (or vice versa).
-/// Remote grants never accept wildcard scopes. The verified incumbent is the exact
-/// compare-and-swap input, so concurrent merge operations cannot silently
-/// lose scopes.
-pub fn reconcile_authorized_key_toml_scopes_for_subject(
+/// The grant a reconcile would publish, worked out under the pinned
+/// directory's lock: the signed bytes, the incumbent's digest it replaces
+/// (none for a new grant), the scopes it drops and the class transition.
+pub struct AuthorizedKeyReconcilePlan {
+    pub signed: Vec<u8>,
+    pub expected_hash: Option<String>,
+    pub dropped: Vec<String>,
+    pub transition: AuthorizedKeyTransition,
+}
+
+/// Work out one client or node grant reconcile without publishing it, for
+/// a writer that publishes the bytes itself (the act applier).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_authorized_key_reconcile_for_subject(
     auth_dir: &Path,
     fingerprint: &str,
     public_key_b64: &str,
@@ -1494,7 +1500,7 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
     merge: bool,
     subject: AuthorizedKeySubject<'_>,
     allow_semantic_conversion: bool,
-) -> Result<(std::path::PathBuf, Vec<String>, AuthorizedKeyTransition)> {
+) -> Result<AuthorizedKeyReconcilePlan> {
     let requested_origin_site_id = match subject {
         AuthorizedKeySubject::LocalClient => None,
         AuthorizedKeySubject::RemoteNode { origin_site_id } => Some(origin_site_id),
@@ -1583,20 +1589,59 @@ pub fn reconcile_authorized_key_toml_scopes_for_subject(
         wildcard,
         subject,
     )?;
-    let expected_hash = existing
-        .as_ref()
-        .map(|grant| grant.source_file_hash.as_str());
+    Ok(AuthorizedKeyReconcilePlan {
+        signed: signed.into_bytes(),
+        expected_hash: existing.map(|grant| grant.source_file_hash),
+        dropped,
+        transition,
+    })
+}
+
+/// Reconcile and publish one client or node grant under a single pinned
+/// directory lock. The requested subject is explicit so scope maintenance can
+/// never accidentally convert a remote node into an operator (or vice versa).
+/// Remote grants never accept wildcard scopes. The verified incumbent is the exact
+/// compare-and-swap input, so concurrent merge operations cannot silently
+/// lose scopes.
+pub fn reconcile_authorized_key_toml_scopes_for_subject(
+    auth_dir: &Path,
+    fingerprint: &str,
+    public_key_b64: &str,
+    requested: &GrantContent,
+    created_at: &str,
+    terms: &GrantTerms,
+    node_identity: &NodeIdentity,
+    wildcard: WildcardPolicy,
+    merge: bool,
+    subject: AuthorizedKeySubject<'_>,
+    allow_semantic_conversion: bool,
+) -> Result<(std::path::PathBuf, Vec<String>, AuthorizedKeyTransition)> {
+    let plan = plan_authorized_key_reconcile_for_subject(
+        auth_dir,
+        fingerprint,
+        public_key_b64,
+        requested,
+        created_at,
+        terms,
+        node_identity,
+        wildcard,
+        merge,
+        subject,
+        allow_semantic_conversion,
+    )?;
+    let directory = lillux::PinnedDirectory::open_or_create(auth_dir)?;
+    let _lock = directory.lock_exclusive()?;
     directory.ensure_path_binding()?;
     publish_authorized_key_bytes(
         &directory,
         fingerprint,
-        signed.as_bytes(),
-        Some(expected_hash),
+        &plan.signed,
+        Some(plan.expected_hash.as_deref()),
     )?;
     Ok((
         auth_dir.join(format!("{fingerprint}.toml")),
-        dropped,
-        transition,
+        plan.dropped,
+        plan.transition,
     ))
 }
 
@@ -1960,6 +2005,114 @@ pub fn revoke_authorized_key_cascade(
         revoked.push(receipt);
     }
     Ok(revoked)
+}
+
+/// One grant a revocation withdraws, worked out but not written: the
+/// tombstone to write (none when a sound one is there already), the grant
+/// file to remove with its digest (none when it is gone already), and the
+/// receipt the revocation reports.
+#[derive(Debug, Clone)]
+pub struct PlannedWithdrawal {
+    pub tombstone: Option<crate::grant_revocation::PlannedTombstone>,
+    pub grant_file: Option<(std::path::PathBuf, String)>,
+    pub receipt: RevokedAuthorizedKey,
+}
+
+/// What [`revoke_authorized_key_cascade`] would do, without writing: one
+/// [`PlannedWithdrawal`] for each grant [`plan_revocation_cascade`] names,
+/// in its order. The act applier writes them.
+pub fn plan_revocation_withdrawals(
+    auth_dir: &Path,
+    fingerprint: &str,
+    reason: &str,
+    revoked_by: &str,
+    keep_delegates: bool,
+    protected: &[String],
+    node_identity: &NodeIdentity,
+) -> Result<Vec<PlannedWithdrawal>> {
+    let revocations = crate::grant_revocation::revocations_dir(auth_dir);
+    let planned = plan_revocation_cascade(
+        auth_dir,
+        fingerprint,
+        keep_delegates,
+        protected,
+        node_identity,
+    )?;
+    let mut withdrawals = Vec::with_capacity(planned.len());
+    for step in planned {
+        let stated: String = reason.trim().chars().take(512).collect();
+        let reason = match &step.cascaded_from {
+            None => reason.to_owned(),
+            Some(granter) => format!("{stated} (delegate of revoked key {granter})"),
+        };
+        let reason = trimmed_reason(&reason)?.to_owned();
+        let Some(grant_digest) = step.grant_digest else {
+            let earlier = crate::grant_revocation::inspect_tombstones(&revocations, node_identity)?
+                .into_iter()
+                .find_map(|entry| match entry.state {
+                    crate::grant_revocation::TombstoneState::Sound(tombstone)
+                        if tombstone.fingerprint == step.fingerprint =>
+                    {
+                        Some(*tombstone)
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| AuthorizedKeyRevokeError::NotFound {
+                    fingerprint: step.fingerprint.clone(),
+                })?;
+            withdrawals.push(PlannedWithdrawal {
+                tombstone: None,
+                grant_file: None,
+                receipt: RevokedAuthorizedKey {
+                    fingerprint: earlier.fingerprint,
+                    grant_digest: earlier.grant_digest,
+                    revoked_at: earlier.revoked_at,
+                    revoked_by: earlier.revoked_by,
+                    reason: earlier.reason,
+                    already_revoked: true,
+                    cascaded_from: step.cascaded_from,
+                },
+            });
+            continue;
+        };
+        let grant_file = Some((
+            auth_dir.join(format!("{}.toml", step.fingerprint)),
+            grant_digest.clone(),
+        ));
+        let (tombstone, recorded) = match crate::grant_revocation::read_tombstone(
+            &revocations,
+            &grant_digest,
+            node_identity,
+        )? {
+            Some(earlier) => (None, earlier),
+            None => {
+                let planned = crate::grant_revocation::plan_tombstone(
+                    &revocations,
+                    &step.fingerprint,
+                    &grant_digest,
+                    revoked_by,
+                    &reason,
+                    node_identity,
+                )?;
+                let recorded = planned.tombstone.clone();
+                (Some(planned), recorded)
+            }
+        };
+        withdrawals.push(PlannedWithdrawal {
+            tombstone,
+            grant_file,
+            receipt: RevokedAuthorizedKey {
+                fingerprint: recorded.fingerprint,
+                grant_digest: recorded.grant_digest,
+                revoked_at: recorded.revoked_at,
+                revoked_by: recorded.revoked_by,
+                reason: recorded.reason,
+                already_revoked: false,
+                cascaded_from: step.cascaded_from,
+            },
+        });
+    }
+    Ok(withdrawals)
 }
 
 /// What reading one grant file found.

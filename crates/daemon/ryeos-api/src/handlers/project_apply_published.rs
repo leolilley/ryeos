@@ -488,6 +488,7 @@ mod tests {
             message: Some(marker.to_owned()),
             created_at: "2026-11-26T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }
