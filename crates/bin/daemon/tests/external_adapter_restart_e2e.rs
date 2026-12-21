@@ -2679,6 +2679,10 @@ async fn ordinary_recorded_pass_of(
         .await
         .unwrap_or(Value::Null);
         eprintln!("recorded external children of {root}: {children}");
+        eprintln!(
+            "recorded external daemon stderr (tail):\n{}",
+            fixture.harness.stderr_tail(80)
+        );
         for child in children["children"].as_array().into_iter().flatten() {
             if let Some(id) = child["thread_id"].as_str() {
                 let diagnostics = production_service(
