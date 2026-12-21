@@ -24,6 +24,36 @@ fn thread(state: &AppState, thread_id: &str) -> Result<RecordOwner, String> {
     Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
 }
 
+/// What a publication covers, named by the manifest hash of a frozen export:
+/// the identity that froze it. A hash the node never froze is absent.
+fn publication_root(state: &AppState, manifest_hash: &str) -> Result<RecordOwner, String> {
+    let node_key = state.identity.signing_key().public_key();
+    let frozen = ryeos_engine::trust::load_freeze(&state.config.app_root, &node_key, manifest_hash)
+        .map_err(internal)?;
+    Ok(match frozen {
+        None => RecordOwner::Absent,
+        Some(record) => record
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
+}
+
+/// A stored publication, named by its id: the identity sealed on it when it
+/// was stored.
+fn publication(state: &AppState, id: &str) -> Result<RecordOwner, String> {
+    let node_key = state.identity.signing_key().public_key();
+    let loaded = ryeos_engine::trust::load_publication(&state.config.app_root, &node_key, id)
+        .map_err(internal)?;
+    Ok(match loaded.stored {
+        None => RecordOwner::Absent,
+        Some(stored) => stored
+            .owner
+            .parse()
+            .map_or(RecordOwner::Unowned, RecordOwner::Owned),
+    })
+}
+
 /// A command: the owner of the thread it was sent to.
 fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     let Ok(command_id) = command_id.parse::<i64>() else {
@@ -95,6 +125,8 @@ pub fn registry() -> OwnerResolvers {
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
         ("project", project as ResolveOwner),
+        ("publication", publication as ResolveOwner),
+        ("publication_root", publication_root as ResolveOwner),
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
@@ -138,9 +170,29 @@ mod tests {
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
         if cfg!(feature = "scheduling") {
-            assert_eq!(kinds, ["command", "fire", "project", "schedule", "thread"]);
+            assert_eq!(
+                kinds,
+                [
+                    "command",
+                    "fire",
+                    "project",
+                    "publication",
+                    "publication_root",
+                    "schedule",
+                    "thread"
+                ]
+            );
         } else {
-            assert_eq!(kinds, ["command", "project", "thread"]);
+            assert_eq!(
+                kinds,
+                [
+                    "command",
+                    "project",
+                    "publication",
+                    "publication_root",
+                    "thread"
+                ]
+            );
         }
     }
 }

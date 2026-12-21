@@ -1686,3 +1686,17 @@ Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the
 Detector: none: a new role item; no stored record changes
 Operator steps:
 - None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.
+
+## A publication is signed by the identity that owns what it covers
+
+A publication of a frozen bundle export is now signed by a key of the identity that froze the export, and the node checks that, not a signer role. `publication/freeze` records the freezing identity beside the export (the first identity to freeze a manifest owns it; another identity freezing the same bytes is refused), `publication/publish` takes the signing key's fingerprint in a new required `signer` field (`fp:` and 64 lowercase hex digits) because the submitter need not be the signer, and `publication/retire` records who retired a publication. The four services are judged by the one gate: a holder at scope own publishes for its own exports and retires its own publications, a holder at scope any does so for anyone's, and another identity's export or publication is answered as one that does not exist. A key the owning identity has retired no longer signs a publication, and a stored publication whose signing key was retired stops being served until its owner signs again. The refusal codes are `publication_signer_not_owner`, `publication_signer_key_not_active`, `publication_root_unknown`, `publication_root_unowned` and `publication_frozen_by_another`; `publication_signer_not_operator` is gone. A retirement reason reads `retired`, `expired` or `version_cut` (was `operator`). The fixed statement now says the owner published it, so records signed before this release no longer match it and are refused; sign them again. `publication/list` now reports `signer_not_owner` where it said `signer_not_operator`.
+
+### version crates/engine/ryeos-engine/src/authority/trust/publication.rs::STORE_SCHEMA_VERSION
+
+The publication store version that holds a stored publication with its sealed `owner` and `signer` and a tombstone with `retired_by`. A version 1 stored publication or tombstone is refused when the store is read, never converted.
+
+Operator steps:
+1. Stop the node: `ryeos stop --app-root <app>`.
+2. Move the old store aside: `<app>/.ryeos/state/publications/`.
+3. Start the node, freeze each export again with `ryeos publication freeze` and publish it again; a link printed before the change stops verifying, so re-share the new one.
+
