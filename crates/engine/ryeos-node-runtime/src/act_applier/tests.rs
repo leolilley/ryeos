@@ -89,7 +89,7 @@ impl Node {
     }
 }
 
-fn file_act(target: &str, bytes: &[u8]) -> Act {
+fn file_act(target: &str, replaces: Option<&[u8]>, bytes: &[u8]) -> Act {
     Act {
         kind: "role_change".to_owned(),
         actor: identity(1),
@@ -98,6 +98,7 @@ fn file_act(target: &str, bytes: &[u8]) -> Act {
         write: Some(FileWrite {
             target: PathBuf::from(target),
             bytes: bytes.to_vec(),
+            replaces: replaces.map(lillux::cas::sha256_hex),
         }),
     }
 }
@@ -110,7 +111,9 @@ fn an_act_writes_its_file_and_exactly_one_entry_naming_both_digests() {
     std::fs::write(node.root.join(target), b"old").unwrap();
     let applier = node.applier(10);
     let mut log = applier.open_log().unwrap();
-    applier.write(&mut log, file_act(target, b"new")).unwrap();
+    applier
+        .write(&mut log, file_act(target, Some(b"old"), b"new"))
+        .unwrap();
     assert_eq!(std::fs::read(node.root.join(target)).unwrap(), b"new");
     let entries = node.entries();
     assert_eq!(entries.len(), 1);
@@ -127,7 +130,11 @@ fn a_target_outside_the_app_root_is_refused_and_nothing_is_written() {
     let applier = node.applier(10);
     let mut log = applier.open_log().unwrap();
     for target in ["../escape", "/etc/passwd"] {
-        assert!(applier.write(&mut log, file_act(target, b"x")).is_err());
+        assert!(
+            applier
+                .write(&mut log, file_act(target, None, b"x"))
+                .is_err()
+        );
     }
     assert!(node.entries().is_empty());
     assert!(node.pending().is_empty());
@@ -214,4 +221,27 @@ fn recover_refuses_a_target_that_holds_neither_digest() {
         authority_log_dir(&node.root).join("pending/1").exists(),
         "a torn act is left for the operator to see"
     );
+}
+
+#[test]
+fn an_act_worked_out_against_another_file_is_refused_and_nothing_is_written() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    std::fs::create_dir_all(node.root.join(".ryeos/node/roles")).unwrap();
+    std::fs::write(node.root.join(target), b"changed since").unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    let error = format!(
+        "{:#}",
+        applier
+            .write(&mut log, file_act(target, Some(b"old"), b"new"))
+            .unwrap_err()
+    );
+    assert!(error.contains("authority_act_stale"), "{error}");
+    assert_eq!(
+        std::fs::read(node.root.join(target)).unwrap(),
+        b"changed since"
+    );
+    assert!(node.entries().is_empty());
+    assert!(node.pending().is_empty());
 }

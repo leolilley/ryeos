@@ -1647,6 +1647,7 @@ pub(crate) fn reset_execution_history_for_test(
         inputs: &inputs,
         host: &BareHost,
         node: &node,
+        arrived_local: false,
     })
 }
 
@@ -1802,22 +1803,49 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     };
     // The canonical reconciliation, under the state lock the application
     // holds: the node is stopped, so a class or origin change is allowed
-    // when the request asks for it.
-    let (path, dropped_scopes, transition) =
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes_for_subject(
-            &super::envelope::authorized_keys_dir(ctx.app_root),
-            &fingerprint,
-            &arguments.public_key,
-            &content,
-            &lillux::time::iso8601_from_unix_secs(issued_at),
-            &terms,
-            ctx.node,
-            ryeos_node_runtime::identity::WildcardPolicy::Reject,
-            arguments.merge_scopes,
-            subject,
-            arguments.allow_semantic_conversion,
-        )
-        .context("reconcile the authorized-key grant")?;
+    // when the request asks for it. The grant is written by the act
+    // applier, with its log entry.
+    let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
+    let subject_identity = content.identity.clone();
+    let plan = ryeos_node_runtime::identity::plan_authorized_key_reconcile_for_subject(
+        &keys_dir,
+        &fingerprint,
+        &arguments.public_key,
+        &content,
+        &lillux::time::iso8601_from_unix_secs(issued_at),
+        &terms,
+        ctx.node,
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+        arguments.merge_scopes,
+        subject,
+        arguments.allow_semantic_conversion,
+    )
+    .context("reconcile the authorized-key grant")?;
+    let path = keys_dir.join(format!("{fingerprint}.toml"));
+    let target = path
+        .strip_prefix(ctx.app_root)
+        .context("the grant directory is under the app root")?
+        .to_path_buf();
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "grant_issue".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: Some(subject_identity),
+            act: json!({
+                "issue": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{fingerprint}"),
+                "request_digest": ctx.request_digest,
+            }),
+            write: Some(ryeos_node_runtime::act_applier::FileWrite {
+                target,
+                bytes: plan.signed,
+                replaces: plan.expected_hash,
+            }),
+        },
+    )?;
+    let (dropped_scopes, transition) = (plan.dropped, plan.transition);
     Ok(json!({
         "fingerprint": fingerprint,
         "path": path,
@@ -3080,6 +3108,7 @@ managed_activation:
                 inputs: &inputs,
                 host: &BareHost,
                 node: &node,
+                arrived_local: false,
             })
         };
         // A node whose bindings already match its bundles: the effect and its
@@ -3163,6 +3192,7 @@ managed_activation:
             inputs: &inputs,
             host: &BareHost,
             node: &node,
+            arrived_local: false,
         })
         .unwrap_err();
         assert!(
@@ -3236,6 +3266,7 @@ managed_activation:
             inputs: &inputs,
             host: &BareHost,
             node: &node,
+            arrived_local: false,
         };
         policy_apply(&context).expect("first application");
         let first = crate::verify_init_completion(&state).unwrap().unwrap();

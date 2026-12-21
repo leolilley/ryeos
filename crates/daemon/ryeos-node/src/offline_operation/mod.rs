@@ -20,6 +20,7 @@
 //! where the node signs. A remote signer authorizes an operation; it never
 //! signs what the operation produces. Receipts are signed with the node key.
 
+mod act;
 pub mod apply;
 pub mod bundle_apply;
 pub mod contract;

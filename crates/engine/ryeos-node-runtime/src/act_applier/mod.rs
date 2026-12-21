@@ -59,11 +59,14 @@ pub enum Admission<'a> {
     },
 }
 
-/// One file an act writes: its path under the app root and its new bytes.
+/// One file an act writes: its path under the app root, its new bytes, and
+/// the digest it must hold now (none: it must not exist), so an act worked
+/// out against one file never replaces another.
 #[derive(Debug, Clone)]
 pub struct FileWrite {
     pub target: PathBuf,
     pub bytes: Vec<u8>,
+    pub replaces: Option<String>,
 }
 
 /// An act to apply.
@@ -188,6 +191,12 @@ impl Applier<'_> {
         let seq = log.entries().last().map_or(0, |entry| entry.envelope.seq) + 1;
         let staged = recover::staged_path(self.app_root, seq);
         let before = file_digest(&target)?;
+        if before != write.replaces {
+            bail!(
+                "authority_act_stale: {} changed after the act was worked out",
+                relative.display()
+            );
+        }
         let after = lillux::cas::sha256_hex(&write.bytes);
         write_synced(&staged, &write.bytes)?;
         if let Value::Object(map) = &mut act {

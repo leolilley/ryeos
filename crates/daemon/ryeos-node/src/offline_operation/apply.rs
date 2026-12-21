@@ -1195,6 +1195,7 @@ impl<'a> Applier<'a> {
             inputs: &inputs,
             host: self.host,
             node: self.node,
+            arrived_local: candidate.arrived_local,
         };
         let outcome = self.run_handler(spec, &context, state, &mut pending, persists);
         let (receipt, _) = match outcome {

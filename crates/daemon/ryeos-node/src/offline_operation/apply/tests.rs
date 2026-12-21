@@ -2233,6 +2233,13 @@ fn plant_authorization_policy(fx: &Fixture) {
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
     )
     .unwrap();
+    let log =
+        "schema: 1\nbody_retention_days: 90\nenvelope_retention_days: 365\nmax_bytes: 67108864\n";
+    std::fs::write(
+        directory.join("authority_log.yaml"),
+        lillux::signature::sign_content(log, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
 }
 
 fn apply_grant(fx: &Fixture, arguments: Value) -> ApplyReport {
@@ -4403,3 +4410,5 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
 mod gate_probe;
 
 mod admission;
+
+mod act_log;
