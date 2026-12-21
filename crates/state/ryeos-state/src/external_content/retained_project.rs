@@ -171,6 +171,14 @@ impl RetainedProjectContent {
         manifest.entries.sort_by(|a, b| a.path.cmp(&b.path));
         manifest.validate()?;
         for file in self.files.values() {
+            if file.size > self.blob_file_bytes {
+                bail!(
+                    "retained file {} is {} bytes, above the {} byte blob figure it was selected under; ordinary content never changes tier on its own",
+                    file.blob_hash,
+                    file.size,
+                    self.blob_file_bytes
+                );
+            }
             verify_blob(cas, file)?;
         }
         Ok(manifest)

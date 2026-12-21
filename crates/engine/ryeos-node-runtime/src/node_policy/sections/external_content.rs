@@ -223,6 +223,34 @@ impl NodePolicySection for ExternalContentImportPolicySection {
 }
 
 impl ExternalContentImportPolicyRecord {
+    /// A policy for a test node: no roots, generous figures, activation off.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_record() -> Self {
+        Self {
+            schema: EXTERNAL_CONTENT_POLICY_SCHEMA,
+            roots: BTreeMap::new(),
+            declared_roots: BTreeMap::new(),
+            limits: ExternalContentImportLimits {
+                max_depth: 16,
+                max_entries: 10_000,
+                max_file_bytes: 32 * 1024 * 1024,
+                max_total_bytes: 256 * 1024 * 1024,
+                store_budget_bytes: 1024 * 1024 * 1024,
+                minimum_free_bytes: 0,
+            },
+            content_tier: ContentTierLimits {
+                max_entries: 10_000,
+                max_file_bytes: 32 * 1024 * 1024,
+                max_total_bytes: 256 * 1024 * 1024,
+                max_manifest_bytes: 1024 * 1024,
+            },
+            managed_activation: ManagedExternalContentPolicy {
+                enabled: false,
+                limits: None,
+            },
+        }
+    }
+
     /// The node's capture bounds for one storage tier. Ordinary content is
     /// held to `content_tier`, narrowed by the import limits; large content
     /// is held to the import limits. Both seal `content_tier.max_file_bytes`
