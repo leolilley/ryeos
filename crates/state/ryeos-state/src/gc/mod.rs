@@ -1072,8 +1072,7 @@ mod tests {
                     "message": null,
                     "parent_hashes": parents,
                     "created_at": format!("2026-04-23T00:00:0{i}Z"),
-                    "source": "fold_back",
-                }),
+                    "source": "fold_back", "restored_from": null, }),
             );
             hashes.push(hash);
         }
