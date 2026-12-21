@@ -7,6 +7,7 @@
 
 mod completion_reseal_callers_guard;
 mod composition_host_class_matrix;
+mod shipped_profile_authority_change_policy;
 mod shipped_profile_candidate_integration_policy;
 mod shipped_profile_client_address_section;
 mod shipped_profile_key_custody_policy;
