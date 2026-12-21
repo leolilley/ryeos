@@ -55,6 +55,11 @@ fn plant_title_tool(project_dir: &Path, signer: &Ed25519SigningKey) -> anyhow::R
 #   description: "print one json object"
 
 import json
+import time
+
+# Long enough for the test to rename the thread while it still runs: a
+# finished thread takes no more events.
+time.sleep(8)
 print(json.dumps({"msg": "ok"}))
 "#;
     let signed = lillux::signature::sign_content(body, signer, "#", None);
@@ -144,45 +149,53 @@ async fn owner_service(h: &DaemonHarness, service: &str, parameters: Value) -> V
 async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stranger() {
     let (h, _fixture, project) = start_node().await;
 
-    let (status, run) = h
-        .post_execute(
-            "tool:titled/weekly_review",
-            project.path().to_str().unwrap(),
-            json!({}),
+    // The run holds for a few seconds; the title is read and renamed while the
+    // thread runs, since a finished thread takes no more events.
+    let run = async {
+        let (status, run) = h
+            .post_execute(
+                "tool:titled/weekly_review",
+                project.path().to_str().unwrap(),
+                json!({}),
+            )
+            .await
+            .expect("run the tool");
+        assert!(status.is_success(), "run: {status} {run:#}");
+        run
+    };
+    let while_running = async {
+        let mut thread_id = None;
+        for _ in 0..40 {
+            let listed = owner_service(&h, LIST, json!({})).await;
+            thread_id = listed["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|row| row["item_ref"] == "tool:titled/weekly_review")
+                .and_then(|row| row["thread_id"].as_str().map(str::to_owned));
+            if thread_id.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let thread_id = thread_id.expect("the running thread shows in the owner's list");
+        // The title derived at start reads back through the exact read (the
+        // list tier carries the thread; list-built details carry no title).
+        let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+        assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
+        // The owner renames; the new title is the one read.
+        owner_service(
+            &h,
+            SET_FACET,
+            json!({"thread_id": thread_id, "key": "title", "value": "  Packing list "}),
         )
-        .await
-        .expect("run the tool");
-    assert!(status.is_success(), "run: {status} {run:#}");
-    let thread_id = run["thread"]["thread_id"]
-        .as_str()
-        .expect("the run's thread id")
-        .to_owned();
-
-    // The title derived at start reads back through the exact read and shows
-    // in the list tier.
-    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
-    assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
-    // The owner's list carries the thread (list-built details carry no title;
-    // the exact read does).
-    let listed = owner_service(&h, LIST, json!({})).await;
-    assert!(
-        listed["rows"]
-            .as_array()
-            .expect("list rows")
-            .iter()
-            .any(|row| row["thread_id"] == thread_id.as_str()),
-        "owner's list lacks the thread: {listed:#}"
-    );
-
-    // The owner renames; the new title is the one read.
-    owner_service(
-        &h,
-        SET_FACET,
-        json!({"thread_id": thread_id, "key": "title", "value": "  Packing list "}),
-    )
-    .await;
-    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
-    assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
+        .await;
+        let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+        assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
+        thread_id
+    };
+    let (run, thread_id) = tokio::join!(run, while_running);
+    assert_eq!(run["thread"]["thread_id"], thread_id.as_str(), "{run:#}");
 
     // A key whose scope is its own reaches neither the thread nor its title.
     let stranger = scoped_key();
