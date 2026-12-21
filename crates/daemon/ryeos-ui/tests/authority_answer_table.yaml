@@ -4982,6 +4982,7 @@ rows:
   differs: true
   why: 'the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before'
   changes_with: AR-42a1
+  not_reached: the handler's own checks come after the gate, which needs the manifest hash of the record to name its owner; the table sends no record, so every call stops `request_field_missing`, a typed answer an owner could act on; the verifier's owner and key checks are tested in the engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/retire
   gap: none
