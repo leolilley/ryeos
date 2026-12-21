@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:10Z:181169f7278e3a4672cbc72566f7da6f8b02da46c4eae8f20015f717280294a8:ed25519.cqgOx/GxkxXarxBSBjD96VtqdWvBdC8T1iVhlb/EV2SpGYKLBByHLphQZa1oJop0QeEcGbKoOdvOhZ2vRQUsBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T16:02:25Z:d8914e7e188b76877cff5ef23a41f62b3a43812639e4c14793d15099cd0c3ecd:ed25519.FEjxlGo6BFfujyuSS+5tsF5IOLX96lna+CxH48Zb526e8Idk/AurYHokjxem4luIasb1ASyeWW/1RgVFU1VeDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 {
   "category": "development/ryeos",
   "name": "repository-validation",
@@ -430,7 +430,6 @@
         "ceilings": {
           "crates/bin/cli/src/tty/capabilities.rs": 2,
           "crates/daemon/ryeos-app/src/accounting_anchor.rs": 2,
-          "crates/daemon/ryeos-app/src/process.rs": 36,
           "crates/daemon/ryeos-app/src/standalone_audit.rs": 1,
           "crates/daemon/ryeos-app/src/vault.rs": 1,
           "crates/engine/ryeos-engine/src/authority/isolation.rs": 10,
