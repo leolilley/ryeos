@@ -21,6 +21,9 @@ pub struct RetainedProjectContent {
     files: BTreeMap<String, ProjectFile>,
     directories: BTreeSet<String>,
     total_bytes: u64,
+    /// The sealed blob versus chunked switch of the capture that selected
+    /// these files: a file above it is converted to large content.
+    blob_file_bytes: u64,
 }
 
 impl RetainedProjectContent {
@@ -41,6 +44,7 @@ impl RetainedProjectContent {
             files: BTreeMap::new(),
             directories: BTreeSet::new(),
             total_bytes: 0,
+            blob_file_bytes: policy.bounds.max_blob_file_bytes,
         };
         let prefix = format!("{}/", policy.locator_prefix);
         let mut observed = BTreeSet::new();
@@ -115,7 +119,7 @@ impl RetainedProjectContent {
     pub fn large_file_bytes(&self) -> u64 {
         self.files
             .values()
-            .filter(|file| file.size > crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES)
+            .filter(|file| file.size > self.blob_file_bytes)
             .map(|file| file.size)
             .sum()
     }
@@ -167,6 +171,14 @@ impl RetainedProjectContent {
         manifest.entries.sort_by(|a, b| a.path.cmp(&b.path));
         manifest.validate()?;
         for file in self.files.values() {
+            if file.size > self.blob_file_bytes {
+                bail!(
+                    "retained file {} is {} bytes, above the {} byte blob figure it was selected under; ordinary content never changes tier on its own",
+                    file.blob_hash,
+                    file.size,
+                    self.blob_file_bytes
+                );
+            }
             verify_blob(cas, file)?;
         }
         Ok(manifest)
@@ -194,7 +206,7 @@ impl RetainedProjectContent {
                 chunk_hashes: Vec::new(),
                 target: None,
             };
-            if file.size <= crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES {
+            if file.size <= self.blob_file_bytes {
                 verify_blob(cas, file)?;
                 entry.blob_hash = Some(file.blob_hash.clone());
             } else {
@@ -274,6 +286,7 @@ mod tests {
             max_entries: 16,
             max_file_bytes: 1024,
             max_total_bytes: 4096,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         }
     }
 
@@ -404,7 +417,7 @@ mod tests {
             &root,
             &[],
             &super::super::ExternalCapturePolicy::new("dist/runtime".into(), &ignore).unwrap(),
-            &mut super::super::LaunchCaptureBudget::default(),
+            &mut super::super::LaunchCaptureBudget::at_format_ceilings(),
             &mut super::super::DigestOnlyExternalContentSink,
         )
         .unwrap();
@@ -594,7 +607,7 @@ mod tests {
     fn retained_large_conversion_and_import_authority_survive_stage_reopen() {
         let temp = tempfile::tempdir().unwrap();
         let cas = lillux::CasStore::new(temp.path().join("cas"));
-        let size = crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES + 1;
+        let size = bounds().max_blob_file_bytes + 1;
         let f = file(&cas, &vec![0x5a; size as usize], true);
         let small = file(&cas, b"small", false);
         let files = BTreeMap::from([

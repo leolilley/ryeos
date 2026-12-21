@@ -838,7 +838,7 @@ fn install_external_large_runtime_content(
             let bytes = lillux::read_open_regular_file_exact_bounded(
                 file,
                 expected_size,
-                ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+                ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
             )?;
             Ok((self.cas.store_blob(&bytes)?, expected_size))
         }
@@ -861,6 +861,7 @@ fn install_external_large_runtime_content(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap();
