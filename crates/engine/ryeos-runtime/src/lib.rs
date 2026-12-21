@@ -68,11 +68,12 @@ pub use compiled_template::{CompiledActionTemplate, CompiledJsonTemplate, Compil
 pub use daemon_rpc::{DaemonRpcClient, RpcError, resolve_daemon_socket_path};
 pub use effect_answer::{NormalizedDispatchEffect, normalize_dispatch_effect};
 pub use events::{
-    CognitionInAssembler, CognitionInAssembly, CognitionInChunk, HOOK_FAILURE_SCHEMA,
-    HOOK_OBSERVATION_SCHEMA, HookEvidenceDescriptor, HookFailedPayload, HookFailureClass,
-    HookObservationRecordedPayload, MAX_RUNTIME_EVENT_BATCH_BYTES, MAX_RUNTIME_EVENT_BATCH_ITEMS,
-    MAX_RUNTIME_EVENT_PAYLOAD_BYTES, RuntimeEventType, StorageClass, cognition_out_is_progressive,
-    encode_bounded_text_payloads, encode_cognition_in_batch, encode_cognition_in_payloads,
+    CognitionInAssembler, CognitionInAssembly, CognitionInChunk, GRAPH_STATE_EVENT_ENVELOPE_BYTES,
+    HOOK_FAILURE_SCHEMA, HOOK_OBSERVATION_SCHEMA, HookEvidenceDescriptor, HookFailedPayload,
+    HookFailureClass, HookObservationRecordedPayload, MAX_RUNTIME_EVENT_BATCH_BYTES,
+    MAX_RUNTIME_EVENT_BATCH_ITEMS, MAX_RUNTIME_EVENT_PAYLOAD_BYTES, RuntimeEventType, StorageClass,
+    cognition_out_is_progressive, encode_bounded_text_payloads, encode_cognition_in_batch,
+    encode_cognition_in_payloads, validate_step_state_max_bytes,
 };
 pub use expression::{
     CompilationLimits, CompiledExpression, CompiledTemplate, ErrorPhase, EvaluationContext,

@@ -6864,6 +6864,35 @@ rows:
   changes_with: AR-17
   not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
 - kind: service
+  id: threads/graph-state
+  gap: none
+  today:
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:not_found
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  after:
+    g01_full: stopped:not_found
+    g02_exact: stopped:not_found
+    g03_none: refuse:missing_required_capability
+    g04_other: stopped:not_found
+    g05_second_key: stopped:not_found
+    g06_remote_principal: stopped:not_found
+    g07_remote_node: stopped:not_found
+    g08_class: stopped:not_found
+    g09_lapsed: refuse:grant_expired
+    g10_no_key: refuse:status_401
+  differs: true
+  why: 'g06_remote_principal and g07_remote_node are open: a request with an origin site, or forwarded, reaches the gate by capability names only, which drop scope-own entries, so a remote key''s scope-own grant holds nothing there; `after` is g02_exact''s answer.'
+  changes_with: AR-17
+  not_reached: the gate admits every shape holding the capability; no thread is planted at the row's id, so each stops at the thread lookup as not found; authority_family_threads reads planted threads
+- kind: service
   id: threads/input
   gap: none
   params:
