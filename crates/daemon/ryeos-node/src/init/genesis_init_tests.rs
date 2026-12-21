@@ -749,3 +749,53 @@ fn a_holder_named_twice_or_equal_to_the_first_holder_is_refused() {
         run_init_with_operator_ceremony(&make_opts(&state), ceremony, |_| Ok(())).unwrap_err();
     assert_eq!(code(&error), "genesis_holder_duplicate", "{error:#}");
 }
+
+#[test]
+fn a_profile_that_omits_an_authority_change_field_makes_init_refuse_naming_it() {
+    let source_tree = tempfile::tempdir().unwrap();
+    let source = source_tree.path().join("source");
+    fs::create_dir_all(&source).unwrap();
+    for entry in fs::read_dir(workspace_root().join("bundles")).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if entry.path().is_dir() && !name.to_string_lossy().starts_with('.') {
+            bundle_install::copy_dir_recursive(&entry.path(), &source.join(&name)).unwrap();
+        }
+    }
+    bundle_install::copy_dir_recursive(
+        &workspace_root().join("bundles/.ryeos"),
+        &source.join(".ryeos"),
+    )
+    .unwrap();
+    let profile_path = source.join(".ryeos/node/init/profiles/standard.yaml");
+    let body =
+        lillux::signature::strip_signature_lines(&fs::read_to_string(&profile_path).unwrap());
+    let key =
+        lillux::crypto::load_signing_key(&workspace_root().join(".dev-keys/PUBLISHER_DEV.pem"))
+            .unwrap();
+    for field in [
+        "run_on_grant_narrowing",
+        "node_may_be_sealed",
+        "one_key_change_delay_secs",
+    ] {
+        let without: String = body
+            .lines()
+            .filter(|line| !line.trim_start().starts_with(&format!("{field}:")))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(without, body, "{field} is stated by the shipped profile");
+        fs::write(
+            &profile_path,
+            lillux::signature::sign_content(&without, &key, "#", None),
+        )
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut opts = make_opts(&tmp.path().join("state"));
+        opts.source_dir = source.clone();
+        let error = run_init(&opts).unwrap_err();
+        assert!(
+            format!("{error:#}").contains(&format!("authority_change_field_missing: {field}")),
+            "{field}: {error:#}"
+        );
+    }
+}
