@@ -268,3 +268,39 @@ fn a_first_holder_holds_each_exact_grant_service_on_the_local_socket_only() {
         assert!(!entries[0].pass_on, "{name}");
     }
 }
+
+#[test]
+fn the_exact_grant_names_genesis_writes_are_the_shipped_items_that_declare_one() {
+    fn collect(dir: &std::path::Path, found: &mut std::collections::BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "yaml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                if text
+                    .lines()
+                    .any(|line| line.trim_end() == "exact_grant: true")
+                {
+                    let body: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+                    for name in body["required_caps"].as_sequence().unwrap() {
+                        found.insert(name.as_str().unwrap().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let bundles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bundles");
+    let mut declared = std::collections::BTreeSet::new();
+    for bundle in std::fs::read_dir(bundles).unwrap() {
+        let services = bundle.unwrap().path().join(".ryeos/services");
+        if services.is_dir() {
+            collect(&services, &mut declared);
+        }
+    }
+    let written: std::collections::BTreeSet<String> = super::EXACT_LOCAL_SERVICE_CAPABILITIES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(declared, written);
+}

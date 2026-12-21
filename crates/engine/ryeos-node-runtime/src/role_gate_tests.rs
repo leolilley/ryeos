@@ -241,6 +241,22 @@ fn an_exact_grant_capability_works_on_the_machine_and_only_there_unless_the_entr
     let mut star_only = grant(&["star"], &[]);
     star_only.capabilities.clear();
     assert_eq!(check(&star_only, true), Err("capability_missing"));
+    let message = {
+        let facts = RequestFacts::default();
+        let caller = caller_grant_from(&star_only, None, &facts, |_| Ok(star.clone())).unwrap();
+        Authorizer::new()
+            .check(
+                &caller,
+                &AuthorizationPolicy::require_all_exact(&[STRANDED]),
+                &Target::undeclared(),
+            )
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(
+        message.contains(STRANDED) && message.contains("names it exactly"),
+        "{message}"
+    );
 
     let mut local = grant(&["star"], &[]);
     local.capabilities = vec![
