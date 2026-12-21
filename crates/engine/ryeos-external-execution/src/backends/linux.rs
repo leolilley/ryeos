@@ -1560,6 +1560,7 @@ impl NativeExternalCandidate {
             message: None,
             source: "external_candidate_terminal_capture".into(),
             created_at: lillux::time::iso8601_now(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value())?;
         let output_capture_hash = match (output_authority, output_states) {

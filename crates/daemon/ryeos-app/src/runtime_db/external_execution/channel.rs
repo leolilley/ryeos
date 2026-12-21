@@ -6848,6 +6848,7 @@ pub(super) mod tests {
             created_at: "2026-09-21T00:00:00Z".into(),
             message: None,
             source: "controller-import-test".into(),
+            restored_from: None,
         };
         let base_hash = cas.store_object(&base.to_value()).unwrap();
 
@@ -6945,6 +6946,7 @@ pub(super) mod tests {
             created_at: "2026-09-21T00:00:01Z".into(),
             message: None,
             source: "controller-import-test".into(),
+            restored_from: None,
         };
         let candidate_bytes = lillux::canonical_json(&candidate.to_value()).unwrap();
         let candidate_hash = lillux::sha256_hex(candidate_bytes.as_bytes());

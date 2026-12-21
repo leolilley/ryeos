@@ -1238,6 +1238,7 @@ pub(crate) mod tests {
                 parent_hashes: Vec::new(),
                 created_at: "2026-11-30T00:00:00Z".to_owned(),
                 source: "placeholder-base-test".to_owned(),
+                restored_from: None,
             };
             stage
                 .store_object_admitted(&guard, &cas, &snapshot.to_value())
