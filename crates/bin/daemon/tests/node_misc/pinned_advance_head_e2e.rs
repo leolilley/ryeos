@@ -12,6 +12,10 @@
 //!      stays where the other writer put it. This holds on the direct lane (a
 //!      tool) and on a managed runtime lane (a graph running the same tool).
 //!
+//! A bundle-provided Python tool (whose own directory is mounted into the run)
+//! also succeeds on an enforced node, and the captured generation holds the
+//! run's write and no placeholder entry of that mount.
+//!
 //! The fixture establishes HEAD through the ordinary `tool:core/snapshot-create`
 //! Tool and moves it the same way, so nothing here writes node state behind the
 //! daemon's back.
@@ -456,4 +460,153 @@ async fn direct_tool_fails_head_advance_not_applied_when_head_moved() -> Result<
 #[tokio::test(flavor = "multi_thread")]
 async fn managed_graph_fails_head_advance_not_applied_when_head_moved() -> Result<()> {
     head_moved_case("graph:advance_graph").await
+}
+
+/// The synthetic bundle that provides the item-directory tool.
+const BUNDLE_TOOL_BUNDLE: &str = "pinbundletool";
+const BUNDLE_TOOL: &str = "tool:pinbundletool/probe/probe";
+const BUNDLE_WRITTEN: &str = "bundle-tool-result.txt";
+
+/// Switch the fixture's local lane to enforced isolation through the signed
+/// Core backend. A node that cannot enforce fails the test rather than
+/// skipping it.
+fn enforce_isolation(state: &Path, fixture: &FastFixture) -> Result<()> {
+    let path = state.join(".ryeos/node/policies/isolation.yaml");
+    let mut document: Value = serde_yaml::from_str(&lillux::signature::strip_signature_lines(
+        &std::fs::read_to_string(&path)?,
+    ))?;
+    let document_policy: ryeos_engine::isolation::IsolationPolicyDocument =
+        serde_json::from_value(document["policy"].clone())?;
+    let mut isolation = document_policy
+        .into_selected_policy()
+        .map_err(anyhow::Error::msg)?;
+    isolation.mode = ryeos_engine::isolation::IsolationMode::Enforce;
+    isolation.backend = Some(ryeos_isolation_protocol::IsolationBackendSelection {
+        bundle: "core".into(),
+        implementation: "linux-lillux".into(),
+    });
+    isolation.filesystem.proc_filesystem =
+        ryeos_isolation_protocol::IsolationProcFilesystem::PidNamespace;
+    ryeos_engine::isolation::IsolationRuntime::validate_policy(&isolation)?;
+    document["policy"] = serde_json::to_value(
+        ryeos_engine::isolation::IsolationPolicyDocument::from_selected_policy(isolation),
+    )?;
+    std::fs::write(
+        path,
+        lillux::signature::sign_content(
+            &serde_yaml::to_string(&document)?,
+            &fixture.node,
+            "#",
+            None,
+        ),
+    )?;
+    Ok(())
+}
+
+/// Install a bundle that provides one Python tool in its own directory, so
+/// the tool's item directory is a mount of the bundle, not part of the
+/// project.
+fn plant_bundle_tool(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    let body = format!(
+        r#"# ryeos-tool:
+#   category: {BUNDLE_TOOL_BUNDLE}/probe
+#   version: "1.0.0"
+#   executor_id: "tool:ryeos/core/runtimes/python/script"
+#   execution_protocol: "protocol:ryeos/core/opaque"
+
+import json
+import pathlib
+import sys
+
+project_path = sys.argv[sys.argv.index("--project-path") + 1]
+pathlib.Path(project_path).joinpath("{BUNDLE_WRITTEN}").write_text(
+    "written by a bundle tool\n", encoding="utf-8"
+)
+print(json.dumps({{"written": True}}))
+"#
+    );
+    let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_TOOL_BUNDLE);
+    let dir = bundle_root.join(format!(".ryeos/tools/{BUNDLE_TOOL_BUNDLE}/probe"));
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join("probe.py"),
+        lillux::signature::sign_content_at(
+            &body,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    common::fast_fixture::register_fixture_bundle(
+        state_path,
+        BUNDLE_TOOL_BUNDLE,
+        &bundle_root,
+        fixture,
+    )
+}
+
+/// A bundle-provided Python item-directory tool runs to completion on an
+/// enforced node over a pinned copy-on-write project, advances HEAD, and the
+/// captured generation holds exactly the run's write: none of the tool
+/// directory's mount placeholders is in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bundle_item_directory_tool_runs_pinned_on_an_enforced_node_without_placeholders()
+-> Result<()> {
+    let project = tempfile::tempdir()?;
+    let (mut h, fixture) = DaemonHarness::start_fast_with(
+        |state, _user, fixture| {
+            enforce_isolation(state, fixture)?;
+            plant_bundle_tool(state, fixture)
+        },
+        |_| {},
+    )
+    .await?;
+    assert_eq!(
+        common::fast_fixture::node_isolation_mode(&h.state_path)?,
+        "enforce",
+        "this test judges the enforced case"
+    );
+    plant_declaration(project.path())?;
+    let base = snapshot_create(&h, project.path(), "bundle tool base").await?;
+
+    let (status, body) = h
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": BUNDLE_TOOL,
+                "ref_bindings": {},
+                "project_path": project.path(),
+                "parameters": {},
+                "execution_policy": advance_head_policy(
+                    &fixture, project.path(), &base, ExecutionResponse::Wait)?,
+            }),
+        )
+        .await?;
+    if !(status.is_success() && body.pointer("/thread/status") == Some(&json!("completed"))) {
+        let stderr = h.drain_stderr_nonblocking().await;
+        panic!("bundle tool run did not complete: {status}: {body:#}\n--- stderr ---\n{stderr}");
+    }
+    assert!(!project.path().join(BUNDLE_WRITTEN).exists());
+
+    h.stop_gracefully().await?;
+    let (head, files) = read_head_and_tree(&h.state_path, &fixture, project.path(), None)?;
+    assert_ne!(head.as_deref(), Some(base.as_str()), "HEAD advanced");
+    let (_, mut expected) =
+        read_head_and_tree(&h.state_path, &fixture, project.path(), Some(&base))?;
+    expected.push(BUNDLE_WRITTEN.to_owned());
+    expected.sort();
+    let mut files = files;
+    files.sort();
+    assert_eq!(
+        files, expected,
+        "the generation is the base plus the run's write, nothing of the tool mount"
+    );
+    assert!(
+        !files
+            .iter()
+            .any(|file| file.contains(BUNDLE_TOOL_BUNDLE) || file.starts_with(".ryeos/tools")),
+        "no placeholder entry in the captured generation: {files:?}"
+    );
+    Ok(())
 }
