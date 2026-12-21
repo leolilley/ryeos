@@ -84,7 +84,7 @@ impl Node {
                 subject: None,
                 act: serde_json::json!({
                     "role": "member",
-                    "files": [{"file": target, "before": before, "after": after}],
+                    "files": [{"file": target, "change": "put", "before": before, "after": after}],
                 }),
                 before,
                 after,
@@ -320,5 +320,96 @@ fn an_act_that_changes_one_file_twice_is_refused() {
     let mut log = applier.open_log().unwrap();
     assert!(applier.write(&mut log, act).is_err());
     assert!(node.entries().is_empty());
+    assert!(node.pending().is_empty());
+}
+
+/// A directory of `files` built beside the target, as a reset builds its
+/// new namespace.
+fn built_tree(node: &Node, files: &[(&str, &[u8])]) -> PathBuf {
+    let tree = PathBuf::from(BUILT);
+    std::fs::create_dir_all(node.root.join(&tree)).unwrap();
+    for (name, bytes) in files {
+        std::fs::write(node.root.join(&tree).join(name), bytes).unwrap();
+    }
+    tree
+}
+
+/// Where a test builds a directory, beside `.ryeos/keys/authorized`.
+const BUILT: &str = ".ryeos/keys/authorized.building";
+
+fn tree_act(node: &Node, target: &str, files: &[(&str, &[u8])]) -> Act {
+    let replaces = tree_digest(&node.root.join(target)).unwrap();
+    Act {
+        kind: "authorization_reset".to_owned(),
+        actor: identity(1),
+        subject: None,
+        act: serde_json::json!({"reset": "offline"}),
+        writes: vec![FileWrite::tree(
+            PathBuf::from(target),
+            built_tree(node, files),
+            replaces,
+        )],
+    }
+}
+
+#[test]
+fn a_tree_act_exchanges_the_directory_whole_under_one_entry() {
+    let node = node();
+    let target = ".ryeos/keys/authorized";
+    std::fs::create_dir_all(node.root.join(target)).unwrap();
+    std::fs::write(node.root.join(target).join("old.toml"), b"old").unwrap();
+    std::fs::create_dir(node.root.join(target).join("junk")).unwrap();
+    let before = tree_digest(&node.root.join(target)).unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    applier
+        .write(&mut log, tree_act(&node, target, &[("op.toml", b"op")]))
+        .unwrap();
+    let names: Vec<_> = std::fs::read_dir(node.root.join(target))
+        .unwrap()
+        .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["op.toml"]);
+    let body = node.entries()[0].body.clone().unwrap();
+    assert_eq!(body.before, before);
+    assert_eq!(body.after, tree_digest(&node.root.join(target)).unwrap());
+    assert!(node.pending().is_empty());
+    assert!(!node.root.join(BUILT).exists());
+}
+
+#[test]
+fn recover_exchanges_a_logged_tree_or_drops_the_retired_one() {
+    let node = node();
+    let target = ".ryeos/keys/authorized";
+    std::fs::create_dir_all(node.root.join(target)).unwrap();
+    std::fs::write(node.root.join(target).join("old.toml"), b"old").unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    applier
+        .write(&mut log, tree_act(&node, target, &[("op.toml", b"op")]))
+        .unwrap();
+    // As if the crash came before the exchange: the old tree is back in
+    // place, the new one built beside it, and its marker staged.
+    let marker = recover::staging_dir(&node.root, 1).join("0");
+    let built = node.root.join(BUILT);
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, b"").unwrap();
+    std::fs::rename(node.root.join(target), &built).unwrap();
+    std::fs::create_dir_all(node.root.join(target)).unwrap();
+    std::fs::write(node.root.join(target).join("old.toml"), b"old").unwrap();
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.finished, vec![1]);
+    assert!(node.root.join(target).join("op.toml").exists());
+    assert!(!node.root.join(target).join("old.toml").exists());
+    // As if the crash came after the exchange: the retired tree is left
+    // built beside it.
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, b"").unwrap();
+    std::fs::create_dir_all(&built).unwrap();
+    std::fs::write(built.join("old.toml"), b"old").unwrap();
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.discarded, vec![1]);
+    assert!(node.root.join(target).join("op.toml").exists());
+    assert!(!built.exists());
     assert!(node.pending().is_empty());
 }

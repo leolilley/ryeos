@@ -2802,22 +2802,36 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
         // request whose digest the receipt records.
         Some((ctx.request.signer_fingerprint.as_str(), ctx.request_digest)),
     )?;
-    lillux::sync_tree_durable(&staging)
-        .context("durably flush reset authorized-key namespace before publication")?;
-    if lillux::inspect_optional_entry_no_follow(&authorized_keys_dir)?.is_some() {
-        // Exchange keeps the live namespace present at every instant. The
-        // exchanged staging path becomes the retired tree only after the new
-        // namespace is durably published in the parent directory.
-        lillux::atomic_exchange_paths(&authorized_keys_dir, &staging)
-            .map_err(anyhow::Error::from)
-            .context("atomically publish reset authorized-key namespace")?;
-        lillux::remove_dir_all_durable(&staging)
-            .context("durably remove retired authorized-key namespace")?;
-    } else {
-        lillux::rename_path_noreplace_durable(&staging, &authorized_keys_dir)
-            .map_err(anyhow::Error::from)
-            .context("durably publish initial authorized-key namespace")?;
-    }
+    // The act applier puts the new namespace in place in one exchange, so
+    // the live namespace is whole at every instant, and logs the reset.
+    let relative = |path: &Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(Path::to_path_buf)
+            .context("the authorized-key namespace is under the app root")
+    };
+    let target = relative(&authorized_keys_dir)?;
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "authorization_reset".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: Some(ryeos_node_runtime::identity::identity_of_key(
+                &trust,
+                operator.fingerprint(),
+            )?),
+            act: json!({
+                "reset": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{}", operator.fingerprint()),
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                target.clone(),
+                relative(&staging)?,
+                ryeos_node_runtime::act_applier::tree_digest(&authorized_keys_dir)?,
+            )],
+        },
+    )?;
     Ok(json!({
         "operator_fingerprint": operator.fingerprint(),
         "authorized_keys_dir": authorized_keys_dir,

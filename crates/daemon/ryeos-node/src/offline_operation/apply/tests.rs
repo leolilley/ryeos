@@ -1645,8 +1645,11 @@ fn install_full_role(app_root: &Path) {
     .unwrap();
 }
 
+/// A reset request; the node's signed policy is planted first, since the
+/// act applier reads the authority log's retention from it.
 fn reset_request(fx: &Fixture) -> SignedRequest {
     install_full_role(fx.path());
+    plant_authorization_policy(fx);
     fx.sign(fx.body("node.reset.authorization", json!({})))
 }
 

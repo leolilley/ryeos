@@ -62,15 +62,39 @@ pub enum Admission<'a> {
     },
 }
 
-/// One file an act changes: its path under the app root, its new bytes
-/// (none: the act removes it), and the digest it must hold now (none: it
-/// must not exist), so an act worked out against one file never replaces
-/// another.
+/// One path an act changes: where it is under the app root, the change,
+/// and the digest it must hold now (none: it must not exist), so an act
+/// worked out against one file never replaces another. A directory's
+/// digest is [`tree_digest`]'s.
 #[derive(Debug, Clone)]
 pub struct FileWrite {
     pub target: PathBuf,
-    pub bytes: Option<Vec<u8>>,
+    pub change: Change,
     pub replaces: Option<String>,
+}
+
+/// What an act does to one path.
+#[derive(Debug, Clone)]
+pub enum Change {
+    /// Write these bytes as the file.
+    Put(Vec<u8>),
+    /// Remove the file.
+    Remove,
+    /// Put the directory the caller built, at this path under the app root
+    /// beside the target, in the target's place in one exchange, so the
+    /// target is whole at every instant. It stays where it was built until
+    /// then; the log's staging holds only a marker for it.
+    Tree(PathBuf),
+}
+
+impl Change {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Put(_) => "put",
+            Self::Remove => "remove",
+            Self::Tree(_) => "tree",
+        }
+    }
 }
 
 impl FileWrite {
@@ -78,7 +102,7 @@ impl FileWrite {
     pub fn put(target: PathBuf, bytes: Vec<u8>, replaces: Option<String>) -> Self {
         Self {
             target,
-            bytes: Some(bytes),
+            change: Change::Put(bytes),
             replaces,
         }
     }
@@ -87,8 +111,18 @@ impl FileWrite {
     pub fn remove(target: PathBuf, replaces: String) -> Self {
         Self {
             target,
-            bytes: None,
+            change: Change::Remove,
             replaces: Some(replaces),
+        }
+    }
+
+    /// Put the built directory `tree` in the place of the directory
+    /// `target`, which holds `replaces` now.
+    pub fn tree(target: PathBuf, tree: PathBuf, replaces: Option<String>) -> Self {
+        Self {
+            target,
+            change: Change::Tree(tree),
+            replaces,
         }
     }
 }
@@ -210,30 +244,53 @@ impl Applier<'_> {
             mut act,
             writes,
         } = act;
-        let mut planned = Vec::with_capacity(writes.len());
+        let mut planned: Vec<(PathBuf, Option<String>, Option<String>, Change)> =
+            Vec::with_capacity(writes.len());
         for write in writes {
             let relative = relative_target(&write.target)?;
-            if planned
-                .iter()
-                .any(|(other, _, _): &(PathBuf, _, _)| *other == relative)
-            {
+            if planned.iter().any(|(other, ..)| *other == relative) {
                 bail!("an act changes {} once", relative.display());
             }
-            let before = file_digest(&self.app_root.join(&relative))?;
+            let target = self.app_root.join(&relative);
+            let before = match write.change {
+                Change::Tree(_) => tree_digest(&target)?,
+                _ => file_digest(&target)?,
+            };
             if before != write.replaces {
                 bail!(
                     "authority_act_stale: {} changed after the act was worked out",
                     relative.display()
                 );
             }
-            planned.push((relative, before, write.bytes));
+            let change = match write.change {
+                Change::Tree(tree) => {
+                    let tree = relative_target(&tree)?;
+                    if tree.parent() != relative.parent() || tree == relative {
+                        bail!(
+                            "a directory an act puts in place is built beside {}",
+                            relative.display()
+                        );
+                    }
+                    Change::Tree(tree)
+                }
+                other => other,
+            };
+            // The digest the target holds once the change is published.
+            let after = match &change {
+                Change::Put(bytes) => Some(lillux::cas::sha256_hex(bytes)),
+                Change::Remove => None,
+                Change::Tree(tree) => Some(
+                    tree_digest(&self.app_root.join(tree))?
+                        .context("the built directory exists")?,
+                ),
+            };
+            planned.push((relative, before, after, change));
         }
-        let (before, after) = planned.last().map_or((None, None), |(_, before, bytes)| {
-            (
-                before.clone(),
-                bytes.as_deref().map(lillux::cas::sha256_hex),
-            )
-        });
+        let (before, after) = planned
+            .last()
+            .map_or((None, None), |(_, before, after, _)| {
+                (before.clone(), after.clone())
+            });
         if planned.is_empty() {
             let body = Body {
                 actor,
@@ -259,12 +316,18 @@ impl Applier<'_> {
             Value::Array(
                 planned
                     .iter()
-                    .map(|(relative, before, bytes)| {
-                        serde_json::json!({
+                    .map(|(relative, before, after, change)| {
+                        let mut change_json = serde_json::json!({
                             "file": relative.to_string_lossy(),
+                            "change": change.name(),
                             "before": before,
-                            "after": bytes.as_deref().map(lillux::cas::sha256_hex),
-                        })
+                            "after": after,
+                        });
+                        if let Change::Tree(tree) = change {
+                            change_json["tree"] =
+                                Value::String(tree.to_string_lossy().into_owned());
+                        }
+                        change_json
                     })
                     .collect(),
             ),
@@ -272,11 +335,20 @@ impl Applier<'_> {
         let seq = log.entries().last().map_or(0, |entry| entry.envelope.seq) + 1;
         let staging = recover::staging_dir(self.app_root, seq);
         let staged = (|| {
-            for (n, (_, _, bytes)) in planned.iter().enumerate() {
-                write_synced(
-                    &staging.join(n.to_string()),
-                    bytes.as_deref().unwrap_or(&[]),
-                )?;
+            std::fs::create_dir_all(&staging)
+                .with_context(|| format!("create {}", staging.display()))?;
+            for (n, (_, _, _, change)) in planned.iter().enumerate() {
+                let staged = staging.join(n.to_string());
+                match change {
+                    Change::Put(bytes) => write_synced(&staged, bytes)?,
+                    Change::Remove => write_synced(&staged, &[])?,
+                    Change::Tree(tree) => {
+                        let tree = self.app_root.join(tree);
+                        lillux::sync_tree_durable(&tree)
+                            .with_context(|| format!("sync {}", tree.display()))?;
+                        write_synced(&staged, &[])?;
+                    }
+                }
             }
             recover::sync_dir(&staging)
         })();
@@ -303,13 +375,16 @@ impl Applier<'_> {
                 return Err(error);
             }
         };
-        for (n, (relative, _, bytes)) in planned.iter().enumerate() {
+        for (n, (relative, _, _, change)) in planned.iter().enumerate() {
             let staged = staging.join(n.to_string());
             let target = self.app_root.join(relative);
-            if bytes.is_some() {
-                recover::publish(&staged, &target)?;
-            } else {
-                recover::unpublish(&staged, &target)?;
+            match change {
+                Change::Put(_) => recover::publish(&staged, &target)?,
+                Change::Remove => recover::unpublish(&staged, &target)?,
+                Change::Tree(tree) => {
+                    recover::exchange(&self.app_root.join(tree), &target)?;
+                    std::fs::remove_file(&staged)?;
+                }
             }
         }
         recover::finish(self.app_root, &staging)?;
@@ -385,6 +460,30 @@ fn relative_target(target: &Path) -> Result<PathBuf> {
         );
     }
     Ok(target.to_path_buf())
+}
+
+/// The digest of a directory: of each entry's name with, for a regular
+/// file, the digest of its bytes, in name order; none when it does not
+/// exist. Only its direct entries count: a grant namespace is flat.
+pub fn tree_digest(path: &Path) -> Result<Option<String>> {
+    let read = match std::fs::read_dir(path) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let mut lines = Vec::new();
+    for item in read {
+        let item = item?;
+        let name = item.file_name().to_string_lossy().into_owned();
+        lines.push(if item.file_type()?.is_file() {
+            let digest = file_digest(&item.path())?.unwrap_or_default();
+            format!("file:{name}:{digest}")
+        } else {
+            format!("other:{name}")
+        });
+    }
+    lines.sort();
+    Ok(Some(lillux::cas::sha256_hex(lines.join("\n").as_bytes())))
 }
 
 /// The digest of a file's bytes, or none when it does not exist.

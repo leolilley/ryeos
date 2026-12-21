@@ -1,7 +1,9 @@
 //! What a crash leaves between an act's steps, and how it is settled. An
 //! act's staged files are `pending/<seq>/<n>` in the log's directory: the
 //! sequence of the entry they belong to, and each file's place in the act.
-//! A staged file still there is a change not yet published.
+//! A staged file still there is a change not yet published. A directory an
+//! act puts in place stays where it was built, beside its target, and its
+//! staged file is a marker.
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,23 @@ pub(super) fn unpublish(marker: &Path, target: &Path) -> Result<()> {
     }
     sync_dir(parent_of(target)?)?;
     std::fs::remove_file(marker).with_context(|| format!("remove {}", marker.display()))
+}
+
+/// Put the built directory in the target's place: exchanged with it when
+/// it exists, so the target is whole at every instant, and the retired
+/// tree removed; renamed into place when it does not.
+pub(super) fn exchange(staged: &Path, target: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(target).is_ok() {
+        lillux::atomic_exchange_paths(target, staged)
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("exchange {} into {}", staged.display(), target.display()))?;
+        lillux::remove_dir_all_durable(staged)
+            .with_context(|| format!("remove the retired {}", staged.display()))
+    } else {
+        lillux::rename_path_noreplace_durable(staged, target)
+            .map_err(anyhow::Error::from)
+            .with_context(|| format!("rename {} onto {}", staged.display(), target.display()))
+    }
 }
 
 /// Remove an act's emptied staging directory and sync the pending one.
@@ -131,33 +150,65 @@ pub(super) fn recover(app_root: &Path, log: &AuthorityLog) -> Result<RecoverRepo
 
 /// Settle one staged change; true when it was published now.
 fn settle(app_root: &Path, seq: u64, change: &Value, staged: &Path) -> Result<bool> {
-    let digest = |key: &str| change.get(key).and_then(Value::as_str).map(str::to_owned);
-    let Some(file) = change.get("file").and_then(Value::as_str) else {
+    let field = |key: &str| change.get(key).and_then(Value::as_str).map(str::to_owned);
+    let Some(file) = field("file") else {
         bail!("authority_act_torn: staged act {seq} lists a change with no file");
     };
-    let (before, after) = (digest("before"), digest("after"));
-    let target = app_root.join(super::relative_target(Path::new(file))?);
-    let current = super::file_digest(&target)?;
-    match after {
-        Some(_) if current == after => {
-            std::fs::remove_file(staged)?;
-            Ok(false)
-        }
-        Some(_) if super::file_digest(staged)? == after && current == before => {
-            publish(staged, &target)?;
-            Ok(true)
-        }
-        None if current.is_none() => {
-            std::fs::remove_file(staged)?;
-            Ok(false)
-        }
-        None if current == before => {
-            unpublish(staged, &target)?;
-            Ok(true)
-        }
-        _ => bail!(
+    let (before, after) = (field("before"), field("after"));
+    let target = app_root.join(super::relative_target(Path::new(&file))?);
+    let torn = || {
+        anyhow::anyhow!(
             "authority_act_torn: staged act {seq} for {file}: the target holds neither the \
-             change's before nor its after, or the staged bytes are not its after"
-        ),
+             change's before nor its after, or the staged change is not its after"
+        )
+    };
+    match field("change").as_deref() {
+        Some("put") => {
+            let current = super::file_digest(&target)?;
+            if current.is_some() && current == after {
+                std::fs::remove_file(staged)?;
+                Ok(false)
+            } else if super::file_digest(staged)? == after && current == before {
+                publish(staged, &target)?;
+                Ok(true)
+            } else {
+                Err(torn())
+            }
+        }
+        Some("remove") => {
+            let current = super::file_digest(&target)?;
+            if current.is_none() {
+                std::fs::remove_file(staged)?;
+                Ok(false)
+            } else if current == before {
+                unpublish(staged, &target)?;
+                Ok(true)
+            } else {
+                Err(torn())
+            }
+        }
+        Some("tree") => {
+            let Some(tree) = field("tree") else {
+                bail!("authority_act_torn: staged act {seq} for {file} names no built directory");
+            };
+            let tree = app_root.join(super::relative_target(Path::new(&tree))?);
+            let current = super::tree_digest(&target)?;
+            let published = if current.is_some() && current == after {
+                // The exchange happened: what is left built is the retired
+                // tree, if its removal had not finished.
+                if std::fs::symlink_metadata(&tree).is_ok() {
+                    lillux::remove_dir_all_durable(&tree)?;
+                }
+                false
+            } else if super::tree_digest(&tree)? == after && current == before {
+                exchange(&tree, &target)?;
+                true
+            } else {
+                return Err(torn());
+            };
+            std::fs::remove_file(staged)?;
+            Ok(published)
+        }
+        _ => bail!("authority_act_torn: staged act {seq} for {file} names no known change"),
     }
 }

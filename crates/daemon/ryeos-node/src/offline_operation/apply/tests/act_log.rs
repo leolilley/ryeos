@@ -94,3 +94,26 @@ fn an_offline_revocation_writes_one_withdrawal_entry_and_its_rerun_none() {
         "a rerun that finds the withdrawal done writes nothing"
     );
 }
+
+#[test]
+fn an_offline_authorization_reset_writes_one_entry_for_the_whole_namespace() {
+    let fx = fixture();
+    fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let directory = authorized_keys_dir(fx.path());
+    let before_tree = ryeos_node_runtime::act_applier::tree_digest(&directory).unwrap();
+    let before = log_entries(&fx).len();
+    fx.drop_request(&reset_request(&fx));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let entries = log_entries(&fx);
+    assert_eq!(entries.len(), before + 1, "exactly one entry for the reset");
+    let last = entries.last().unwrap();
+    assert_eq!(last.envelope.kind, "authorization_reset");
+    let body = last.body.as_ref().unwrap();
+    assert_eq!(body.before, before_tree);
+    assert_eq!(
+        body.after,
+        ryeos_node_runtime::act_applier::tree_digest(&directory).unwrap()
+    );
+    assert_eq!(body.act["files"][0]["change"], "tree");
+}
