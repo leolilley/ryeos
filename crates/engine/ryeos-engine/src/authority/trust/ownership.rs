@@ -834,7 +834,11 @@ mod tests {
         };
         let registry = [reg(&root, SignerStatus::Active)];
         let before = SuccessionGraph::build(&registry, &[]).principals();
-        assert_eq!(before[0].current_keys, [bare(&root)], "the control: the registry alone lists it");
+        assert_eq!(
+            before[0].current_keys,
+            [bare(&root)],
+            "the control: the registry alone lists it"
+        );
         let graph = SuccessionGraph::build(&registry, &[]).with_principal_records(vec![pin]);
         let listed = graph.principals();
         assert_eq!(listed.len(), 1);
