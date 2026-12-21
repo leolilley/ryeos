@@ -1,0 +1,26 @@
+# ryeos:signed:2026-12-21T10:21:01Z:8cfaace83b4bffb7ea4e76203909bc83deb1f76158932c02f128bcf9d159b9a7:ed25519.tQaf7zRqT75mPq98ATFgdiVpZ/nTawMcfCPi/nzCsGPMkGpC4i7iI5hC+SZk+YpVKymqiFbfGFA+NOYpXmsfDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+category: "threads"
+name: "graph-state"
+kind: service
+endpoint: threads.graph_state
+owner:
+  record_kind: thread
+  request_field: thread_id
+non_owner_refusal: not_found
+issues_authority: false
+record_thread: false
+required_caps: ["ryeos.execute.service.threads/graph-state"]
+schema:
+  thread_id: string
+  step: integer?
+description: "The state variables a graph thread held at one step, from the state its runtime recorded beside each checkpoint; the latest recording of a step answers and names its retry attempt, an oversize state answers state_omitted with its size, and no step names the latest step"
+disclosure:
+  principal:
+    - "/thread_id"
+    - "/graph_run_id"
+    - "/step"
+    - "/next_node"
+    - "/retry_attempt"
+    - "/state_omitted/bytes"
+  free_text:
+    - "/state"

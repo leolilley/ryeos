@@ -48,13 +48,14 @@ const NO_THREAD: &str = "T-00000000-0000-4000-8000-0000000000cf";
 
 /// Reads named by one thread field, with that field. Each is judged at the
 /// owner of the thread the field names.
-const BY_THREAD: [(&str, &str); 12] = [
+const BY_THREAD: [(&str, &str); 13] = [
     ("events/chain_replay", "chain_root_id"),
     ("events/replay", "thread_id"),
     ("threads/attestation", "thread_id"),
     ("threads/chain", "thread_id"),
     ("threads/children", "thread_id"),
     ("threads/get", "thread_id"),
+    ("threads/graph-state", "thread_id"),
     ("threads/receipts", "thread_id"),
     ("threads/result", "thread_id"),
     ("threads/run_chains", "thread_id"),
