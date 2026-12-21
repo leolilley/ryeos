@@ -316,9 +316,8 @@ pub fn matches_only_by_wildcard(scopes: &[String], required: &str) -> bool {
             .any(|scope| ryeos_runtime::authorizer::cap_matches(scope, required))
 }
 
-/// Refuse every scope under the offline-operation prefix. Writers that act
-/// for anyone but the node's local operator use this: only the local operator
-/// may put an offline scope into a grant.
+/// Refuse every scope under the offline-operation prefix. A delegation uses
+/// this: offline scopes are grant-only and are never lent.
 pub fn reject_offline_scopes(scopes: &[String]) -> Result<()> {
     if let Some(scope) = scopes
         .iter()

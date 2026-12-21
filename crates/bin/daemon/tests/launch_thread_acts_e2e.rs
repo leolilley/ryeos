@@ -278,11 +278,55 @@ async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
     DaemonHarness::start_fast_development_hosted_with(
         |state_path: &Path, _user: &Path, fixture: &FastFixture| {
             plant_claude_code(state_path, fixture)?;
-            plant_stub_environment(state_path, fixture)
+            plant_stub_environment(state_path, fixture)?;
+            common::fast_fixture::write_authorized_key_with_scopes(
+                state_path,
+                &bystander(),
+                &fixture.node,
+                &["ryeos.execute.service.threads/get"],
+            )
         },
         |_| {},
     )
     .await
+}
+
+/// A caller that holds one read capability and none of the act paths' own.
+fn bystander() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x5b; 32])
+}
+
+/// Post one daemon service as the [`bystander`] and return its status and body.
+async fn call_as_bystander(
+    daemon: &DaemonHarness,
+    project: &Path,
+    service: &str,
+    params: Value,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let body = json!({
+        "item_ref": service,
+        "ref_bindings": {},
+        "project_path": project,
+        "parameters": params,
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&body)?;
+    let node_key = daemon.node_key.as_ref().context("fast fixture node key")?;
+    let mut request = reqwest::Client::new()
+        .post(format!("http://{}/execute", daemon.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(&bystander(), node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await?;
+    let status = response.status();
+    let value = response.json().await.unwrap_or_else(|_| json!({}));
+    Ok((status, value))
 }
 
 /// Post one daemon service and return its status and body.
@@ -447,6 +491,55 @@ async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Resu
     .await?;
     assert_eq!(status.as_u16(), 409, "{refused:#}");
     assert_eq!(refused["code"], "command_not_allowed", "{refused:#}");
+
+    // 4. On every act path the grant is judged first: a caller without the
+    //    path's capability gets the capability refusal, never an answer about
+    //    the thread's acts.
+    let paths = [
+        (
+            "service:commands/submit",
+            json!({"thread_id": child, "command_type": "interrupt"}),
+            "ryeos.execute.service.commands/submit",
+        ),
+        (
+            "service:threads/input",
+            json!({"input": "more", "target": {"kind": "thread", "thread_id": child}}),
+            "ryeos.execute.service.threads/input",
+        ),
+        (
+            "service:worker-executions/command",
+            json!({
+                "chain_root_id": child,
+                "idempotency_key": "bystander-interrupt",
+                "route_id": "interrupt",
+                "payload": {},
+            }),
+            "ryeos.execute.service.worker-executions/command",
+        ),
+        (
+            "service:worker-executions/resolve-approval",
+            json!({
+                "chain_root_id": child,
+                "approval_id": "approval-1",
+                "request_digest": "0".repeat(64),
+                "option_set_digest": "0".repeat(64),
+                "accept": false,
+            }),
+            "ryeos.execute.service.worker-executions/resolve-approval",
+        ),
+    ];
+    for (service, params, capability) in paths {
+        let (status, refused) = call_as_bystander(&daemon, project.path(), service, params).await?;
+        assert_eq!(status.as_u16(), 403, "{service}: {refused:#}");
+        assert_eq!(
+            refused["error_code"], "missing_required_capability",
+            "{service}: {refused:#}"
+        );
+        assert_eq!(
+            refused["required_capability"], capability,
+            "{service}: {refused:#}"
+        );
+    }
     Ok(())
 }
 
