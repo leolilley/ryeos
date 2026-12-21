@@ -3402,15 +3402,17 @@ managed_activation:
             issued_at: "2026-10-28T00:00:00Z".to_owned(),
             not_after: "2026-10-28T01:00:00Z".to_owned(),
         };
+        let operator_key = lillux::crypto::load_signing_key(
+            &RuntimeRoot::new(state.clone()).operator_signing_key_path(),
+        )
+        .unwrap();
+        let signed = SignedRequest::sign(request.clone(), &operator_key).unwrap();
         let inputs = VerifiedInputs::new(BTreeMap::from([("policy".to_owned(), policy)]));
         let context = HandlerContext {
             app_root: &state,
             state_lock: &lock,
             request: &request,
-            signed: &SignedRequest {
-                body: request.clone(),
-                signature: String::new(),
-            },
+            signed: &signed,
             request_digest: &"c".repeat(64),
             inputs: &inputs,
             host: &BareHost,
