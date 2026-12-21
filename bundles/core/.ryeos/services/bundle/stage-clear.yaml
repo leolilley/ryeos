@@ -1,9 +1,9 @@
-# ryeos:signed:2026-12-21T11:47:44Z:3298140c3883c05dfb7041e99388ebe037ae06b31794971b5d0f6419274021f8:ed25519.FMJxBl0Q6Gsl+Y1Qg5UzGKkYstjbffrbS/dGjV7RqtbXcGPEYZU8SUzWF3IRktrvp6CsiKemPbKS8iEOeJWdCg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:46:19Z:caea338c8c150758c69d2cb665bfa002ad6995248919513d614d357af91f2845:ed25519.L3UJdf7EMKRgjAAUxSehW+gp+A7QcPKX9rb0LOpNcZva1WZfEF2GePMo2Lf07Z7djdt6KXvC8f912rb3FaIeDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: bundle.stage-clear
 owner:
   record_kind: bundle_stage
-  request_field: digests
+  request_field: [digests]
   when_absent: collection
 non_owner_refusal: not_found
 issues_authority: false
