@@ -31,7 +31,7 @@ pub fn normalize_selected_parameters(
     item_ref: &str,
     project_root: Option<PathBuf>,
     authority: ryeos_engine::contracts::SubjectResolutionAuthority,
-) -> Result<(), String> {
+) -> Result<(), ParameterNormalizationError> {
     if encoding == ParameterEncoding::Typed {
         return Ok(());
     }
@@ -39,22 +39,76 @@ pub fn normalize_selected_parameters(
         .effective_item(ryeos_engine::engine::EffectiveItemRequest {
             logical_project: ryeos_engine::contracts::unestablished_project(&authority),
             item_ref: ryeos_engine::canonical_ref::CanonicalRef::parse(item_ref)
-                .map_err(|e| e.to_string())?,
+                .map_err(|e| ParameterNormalizationError::refused(e.to_string()))?,
             expected_kind: None,
             project_root,
             subject_resolution_authority: authority,
         })
-        .map_err(|e| format!("resolve command input contract: {e}"))?;
+        .map_err(|e| ParameterNormalizationError::from_resolution(&e))?;
     if let Some(schema) = effective.composed_value.get("schema") {
         let contract =
-            ryeos_runtime::InvocationInputContract::from_lightweight_schema_value(schema)?;
+            ryeos_runtime::InvocationInputContract::from_lightweight_schema_value(schema)
+                .map_err(ParameterNormalizationError::refused)?;
         *parameters = ryeos_runtime::arg_binder::normalize_params_with_contract(
             std::mem::take(parameters),
             contract.as_ref(),
-        )?;
+        )
+        .map_err(ParameterNormalizationError::refused)?;
     }
     Ok(())
 }
+
+/// Why a selected item's input contract could not be applied. `trust_code` is
+/// the stable code of a signer-standing refusal the resolution met (an item a
+/// key its principal's record revoked signed), so the caller answers it with
+/// its own status and code and not as a malformed request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParameterNormalizationError {
+    pub message: String,
+    pub trust_code: Option<&'static str>,
+}
+
+impl ParameterNormalizationError {
+    fn refused(message: String) -> Self {
+        Self {
+            message,
+            trust_code: None,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_tests(message: &str, trust_code: Option<&'static str>) -> Self {
+        Self {
+            message: message.to_owned(),
+            trust_code,
+        }
+    }
+
+    fn from_resolution(error: &ryeos_engine::error::EngineError) -> Self {
+        use ryeos_engine::error::EngineError;
+        let trust_code = match error {
+            EngineError::Shared(inner) => match inner.as_ref() {
+                EngineError::Trust(
+                    trust @ ryeos_engine::trust::TrustError::PrincipalKeyRevoked { .. },
+                ) => Some(trust.code()),
+                _ => None,
+            },
+            _ => None,
+        };
+        Self {
+            message: format!("resolve command input contract: {error}"),
+            trust_code,
+        }
+    }
+}
+
+impl std::fmt::Display for ParameterNormalizationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ParameterNormalizationError {}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandProjectPolicyError {
@@ -1266,6 +1320,29 @@ mod tests {
     fn typed_encoding_is_the_closed_default() {
         assert_eq!(ParameterEncoding::default(), ParameterEncoding::Typed);
         assert!(serde_json::from_value::<ParameterEncoding>(serde_json::json!("guess")).is_err());
+    }
+
+    #[test]
+    fn only_a_key_its_record_revoked_keeps_its_code_through_the_resolution() {
+        use ryeos_engine::error::EngineError;
+        use ryeos_engine::trust::TrustError;
+        let revoked = EngineError::Shared(std::sync::Arc::new(EngineError::Trust(
+            TrustError::PrincipalKeyRevoked {
+                fingerprint: "12".repeat(32),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            },
+        )));
+        let error = ParameterNormalizationError::from_resolution(&revoked);
+        assert_eq!(error.trust_code, Some("principal_key_revoked"));
+        assert!(error.message.contains("principal_key_revoked"));
+        let other = EngineError::EffectiveItemUntrusted {
+            canonical_ref: "tool:x".into(),
+            fingerprint: "f".into(),
+        };
+        assert_eq!(
+            ParameterNormalizationError::from_resolution(&other).trust_code,
+            None
+        );
     }
 
     #[test]
