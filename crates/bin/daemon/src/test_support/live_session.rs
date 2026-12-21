@@ -33,8 +33,9 @@ const CREDENTIAL_PROFILE_ID: &str = "credential:live-session-fixture";
 /// The id the worker gives its one session.
 pub const SESSION_ID: &str = "live-session-fixture-session";
 /// How long the worker holds a turn when the test never releases it. The
-/// fixture writes the release file on failure, so this only bounds a worker
-/// whose test process died.
+/// gate handle releases every turn when it drops, so this only bounds a
+/// worker whose test process died; a turn that outlives it answers with an
+/// error, never a success.
 const HELD_TURN_LIMIT_SECS: u32 = 300;
 
 const WORKER_SCRIPT: &str = r##"#!/usr/bin/python3
@@ -77,6 +78,9 @@ while True:
             deadline = time.monotonic() + @@LIMIT@@
             while not os.path.exists(release) and time.monotonic() < deadline:
                 time.sleep(0.02)
+            if not os.path.exists(release):
+                send('error', frame['request_id'], {'message':'turn %d was never released' % turns})
+                continue
         send('final', frame['request_id'], {
             'response':{'result':{'session_id':session_id}},
             'session_observations':[{'kind':'remote_thread','id':session_id}],
@@ -486,6 +490,15 @@ pub struct Gates {
     dir: PathBuf,
 }
 
+impl Drop for Gates {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+/// How long a test waits for one turn's answer before failing, naming it.
+const TURN_ANSWER_LIMIT: Duration = Duration::from_secs(90);
+
 impl Gates {
     pub fn new(dir: &Path) -> Self {
         Self {
@@ -598,12 +611,16 @@ pub async fn turn(
     chain_root_id: &str,
     key: &str,
 ) -> Result<(reqwest::StatusCode, Value)> {
-    command(
-        daemon,
-        chain_root_id,
-        key,
-        "session.turn",
-        json!({"session_id": SESSION_ID}),
+    tokio::time::timeout(
+        TURN_ANSWER_LIMIT,
+        command(
+            daemon,
+            chain_root_id,
+            key,
+            "session.turn",
+            json!({"session_id": SESSION_ID}),
+        ),
     )
     .await
+    .with_context(|| format!("turn {key} was not answered within {TURN_ANSWER_LIMIT:?}"))?
 }
