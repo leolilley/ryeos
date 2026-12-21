@@ -20,8 +20,8 @@
 # [full_ci.<suite>] names the suites that only a full CI runs, because they
 # take hours and need real isolation or crash features: `process_scope` (the
 # process-scope native job and the process-scope e2e job, whose suites are
-# session_secret_delivery_e2e, handoff_crash_recovery_e2e and
-# claude_code_worker_follow_e2e) and `crash` (the crash qualification build and
+# session_secret_delivery_e2e, handoff_crash_recovery_e2e,
+# claude_code_worker_follow_e2e and launch_thread_acts_e2e) and `crash` (the crash qualification build and
 # phases). A merge gate runs a suite only when a changed path matches one of
 # its `paths` globs, so the cost of the chain falls on the branches that can
 # break it; widen a list when a break slips through to next.
@@ -486,6 +486,10 @@ paths = ["crates/daemon/ryeos-api/src/routes/response_modes/static_mode.rs"]
 covers = ["ryeos-core-tools", "ryeos-state"]
 paths = ["crates/daemon/ryeos-app/src/state_store/**", "crates/state/ryeos-state/src/large_object_store.rs"]
 
+[tests.launch_thread_acts_e2e]
+covers = ["lillux", "ryeos-accounting", "ryeos-claude-code-adapter", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-runtime", "ryeos-session-exec", "ryeos-structured-session", "ryeos-vault"]
+paths = ["crates/daemon/ryeos-app/src/command_service.rs", "crates/daemon/ryeos-app/src/kind_profiles.rs", "crates/daemon/ryeos-app/src/thread_acts.rs", "crates/daemon/ryeos-app/src/thread_acts/**", "crates/daemon/ryeos-api/src/handlers/commands_submit.rs", "crates/daemon/ryeos-api/src/handlers/threads_input.rs"]
+
 [tests.launch_trust_directive_e2e]
 covers = ["ryeos-engine", "ryeos-executor", "ryeos-node-runtime"]
 paths = ["crates/engine/ryeos-engine/src/authority/trust.rs", "crates/engine/ryeos-node-runtime/src/node_policy/sections/launch_trust.rs", "crates/engine/ryeos-node-runtime/src/launch_trust_admit.rs", "crates/engine/ryeos-executor/src/execution/launch_trust_gate.rs"]
@@ -522,6 +526,10 @@ paths = ["crates/bin/cli/src/tty/onboarding_flow.rs", "crates/kernel/lillux/src/
 [tests.snapshot_launch_identity_e2e]
 covers = ["ryeos-executor"]
 paths = ["crates/daemon/ryeos-api/src/routes/response_modes/execute_mode.rs"]
+
+[tests.snapshot_outlasts_run_e2e]
+covers = ["ryeos-app", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-runtime"]
+paths = ["crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs", "crates/daemon/ryeos-app/src/run_deadline.rs"]
 
 [tests.interpreter_rule_e2e]
 covers = ["ryeos-executor"]
@@ -887,6 +895,7 @@ paths = [
     "crates/bin/daemon/tests/child_lineage_crash_e2e.rs",
     "crates/bin/daemon/tests/pending_removal_crash_e2e.rs",
     "crates/bin/daemon/tests/project_schedule_deploy_e2e.rs",
+    "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/project_apply_snapshot.rs",
     "crates/daemon/ryeos-app/src/app_state_tasks.rs",
     "crates/daemon/ryeos-app/src/dedicated_session_service.rs",
@@ -907,6 +916,9 @@ paths = [
 
 [full_ci.process_scope]
 reason = "the process-scope native job and the process-scope e2e suites run under real isolation and a root-provisioned host"
+# A Rust file that builds its execution isolation through one of these test
+# constructors is a fixture the native probe runs, wherever it lives.
+tokens = ["load_test_execution_isolation", "load_test_daemon_execution_isolation"]
 paths = [
     "crates/bin/daemon/src/handoff_gates.rs",
     "crates/bin/daemon/src/reconcile.rs",
@@ -919,6 +931,7 @@ paths = [
     "crates/bin/daemon/tests/handoff_crash_recovery_e2e.rs",
     "crates/bin/daemon/tests/job_memory_limit_e2e.rs",
     "crates/bin/daemon/tests/launch/worker_session_on_pushed_head_e2e.rs",
+    "crates/bin/daemon/tests/launch_thread_acts_e2e.rs",
     "crates/bin/daemon/tests/session_secret_delivery_e2e.rs",
     "crates/daemon/ryeos-api/src/handlers/dedicated_sessions.rs",
     "crates/daemon/ryeos-api/src/handlers/worker_placements.rs",
@@ -933,7 +946,7 @@ paths = [
     "crates/engine/ryeos-external-execution/tests/guest_occurrence_owner_native.rs",
     "crates/engine/ryeos-external-execution/tests/guest_start_rehearsal_native.rs",
     "crates/engine/ryeos-isolation-protocol/**",
-    "crates/engine/ryeos-node-runtime/src/node_policy/sections/isolation.rs",
+    "crates/engine/ryeos-node-runtime/src/node_policy/**",
     "crates/engine/ryeos-runtime/src/scoped_relay_handoff.rs",
     "crates/kernel/lillux/src/host_service/**",
     "crates/kernel/lillux/src/process_control.rs",

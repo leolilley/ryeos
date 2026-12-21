@@ -26,7 +26,6 @@ use ryeos_external_execution_contract::provider_inventory::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::runtime_db::provider_inventory::NodeProviderRecord;
 use crate::state::AppState;
@@ -224,11 +223,9 @@ pub fn verify_receipt(
 /// join it with the node's journals and store a node-signed receipt.
 pub fn run_provider_inventory(
     state: &AppState,
-    context: &HandlerContext,
     section: &str,
     id: &str,
 ) -> Result<InventoryReport> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let config = &state.node_config;
     let (binding, backend, account, adapter, settings, settings_digest, network, access, timeout) =
         match section {

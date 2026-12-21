@@ -16,9 +16,11 @@ use serde_json::{Value, json};
 
 use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
+use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
+use ryeos_runtime::grant_check::Proof;
 use ryeos_state::objects::TurnMetrics;
 use ryeos_state::queries::UsageWindowFilter;
 
@@ -27,6 +29,9 @@ use ryeos_state::queries::UsageWindowFilter;
 pub const MAX_RATE_THREADS: usize = 500;
 
 const SECONDS_PER_DAY: u64 = 86_400;
+
+/// The capability the gate admits this service with.
+const CAPABILITY: &str = "ryeos.execute.service.threads/usage/window";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum Window {
@@ -54,7 +59,7 @@ pub enum Scope {
     /// The caller's own subjects, as `threads.usage.summary` scopes them.
     #[default]
     Own,
-    /// Every subject on the node. Operator only.
+    /// Every subject on the node. Read only at scope any.
     Node,
 }
 
@@ -194,14 +199,16 @@ fn amount_json(unit: &str, amount: UsdNanos) -> Value {
 pub async fn handle(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
 ) -> Result<Value, HandlerError> {
-    handle_at(req, ctx, state, lillux::time::unix_secs_now()).await
+    handle_at(req, ctx, proof, state, lillux::time::unix_secs_now()).await
 }
 
 pub async fn handle_at(
     req: Request,
     ctx: HandlerContext,
+    proof: &Proof,
     state: Arc<AppState>,
     now_secs: u64,
 ) -> Result<Value, HandlerError> {
@@ -209,15 +216,17 @@ pub async fn handle_at(
     let asserted_by = match req.scope {
         Scope::Own => Some(ctx.fingerprint.as_str()),
         Scope::Node => {
-            ryeos_app::operator_authority::require_admitted_operator(&state, &ctx).map_err(
-                |_| {
-                    ryeos_app::handler_error::typed_refusal(
-                        "node_scope_requires_operator",
-                        403,
-                        "scope \"node\" is the operator's; ask for scope \"own\"",
-                    )
-                },
-            )?;
+            // Every subject on the node is read only at scope any. A browser
+            // seat reads its own subjects alone.
+            if OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY)
+                != OwnerFilter::Every
+            {
+                return Err(ryeos_app::handler_error::typed_refusal(
+                    "node_scope_requires_scope_any",
+                    403,
+                    "scope \"node\" needs this capability at scope any; ask for scope \"own\"",
+                ));
+            }
             None
         }
     };
@@ -322,10 +331,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/usage/window",
     endpoint: "threads.usage.window",
     availability: ServiceAvailability::Both,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await.map_err(Into::into)
+            handle(req, ctx, &proof, state).await.map_err(Into::into)
         })
     },
 };

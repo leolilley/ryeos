@@ -5,7 +5,7 @@ use ryeos_directive_definition::ProviderConfig;
 use serde_json::{Value, json};
 
 fn load() -> ProviderConfig {
-    let yaml = include_str!("fixtures/ple-gateway.yaml");
+    let yaml = include_str!("../fixtures/ple-gateway.yaml");
     let value: Value = serde_yaml::from_str(yaml).expect("fixture is yaml");
     serde_json::from_value(value).expect("fixture deserializes as a provider config")
 }

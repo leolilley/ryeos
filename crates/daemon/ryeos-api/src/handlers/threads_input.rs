@@ -834,9 +834,20 @@ pub async fn handle(
                 "execution": exec_facts(&detail.kind),
             }));
         }
+        // A kind that reads its acts from the item answers with the same typed
+        // refusal as an interrupt: the code and the sealed mode, not a kind
+        // sentence.
+        if let Some(refusal) = state
+            .threads
+            .follow_up_refusal_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
+        {
+            return Err(refusal.into_handler_error());
+        }
         if !state
             .threads
-            .supports_operator_followup_for_kind(&detail.kind)
+            .supports_operator_followup_for_thread(&detail.kind, &detail.thread_id)
+            .map_err(|err| HandlerError::Internal(format!("{err:#}")))?
         {
             return Ok(json!({
                 "thread_id": Value::Null,

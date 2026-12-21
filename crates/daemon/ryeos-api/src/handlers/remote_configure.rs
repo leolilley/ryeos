@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
@@ -129,11 +129,10 @@ fn refuse(code: &str, status: u16, message: impl Into<String>) -> anyhow::Error 
     ))
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     // A remote pin decides whose signatures the node accepts from that
-    // remote, so only the configured local operator may make one.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("remote configure requires the configured local operator")?;
+    // remote; the item declares no owner, so the gate admitted the caller
+    // only at scope any.
 
     let request_digest = {
         let request = serde_json::json!({

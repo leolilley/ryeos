@@ -661,6 +661,10 @@ async fn stopped_node_services_reject_in_live_mode() {
             !status.is_success(),
             "{svc}: expected stopped-node failure in live mode, got {status}: {body}"
         );
+        assert_eq!(
+            body["code"], "service_requires_stopped_node",
+            "{svc}: {body}"
+        );
         let s = body.to_string().to_lowercase();
         assert!(
             s.contains("stopped-node") || s.contains("standalone") || s.contains("daemon"),

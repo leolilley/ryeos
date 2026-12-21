@@ -2609,7 +2609,7 @@ fn capture_signed_descriptor_document(
         || header.content_hash != expected_content_hash
         || header.signer_fingerprint != expected_signer
     {
-        bail!("admitted descriptor document contradicts its verified identity");
+        bail!("admitted descriptor document contradicts its admitted content digest");
     }
     let signer = trust_store
         .get(expected_signer)

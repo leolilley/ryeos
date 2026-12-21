@@ -1,8 +1,10 @@
-# ryeos:signed:2026-12-18T16:24:47Z:242f58249e0168c636c06c9f1c2c13e48c70a00c3bc6e7ab92504c49c9dcf2ba:ed25519.8jhTj6TAi1AIR/y7LfLFq40dsHgH8sg3tLoTeFYgyULVViZVxAeOoRmwfFTyCoPw7QogL2WCNRZ408DcFvFbAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:41:09Z:6509b032d45bd3ec1310575466cc30d1e2da4c67de587eebf6e21ea7480d53bc:ed25519.1GnIvcvRVqXHQImofdxiHPiAnSa4d/BlEo03mr0I2+MlbtJTlDRi7SsKrdf9xd2nLyGikZxWzRE2rBsZPIOhDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: project.status
 owner:
-  none: true
+  record_kind: project
+  request_field: project_path
+non_owner_refusal: not_found
 issues_authority: false
 record_thread: false
 required_caps: ["ryeos.execute.service.project/status"]

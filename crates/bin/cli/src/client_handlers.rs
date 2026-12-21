@@ -422,7 +422,7 @@ pub(crate) async fn endorse_items(
         if let Some(kind) = kinds.iter().find(|kind| !allowed.contains(&kind.as_str())) {
             return Err(refused(
                 format!(
-                    "endorsement_kind_not_standing: kind `{kind}` cannot be endorsed as a standing \
+                    "endorsement_kind_not_standing: kind `{kind}` is not a standing \
                  grant (kinds that can: {}). A standing grant would trust everything the \
                  authoring key signs of it from now on",
                     if allowed.is_empty() {

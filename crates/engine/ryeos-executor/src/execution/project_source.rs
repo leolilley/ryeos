@@ -592,7 +592,7 @@ pub fn prepare_external_product_consumer(
     checkout_id: &str,
 ) -> anyhow::Result<PreparedExternalProductConsumer> {
     request.validate()?;
-    ryeos_app::operator_authority::require_admitted_operator(state, context)?;
+    ryeos_app::operator_external_content::require_every_owner(context)?;
     let project = if let Some(project) = &request.project_context {
         let authority = crate::execution::pinned_state_authority(state)?;
         let guard = authority.acquire_shared_guard()?;

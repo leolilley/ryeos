@@ -12022,6 +12022,10 @@ async fn publish(
             &publication_operation_id,
         )
         .map_err(|error| HandlerError::BadRequest(format!("{error:#}")))?;
+    // The candidate is staged: the reservation fact is rooted and the session
+    // is `publishing`, but HEAD has not been contacted.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_candidate_publication_crash_cut("publishing_reserved");
     let signer = ryeos_app::state_store::NodeIdentitySigner::from_identity(&state.identity);
     let current = state
         .state_store
@@ -12111,6 +12115,10 @@ async fn publish(
             "candidate publication outcome is unknown after HEAD contact: {error}"
         )));
     }
+    // HEAD names the candidate, but neither the rooted result fact nor the
+    // session settlement is written.
+    #[cfg(feature = "crash-qualification-test-support")]
+    reach_candidate_publication_crash_cut("head_advanced");
     ryeos_app::authoritative_root_fact::append_once(
         &state,
         &invocation_root_id,
@@ -12146,6 +12154,26 @@ async fn publish(
         "candidate_evaluation_hash":candidate_evaluation_hash,
         "published":true,
     }))
+}
+
+/// Park the publishing request forever at `boundary` when the qualification
+/// environment selects it, after announcing it on stderr. The harness SIGKILLs
+/// the daemon there, so nothing after the boundary's durable effects runs and
+/// only startup reconciliation can settle the publication. The park blocks the
+/// worker thread: the request holds a store guard that must not cross an await.
+#[cfg(feature = "crash-qualification-test-support")]
+fn reach_candidate_publication_crash_cut(boundary: &'static str) {
+    let selected = std::env::var_os(ryeos_app::env_contract::CANDIDATE_PUBLICATION_TEST_CUT_ENV);
+    if selected.as_deref() != Some(std::ffi::OsStr::new(boundary)) {
+        return;
+    }
+    eprintln!(
+        "{}candidate_publication:{boundary}",
+        ryeos_app::env_contract::TEST_CRASH_CUT_REACHED_PREFIX
+    );
+    loop {
+        std::thread::park();
+    }
 }
 
 /// Whether a disposition operation (qualification or discard) runs inside

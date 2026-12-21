@@ -8,6 +8,9 @@
 //! * `Admitted`: the value is admitted as a live project path before use.
 //! * `OperatorOnly`: the service is refused to any key that is not the node's
 //!   operator before the request is read.
+//! * `ScopeAnyOnly`: the service item declares `owner: none`, so the service
+//!   gate admits a caller only at scope any of the service's capability before
+//!   the request reaches the handler; no handler call is required.
 //! * `OwnerFiltered`: the value is only honoured against what the caller's
 //!   owner holds, or the caller acts under its own grant.
 //! * `LocalOnly`: the service is `availability: local`, so it has no daemon
@@ -31,6 +34,7 @@ use serde_json::Value;
 enum Class {
     Admitted,
     OperatorOnly,
+    ScopeAnyOnly,
     OwnerFiltered,
     LocalOnly,
     StoppedNodeOnly,
@@ -65,7 +69,9 @@ impl Class {
                 "named_remote_client(",
                 "require_authenticated_source_node(",
             ],
-            Self::LocalOnly | Self::StoppedNodeOnly | Self::NoHostResource => &[""],
+            Self::ScopeAnyOnly | Self::LocalOnly | Self::StoppedNodeOnly | Self::NoHostResource => {
+                &[""]
+            }
         }
     }
 }
@@ -463,9 +469,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "project/snapshot-status",
         "project_path",
-        Class::OperatorOnly,
+        Class::Admitted,
         "crates/daemon/ryeos-app/src/runtime_project_snapshot_service.rs",
-        "require_local_configured_operator(",
+        "admit_handler_live_path(",
     ),
     (
         "project/status",
@@ -484,24 +490,18 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/bind-project",
         "project",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_bind_project.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
     (
         "remote/configure",
         "expect_fingerprint",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
-        "require_local_configured_operator(",
+        Class::ScopeAnyOnly,
+        "",
+        "",
     ),
-    (
-        "remote/configure",
-        "url",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_configure.rs",
-        "require_local_configured_operator(",
-    ),
+    ("remote/configure", "url", Class::ScopeAnyOnly, "", ""),
     (
         "remote/descriptor",
         "url",
@@ -551,20 +551,8 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "crates/daemon/ryeos-api/src/handlers/remote_import_admitted_root.rs",
         "require_admitted_operator(",
     ),
-    (
-        "remote/pull",
-        "output_dir",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_pull.rs",
-        "require_admitted_operator(",
-    ),
-    (
-        "remote/pull",
-        "root",
-        Class::OperatorOnly,
-        "crates/daemon/ryeos-api/src/handlers/remote_pull.rs",
-        "require_admitted_operator(",
-    ),
+    ("remote/pull", "output_dir", Class::ScopeAnyOnly, "", ""),
+    ("remote/pull", "root", Class::ScopeAnyOnly, "", ""),
     (
         "remote/pull-worker-result",
         "project",
@@ -856,6 +844,8 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 struct Service {
     availability: String,
     fields: Vec<String>,
+    /// Whether the item declares `owner: none`.
+    owner_none: bool,
 }
 
 /// Every service item in every bundle, by its name under `.ryeos/services`.
@@ -884,11 +874,16 @@ fn services() -> BTreeMap<String, Service> {
                 .and_then(Value::as_object)
                 .map(|schema| schema.keys().cloned().collect())
                 .unwrap_or_default();
+            let owner_none = value
+                .pointer("/owner/none")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             found.insert(
                 name,
                 Service {
                     availability,
                     fields,
+                    owner_none,
                 },
             );
         }
@@ -1041,6 +1036,19 @@ fn every_path_principal_or_key_field_is_classified_and_enforced() {
         if *class == Class::LocalOnly {
             if !file.is_empty() || !call.is_empty() {
                 problems.push(format!("{id}.{field}: a local-only entry names no handler"));
+            }
+            continue;
+        }
+        if *class == Class::ScopeAnyOnly {
+            if !service.owner_none {
+                problems.push(format!(
+                    "{id}.{field}: a scope-any-only entry whose item does not declare `owner: none`"
+                ));
+            }
+            if !file.is_empty() || !call.is_empty() {
+                problems.push(format!(
+                    "{id}.{field}: a scope-any-only entry names no handler"
+                ));
             }
             continue;
         }

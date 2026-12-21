@@ -44,3 +44,23 @@ pub fn revoke_grant(state: &AppState, fingerprint: &str) {
     )
     .unwrap();
 }
+
+/// `context` carrying the gate's proof that its scopes hold `capability` at
+/// scope any, as the service gate attaches it before a handler runs: for a
+/// test that calls a handler directly.
+pub fn judged_at_scope_any(
+    context: crate::handler_context::HandlerContext,
+    capability: &str,
+) -> crate::handler_context::HandlerContext {
+    let proof = ryeos_runtime::authorizer::Authorizer::new()
+        .check(
+            &ryeos_runtime::grant_check::CallerGrant::at_gate(
+                context.caller_grant.as_ref(),
+                &context.scopes,
+            ),
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+            &ryeos_runtime::grant_check::Target::undeclared(),
+        )
+        .expect("the context's scopes hold the capability at scope any");
+    context.with_gate_proof(proof)
+}

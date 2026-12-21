@@ -1017,7 +1017,9 @@ impl LargeObjectStore {
             Some(file) => file,
             None => {
                 if offset > 0 {
-                    bail!("large-object chunk is out of order: expected offset 0, got {offset}");
+                    return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_OUT_OF_ORDER
+                        .into_error()
+                        .context(format!("expected offset 0, got {offset}")));
                 }
                 self.staging
                     .open_regular_create(&staging_name, true, false, 0o600)?
@@ -1029,7 +1031,9 @@ impl LargeObjectStore {
             staged_len = 0;
         }
         if offset > staged_len {
-            bail!("large-object chunk is out of order: expected offset {staged_len}, got {offset}");
+            return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_OUT_OF_ORDER
+                .into_error()
+                .context(format!("expected offset {staged_len}, got {offset}")));
         }
 
         let original_len = staged_len;
@@ -1167,7 +1171,9 @@ impl LargeObjectStore {
                 if declared != Some(&actual) {
                     staged.set_len(start)?;
                     staged.sync_data()?;
-                    bail!("chunk {index} of the large object failed its hash");
+                    return Err(crate::caller_refusal::LARGE_OBJECT_CHUNK_HASH_MISMATCH
+                        .into_error()
+                        .context(format!("chunk {index} of the large object failed its hash")));
                 }
             }
             index += 1;
@@ -4390,9 +4396,60 @@ mod tests {
     }
 
     #[test]
+    fn a_file_at_the_sealed_blob_figure_is_a_blob_and_one_byte_over_is_chunked() {
+        let size = 2 * MIB;
+        let dir = tempfile::tempdir().unwrap();
+        let store_dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("f.bin"), vec![7u8; size as usize]).unwrap();
+        let store = LargeObjectStore::open_with_chunk_bytes(
+            &lillux::PinnedDirectory::open_or_create(store_dir.path()).unwrap(),
+            MIB,
+        )
+        .unwrap();
+        let ignore = crate::ignore::IgnoreMatcher::from_config(&crate::ignore::IgnoreConfig {
+            patterns: Vec::new(),
+        })
+        .unwrap();
+        let capture = |blob_figure: u64| {
+            let file = fs::File::open(root.join("f.bin")).unwrap();
+            let identity = PinnedLargeObjectSourceIdentity {
+                file: lillux::pinned_regular_file_identity(&file).unwrap(),
+                size,
+            };
+            let policy = crate::LargeContentCapturePolicy::new(
+                "f.bin".to_owned(),
+                &ignore,
+                crate::LargeContentCaptureBounds {
+                    max_depth: 4,
+                    max_entries: 4,
+                    max_file_bytes: size,
+                    max_total_bytes: size,
+                    max_blob_file_bytes: blob_figure,
+                },
+            )
+            .unwrap();
+            let mut sink = ReferenceSink {
+                store: &store,
+                reference: None,
+            };
+            crate::capture_large_file(file, identity, "f.bin", None, &policy, &mut sink)
+        };
+        // At the figure the file takes the blob path, which this fixture refuses.
+        let at = capture(size).unwrap_err();
+        assert!(format!("{at:#}").contains("only large files"), "{at:#}");
+        // One byte over, it is chunked large content.
+        let over = capture(size - 1).unwrap();
+        let entry = &over.entries[0];
+        assert!(entry.blob_hash.is_none());
+        assert_eq!(entry.chunk_hashes.len(), 2);
+    }
+
+    #[test]
     fn registration_yields_the_manifest_an_owned_import_yields() {
         // A file in the large tier, with the chunk size the manifest admits.
-        let size = crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES + 3 * MIB + 17;
+        let size = 32 * MIB + 3 * MIB + 17;
         let bytes: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
         let owned_dir = tempfile::tempdir().unwrap();
         let reference_dir = tempfile::tempdir().unwrap();
@@ -4434,6 +4491,7 @@ mod tests {
                         max_entries: 4,
                         max_file_bytes: size,
                         max_total_bytes: size,
+                        max_blob_file_bytes: 32 * 1024 * 1024,
                     },
                 )
                 .unwrap();

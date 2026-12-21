@@ -65,7 +65,18 @@ pub async fn handle(
             requested_by,
             params: req.params,
         })
-        .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
+        .map_err(|e| {
+            if let Some(refused) = e.downcast_ref::<ryeos_app::thread_acts::ThreadActNotSupported>()
+            {
+                refused.into_handler_error()
+            } else if let Some(refused) =
+                e.downcast_ref::<ryeos_app::thread_acts::CommandNotAllowed>()
+            {
+                refused.into_handler_error()
+            } else {
+                HandlerError::Internal(format!("{e:#}"))
+            }
+        })?;
 
     // Daemon-side immediate enforcement: a cancel/kill signals the target AND
     // cascades to its live descendants right now, regardless of whether the

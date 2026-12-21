@@ -709,11 +709,100 @@ async fn vault_blocked_name_fails_request_loud() {
         status.is_server_error(),
         "poisoned vault must fail the request (5xx); got status={status} body={body:#}"
     );
+    // The caller is told which fault, in fixed text; the key and the store
+    // path stay in the node log, so the answer cannot leak them.
     let body_str = body.to_string();
+    assert_eq!(body["code"], "vault_store_refused", "{body_str}");
     assert!(
-        body_str.contains("vault") && body_str.contains("PATH") && body_str.contains("blocked"),
-        "5xx response should name the vault, the offending key, and the blocked-list \
-         policy; got: {body_str}"
+        body_str.contains("vault") && body_str.contains("policy blocks"),
+        "5xx response should name the vault and its policy; got: {body_str}"
+    );
+    assert!(
+        !body_str.contains("PATH") && !body_str.contains("/evil"),
+        "the answer must not carry the offending key or its value: {body_str}"
+    );
+
+    drop(project);
+    drop(mock);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn vault_over_the_entry_limit_answers_the_fixed_line_and_logs_the_cause() {
+    // A sealed store over the entry limit is an untyped fault: the answer is
+    // the fixed line and the cause is logged.
+    let mock = MockProvider::start(vec![MockResponse::Text("ok".into())]).await;
+    let mock_url = mock.base_url.clone();
+
+    let plant = |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+        register_workflow_bundles(state_path, fixture)?;
+        register_mock_provider_bundle(state_path, &mock_url, "ZEN_API_KEY", None, None, fixture)?;
+        // Poisoned sealed store: PATH is on the blocked list, but we
+        // bypass write-time validation by sealing the plaintext
+        // directly. The declared secret is included so the test
+        // isolates the blocked-name failure rather than a "missing
+        // required" error. (`ZEN_API_KEY` is in the runtime's signed
+        // provider-secret allow-list and is not blocked — PATH must be
+        // the only key that trips.)
+        // More entries than the store allows (1024).
+        let mut plaintext = String::from("ZEN_API_KEY = \"ok\"\n");
+        for index in 0..1100 {
+            plaintext.push_str(&format!("EXTRA_KEY_{index} = \"v\"\n"));
+        }
+        plant_poisoned_sealed_store(state_path, &plaintext)?;
+        Ok(())
+    };
+
+    let (h, fixture) = DaemonHarness::start_fast_with(plant, move |cmd| {
+        cmd.env(
+            "RUST_LOG",
+            std::env::var("RUST_LOG")
+                .unwrap_or_else(|_| "info,ryeos_directive_runtime=debug,ryeosd=debug".into()),
+        );
+    })
+    .await
+    .expect("daemon starts even with poisoned vault — vault is read at request time, not boot");
+
+    // Project routing selects the bundle-owned fixture provider. The directive
+    // declares a required secret so the vault is actually read at dispatch time. Without a
+    // declared secret the post-step-7a dispatcher skips the vault read
+    // entirely and a poisoned PATH key in the store never trips.
+    let project = tempfile::tempdir().expect("project tempdir");
+    plant_model_routing(project.path(), &fixture.publisher).expect("plant routing");
+    plant_directive_with_secrets(
+        project.path(),
+        "test/vault_blocked",
+        "noop",
+        &["ZEN_API_KEY"],
+        &fixture.publisher,
+    )
+    .expect("plant directive");
+    let post_fut = h.post_execute(
+        "directive:test/vault_blocked",
+        project.path().to_str().unwrap(),
+        serde_json::json!({}),
+    );
+    let (status, body) = tokio::time::timeout(Duration::from_secs(30), post_fut)
+        .await
+        .expect("/execute timed out")
+        .expect("/execute send failed");
+
+    assert!(
+        status.is_server_error(),
+        "poisoned vault must fail the request (5xx); got status={status} body={body:#}"
+    );
+    // A fault no caller can cure answers the fixed `internal` line; the
+    // cause, which names the store's size and path, is in the node's log.
+    let body_str = body.to_string();
+    assert_eq!(body["code"], "internal", "{body_str}");
+    assert!(
+        !body_str.contains("entries") && !body_str.contains("maximum"),
+        "the answer must not carry the cause: {body_str}"
+    );
+    let log = h.stderr_so_far();
+    assert!(
+        log.contains("entries; maximum is"),
+        "the cause must reach the node log; log tail: {}",
+        h.stderr_tail(40)
     );
 
     drop(project);

@@ -8,6 +8,9 @@
 //! - A scope-own holder reads and lists its own threads and gets not found
 //!   for the other identity's.
 //! - A scope-any holder reaches both identities' threads.
+//! - A service over the caller's own records (`of: caller`) answers a key
+//!   whose grant names only another identity as though it had none, in
+//!   every family (ui/ryeos-ui, ui/seat, ui/projects).
 //! - A project-reading service is judged by the owner of the project its
 //!   request names: a scope-own holder reads its own registered project and
 //!   gets not found for the other identity's, a scope-any holder reads both.
@@ -66,8 +69,35 @@ fn every_cap() -> Vec<String> {
         .collect()
 }
 
+/// Every UI service item whose owner field is `of: caller` and that a grant
+/// admits: it names the capabilities it requires.
+fn of_caller_services() -> Vec<(String, Value)> {
+    ui_services_with(|body| of_caller(body) && requires_capabilities(body))
+}
+
+/// Every `of: caller` UI service item that names no capability: the browser
+/// session it is called in, not a grant, is what admits it.
+fn of_caller_session_services() -> Vec<(String, Value)> {
+    ui_services_with(|body| of_caller(body) && !requires_capabilities(body))
+}
+
+fn of_caller(body: &Value) -> bool {
+    body.pointer("/owner/of").and_then(Value::as_str) == Some("caller")
+}
+
+fn requires_capabilities(body: &Value) -> bool {
+    body.get("required_caps")
+        .and_then(Value::as_array)
+        .is_some_and(|caps| !caps.is_empty())
+}
+
 /// Every UI service item: its id and its schema.
 fn ui_services() -> Vec<(String, Value)> {
+    ui_services_with(|_| true)
+}
+
+/// The UI service items `keep` accepts: id and schema.
+fn ui_services_with(keep: impl Fn(&Value) -> bool) -> Vec<(String, Value)> {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
@@ -92,8 +122,10 @@ fn ui_services() -> Vec<(String, Value)> {
                 .into_owned();
             let body: Value = serde_yaml::from_str(&std::fs::read_to_string(&file).unwrap())
                 .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-            (id, body.get("schema").cloned().unwrap_or(Value::Null))
+            (id, body)
         })
+        .filter(|(_, body)| keep(body))
+        .map(|(id, body)| (id, body.get("schema").cloned().unwrap_or(Value::Null)))
         .collect();
     services.sort_by(|left, right| left.0.cmp(&right.0));
     services
@@ -104,6 +136,7 @@ struct Family {
     own_a: Ed25519SigningKey,
     own_b: Ed25519SigningKey,
     any: Ed25519SigningKey,
+    named_a: Ed25519SigningKey,
     none: Ed25519SigningKey,
     project_of_a: tempfile::TempDir,
     project_of_b: tempfile::TempDir,
@@ -119,13 +152,28 @@ fn plant() -> Family {
         state,
         ..
     } = planted_node();
-    let (own_a, own_b, any, none) = (key(0xb1), key(0xb2), key(0xb3), key(0xb4));
+    let (own_a, own_b, any, named_a, none) =
+        (key(0xb1), key(0xb2), key(0xb3), key(0xb5), key(0xb4));
     // Expiring grants: the dispatch lane honours a grant without an end
     // only for the operator.
     let until = ryeos_node_runtime::identity::GrantExpiry::At(4_102_444_800);
     scoped_grant_until(&state, &own_a, &caps, GrantScope::Own, until);
     scoped_grant_until(&state, &own_b, &caps, GrantScope::Own, until);
     scoped_grant_until(&state, &any, &caps, GrantScope::Any, until);
+    let identity_a = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(&own_a))
+        .expect("A's identity")
+        .principal;
+    let own_records: Vec<String> = of_caller_services().iter().map(|(id, _)| cap(id)).collect();
+    scoped_grant_until(
+        &state,
+        &named_a,
+        &own_records,
+        GrantScope::NamedOwners(vec![identity_a]),
+        until,
+    );
     local_grant(
         &state,
         &none,
@@ -143,6 +191,7 @@ fn plant() -> Family {
         own_a,
         own_b,
         any,
+        named_a,
         none,
         project_of_a,
         project_of_b,
@@ -392,6 +441,48 @@ async fn check_the_family() {
             "stopped:project_path_not_canonical",
             "{service}: a link to a registered checkout is refused, typed",
         );
+    }
+
+    // A key whose grant names only A reaches none of its own identity's
+    // records, in every family.
+    let own_records = of_caller_services();
+    for family_prefix in ["ui/ryeos-ui/", "ui/projects/"] {
+        assert!(
+            own_records
+                .iter()
+                .any(|(id, _)| id.starts_with(family_prefix)),
+            "{family_prefix} has services over the caller's own records",
+        );
+    }
+    for (service, schema) in &own_records {
+        assert_eq!(
+            cell(
+                &family,
+                &family.named_a,
+                service,
+                placeholder_params(schema)
+            )
+            .await,
+            "stopped:not_found",
+            "{service}: a grant naming only another identity reaches none of the caller's records",
+        );
+    }
+    // The capability-free ones are the seat services a browser session
+    // admits; a key's call without one is never admitted.
+    let session_records = of_caller_session_services();
+    assert!(!session_records.is_empty());
+    for (service, schema) in &session_records {
+        assert!(
+            service.starts_with("ui/seat/"),
+            "{service}: names no capability and is not a seat service",
+        );
+        for key in [&family.named_a, &family.own_a, &family.any] {
+            assert_ne!(
+                cell(&family, key, service, placeholder_params(schema)).await,
+                "admit",
+                "{service}: a key with no browser session is not admitted, whatever its scope",
+            );
+        }
     }
 
     let only = |thread: &str| BTreeSet::from([thread.to_owned()]);

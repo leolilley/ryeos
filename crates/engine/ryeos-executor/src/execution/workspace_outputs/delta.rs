@@ -251,7 +251,7 @@ fn load_entries(
     };
     super::validate_retained_manifest(cas, root, manifest_hash, matcher)?;
     let maximum = match root.storage {
-        ProductStorage::Content => ryeos_state::objects::MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+        ProductStorage::Content => ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES,
         ProductStorage::LargeContent => ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES,
     };
     let value = ryeos_state::object_closure::load_exact_cas_object_with_cas(
@@ -353,9 +353,7 @@ fn ingest_file(
     let mut entry = empty_entry(relative, Kind::File);
     entry.size = Some(size);
     entry.mode = Some(mode);
-    if root.storage == ProductStorage::Content
-        || size <= ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES
-    {
+    if root.storage == ProductStorage::Content || size <= root.effective_blob_file_bytes {
         let captured = authority.cas_store()?.put_blob_from_open_regular_bounded(
             file.try_clone()?,
             &parent.path().join(&name),

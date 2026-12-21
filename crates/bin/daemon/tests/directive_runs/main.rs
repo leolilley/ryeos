@@ -20,4 +20,5 @@ mod published_directive_caller_e2e;
 mod restart_resume_retry_e2e;
 mod return_nudge_e2e;
 mod run_deadline_e2e;
+mod snapshot_outlasts_run_e2e;
 mod tool_arguments_schema_e2e;

@@ -28,6 +28,7 @@ mod envelope;
 pub mod facts;
 pub mod handlers;
 pub mod host;
+pub mod limits;
 pub mod seed;
 pub mod sign;
 mod store;

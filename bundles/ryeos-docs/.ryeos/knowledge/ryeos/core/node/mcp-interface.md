@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:59Z:8faacdc7f0af8e4ab9cc6d2754e9e515a584ebb774e39420f69a834a2946800e:ed25519.I0XmJXp6Ea9Uz4g2z/cAhOKrQe7dMTz70ehz/jE46jLiWPH0eXbNdVE0GEFurO8glUv1xMKmTzuXhS+2IO1bAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-20T02:15:26Z:c33a284ef9dc2434d18e0ca00c7787e9fdd19f87098e589f86ceaa7d86604fdf:ed25519.ZazYSn2E9BxlFZwBNLUENFI02bCVWYanOyOV8xNkf3lfu2gUvClrgaeDAQ5wL5k7YBD2sheCFl80+GxDR4KWDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core
@@ -57,10 +57,21 @@ The key file must be an absolute path to a regular file readable by its owner
 only (mode 0600), and it must not sit inside the node's own state
 (`<app root>/.ryeos/node/`). Anything else is refused with `client_key_unreadable`.
 
-Give the key only the capabilities its work needs, for example
-`ryeos.execute.service.threads/list` and `ryeos.execute.service.threads/get` to
-read threads, `ryeos.execute.tool.<id>` for particular tools, and the project
-read or write capabilities for the projects it works in. Leave out
+Grant the key the role `mcp-server`, which core ships as a signed role item
+(`node/roles/mcp-server.yaml`). It holds exactly these capabilities, each at
+scope `own`, so the server reads only the threads it started:
+
+- `ryeos.execute.service.threads/list`
+- `ryeos.execute.service.threads/get`
+- `ryeos.execute.service.threads/result`
+
+The role gives no way to launch a tool, grant authority, record an endorsement
+or cancel a thread, and the daemon refuses each of those with a
+missing-capability error. A key granted by scopes before this role existed
+keeps working; new keys are granted by the role. If the server's work needs
+more, for example `ryeos.execute.tool.<id>` for particular tools or the
+project read or write capabilities for the projects it works in, replace the
+role's list in your own space with the capabilities it needs. Leave out
 `ryeos.execute.service.identity/authorize-key`, the endorsement, vault, bundle
 and remote-trust services. The daemon enforces what the grant actually says.
 

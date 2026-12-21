@@ -3686,6 +3686,14 @@ fn check_service_catalog_entry(
         tracing::error!(service = desc.service_ref, %message);
         return ServiceCatalogCheck::Failed(message);
     }
+    if let Err(message) = ryeosd::service_owner_check::check_service_limits(
+        desc.service_ref,
+        &verified.resolved.metadata.extra,
+        ryeos_api::handlers::declared_limits(desc.service_ref),
+    ) {
+        tracing::error!(service = desc.service_ref, %message);
+        return ServiceCatalogCheck::Failed(message);
+    }
     if let Err(message) = namespaces.check_item(
         desc.service_ref,
         &verified.resolved.source_path,

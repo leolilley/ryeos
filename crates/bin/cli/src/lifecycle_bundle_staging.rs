@@ -57,8 +57,8 @@ struct ApplyArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 
@@ -365,6 +365,7 @@ fn sign_and_queue(
             inputs: BTreeMap::new(),
             expected_result: BTreeMap::new(),
             pins,
+            limits: ryeos_node::offline_operation::limits::from_report(&report)?,
             lifetime_minutes,
             remote: None,
         },
@@ -408,8 +409,8 @@ struct ApplyPlanArgs {
     #[arg(long)]
     signing_key: Option<PathBuf>,
 
-    /// How long the request stays valid, in minutes. Defaults to 60; at most
-    /// 1440.
+    /// How long the request stays valid, in minutes. Defaults to the node's
+    /// recorded default; at most its recorded maximum.
     #[arg(long)]
     lifetime_minutes: Option<u32>,
 

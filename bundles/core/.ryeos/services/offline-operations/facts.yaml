@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:47Z:e358f09cc42da6d00d87092017af477df2ce95d5f07c7b77104dcb10efe61d82:ed25519.jqsCq8c8e09O1Lb+WWxrKmLVp7HrwHzR/8FzArFRnEwwNJW673QgsDlcfgJPkZV2G4P/ee2Ze/hB46JzDCz1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T16:14:44Z:15d7f00358c56ac428e317cbcdb732dce4e7db4f7e667581a815313114eaeecf:ed25519.dHgKpsAwLb3CXqIeegmdA7EdOHSRclPWT9+ZTYX2AjaRL1rmscgso1vTnwqj6WAIOjZl3wp2ScZO6VGY2BD6DA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: offline-operations.facts
 owner:
@@ -10,6 +10,7 @@ disclosure:
   principal:
     - "/node_fingerprint"
     - "/facts/*"
+    - "/offline_limits/*"
     - "/ledger_head"
     - "/ledger_sequence"
     - "/signer/fingerprint"

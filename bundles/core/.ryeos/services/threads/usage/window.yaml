@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:50Z:22948f11919da5fdc96ac7210504b033c0df20cf1f6fb448f9f13b7dc55aeaca:ed25519.AKZUZWjsyljqgFilh1GxU1otqcol3vJ/JxTtSI6O3lyXE/s5OnqtaHiQplDlZKKQVwOGQ/iI8LWA3Dmn3z1kCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:37:06Z:97684445fb3dbc54256f24517b01eb8631d8a2fe355af7c498d8183add521584:ed25519.wUGEUu94TXIbNXsRu8adhGu7H6fdtn6RfkDDBbwdHrh4iF8tRb8fXv5eBKBs5HdWnCTRIpdv2OJNKG+9LrNfBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: threads.usage.window
 owner:
@@ -8,7 +8,7 @@ required_caps: ["ryeos.execute.service.threads/usage/window"]
 schema:
   window: string
   scope: string?
-description: "Tokens, completed turns, tokens per second and unit-keyed spend for last_hour, today (UTC day) or last_7d, ending at the node clock; scope own is the caller's subjects, node is the operator's"
+description: "Tokens, completed turns, tokens per second and unit-keyed spend for last_hour, today (UTC day) or last_7d, ending at the node clock; scope own is the caller's subjects, node every subject (scope any only)"
 disclosure:
   principal:
     - "/window"

@@ -255,7 +255,7 @@ fn validate_owner(owner: &str) -> anyhow::Result<()> {
 fn require_owner(actual: &str, expected: &str) -> anyhow::Result<()> {
     validate_owner(expected)?;
     if actual != expected {
-        bail!("product transfer requires the same configured operator");
+        return Err(crate::caller_refusal::PRODUCT_TRANSFER_OTHER_OPERATOR.into_error());
     }
     Ok(())
 }

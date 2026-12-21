@@ -8,7 +8,6 @@
 //! judged on its own, so the caller receives the events (and the cost) of the
 //! threads its scope reaches: a scope-any holder sees the whole chain.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -18,8 +17,9 @@ use crate::handler_context::HandlerContext;
 use crate::handler_error::HandlerError;
 use crate::owner_filter::OwnerFilter;
 use crate::registry::ServiceDescriptor;
-use ryeos_app::event_store_service::EventReplayParams;
+use ryeos_app::event_store_service::{EventReplayParams, MAX_REPLAY_SERIALIZED_BYTES};
 use ryeos_app::state::AppState;
+use ryeos_app::state_store::PersistedEventRecord;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_runtime::grant_check::Proof;
 
@@ -28,6 +28,40 @@ use crate::timeline_host::{ThreadFilter, chain_usage_for};
 
 /// The capability the gate admits this service with.
 const CAPABILITY: &str = "ryeos.execute.service.events/chain_replay";
+
+/// The signed limit on how many of the chain's events one answer reads,
+/// kept or not.
+const MAX_SCANNED_EVENTS_LIMIT: &str = "max_scanned_events";
+
+/// The limits this handler reads from its signed item.
+pub const LIMITS: &[&str] = &[MAX_SCANNED_EVENTS_LIMIT];
+
+/// Why a page ended before the chain did, so a client keeps paging past an
+/// empty or short page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Truncated {
+    /// The page read the signed number of events.
+    ScanBound,
+    /// The next kept event would pass the replay byte budget.
+    ByteBudget,
+}
+
+impl Truncated {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::ScanBound => "scan_bound",
+            Self::ByteBudget => "byte_budget",
+        }
+    }
+}
+
+/// One answer's events, the cursor after them, and why the page stopped
+/// short when it did.
+struct KeptPage {
+    events: Vec<PersistedEventRecord>,
+    next_cursor: Option<i64>,
+    truncated: Option<Truncated>,
+}
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,22 +97,7 @@ pub async fn handle(
     // events and the cost of the threads its scope reaches.
     let scope = OwnerFilter::for_call(&ctx, &state.engine.trust_store, proof, CAPABILITY);
     let every = scope == OwnerFilter::Every;
-    let reaches = |thread_id: &str| -> Result<bool, HandlerError> {
-        let Some(detail) = state
-            .state_store
-            .get_thread(thread_id)
-            .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
-        else {
-            return Ok(false);
-        };
-        let owner = ryeos_app::record_owner::thread_owner(
-            &state,
-            &detail.chain_root_id,
-            &detail.thread_id,
-        )?;
-        Ok(scope.admits(owner.as_ref()))
-    };
-    let admits = |thread_id: &str| reaches(thread_id).unwrap_or(false);
+    let admits = |thread_id: &str| scope.reaches_thread(&state, thread_id).unwrap_or(false);
     let filter = ThreadFilter { admits: &admits };
 
     // Deep-watch summary: the chain's status plus its usage totals (the
@@ -88,45 +107,16 @@ pub async fn handle(
     let totals = chain_usage_for(&state, &req.chain_root_id, (!every).then_some(&filter))
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
 
-    let result = state
-        .events
-        .replay(&EventReplayParams {
-            thread_id: None,
-            chain_root_id: Some(req.chain_root_id),
-            after_chain_seq: req.after_chain_seq,
-            limit: req.limit,
-            event_types: None,
-        })
-        .map_err(|e| HandlerError::Internal(format!("{e:#}")))?;
-
-    // Each event belongs to the thread that wrote it, and is kept when the
-    // caller's scope reaches that thread's owner. `next_cursor` comes from the
-    // unfiltered page, so the cursor advances over events the caller may not
-    // see.
-    let events = if every {
-        result.events
-    } else {
-        let mut visible: HashMap<String, bool> = HashMap::new();
-        let mut kept = Vec::with_capacity(result.events.len());
-        for event in result.events {
-            let reached = match visible.get(&event.thread_id) {
-                Some(reached) => *reached,
-                None => {
-                    let reached = reaches(&event.thread_id)?;
-                    visible.insert(event.thread_id.clone(), reached);
-                    reached
-                }
-            };
-            if reached {
-                kept.push(event);
-            }
-        }
-        kept
-    };
+    let max_scanned =
+        usize::try_from(ctx.service_limit(MAX_SCANNED_EVENTS_LIMIT)?).map_err(|_| {
+            HandlerError::Internal("the max_scanned_events limit does not fit".to_owned())
+        })?;
+    let page = kept_page(&state, &scope, &req, max_scanned)?;
 
     Ok(serde_json::json!({
-        "events": events,
-        "next_cursor": result.next_cursor,
+        "events": page.events,
+        "next_cursor": page.next_cursor,
+        "truncated": page.truncated.map(Truncated::as_str),
         "summary": {
             "status": status,
             "input_tokens": totals.input_tokens,
@@ -135,6 +125,90 @@ pub async fn handle(
             "turns": totals.completed_turns,
         },
     }))
+}
+
+/// One page of the chain's events the caller's scope reaches, and the cursor
+/// after it. Each event belongs to the thread that wrote it, and is kept when
+/// the scope reaches that thread's owner. The read goes on past events the
+/// caller cannot see until the page holds `limit` events, would pass the
+/// replay byte budget, has read `max_scanned` events, or the chain ends.
+///
+/// The cursor is the position of the last event the caller receives, except
+/// when the scan bound stops the page: then it is the position of the last
+/// event read, kept or not, so the next call moves on rather than reading the
+/// same events again. That tells the caller only that the chain holds events
+/// up to that position, never whose they are or what they say.
+fn kept_page(
+    state: &AppState,
+    scope: &OwnerFilter,
+    req: &Request,
+    max_scanned: usize,
+) -> Result<KeptPage, HandlerError> {
+    let read = |after: Option<i64>, limit: usize| {
+        state
+            .events
+            .replay(&EventReplayParams {
+                thread_id: None,
+                chain_root_id: Some(req.chain_root_id.clone()),
+                after_chain_seq: after,
+                limit,
+                event_types: None,
+            })
+            .map_err(|e| HandlerError::Internal(format!("{e:#}")))
+    };
+    if *scope == OwnerFilter::Every {
+        let page = read(req.after_chain_seq, req.limit.min(max_scanned))?;
+        let truncated =
+            (req.limit > max_scanned && page.next_cursor.is_some()).then_some(Truncated::ScanBound);
+        return Ok(KeptPage {
+            events: page.events,
+            next_cursor: page.next_cursor,
+            truncated,
+        });
+    }
+    let mut events = Vec::new();
+    let mut bytes = 0usize;
+    let mut scanned = 0usize;
+    let mut after = req.after_chain_seq;
+    loop {
+        let page = read(after, req.limit.min(max_scanned - scanned))?;
+        scanned += page.events.len();
+        let last_read = page.events.last().map(|event| event.chain_seq);
+        for event in scope.retain_events(state, page.events)? {
+            let size = serde_json::to_vec(&event).map_or(0, |encoded| encoded.len());
+            let full = events.len() == req.limit;
+            if full || bytes + size > MAX_REPLAY_SERIALIZED_BYTES {
+                let next_cursor = events
+                    .last()
+                    .map(|kept: &PersistedEventRecord| kept.chain_seq);
+                let truncated = (!full).then_some(Truncated::ByteBudget);
+                return Ok(KeptPage {
+                    events,
+                    next_cursor,
+                    truncated,
+                });
+            }
+            bytes += size;
+            events.push(event);
+        }
+        match page.next_cursor {
+            Some(_) if scanned >= max_scanned => {
+                return Ok(KeptPage {
+                    events,
+                    next_cursor: last_read,
+                    truncated: Some(Truncated::ScanBound),
+                });
+            }
+            Some(cursor) => after = Some(cursor),
+            None => {
+                return Ok(KeptPage {
+                    events,
+                    next_cursor: None,
+                    truncated: None,
+                });
+            }
+        }
+    }
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

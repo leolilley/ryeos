@@ -318,6 +318,8 @@ impl Pair {
                 inputs: Default::default(),
                 expected_result: Default::default(),
                 pins,
+                limits: ryeos_node::offline_operation::limits::from_report(facts)
+                    .expect("the node records offline limits"),
                 lifetime_minutes: None,
                 remote: Some(RemoteSigner {
                     grant_digest: signer["grant_digest"]

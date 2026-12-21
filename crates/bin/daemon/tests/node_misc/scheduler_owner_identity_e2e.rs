@@ -3,8 +3,9 @@
 //!
 //! The node runs four keys: P1 (the operator), P2 (a second key that P1's
 //! pinned principal record adds, so it acts for the same identity), Q (a key
-//! of another identity) and R (a key of a third identity whose grant reaches
-//! only its own records). P1 registers a schedule. On a real daemon:
+//! of another identity whose grant reaches only its own records, but may
+//! register at any scope) and R (a key of a third identity whose grant
+//! reaches only its own records). P1 registers a schedule. On a real daemon:
 //!
 //! 1. P2 lists it, reads its fires, pauses and resumes it and finally
 //!    deregisters it;
@@ -12,10 +13,11 @@
 //!    to deregister it, and to register under the same id answer exactly as
 //!    for a schedule id that does not exist.
 //!
-//! Pausing and resuming are judged by the gate alone. A node-owned schedule is
-//! owned by the node's identity: R, whose grant reaches only its own records,
-//! is refused on it exactly as on a schedule id that does not exist; P1, at
-//! scope any, pauses and resumes it.
+//! Every schedule service is judged by the gate at the schedule's owner. A
+//! node-owned schedule is owned by the node's identity: R, whose grant reaches
+//! only its own records, does not list it and is refused on it exactly as on a
+//! schedule id that does not exist; P1, at scope any, lists, explains, pauses
+//! and resumes it.
 
 use ryeosd::test_support as common;
 
@@ -40,7 +42,7 @@ fn second_key_of_p() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x71_u8; 32])
 }
 
-/// Q: a key of another identity.
+/// Q: a key of another identity, reaching only its own records.
 fn other_identity() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x72_u8; 32])
 }
@@ -61,31 +63,46 @@ struct World {
 async fn start() -> World {
     let (p2, q, r) = (second_key_of_p(), other_identity(), own_only());
     let (p2_plant, q_plant, r_plant) = (p2.clone(), q.clone(), r.clone());
-    let plant = move |state_path: &Path,
-                      _user: &Path,
-                      fixture: &FastFixture|
-          -> anyhow::Result<()> {
-        for key in [&p2_plant, &q_plant] {
-            write_authorized_key_with_scopes(state_path, key, &fixture.node, &["ryeos.execute.*"])?;
-        }
-        write_authorized_key_with_capabilities(
-            state_path,
-            &r_plant,
-            &fixture.node,
-            &[GrantCapability {
-                scope: GrantScope::Own,
-                ..GrantCapability::any("ryeos.execute.*")
-            }],
-        )?;
-        ryeos_engine::trust::pin_principal_record_for_tests(
-            state_path,
-            &fixture.node,
-            &fixture.user,
-            &[&p2_plant],
-        )
-        .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
-        Ok(())
-    };
+    let plant =
+        move |state_path: &Path, _user: &Path, fixture: &FastFixture| -> anyhow::Result<()> {
+            write_authorized_key_with_scopes(
+                state_path,
+                &p2_plant,
+                &fixture.node,
+                &["ryeos.execute.*"],
+            )?;
+            // Q registers at scope any; every other service Q calls is judged
+            // at the schedule's owner at scope own.
+            write_authorized_key_with_capabilities(
+                state_path,
+                &q_plant,
+                &fixture.node,
+                &[
+                    GrantCapability::any("ryeos.execute.service.scheduler/register"),
+                    GrantCapability {
+                        scope: GrantScope::Own,
+                        ..GrantCapability::any("ryeos.execute.*")
+                    },
+                ],
+            )?;
+            write_authorized_key_with_capabilities(
+                state_path,
+                &r_plant,
+                &fixture.node,
+                &[GrantCapability {
+                    scope: GrantScope::Own,
+                    ..GrantCapability::any("ryeos.execute.*")
+                }],
+            )?;
+            ryeos_engine::trust::pin_principal_record_for_tests(
+                state_path,
+                &fixture.node,
+                &fixture.user,
+                &[&p2_plant],
+            )
+            .map_err(|error| anyhow::anyhow!("pin the record that adds the key: {error}"))?;
+            Ok(())
+        };
     let (h, _fixture) = DaemonHarness::start_fast_with(plant, |_| {})
         .await
         .expect("start a daemon with a second key of the operator's record and another identity");
@@ -305,10 +322,42 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
         "the maintenance schedule is owned by the node's identity: {spec:#}"
     );
 
-    for service in ["service:scheduler/pause", "service:scheduler/resume"] {
-        // R's grant reaches only its own records; until a caller at scope own
-        // reaches the service at all, the refusal is the route's, and it is the
-        // same for the node's schedule as for an id that does not exist.
+    assert!(
+        listed(&w, &w.p1)
+            .await
+            .contains(&NODE_SCHEDULE_ID.to_owned()),
+        "P1's scope-any list holds the node's schedule"
+    );
+    assert!(
+        !listed(&w, &w.r)
+            .await
+            .contains(&NODE_SCHEDULE_ID.to_owned()),
+        "R's scope-own list leaves out the node's schedule"
+    );
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/explain",
+        json!({"schedule_id": NODE_SCHEDULE_ID}),
+    )
+    .await;
+    assert_eq!(
+        result(
+            status,
+            &body,
+            "scheduler.explain of the node's schedule as P1"
+        )["schedule_id"],
+        NODE_SCHEDULE_ID
+    );
+
+    for service in [
+        "service:scheduler/explain",
+        "service:scheduler/show_fires",
+        "service:scheduler/pause",
+        "service:scheduler/resume",
+    ] {
+        // R's grant reaches only its own records; the refusal is the same for
+        // the node's schedule as for an id that does not exist.
         let (status, body) =
             call(&w, &w.r, service, json!({"schedule_id": NODE_SCHEDULE_ID})).await;
         let (absent_status, absent_body) =
@@ -353,5 +402,56 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
             "scheduler.resume of the node's schedule as P1"
         )["enabled"],
         true
+    );
+}
+
+/// A scope-own key registers a schedule of its own, which its identity then
+/// owns and lists; registering over another identity's schedule id answers as
+/// a schedule it cannot see.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scope_own_key_registers_its_own_schedule_and_not_over_anothers() {
+    let w = start().await;
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    result(status, &body, "scheduler.register as P1");
+
+    let own_id = "owner-identity-own";
+    let (status, body) = call(&w, &w.r, "service:scheduler/register", registration(own_id)).await;
+    let created = result(status, &body, "scheduler.register as R at scope own");
+    assert_eq!(created["created"], true, "{created:#}");
+    assert!(
+        created.get("spec_path").is_none(),
+        "the answer names no node path: {created:#}"
+    );
+    assert!(
+        listed(&w, &w.r).await.contains(&own_id.to_owned()),
+        "R's list holds the schedule it registered"
+    );
+    let (status, body) = call(&w, &w.r, "service:scheduler/register", registration(own_id)).await;
+    assert_eq!(
+        result(status, &body, "R updates its own schedule")["created"],
+        false
+    );
+
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "R may not register over P's schedule: {body:#}"
+    );
+    assert!(
+        listed(&w, &w.p1).await.contains(&SCHEDULE_ID.to_owned()),
+        "P's schedule is still P's"
     );
 }

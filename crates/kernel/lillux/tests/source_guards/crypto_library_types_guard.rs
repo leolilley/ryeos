@@ -8,8 +8,8 @@
 //   a. `ed25519_dalek` in any Rust source outside Lillux (src, tests,
 //      build.rs, examples, benches of every crate, and the top-level trees);
 //   b. `ed25519-dalek` in any Cargo.toml (dependency tables, renamed
-//      packages, dev-dependencies) but Lillux's, the workspace manifest's
-//      shared declaration and the two counted exceptions below;
+//      packages, dev-dependencies) but Lillux's and the workspace manifest's
+//      shared declaration; there is no exception list;
 //   c. the library's names imported from `lillux::crypto` (which no longer
 //      exports them), directly, in a use list, nested, or by glob, and the
 //      library's signature and pkcs8 traits by any path;
@@ -20,6 +20,12 @@
 //      `Signature::from_slice`. Keys go through `PublicKey::parse` or
 //      `parse_ed25519`, signatures through `TaggedSignature::parse` or
 //      `parse_ed25519`.
+//   e. in production text only: every call of `Ed25519SigningKey::from_seed`
+//      or `signing_key_from_seed` (the only ways to build a key from raw seed
+//      bytes) is on the pinned list below by file, enclosing function and
+//      reason. A call not on the list is refused; a listed call that is gone
+//      is reported stale. A signing key leaves its type only through
+//      `to_pkcs8_pem` or `to_pkcs8_der` (there is no seed getter).
 
 use std::path::{Path, PathBuf};
 
@@ -34,15 +40,6 @@ const LILLUX_MANIFEST: &str = "crates/kernel/lillux/Cargo.toml";
 /// The workspace manifest declares the shared dependency version and its build
 /// profile overrides; no crate gets the library from it by itself.
 const WORKSPACE_MANIFEST: &str = "Cargo.toml";
-
-/// The manifests, besides Lillux's, that keep an `ed25519-dalek` line. Their
-/// source does not use the library (rule a checks that). The list is exact: a
-/// manifest that gains the line fails the scan, and one that loses it must
-/// leave this list.
-const MANIFEST_EXCEPTIONS: &[&str] = &[
-    "crates/clients/terminal/Cargo.toml",
-    "crates/engine/ryeos-runtime/Cargo.toml",
-];
 
 /// Names `lillux::crypto` no longer exports, and the library's traits.
 const REMOVED_NAMES: &[&str] = &[
@@ -137,9 +134,7 @@ fn library_named(relative: &str, text: &str) -> Vec<String> {
 
 /// Rule b over one manifest.
 fn manifest_names_library(relative: &str, text: &str) -> Option<String> {
-    let allowed = relative == LILLUX_MANIFEST
-        || relative == WORKSPACE_MANIFEST
-        || MANIFEST_EXCEPTIONS.contains(&relative);
+    let allowed = relative == LILLUX_MANIFEST || relative == WORKSPACE_MANIFEST;
     (!allowed && text.contains("ed25519-dalek"))
         .then(|| format!("{relative}: depends on ed25519-dalek"))
 }
@@ -204,6 +199,115 @@ fn hand_parses(relative: &str, production: &str) -> Vec<String> {
     found
 }
 
+/// One pinned seed constructor: a production call of `from_seed` or
+/// `signing_key_from_seed` in `function` of `path`, and why it may exist.
+struct SeedCaller {
+    path: &'static str,
+    function: &'static str,
+    reason: &'static str,
+}
+
+/// Every production call that builds a signing key from raw seed bytes
+/// outside Lillux.
+const PINNED_SEED_CALLERS: &[SeedCaller] = &[
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "composed_test_fixture_with_settings_and_timeout",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/node_config/sections/external_execution.rs",
+        function: "test_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/persistent_session_admission/factory_controls.rs",
+        function: "populate_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/state_store/external_test_fixtures.rs",
+        function: "external_fixture_launch_metadata",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-app/src/vault/external_channel.rs",
+        function: "test_fixture",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-node/src/init.rs",
+        function: "load_or_create_operator_key",
+        reason: "the operator key is derived from an HKDF over fresh OS randomness and the contribution digest, so the seed is a derivation output and is never stored; the key is written through to_pkcs8_pem into the 0600 store",
+    },
+    SeedCaller {
+        path: "crates/daemon/ryeos-node/src/native_capacity/account/persistence_controls.rs",
+        function: "operator_reissue_anchor_opens_only_with_its_present_verified_document",
+        reason: "a fixed-seed signing key for a test fixture; the module is declared under cfg(all(test, linux)) in its parent",
+    },
+    SeedCaller {
+        path: "crates/state/ryeos-state/src/signer.rs",
+        function: "new",
+        reason: "a fixed-seed signing key for a test fixture; the function is compiled only under cfg(test) or the test-support feature",
+    },
+];
+
+/// The name of the last `fn` declared before `offset`.
+fn enclosing_function(text: &str, offset: usize) -> String {
+    let before = &text[..offset];
+    let Some(at) = before.rfind("fn ") else {
+        return String::from("<no function>");
+    };
+    before[at + 3..]
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// Rule e over one Rust source's production text: (path, function) of every
+/// seed-constructor call.
+fn seed_calls(relative: &str, production: &str) -> Vec<(String, String)> {
+    if relative.starts_with(LILLUX_DIR) || is_test_file(relative) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for name in ["::from_seed(", "signing_key_from_seed("] {
+        for (offset, _) in production.match_indices(name) {
+            if name == "signing_key_from_seed(" && production[..offset].trim_end().ends_with("fn") {
+                continue;
+            }
+            found.push((relative.to_owned(), enclosing_function(production, offset)));
+        }
+    }
+    found
+}
+
+fn scan_seed_callers(root: &Path) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    for sub in SCANNED_ROOTS {
+        files(&root.join(sub), &mut all);
+    }
+    let mut found = Vec::new();
+    for path in all {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .expect("file under the root")
+            .to_string_lossy()
+            .into_owned();
+        let text = std::fs::read_to_string(&path).expect("read source");
+        if text.contains("from_seed(") {
+            let production = rust_source_text::production_text(&relative, &text);
+            found.extend(seed_calls(&relative, &production));
+        }
+    }
+    found.sort();
+    found
+}
+
 fn scan(root: &Path) -> Vec<String> {
     let mut all = Vec::new();
     for sub in SCANNED_ROOTS {
@@ -250,18 +354,6 @@ fn the_ed25519_library_stays_inside_lillux_and_no_tag_is_read_by_hand() {
 }
 
 #[test]
-fn the_manifest_exceptions_are_exact() {
-    let root = repository_root();
-    for relative in MANIFEST_EXCEPTIONS {
-        let text = std::fs::read_to_string(root.join(relative)).expect("exception manifest");
-        assert!(
-            text.contains("ed25519-dalek"),
-            "{relative} no longer declares ed25519-dalek; remove it from MANIFEST_EXCEPTIONS"
-        );
-    }
-}
-
-#[test]
 fn a_planted_library_use_outside_lillux_is_refused() {
     let planted = "use ed25519_dalek::SigningKey;\n";
     assert_eq!(library_named("crates/x/src/lib.rs", planted).len(), 1);
@@ -284,7 +376,7 @@ fn a_planted_manifest_dependency_is_refused() {
     let renamed = "[dependencies]\ndalek = { package = \"ed25519-dalek\", version = \"2\" }\n";
     assert!(manifest_names_library("crates/x/Cargo.toml", renamed).is_some());
     assert!(manifest_names_library(LILLUX_MANIFEST, planted).is_none());
-    assert!(manifest_names_library("crates/clients/terminal/Cargo.toml", planted).is_none());
+    assert!(manifest_names_library("crates/clients/terminal/Cargo.toml", planted).is_some());
 }
 
 #[test]
@@ -344,4 +436,39 @@ fn a_planted_hand_parse_in_production_is_refused_and_in_a_test_is_not() {
     assert!(hand_parses("crates/x/tests/it.rs", tag).is_empty());
     assert!(hand_parses("crates/x/src/tests.rs", tag).is_empty());
     assert!(hand_parses("crates/kernel/lillux/src/crypto/key.rs", tag).is_empty());
+}
+
+#[test]
+fn every_production_seed_constructor_call_is_pinned_by_name_and_reason() {
+    let found = scan_seed_callers(&repository_root());
+    let mut pinned: Vec<(String, String)> = PINNED_SEED_CALLERS
+        .iter()
+        .map(|caller| {
+            assert!(!caller.reason.is_empty(), "{} has no reason", caller.path);
+            (caller.path.to_owned(), caller.function.to_owned())
+        })
+        .collect();
+    pinned.sort();
+    let unlisted: Vec<_> = found.iter().filter(|c| !pinned.contains(c)).collect();
+    let stale: Vec<_> = pinned.iter().filter(|c| !found.contains(c)).collect();
+    assert!(
+        unlisted.is_empty() && stale.is_empty(),
+        "seed-constructor calls changed.\n  unlisted (pin them with a reason, or build the key \
+         from a Lillux-owned form): {unlisted:#?}\n  listed but gone: {stale:#?}"
+    );
+}
+
+#[test]
+fn a_planted_seed_constructor_call_is_found_and_a_definition_is_not() {
+    let planted = "fn make() {\n    let k = Ed25519SigningKey::from_seed(&[1; 32]);\n}\n";
+    assert_eq!(
+        seed_calls("crates/x/src/lib.rs", planted),
+        vec![("crates/x/src/lib.rs".to_owned(), "make".to_owned())]
+    );
+    let via_function = "fn make2() { signing_key_from_seed(&s); }\n";
+    assert_eq!(seed_calls("crates/x/src/lib.rs", via_function).len(), 1);
+    let definition = "pub fn signing_key_from_seed(seed: &[u8; 32]) {}\n";
+    assert!(seed_calls("crates/x/src/lib.rs", definition).is_empty());
+    assert!(seed_calls("crates/x/tests/it.rs", planted).is_empty());
+    assert!(seed_calls("crates/kernel/lillux/src/crypto.rs", planted).is_empty());
 }

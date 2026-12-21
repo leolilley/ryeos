@@ -1337,6 +1337,10 @@ pub struct SuccessionStatement {
     pub new_public_key: String,
     pub new_fingerprint: String,
     pub issued_at: String,
+    /// Where the new key is held, stated by the holder of the old key. Read
+    /// only for a key whose grant states a custody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody: Option<super::KeyCustody>,
 }
 
 impl SuccessionStatement {
@@ -1350,7 +1354,14 @@ impl SuccessionStatement {
             ),
             new_fingerprint: super::compute_fingerprint(new_key),
             issued_at: issued_at.to_string(),
+            custody: None,
         }
+    }
+
+    /// This statement, stating where the new key is held.
+    pub fn with_custody(mut self, custody: Option<super::KeyCustody>) -> Self {
+        self.custody = custody;
+        self
     }
 
     /// Render signed by the old key.

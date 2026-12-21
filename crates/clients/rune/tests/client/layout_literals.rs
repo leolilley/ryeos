@@ -15,10 +15,10 @@
 //! comments and string and char literals are skipped, and a digit run that
 //! continues an identifier or follows a `.` (a field index) is not a literal.
 
-#[path = "../../../../tests/support/rust_source_text.rs"]
+#[path = "../../../../../tests/support/rust_source_text.rs"]
 mod rust_source_text;
 
-const VIEWS: &str = include_str!("../src/views.rs");
+const VIEWS: &str = include_str!("../../src/views.rs");
 
 /// The numbers that are structure, not measure.
 const STRUCTURAL: [&str; 6] = ["0", "1", "2", "0.0", "1.0", "2.0"];

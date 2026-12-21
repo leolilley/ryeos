@@ -4680,49 +4680,7 @@ impl Engine {
         &self,
         roots: &ResolutionRoots,
     ) -> Result<ResolutionRoots, EngineError> {
-        let mut ordered = roots.ordered.clone();
-        let Some(node_config_root) = &self.node_config_root else {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        };
-        let node_config_ai_root = node_config_root.join(crate::AI_DIR);
-        let mut already_present = false;
-        for root in &ordered {
-            if !same_directory(&root.ai_root, &node_config_ai_root) {
-                continue;
-            }
-            refuse_beside_node_config(root.space, &node_config_ai_root)?;
-            already_present = true;
-        }
-        if already_present {
-            return Ok(ResolutionRoots {
-                logical_project: roots.logical_project.clone(),
-                owned_namespaces: roots.owned_namespaces.clone(),
-                ordered,
-            });
-        }
-        let position = ordered
-            .iter()
-            .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
-            .unwrap_or(ordered.len());
-        ordered.insert(
-            position,
-            ResolutionRoot {
-                space: crate::contracts::ItemSpace::Node,
-                identity: crate::contracts::ItemSourceRoot::Node,
-                label: "node-config".to_string(),
-                ai_root: node_config_ai_root,
-                content_root: Some(node_config_root.clone()),
-            },
-        );
-        Ok(ResolutionRoots {
-            logical_project: roots.logical_project.clone(),
-            owned_namespaces: roots.owned_namespaces.clone(),
-            ordered,
-        })
+        launch_config_roots_for(self.node_config_root.as_deref(), roots)
     }
 
     /// Composite cache fingerprint over the kind registry and the
@@ -4879,6 +4837,57 @@ impl Engine {
 fn append_identity_field(bytes: &mut Vec<u8>, field: &[u8]) {
     bytes.extend_from_slice(&(field.len() as u64).to_le_bytes());
     bytes.extend_from_slice(field);
+}
+
+/// [`Engine::launch_config_roots`] with the node-config root given directly,
+/// for a caller that reads items with no engine built.
+pub fn launch_config_roots_for(
+    node_config_root: Option<&Path>,
+    roots: &ResolutionRoots,
+) -> Result<ResolutionRoots, EngineError> {
+    let mut ordered = roots.ordered.clone();
+    let Some(node_config_root) = node_config_root else {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    };
+    let node_config_ai_root = node_config_root.join(crate::AI_DIR);
+    let mut already_present = false;
+    for root in &ordered {
+        if !same_directory(&root.ai_root, &node_config_ai_root) {
+            continue;
+        }
+        refuse_beside_node_config(root.space, &node_config_ai_root)?;
+        already_present = true;
+    }
+    if already_present {
+        return Ok(ResolutionRoots {
+            logical_project: roots.logical_project.clone(),
+            owned_namespaces: roots.owned_namespaces.clone(),
+            ordered,
+        });
+    }
+    let position = ordered
+        .iter()
+        .position(|root| root.space == crate::contracts::ItemSpace::Bundle)
+        .unwrap_or(ordered.len());
+    ordered.insert(
+        position,
+        ResolutionRoot {
+            space: crate::contracts::ItemSpace::Node,
+            identity: crate::contracts::ItemSourceRoot::Node,
+            label: "node-config".to_string(),
+            ai_root: node_config_ai_root,
+            content_root: Some(node_config_root.to_path_buf()),
+        },
+    );
+    Ok(ResolutionRoots {
+        logical_project: roots.logical_project.clone(),
+        owned_namespaces: roots.owned_namespaces.clone(),
+        ordered,
+    })
 }
 
 #[cfg(test)]

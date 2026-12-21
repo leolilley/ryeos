@@ -11,6 +11,22 @@ A signed item line now carries a signature over a domain-framed payload (the kin
 Detector: none: an item signed before this release is refused when it is read, with `signature_malformed`
 Operator steps: re-install each bundle from a release of this version, and re-sign project files and records you signed yourself with `ryeos sign`
 
+## A worker execution item declares how its threads take an interrupt, a follow-up and a decline
+
+Every worker execution item now carries `config.thread_acts`, a required block naming, for interrupt and follow-up, a `mode` of `mid_turn`, `between_turns` or `none`, and for decline a `reason` of `in_reply`, `next_prompt` or `none`. A bundle whose item has no `thread_acts`, or names another value, is refused when it is admitted; there is no default. The shipped Claude Code, Codex and OpenCode items declare `none` for all three, as none of their adapters delivers these acts yet. Re-sign any worker execution item of your own with the block before installing it.
+
+## A worker thread's read shows the acts its item signed
+
+A thread of a worker execution item now carries `acts` in its read: the `interrupt` and `followup` modes and the `decline` reason its item signed, sealed with the launch. A thread launched before this release sealed none, so its read leaves `acts` out; absent is not `none`. Nothing yet changes what a caller may do.
+
+## A worker thread takes an interrupt or a follow-up only as its item signed
+
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status. An operator follow-up on a worker thread whose item signed `none` (or that sealed nothing) is refused through `threads/input` with the same `thread_act_not_supported` 409, naming the mode, not the earlier kind-based notice.
+
+## A hosted worker's commands are told apart across placement threads
+
+The timeline now keys a hosted worker's command entries by the placement thread that hosts the session as well as the command's sequence. A sequence restarts at 1 on each placement thread, so two sessions' first commands in one chain used to share one entry and an unknown outcome could take the other's place; they are now two entries. An entry's id reads `act:<placement thread>/<sequence>`.
+
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
 candidates' notes files. The cuts and their ids are listed by:
@@ -253,6 +269,25 @@ genesis is set up again (clean cut).
 
 An offline operation that only a request from the node's own machine may ask for (the `node.reset.*` operations, policy apply and acceptance, bundle apply, trust revoke, and the others the operations table marks) now counts only when the signer's grant entry for it carries the `local_socket` condition and the request arrived on the node's operator socket. The grants a node writes at first run and at an authorization reset carry that condition on those entries; the old rule that refused a remote operator's grant for them by its class is gone, so a grant entry written without the condition admits a remote request (a grant that holds the entry for an operation the profile delegates). Where the inbox's writer records the arrival: delivery through the operator socket and requests the command line writes into a stopped node's inbox count as arriving on the machine; delivery over HTTP, loopback included, does not, and is refused `condition_unmet` naming `local_socket` for these operations. `ryeos node offline` delivery to the node on this machine now goes over its operator socket, and a signed request sent over the operator socket has 30 seconds, not the probe's 750 ms, to be answered. A grant entry may carry its own `conditions` list. Node-key unlock is named as the grant entry `ryeos.offline.node.keys.unlock` with the same condition; nothing reads it yet.
 
+## Offline request limits are recorded in the node's init completion
+
+How many offline requests an inbox holds, how long a request may live, and the lifetime a signer gives one that names none are no longer fixed numbers in the build. `ryeos init` records them in the signed init completion, from the `offline_limits` section of the profile the owner chose (the shipped profiles name 16 requests, 86400 seconds and 3600 seconds, the values earlier builds used). The signer reads them from the node's facts report, delivery and apply judge against them, and every reseal of the completion carries them forward. `node.limits.set` is the one operation that changes them: it needs a signer whose grant entry carries the `local_socket` condition and a request that arrived on the operator socket, it refuses a zero inbox bound and a default lifetime above the maximum, and the next request is judged by the new values.
+
+A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
+
+A `ryeos init` that named no profile, or a profile that declares no limits, used to seal the new completion with no limits, dropping what `node.limits.set` had recorded; such a node refuses every offline request with `offline_limits_unconfigured` and needs `ryeos init` run again, naming a profile. An init now keeps the recorded limits, and refuses with the integrity error when the recorded completion does not verify instead of sealing none.
+
+## Offline authorize-client refuses what its signer does not hold
+
+`ryeos node authorize-client` on a stopped node now passes on only what the signing key holds at that moment with leave to pass it on, as the live command does, and the grant it writes carries the conditions of the entries that give it. It no longer writes any scope the signer asks for. A name the signer holds only through a role is passed on only while the node's installed bundles can be read; if they cannot (a missing, ambiguous or untrusted role, or a bundle that does not load), the command refuses with `issuer_not_holding` naming the role refusal. Repair the bundles with `node.bundle.replace`, or run authorize-client on the live node.
+## Rotating an operator key whose grant states custody
+
+`ryeos node operator rotate` on a node whose operator grant states where the key is held (every node whose operator key is on its volume) always refused `rotation_custody_unknown`, because the new key is never on the volume and nothing stated where it is held. The command now takes `--custody` (`file`, `hardware_store` or `browser_non_extractable`), which the signed succession statement carries. The new grant records it as stated, unless the node's genesis or a pinned record for the new key says otherwise, in which case the rotation refuses `rotation_custody_conflict`. A statement never says the key file is on the node's volume. A rotation of a grant that states no custody needs none.
+
+## A direct entry's own conditions ride on what it passes on
+
+A grant entry that names a capability directly and carries conditions of its own (for example the operator-socket condition) passed that capability on without them: the grant it wrote carried only the grant's conditions, so the receiver held the capability unconditioned. Passing a capability on now carries the entry's conditions as well as the grant's, as a role's entries already did, live and offline. A grant written earlier by passing on such an entry stops holding that name when it is used, because its issuer now holds the name only with the condition; re-issue it so it carries the condition. This reaches the operator-socket entries genesis writes for the offline operations that need the machine: a grant that passed one of those on without the operator-socket condition must be re-issued. A delegated remote signer that holds only `ryeos.offline.*` entries can no longer pass on other names offline: give it the names it passes on.
+
 ## The UI's pages refuse to be framed
 
 The pages a node serves for the UI (`/ui`, `/ui/assets/*` and the launch redirect) now carry `Content-Security-Policy: frame-ancestors` and, when no origin may frame them, `X-Frame-Options: DENY`. A route declares that its pages carry the policy with `frame_policy: true` in its response (the UI bundle's index, assets and launch routes do; a route that is not a static or launch response refuses it). The origins come from the new required `frame_ancestors` list in the signed `ui_browser_sessions` node policy, which goes from schema 6 to 7; an empty list means no site may frame the UI. An application that embeds ryeos and must frame the UI lists its origin there in its own signed policy. A node whose installed policy is still at schema 6 refuses to start; `ryeos node doctor` names the section.
@@ -430,9 +465,68 @@ Every core thread service now requires its own capability, `ryeos.execute.servic
 
 The event and command services follow the same rule. `events/replay`, `events/chain_replay` and `commands/list` now require their capabilities; `events/chain_replay` gives each thread of the chain only to a caller whose scope reaches that thread's owner (a scope-any holder reads the whole chain, where before only the configured operator key did), `commands/get`, `commands/submit` and `commands/wait` are judged at the owner of the command's thread, and `commands/wait` now admits a scope-own holder for its own identity's commands.
 
+A service call is judged once, by the service gate, at the owner its item declares. `/execute` no longer judges a service call at a new thread of the caller first, so a key holding a service capability for named owners that leave out its own identity, or narrowed to some records, now reaches the records it names. A listing of the caller's records admits a named-owners holder and lists the named owners' records. `events/chain_replay` builds its page and `next_cursor` from the events the caller receives, so the cursor is never the position of another owner's event.
+
+## Scheduler services are judged by capability scope
+
+Every scheduler service now requires its own capability, `ryeos.execute.service.scheduler/<name>`, and the node judges it at the owner of the schedule the request names (for `scheduler/explain_fire`, the schedule of the fire). The reads that needed none before (`scheduler/explain`, `explain_fire`, `list` and `show_fires`) now refuse a caller without it (`missing_required_capability`). A grant at scope own reaches its own identity's schedules, at scope named owners those identities', and at scope any every schedule, node-owned ones included; a schedule outside the caller's scope answers exactly as one that does not exist. `scheduler/list` lists the schedules the caller's scope reaches, and reports `identity_filtered: false` and `node_owned_included: true` only at scope any. The configured operator key no longer reads node-owned schedules by key alone; its full grant (`*`) holds every scheduler capability at scope any, so the operator's own use is unchanged and it now also reads and acts on other identities' schedules. Registering over an existing schedule, and a project sync reconciling one, is still refused unless the caller acts for the schedule's owner, whatever its scope. A client key that read its own schedules without a grant entry for these reads needs one; re-issue its grant with the capabilities it uses.
+
+## Trace, usage window, record and external-content reads are judged by capability scope
+
+`trace/inspect` now requires `ryeos.execute.service.trace/inspect`. It and `trace/branch` are judged at the owner of the thread they name, as the thread services are, and a chain-wide trace shows only the events of the chain's threads the caller's scope reaches (a scope-any holder sees the whole chain, as `events/chain_replay` does). `threads/usage/window` with `scope: "node"` is read by any holder of its capability at scope any instead of the operator key only; a browser seat asking for it is refused with `node_scope_requires_scope_any` (it was `node_scope_requires_operator`). Reading a record that failed verification (`include_unverified`) needs `ryeos.read.records.unverified` at scope any. `external-content/stranded`, retained result import and retained product capture need their service's capability at scope any instead of the configured operator key; the retained result must still have been requested by the calling key. A browser seat is refused on them with `scope_any_required`. The operator's full grant (`*`) holds every one at scope any, so the operator's own use is unchanged.
+
+## Project, object and revision services are judged by capability scope
+
+`project/status`, `project/snapshot-status`, `project/apply-snapshot`, `revisions/get` and `revisions/list` are judged at the identity that registered the checkout their `project_path` names: a key holding the capability at scope own reaches its own identity's checkouts (from any of its keys), another identity's checkout answers as one that does not exist, and scope any reaches every checkout. A live project path is admitted when it is a checkout registered to an identity the call's grant reaches (the caller's own at scope own, the named identities at scope named owners, every checkout at scope any); any other path only at scope any, which replaces the operator check. `objects/get-any` and `objects/stage-chunk` need their capability at scope any (`scope_any_required`) in place of the operator. A service that names no capability, such as `items/effective`, reaches a live directory nobody registered to the caller only for a grant holding live project reads (`ryeos.read.project.live`) at scope any. `project/snapshot-status` (checkout status) admits its path as a live project path: it refuses a directory that is not a registered checkout of the caller's identity unless the call reaches its owner or every owner. `objects/get` reads a thread or placement record under a root when the caller owns it or holds the capability at scope any. Thread and event records that carry the node's own secrets are served unredacted to a read whose capability reaches the node's identity (scope any, or named owners naming the node), where before only the operator key read them unredacted; every other reader still gets them withheld. `revisions/get` reads an unverified revision only for a scope-any holder of the include-unverified capability, and `project/apply-published` judges the live-write capability at the caller's own checkout. A live run admitted in a checkout of the caller's identity carries the live capability it was admitted for into the run, so a key holding live project writes only at scope own can create a snapshot of its own checkout (`ryeos snapshot create`). The run's provider and vault secrets are still delivered by the caller's own capability names, so that live capability reaches no node secret.
+
+`project/snapshot-status` no longer asks for the configured local operator: the gate's judgement at the checkout's owner is the whole check. Binding inventory, project binding inventory, rebind, retained-binding import and explicit product composition need their capability at scope any (`scope_any_required`) in place of the configured or admitted operator; a rebind still names only a prior binding the calling key authorized.
+
+Operator steps:
+- None: grants keep their names; a key that relied on being the operator for these reads needs the capabilities at scope any.
+
 ## A stopped daemon leaves its cause
 
 A daemon now keeps a `last-stop-cause` file in its state directory: a panic or a fatal signal (SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE) writes one line to it, and the next start copies that line into the `node.exit_inferred_unclean` journal record as a `cause` field, then removes the file. A stop no handler can see (SIGKILL, the kernel's out-of-memory kill, power loss) records the statement that no in-process cause was recorded. `ryeos node doctor` shows the newest recorded end of a run and its cause under `node_journal.last_stop`. Journal records written before this release have no `cause`; they read as "no cause recorded". An older daemon on the same node reads a journal with `cause` fields without trouble, since detail keys are open.
+
+## External content entry limit
+
+The `max_entries` limit of an external-content import counts every directory as
+well as every file in the tree, plus seven to ten entries the import adds. The
+declared figure therefore overstates the number of files. Nothing counted
+changes; only the wording in the profile comments, the node-policy field
+documentation and the activation guides does.
+
+## Typed refusals and one fixed internal line
+
+A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
+
+## A chain replay page stops after its item's scan bound
+
+`events/chain_replay` now reads at most `limits.max_scanned_events` of the chain's events for one page, kept or not, a bound its signed item must declare (core declares 4096); a service item that lacks a limit its handler reads, or declares one no handler reads, is refused when the node starts (`service_limit_missing`, `service_limit_unknown`). A page the bound stops answers `truncated: "scan_bound"` with `next_cursor` at the last event read, so a page may be empty and still carry a cursor; a page the replay byte budget stops answers `truncated: "byte_budget"`. A client pages on while `next_cursor` is set.
+
+Detector: none: an answer field and an item limit; no stored record changes
+Operator steps:
+- None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
+
+## A key at scope own registers its own schedules
+
+`scheduler/register` now names the schedule it acts on (`owner: {record_kind: schedule, request_field: schedule_id, when_record_absent: creates}`), so a capability at scope own admits registering a schedule id that does not exist yet, owned by the caller's identity, and updating the caller's own schedules; a schedule of another identity answers `not_found`, and a schedule that exists with no owner is still reached only at scope any. A service item may declare `when_record_absent: creates` only beside one required request field; any other form is refused when the node starts (`service_when_record_absent_not_allowed`). The register answer no longer carries `spec_path`, and the `schedule_id_reuse_refused` message no longer names the fire-history path.
+
+Detector: none: an item owner form and an answer field; no stored record changes
+Operator steps:
+- None: a key that registered at scope any keeps doing so.
+
+## Remote setup, pull and sync-job services are judged by their capability at scope any
+
+`remote/configure`, `remote/pin`, `remote/bind-project`, `remote/pull`, `sync/jobs/list` and `sync/jobs/inspect` no longer check for the configured or admitted operator key: their items declare no owner, so any key holding the service's capability at scope any is admitted, and a key holding it only at scope own is refused at the gate. A pull still goes out as the caller, under the caller's own delegation. `federation/heads/list` with a `chain_root_id` is judged at the chain's owner by its item's owner field: a key at scope own of that identity is admitted, and another identity's chain answers as one that does not exist.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let configure remotes.
+
+## Node machine, maintenance, doctor, logs and status are judged by their capability
+
+Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
 
 ## Cuts
 
@@ -752,6 +846,7 @@ The release-authority profile's seven release-build recipe grants move from
 a release-authority node keeps the old grants until its policy generation is rebuilt from the new profile.
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
 3. The same rebuild applies this release's other profile change, the item-listing disclosure swap (`service:items/list` replaces `service:ui/ryeos-ui/items/list`). A policy of your own that discloses the old name must name `service:items/list` instead.
@@ -893,6 +988,8 @@ Operator steps:
 - If the node refuses to start or `ryeos node doctor` names a policy section at the wrong schema, run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root). If the generation no longer loads at all, the reset asks for `--substrate-image-digest`: pass the digest the node recorded (the refusal and `ryeos node doctor` print it, labelled unverified), and only when that is the image you are running. A node still on rc.1's recorded image takes step 4 of "Upgrading an installed node from rc.1" instead, which moves the recorded identity.
 
 ### node-policy section external_content.rs
+
+The `external_content` section reads schema 4: it adds the required table `content_tier` with four fields, `max_entries`, `max_file_bytes`, `max_total_bytes` and `max_manifest_bytes`, the size bounds of the ordinary CAS-content tier, with no default in code. A node whose signed policy lacks the table is refused at load. The shipped profiles carry today's figures (10000, 33554432, 268435456 and 1048576). A figure may be zero, which admits nothing of that kind, and a figure above the large-content format's own bound is refused at load. The four limits that were fixed in code (10000 entries, 32 MiB a file, 256 MiB in all, 1 MiB of manifest) are node policy now, and the constants are gone. Where ordinary content first arrives (an import, a retained result, a launch's content, a workspace output captured as ordinary content), the figures apply: an import whose `limits.max_entries` is above `content_tier.max_entries` is refused naming that field, and a file or total above the tier's figure is refused naming `content_tier.max_file_bytes` or `content_tier.max_total_bytes`; before, such an import was silently cut to the old figures. `content_tier.max_file_bytes` is also the size at which a large-content capture stores a file as one blob instead of chunks. Content already stored is not judged again against a lowered figure: it still reads, and only the large-content format's own bounds apply on a read. A workspace-output capture root now carries a required `effective_blob_file_bytes` sealed at launch; a launch or capture record written by an earlier build is refused at load and the work is re-run.
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
 
@@ -1313,6 +1410,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1324,6 +1422,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1335,6 +1434,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1346,6 +1446,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1357,6 +1458,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1368,6 +1470,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1379,6 +1482,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1390,6 +1494,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1401,6 +1506,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1412,6 +1518,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1423,6 +1530,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1436,6 +1544,7 @@ The profile's `external_content.limits.max_depth` is 12, up from 11: the real lo
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1447,6 +1556,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1458,6 +1568,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1469,6 +1580,7 @@ The profile discloses `service:items/list`, the core item listing, in place of `
 
 Detector: D4b
 Operator steps:
+- A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
 
@@ -1526,3 +1638,9 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
+
+Detector: none: a new role item; no stored record changes
+Operator steps:
+- None: existing MCP keys keep their grants. To move a key to the role, authorize it again naming the role.

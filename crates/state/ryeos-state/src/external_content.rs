@@ -21,7 +21,7 @@ pub mod runtime_member;
 
 use crate::objects::{
     ExternalContentManifestEntryKind, ExternalContentManifestObject,
-    MAX_EXTERNAL_CONTENT_FILE_BYTES, MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+    MAX_LARGE_CONTENT_MANIFEST_BYTES,
 };
 
 /// Manifest plus every verified payload required to materialize it.
@@ -37,9 +37,12 @@ pub struct VerifiedExternalContentClosure {
     verified_blob_sizes: BTreeMap<String, u64>,
 }
 
-pub const MAX_CAPTURE_ENTRIES: usize = crate::objects::MAX_EXTERNAL_CONTENT_ENTRIES;
-pub const MAX_CAPTURE_BYTES: u64 = crate::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES;
-pub const MAX_CAPTURE_FILE_BYTES: u64 = crate::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES;
+/// What the format allows a capture to hold, not a node's policy: a capture
+/// that has a node policy in hand takes its figures from there and clamps
+/// them to these ceilings.
+pub const MAX_CAPTURE_ENTRIES: usize = crate::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES;
+pub const MAX_CAPTURE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_TOTAL_BYTES;
+pub const MAX_CAPTURE_FILE_BYTES: u64 = crate::objects::MAX_LARGE_CONTENT_FILE_BYTES;
 pub const MAX_CAPTURE_DEPTH: usize = 64;
 
 /// Meaning-blind filesystem shape selected by an authored external-content
@@ -186,10 +189,28 @@ pub struct LaunchCaptureBudget {
     remaining_entries: usize,
     remaining_observed_entries: usize,
     remaining_bytes: u64,
+    /// The policy field a file or aggregate refusal names, when the node's
+    /// policy (not the request) is the bound that applied.
+    file_bound_field: Option<&'static str>,
+    total_bound_field: Option<&'static str>,
 }
 
-impl Default for LaunchCaptureBudget {
-    fn default() -> Self {
+impl LaunchCaptureBudget {
+    /// Name the policy fields in a refusal that the node's tier caused: a
+    /// file over `file_field`, or an aggregate over `total_field`.
+    pub fn naming_bound_fields(
+        mut self,
+        file_field: Option<&'static str>,
+        total_field: Option<&'static str>,
+    ) -> Self {
+        self.file_bound_field = file_field;
+        self.total_bound_field = total_field;
+        self
+    }
+
+    /// A budget at the format's own ceilings, for a caller with no node
+    /// policy in reach. A caller that has the policy uses `bounded`.
+    pub fn at_format_ceilings() -> Self {
         Self {
             max_depth: MAX_CAPTURE_DEPTH,
             max_file_bytes: MAX_CAPTURE_FILE_BYTES,
@@ -198,6 +219,8 @@ impl Default for LaunchCaptureBudget {
             remaining_entries: MAX_CAPTURE_ENTRIES,
             remaining_observed_entries: MAX_CAPTURE_ENTRIES,
             remaining_bytes: MAX_CAPTURE_BYTES,
+            file_bound_field: None,
+            total_bound_field: None,
         }
     }
 }
@@ -231,6 +254,8 @@ impl LaunchCaptureBudget {
             remaining_entries: max_entries,
             remaining_observed_entries: max_entries,
             remaining_bytes: max_total_bytes,
+            file_bound_field: None,
+            total_bound_field: None,
         })
     }
 
@@ -247,8 +272,11 @@ impl LaunchCaptureBudget {
     fn ensure_file_bytes(&self, bytes: u64, path: &str) -> anyhow::Result<()> {
         if bytes > self.max_file_bytes {
             anyhow::bail!(
-                "external content file {path} is {bytes} bytes; the admitted bound is {}",
-                self.max_file_bytes
+                "external content file {path} is {bytes} bytes; the admitted bound is {}{}",
+                self.max_file_bytes,
+                self.file_bound_field
+                    .map(|field| format!(" ({field})"))
+                    .unwrap_or_default()
             );
         }
         Ok(())
@@ -280,12 +308,28 @@ impl LaunchCaptureBudget {
     pub fn charge_bytes(&mut self, bytes: u64) -> anyhow::Result<()> {
         self.remaining_bytes = self.remaining_bytes.checked_sub(bytes).ok_or_else(|| {
             anyhow::anyhow!(
-                "external content exceeds {} aggregate bytes",
-                self.max_total_bytes
+                "external content exceeds {} aggregate bytes{}",
+                self.max_total_bytes,
+                self.total_bound_field
+                    .map(|field| format!(" ({field})"))
+                    .unwrap_or_default()
             )
         })?;
         Ok(())
     }
+}
+
+/// Verify a stored blob against its address by streaming it, and return its
+/// size. Nothing of the blob is held in memory.
+pub fn verify_cas_blob_streaming(cas: &lillux::CasStore, hash: &str) -> anyhow::Result<u64> {
+    let (file, size) = cas
+        .open_blob(hash)?
+        .with_context(|| format!("CAS blob {hash} is missing"))?;
+    let (digest, _) = lillux::digest_open_regular_file_stable_exact(&file, size)?;
+    if digest != hash {
+        anyhow::bail!("CAS blob {hash} failed content verification");
+    }
+    Ok(size)
 }
 
 pub trait ExternalContentBlobSink {
@@ -364,6 +408,10 @@ pub struct LargeContentCaptureBounds {
     pub max_entries: usize,
     pub max_file_bytes: u64,
     pub max_total_bytes: u64,
+    /// A file at or under this size is captured as one CAS blob; a larger one
+    /// is captured as chunked large content. Sealed with the launch, never
+    /// read from a constant or from current policy at capture.
+    pub max_blob_file_bytes: u64,
 }
 
 impl LargeContentCaptureBounds {
@@ -383,6 +431,9 @@ impl LargeContentCaptureBounds {
             || self.max_file_bytes > self.max_total_bytes
         {
             anyhow::bail!("large-content capture byte bounds are incoherent");
+        }
+        if self.max_blob_file_bytes > crate::objects::MAX_LARGE_CONTENT_FILE_BYTES {
+            anyhow::bail!("large-content capture blob bound exceeds the manifest contract");
         }
         Ok(())
     }
@@ -506,7 +557,7 @@ pub fn capture_large_file(
         anyhow::bail!("large-content file {display_path} exceeds the admitted aggregate bound");
     }
     let mode = lillux::normalized_portable_regular_mode(&file.metadata()?)?;
-    let (entry, stored_size) = if identity.size <= MAX_EXTERNAL_CONTENT_FILE_BYTES {
+    let (entry, stored_size) = if identity.size <= policy.bounds.max_blob_file_bytes {
         let (blob_hash, stored_size) =
             sink.store_content_file(file, display_path, identity.size)?;
         if expected_sha256.is_some_and(|expected| expected != blob_hash) {
@@ -653,7 +704,7 @@ fn capture_large_directory(
                     anyhow::bail!("large-content capture exceeds its aggregate byte bound");
                 }
                 let mode = before.portable_mode()?;
-                let manifest_entry = if size <= MAX_EXTERNAL_CONTENT_FILE_BYTES {
+                let manifest_entry = if size <= policy.bounds.max_blob_file_bytes {
                     let (blob_hash, stored_size) =
                         sink.store_content_file(file.try_clone()?, &path, size)?;
                     if stored_size != size {
@@ -808,7 +859,7 @@ pub fn capture_tree_exact(
 pub fn observe_external_content_tree_exact(
     root: &lillux::PinnedDirectory,
 ) -> anyhow::Result<ExternalContentManifestObject> {
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     let mut sink = DigestOnlyExternalContentSink;
     capture_tree_exact(root, &mut budget, &mut sink)
 }
@@ -1089,34 +1140,33 @@ impl VerifiedExternalContentClosure {
         let value = crate::object_closure::load_exact_cas_object_with_cas(
             cas,
             manifest_hash,
-            MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64,
+            MAX_LARGE_CONTENT_MANIFEST_BYTES as u64,
         )
         .with_context(|| format!("load external content manifest {manifest_hash}"))?;
         let manifest = ExternalContentManifestObject::from_value(&value)?;
         let mut verified_blob_sizes = BTreeMap::new();
 
         for entry in &manifest.entries {
-            let (hash, max_bytes, expected_size) = match entry.kind {
+            let (hash, expected_size) = match entry.kind {
                 ExternalContentManifestEntryKind::File => (
                     entry
                         .blob_hash
                         .as_deref()
                         .expect("validated file entry has blob hash"),
-                    MAX_EXTERNAL_CONTENT_FILE_BYTES,
                     entry.size,
                 ),
                 ExternalContentManifestEntryKind::Symlink => continue,
                 ExternalContentManifestEntryKind::Dir => continue,
             };
-            let bytes = crate::object_closure::load_exact_cas_blob_with_cas(cas, hash, max_bytes)
-                .with_context(|| {
+            // Hash the blob through a stream: verification keeps nothing in
+            // memory, so a blob the owner's figure allows to be large costs no
+            // allocation.
+            let size = verify_cas_blob_streaming(cas, hash).with_context(|| {
                 format!(
                     "load external content blob {hash} for manifest entry {}",
                     entry.path
                 )
             })?;
-            let size = u64::try_from(bytes.len())
-                .map_err(|_| anyhow::anyhow!("external content blob size overflow"))?;
             if let Some(expected_size) = expected_size
                 && size != expected_size
             {
@@ -1226,6 +1276,7 @@ mod tests {
                 max_depth: 4,
                 max_file_bytes: 1_024,
                 max_total_bytes: 4_096,
+                max_blob_file_bytes: 32 * 1024 * 1024,
             },
         )
         .unwrap();
@@ -1299,6 +1350,40 @@ mod tests {
         assert!(byte_error.contains("5 aggregate bytes"));
     }
 
+    #[test]
+    fn a_blob_above_the_old_ordinary_size_verifies_by_streaming() {
+        // A raised `content_tier.max_file_bytes` stores blobs past the old
+        // 32 MiB on purpose; the closure verifies them without reading the
+        // blob into memory, and a corrupted copy is still refused.
+        let (_dir, cas) = temp_cas();
+        let bytes = vec![5u8; 33 * 1024 * 1024];
+        let blob = cas.store_blob(&bytes).unwrap();
+        let size = bytes.len() as u64;
+        let object = manifest(vec![file_entry("big.bin", &blob, size)], size);
+        let hash = cas
+            .store_object(&serde_json::to_value(&object).unwrap())
+            .unwrap();
+        let closure = VerifiedExternalContentClosure::load(&cas, &hash).unwrap();
+        assert_eq!(closure.verified_blob_sizes()[&blob], size);
+        assert_eq!(verify_cas_blob_streaming(&cas, &blob).unwrap(), size);
+        assert!(verify_cas_blob_streaming(&cas, &"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn a_refusal_the_nodes_tier_caused_names_the_policy_field() {
+        let mut budget = LaunchCaptureBudget::bounded(2, 1, 4, 5)
+            .unwrap()
+            .naming_bound_fields(
+                Some("content_tier.max_file_bytes"),
+                Some("content_tier.max_total_bytes"),
+            );
+        let file = budget.ensure_file_bytes(5, "five.bin").unwrap_err();
+        assert!(format!("{file:#}").contains("(content_tier.max_file_bytes)"));
+        budget.charge_bytes(5).unwrap();
+        let total = budget.charge_bytes(1).unwrap_err();
+        assert!(format!("{total:#}").contains("(content_tier.max_total_bytes)"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn verified_file_blob_shape_matches_descriptor_relative_capture() {
@@ -1309,7 +1394,7 @@ mod tests {
         std::fs::write(&path, b"exact-owner").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o500)).unwrap();
         let pinned = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
-        let mut budget = LaunchCaptureBudget::default();
+        let mut budget = LaunchCaptureBudget::at_format_ceilings();
         let mut sink = DigestOnlyExternalContentSink;
         let captured = capture_file_at(
             &pinned,
@@ -1349,7 +1434,7 @@ mod tests {
         })
         .unwrap();
         let policy = ExternalCapturePolicy::new("fixture".to_owned(), &ignore).unwrap();
-        let mut budget = LaunchCaptureBudget::default();
+        let mut budget = LaunchCaptureBudget::at_format_ceilings();
         let mut sink = DigestOnlyExternalContentSink;
         let observed = capture_tree(&pinned, &[], &policy, &mut budget, &mut sink).unwrap();
         let observed_hash = external_content_manifest_digest(&observed).unwrap();
@@ -1373,7 +1458,7 @@ mod tests {
         let policy = ExternalCapturePolicy::new("fixture".to_owned(), &ignore).unwrap();
         let observe = || {
             let pinned = lillux::PinnedDirectory::open(root.path()).unwrap().unwrap();
-            let mut budget = LaunchCaptureBudget::default();
+            let mut budget = LaunchCaptureBudget::at_format_ceilings();
             let mut sink = DigestOnlyExternalContentSink;
             let manifest = capture_tree(&pinned, &[], &policy, &mut budget, &mut sink).unwrap();
             external_content_manifest_digest(&manifest).unwrap()
@@ -1460,6 +1545,7 @@ mod tests {
             max_entries: 32,
             max_file_bytes: 1024,
             max_total_bytes: 4096,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         };
         for patterns in [
             vec!["private".to_owned()],
@@ -1496,6 +1582,7 @@ mod tests {
             max_entries: 32,
             max_file_bytes: 1024,
             max_total_bytes: 4096,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         };
         for path in [
             ".ryeos/node/vault",

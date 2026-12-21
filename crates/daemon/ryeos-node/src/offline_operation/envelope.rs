@@ -72,6 +72,9 @@ pub struct Envelope<'a> {
     /// inbox recorded it. The grant's `local_socket` conditions are judged
     /// against it; the signed request never says.
     pub arrived_local: bool,
+    /// The limits the node's init completion records; `None` refuses every
+    /// request typed.
+    pub limits: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
 }
 
 fn refuse<T>(reason: RefusalReason, detail: impl Into<String>) -> Result<T, Refusal> {
@@ -151,6 +154,9 @@ impl Envelope<'_> {
     /// module states.
     pub fn check(&self, request: &SignedRequest) -> Result<(), Refusal> {
         let body = &request.body;
+        let Some(limits) = self.limits else {
+            return Err(super::limits::unconfigured());
+        };
         if body.node_fingerprint != self.node.fingerprint() {
             return refuse(
                 RefusalReason::WrongNode,
@@ -208,7 +214,7 @@ impl Envelope<'_> {
             }
         }
         if self.enforce_clock {
-            self.check_time(body)?;
+            self.check_time(body, limits.max_request_lifetime_secs)?;
         }
         check_shape(spec, body)
     }
@@ -287,8 +293,8 @@ impl Envelope<'_> {
         Ok(grant)
     }
 
-    fn check_time(&self, body: &RequestBody) -> Result<(), Refusal> {
-        body.validate_lifetime()
+    fn check_time(&self, body: &RequestBody, max_lifetime_secs: u64) -> Result<(), Refusal> {
+        body.validate_lifetime(max_lifetime_secs)
             .map_err(|e| Refusal::new(RefusalReason::InvalidLifetime, format!("{e:#}")))?;
         let not_after = body
             .not_after()

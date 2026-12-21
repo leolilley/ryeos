@@ -188,6 +188,28 @@ fn record_deadline_cut(completion: &mut ExecutionCompletion, cut_at_deadline: bo
     completion.error = Some(error);
 }
 
+/// A tool stopped by a timeout while the daemon was still writing a project
+/// snapshot for it: the write is not cut by the stop, so say where its outcome
+/// will be readable. A tool that ended any other way is left as it is.
+fn record_snapshot_in_progress(completion: &mut ExecutionCompletion, snapshot_write_running: bool) {
+    let stopped = matches!(
+        completion.outcome_code.as_deref(),
+        Some("timeout") | Some(ryeos_app::run_deadline::TOOL_INTERRUPTED_OUTCOME)
+    );
+    if !snapshot_write_running || !stopped {
+        return;
+    }
+    let mut marker = serde_json::json!({});
+    ryeos_app::run_deadline::mark_snapshot_in_progress(&mut marker);
+    let mut error = match completion.error.take() {
+        Some(error) if error.is_object() => error,
+        Some(other) => serde_json::json!({ "message": other }),
+        None => serde_json::json!({}),
+    };
+    error["snapshot_in_progress"] = marker["snapshot_in_progress"].clone();
+    completion.error = Some(error);
+}
+
 /// Tracks execution state for explicit cleanup, with a conservative Drop net.
 ///
 /// Callers still invoke `cleanup()` (success/normal-error returns) or
@@ -1964,14 +1986,29 @@ fn post_execution_foldback(
                 unreachable!("advance-head branch is guarded by the publication variant")
             };
             // The sealed ref is the only head this fold-back may advance; it
-            // is never rebuilt. It must still be the acting principal's own.
+            // is never rebuilt. The acting key's live grant must still write
+            // that head's project: the one check at the head's owner, as the
+            // launch judged it.
             let sealed = ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(head_ref)
                 .context("sealed terminal publication ref")?;
-            if !ryeos_app::project_owner::speaks_for(state, acting_principal, sealed.owner()) {
-                anyhow::bail!(
-                    "sealed terminal publication ref {head_ref:?} is not the acting principal's own head"
-                );
-            }
+            ryeos_app::launch_authority::admit_launch(
+                state,
+                &ryeos_app::launch_authority::LaunchInputs {
+                    acting_principal: acting_principal.to_owned(),
+                    capabilities: vec![
+                        ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned(),
+                    ],
+                    owner: Ok(ryeos_runtime::grant_check::Owner::Known(
+                        sealed.owner().clone(),
+                    )),
+                    request_facts: None,
+                },
+            )
+            .map_err(|refusal| {
+                anyhow::anyhow!(
+                    "sealed terminal publication ref {head_ref:?}: the acting key may not write its head: {refusal}"
+                )
+            })?;
             Some((head_ref, expected_hash))
         } else {
             None
@@ -7433,6 +7470,12 @@ pub async fn run_and_wait(
             }
             wait_settlement.retire_scope_after_settlement();
             record_deadline_cut(&mut c, tool_deadline_cut);
+            record_snapshot_in_progress(
+                &mut c,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &running.thread_id,
+                ),
+            );
             c
         }
         Err(join_err) => {
@@ -9032,6 +9075,12 @@ async fn dispatch_detached_bg_task(
                 ryeos_app::execution_resources::apply_job_memory_outcome(&mut completion, outcome);
             }
             record_deadline_cut(&mut completion, bg_deadline_cut);
+            record_snapshot_in_progress(
+                &mut completion,
+                ryeos_app::runtime_project_snapshot_service::snapshot_write_in_flight(
+                    &bg_thread_id,
+                ),
+            );
             // The whole process tree settled above (settle_after_reap).
             let candidate_integration_completion = match settle_candidate_integration_completion(
                 &bg_state,
@@ -10401,12 +10450,11 @@ pub fn readmit_resumed_live_project(
 }
 
 /// Admit `project_root` as a live project for the key `requested_by` acts
-/// with, through the same admission a launch of that path goes through. The
-/// key is judged by key alone: the configured operator key or an active
-/// operator signer names any directory the node allows; any other key,
-/// including another key of the operator's principal, needs a checkout registered
-/// to an owner it speaks for. A key that has been revoked or retired and a
-/// checkout that has been unregistered all refuse.
+/// with, through the same admission a launch of that path goes through. A
+/// key whose stored grant holds live project reads at scope any, by the one
+/// check, names any directory the node allows; any other key needs a
+/// checkout registered to its own identity. A key that has been revoked or
+/// retired and a checkout that has been unregistered all refuse.
 pub fn readmit_live_project(
     state: &AppState,
     requested_by: &ryeos_engine::contracts::EffectivePrincipal,
@@ -10421,12 +10469,19 @@ fn admit_resumed_live_directory(
     project_root: &Path,
 ) -> Result<ryeos_app::live_project_path::AdmittedLiveProject, ResumeProjectNotAdmitted> {
     let key = ryeos_app::operator_authority::requesting_key(requested_by);
-    let operator = ryeos_app::operator_authority::is_operator_key(
-        &state.config.app_root,
-        &state.engine.trust_store,
-        key,
-    );
-    ryeos_app::live_project_path::admit_live_project_path(state, key, operator, project_root)
+    let every_owner = ryeos_app::launch_authority::admit_launch(
+        state,
+        &ryeos_app::launch_authority::LaunchInputs {
+            acting_principal: key.to_owned(),
+            capabilities: vec![
+                ryeos_app::execution_policy::LIVE_PROJECT_READ_CAPABILITY.to_owned(),
+            ],
+            owner: Ok(ryeos_runtime::grant_check::Owner::NoneDeclared),
+            request_facts: None,
+        },
+    )
+    .is_ok();
+    ryeos_app::live_project_path::admit_live_project_path(state, key, every_owner, project_root)
         .map_err(|refusal| ResumeProjectNotAdmitted(refusal.to_string()))
 }
 
@@ -12081,6 +12136,7 @@ mod tests {
                 storage: ryeos_state::external_content::products::ProductStorage::LargeContent,
                 declared_bounds: bounds.clone(),
                 effective_bounds: bounds,
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             }],
             products: Vec::new(),
             partition_identity: String::new(),
@@ -12221,6 +12277,36 @@ mod tests {
                 .as_str()
                 .is_some_and(|message| message.contains("side effects may have partially happened"))
         );
+    }
+
+    #[test]
+    fn a_tool_stopped_while_its_snapshot_write_runs_says_where_the_outcome_will_be() {
+        let mut stopped = timed_out_completion();
+        record_snapshot_in_progress(&mut stopped, true);
+        let error = stopped.error.expect("error");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        assert_eq!(error["stderr"], "partial");
+        // An error that is not an object is kept under `message`, not dropped.
+        let mut text = timed_out_completion();
+        text.error = Some(serde_json::json!("plain text"));
+        record_snapshot_in_progress(&mut text, true);
+        let error = text.error.expect("error");
+        assert_eq!(error["message"], "plain text");
+        assert_eq!(
+            error["snapshot_in_progress"]["code"],
+            "snapshot_in_progress"
+        );
+        // No write running, or a tool that ended on its own, is left alone.
+        let mut idle = timed_out_completion();
+        record_snapshot_in_progress(&mut idle, false);
+        assert!(idle.error.unwrap().get("snapshot_in_progress").is_none());
+        let mut exited = timed_out_completion();
+        exited.outcome_code = Some("exit:0".to_owned());
+        record_snapshot_in_progress(&mut exited, true);
+        assert!(exited.error.unwrap().get("snapshot_in_progress").is_none());
     }
 
     #[test]

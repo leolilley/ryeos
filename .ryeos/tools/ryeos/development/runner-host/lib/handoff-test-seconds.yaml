@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T16:24:22Z:bf049a10d25bfb03186695e4caa2188400692cfa060d8ca69e17389e0979dd00:ed25519.AICgS7Uacl+5r0n1zkh37knLaKvN1QDb3gY1IEwbLiX/KGY0vIYcFY0KSNVyq6ax0wCUHj7Q5rgDHmK9mKH4BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-19T12:32:06Z:8d5cb4e1512176df035a987a02eb77016a748e9ef3ab9684a45c7cf617aa1cf7:ed25519.N6lGtMtUaYAVfKaD5u9CD1ogGFQ6biCATUI+KIxcDGhgXWXHaKUFgWlU83teJyl67lyuHRBHA6M3MQqKcPx/Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Measured seconds of each handoff_crash_recovery_e2e test other than the
 # acceptance matrix test, each run alone under real process scopes, read by
 # handoff-matrix-shards.py tests-plan to split them across two shards: ci.yml
@@ -22,3 +22,4 @@ seconds:
   startup_reconcile_leaves_real_source_placement_to_handoff_recovery: 23.7
   portable_worker_fixture_launches_and_binds_a_real_hosted_session: 20.6
   portable_worker_source_compiles_current_structured_session_profile: 0.1
+  a_staged_candidate_is_published_once_after_a_crash: 60.0

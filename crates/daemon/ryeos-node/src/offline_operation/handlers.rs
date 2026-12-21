@@ -408,10 +408,9 @@ impl AuthorizeClientArguments {
             !self.scopes.iter().any(|scope| scope.contains('*')),
             "a delegated grant names exact scopes; wildcards are refused"
         );
-        // Offline-operation scopes, and the scope that stops the node, are
-        // granted only by the node's local operator: a delegated grant cannot
-        // widen who may sign or stop.
-        ryeos_node_runtime::identity::reject_offline_grant_scopes(&self.scopes)?;
+        // Offline-operation scopes are granted only by the node's local
+        // operator: a delegated grant cannot widen who may sign.
+        ryeos_node_runtime::identity::reject_offline_scopes(&self.scopes)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
             .context("origin site id is not canonical")?;
         Ok(())
@@ -1528,6 +1527,24 @@ pub(super) fn allow_restart(ctx: &HandlerContext<'_>) -> Result<Value> {
     Ok(json!({ "cleared": cleared }))
 }
 
+// ── Limits ───────────────────────────────────────────────────────────────
+
+/// Reseal the init completion with the limits the request names. Every other
+/// reseal carries the previous limits forward; this is the one change path.
+pub(super) fn set_limits(ctx: &HandlerContext<'_>) -> Result<Value> {
+    let limits: ryeos_node_runtime::offline_limits::OfflineLimits = ctx.arguments()?;
+    limits.validate()?;
+    crate::init::seal_current_init_completion_with_limits(
+        ctx.app_root,
+        None,
+        ctx.sealing_signer(),
+        None,
+        Some(limits),
+    )
+    .context("reseal the init completion with the new offline limits")?;
+    Ok(json!({ "offline_limits": limits }))
+}
+
 // ── Resets ───────────────────────────────────────────────────────────────
 
 pub(crate) fn reset_execution_history(ctx: &HandlerContext<'_>) -> Result<Value> {
@@ -1752,11 +1769,27 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
             &ctx.request.signer_fingerprint,
         ),
     };
-    let content = ryeos_node_runtime::identity::GrantContent::direct_any(
+    // The signer passes on only what it holds now with leave to pass it on,
+    // and the grant carries the conditions of the entries that give it.
+    let mut content = ryeos_node_runtime::identity::GrantContent::direct_any(
         ryeos_node_runtime::identity::identity_of_key(&trust, &fingerprint)?,
         arguments.label.as_str(),
         &arguments.scopes,
     );
+    content.conditions = ryeos_node_runtime::offline_admission::offline_pass_on_conditions(
+        ctx.app_root,
+        &super::envelope::authorized_keys_dir(ctx.app_root),
+        ctx.node,
+        issued_at,
+        &ctx.request.signer_fingerprint,
+        &arguments.scopes,
+    )
+    .map_err(|refusal| match refusal {
+        ryeos_node_runtime::offline_admission::OfflineRefusal::Refused { code, detail } => {
+            anyhow::anyhow!("{code}: {detail}")
+        }
+        other => anyhow::anyhow!("{other:?}"),
+    })?;
     let subject = match arguments.class {
         GrantClass::RemoteNode => ryeos_node_runtime::identity::AuthorizedKeySubject::RemoteNode {
             origin_site_id: &arguments.origin_site_id,
@@ -2932,6 +2965,11 @@ limits:
   max_total_bytes: 2147483648
   store_budget_bytes: 4294967296
   minimum_free_bytes: 2147483648
+content_tier:
+  max_entries: 10000
+  max_file_bytes: 33554432
+  max_total_bytes: 268435456
+  max_manifest_bytes: 1048576
 managed_activation:
   enabled: false
 "#,

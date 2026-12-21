@@ -3339,7 +3339,7 @@ fn live_tool_failure_retry_requires_idempotent() {
     )
     .unwrap_err();
     assert!(
-        format!("{err:#}").contains("declare retry.idempotent: true if it is safe"),
+        format!("{err:#}").contains("declare retry.idempotent: true if a retry is idempotent"),
         "{err:#}"
     );
 }

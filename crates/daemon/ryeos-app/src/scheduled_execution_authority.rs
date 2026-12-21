@@ -159,6 +159,38 @@ pub fn check_live_grant(
     parts: &ScheduleAuthorityParts,
     execution: &ScheduleExecution,
 ) -> anyhow::Result<()> {
+    judge_live_grant(
+        parts,
+        execution,
+        ryeos_runtime::grant_check::Owner::Known(execution.owner.clone()),
+    )
+}
+
+/// Whether an authenticated schedule's registrant key, by the one check on
+/// its live grant, holds every capability the schedule carries at scope any:
+/// a fire of it reaches what every owner holds, and what no identity owns. A
+/// node-owned schedule's fire reaches only what the node's own key does.
+pub fn live_grant_reaches_every_owner(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+) -> bool {
+    matches!(
+        execution.authority,
+        ScheduleExecutionAuthority::Authenticated { .. }
+    ) && judge_live_grant(
+        parts,
+        execution,
+        ryeos_runtime::grant_check::Owner::NoneDeclared,
+    )
+    .is_ok()
+}
+
+/// [`check_live_grant`] at `owner`.
+fn judge_live_grant(
+    parts: &ScheduleAuthorityParts,
+    execution: &ScheduleExecution,
+    owner: ryeos_runtime::grant_check::Owner,
+) -> anyhow::Result<()> {
     let reader = crate::launch_authority::GrantReader {
         authorized_keys_dir: &parts.authorized_keys_dir,
         node: &parts.identity,
@@ -171,9 +203,7 @@ pub fn check_live_grant(
         &crate::launch_authority::LaunchInputs {
             acting_principal: execution.principal_id().to_owned(),
             capabilities: crate::launch_authority::delegated_capabilities(&execution.capabilities),
-            owner: Ok(ryeos_runtime::grant_check::Owner::Known(
-                execution.owner.clone(),
-            )),
+            owner: Ok(owner),
             request_facts: None,
         },
     )

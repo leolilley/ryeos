@@ -3377,7 +3377,7 @@ impl IsolationRuntime {
                                 )?;
                                 if canonical_command != canonical_admitted {
                                     return Err(refused(format!(
-                                        "command {} no longer matches its admitted verified identity {}",
+                                        "command {} no longer matches its admitted identity {}",
                                         lexical_command.display(),
                                         admitted.source_path.display()
                                     )));
@@ -4263,7 +4263,7 @@ impl IsolationRuntime {
                 verified_command_authority.map(IsolationCommandAuthorityRef::identity)
             {
                 return Err(refused(format!(
-                    "command {} no longer matches its admitted verified identity {}",
+                    "command {} no longer matches its admitted identity {}",
                     lexical_command.display(),
                     admitted.source_path.display()
                 )));

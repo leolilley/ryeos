@@ -1,24 +1,37 @@
 //! The core thread, event and command services, judged by capability through the real
 //! `/execute` route. Two identities each hold the services' capabilities at
-//! scope own and have a thread each; a third key holds them at scope any,
-//! and a fourth holds a grant with no capability. The named-owners filter is
-//! proved by the handlers' own tests.
+//! scope own and have a thread each; a third key holds them at scope any, a
+//! fourth at scope named owners of the first identity (and not of its own),
+//! and a fifth holds a grant with no capability.
 //!
 //! - A caller with no capability is refused by the service gate with its
 //!   typed refusal before any handler runs, for every thread service.
 //! - A scope-own holder reads its own thread and gets, for the other
 //!   identity's thread, exactly the answer a thread that does not exist gets.
 //! - A scope-any holder reads both identities' threads.
+//! - A named-owners holder reads the named identity's thread and chain, gets
+//!   the other identity's as a thread that does not exist, and lists the
+//!   named identity's threads only.
 //! - A scope-own holder lists its own threads only; a scope-any holder lists
 //!   both.
+//! - The thread event stream route opens for the owner, for scope any and
+//!   for a named-owners holder of the owner; it answers another identity as
+//!   a thread that does not exist, and refuses a caller with no capability.
 //! - The node-wide failure reason is read at scope any only.
 //! - A scope-own holder cannot cancel, tag or command the other identity's
 //!   thread; a scope-any holder is admitted to cancel it.
 
 use std::collections::BTreeSet;
 
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
 use lillux::crypto::Ed25519SigningKey;
 use ryeos_api::api_state::ApiState;
+use ryeos_api::route_error::RouteDispatchError;
+use ryeos_api::routes::invocation::{
+    CompiledRouteInvocation, RouteInvocationContext, RouteInvocationResult,
+};
+use ryeos_api::routes::invokers::ryeos_signed_invocation::CompiledRyeosSignedVerifier;
+use ryeos_api::routes::invokers::subscription_stream_invocation::CompiledSubscriptionStreamInvocation;
 use ryeos_node_runtime::identity::{GrantExpiry, GrantScope};
 use serde_json::{Value, json};
 
@@ -35,7 +48,7 @@ const NO_THREAD: &str = "T-00000000-0000-4000-8000-0000000000cf";
 
 /// Reads named by one thread field, with that field. Each is judged at the
 /// owner of the thread the field names.
-const BY_THREAD: [(&str, &str); 11] = [
+const BY_THREAD: [(&str, &str); 12] = [
     ("events/chain_replay", "chain_root_id"),
     ("events/replay", "thread_id"),
     ("threads/attestation", "thread_id"),
@@ -47,6 +60,7 @@ const BY_THREAD: [(&str, &str); 11] = [
     ("threads/run_chains", "thread_id"),
     ("threads/tail", "thread_id"),
     ("threads/timeline", "chain_root_id"),
+    ("trace/inspect", "thread_id"),
 ];
 
 /// Every service of the family: the reads above, the listings, the
@@ -92,8 +106,21 @@ fn every_cap() -> Vec<String> {
         .iter()
         .map(|(service, _)| *service)
         .chain(ALSO)
+        .chain([OBJECTS_HAS])
         .map(cap)
         .collect()
+}
+
+/// The root-scoped object read the thread-result root is judged on.
+const OBJECTS_HAS: &str = "objects/has";
+
+/// An objects/has request under `thread`'s result, asking for one hash.
+fn has_under(thread: &str) -> Value {
+    json!({
+        "root": {"kind": "thread_result", "thread_id": thread},
+        "object_hashes": ["ab".repeat(32)],
+        "blob_hashes": [],
+    })
 }
 
 struct Family {
@@ -101,6 +128,7 @@ struct Family {
     own_a: Ed25519SigningKey,
     own_b: Ed25519SigningKey,
     any: Ed25519SigningKey,
+    named_a: Ed25519SigningKey,
     none: Ed25519SigningKey,
     _owner: ryeos_app::test_support::TestStateStore,
     _tmp: tempfile::TempDir,
@@ -114,10 +142,24 @@ fn plant() -> Family {
         state,
         ..
     } = planted_node();
-    let (own_a, own_b, any, none) = (key(0xc1), key(0xc2), key(0xc3), key(0xc5));
+    let (own_a, own_b, any, named_a, none) =
+        (key(0xc1), key(0xc2), key(0xc3), key(0xc4), key(0xc5));
     scoped_grant_until(&state, &own_a, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &own_b, &caps, GrantScope::Own, UNTIL);
     scoped_grant_until(&state, &any, &caps, GrantScope::Any, UNTIL);
+    let identity_a = state
+        .engine
+        .trust_store
+        .owner_for(&fingerprint(&own_a))
+        .expect("A's identity")
+        .principal;
+    scoped_grant_until(
+        &state,
+        &named_a,
+        &caps,
+        GrantScope::NamedOwners(vec![identity_a]),
+        UNTIL,
+    );
     local_grant(&state, &none, &[], UNTIL);
     plant_thread(&state, THREAD_OF_A, &fingerprint(&own_a));
     plant_thread(&state, THREAD_OF_B, &fingerprint(&own_b));
@@ -126,6 +168,7 @@ fn plant() -> Family {
         own_a,
         own_b,
         any,
+        named_a,
         none,
         _owner,
         _tmp,
@@ -205,6 +248,68 @@ async fn listed(family: &Family, signer: &Ed25519SigningKey) -> BTreeSet<String>
     threads
 }
 
+/// The thread event stream route's answer to `signer` for `thread`:
+/// `stream` when it opens, else its refusal. The key is admitted by the
+/// node's signed-request verifier, as a request to the route is.
+async fn tail(family: &Family, signer: &Ed25519SigningKey, thread: &str) -> String {
+    let state = (*family.api.app).clone();
+    let body = b"{}".to_vec();
+    let mut headers = HeaderMap::new();
+    for (name, value) in ryeos_api::test_support::signed_request_headers(
+        signer,
+        &state.identity.principal_id(),
+        "POST",
+        "/execute",
+        &body,
+    ) {
+        headers.insert(
+            HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            HeaderValue::from_str(&value).unwrap(),
+        );
+    }
+    let context = |headers, body_raw, principal, input| RouteInvocationContext {
+        route_id: "family-tail".into(),
+        method: Method::POST,
+        uri: Uri::from_static("/execute"),
+        captures: Default::default(),
+        headers,
+        body_raw,
+        input,
+        principal,
+        workspace_lifeline: None,
+        launch_timings: None,
+        state: state.clone(),
+        publication: None,
+        webhook_dedupe: std::sync::Arc::new(
+            ryeos_api::routes::webhook_dedupe::WebhookDedupeStore::new(),
+        ),
+        arrival: Default::default(),
+    };
+    let Ok(RouteInvocationResult::Principal(principal)) = CompiledRyeosSignedVerifier
+        .invoke(context(headers, body, None, Value::Null))
+        .await
+    else {
+        panic!("the signed key is admitted");
+    };
+    let stream = CompiledSubscriptionStreamInvocation {
+        keep_alive_secs: 15,
+    }
+    .invoke(context(
+        HeaderMap::new(),
+        Vec::new(),
+        Some(principal),
+        json!({ "thread_id": thread }),
+    ))
+    .await;
+    match stream {
+        Ok(RouteInvocationResult::Stream(_)) => "stream".to_owned(),
+        Ok(_) => "not_a_stream".to_owned(),
+        Err(RouteDispatchError::NotFound) => "not_found".to_owned(),
+        Err(RouteDispatchError::Forbidden(_)) => "forbidden".to_owned(),
+        Err(other) => format!("other:{other:?}"),
+    }
+}
+
 async fn check_the_family() {
     let family = plant();
 
@@ -260,15 +365,51 @@ async fn check_the_family() {
                 "{service}: a scope-any holder reads {thread}",
             );
         }
+        assert_eq!(
+            cell(
+                &family,
+                &family.named_a,
+                service,
+                naming(field, THREAD_OF_A)
+            )
+            .await,
+            admitted(service),
+            "{service}: a named-owners holder reads the named identity's thread",
+        );
+        assert_eq!(
+            cell(
+                &family,
+                &family.named_a,
+                service,
+                naming(field, THREAD_OF_B)
+            )
+            .await,
+            "stopped:not_found",
+            "{service}: a named-owners holder gets not found for an identity it does not name",
+        );
     }
 
     let only = |thread: &str| BTreeSet::from([thread.to_owned()]);
     assert_eq!(listed(&family, &family.own_a).await, only(THREAD_OF_A));
     assert_eq!(listed(&family, &family.own_b).await, only(THREAD_OF_B));
+    assert_eq!(listed(&family, &family.named_a).await, only(THREAD_OF_A));
     assert_eq!(
         listed(&family, &family.any).await,
         BTreeSet::from([THREAD_OF_A.to_owned(), THREAD_OF_B.to_owned()]),
     );
+
+    // The thread event stream route judges the tail capability at the
+    // thread's owner.
+    assert_eq!(tail(&family, &family.own_a, THREAD_OF_A).await, "stream");
+    assert_eq!(tail(&family, &family.own_a, THREAD_OF_B).await, "not_found");
+    assert_eq!(tail(&family, &family.own_a, NO_THREAD).await, "not_found");
+    assert_eq!(tail(&family, &family.any, THREAD_OF_B).await, "stream");
+    assert_eq!(tail(&family, &family.named_a, THREAD_OF_A).await, "stream");
+    assert_eq!(
+        tail(&family, &family.named_a, THREAD_OF_B).await,
+        "not_found"
+    );
+    assert_eq!(tail(&family, &family.none, THREAD_OF_A).await, "forbidden");
 
     // The failure reason is node-wide: the item declares no owner, so only a
     // scope-any holder reads it.
@@ -350,6 +491,62 @@ fn thread_services_answer_by_capability_and_scope() {
                 .build()
                 .unwrap()
                 .block_on(check_the_family())
+        })
+        .unwrap()
+        .join();
+    if let Err(panic) = checked {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+/// objects/has under a thread result is judged at the thread's owner: A's
+/// own key and a scope-any key are answered, B's scope-own key gets
+/// object_not_in_scope with a non-empty hash list, and that answer is the
+/// one a thread that does not exist gets.
+async fn check_objects_has() {
+    let family = plant();
+    assert_eq!(
+        cell(&family, &family.own_a, OBJECTS_HAS, has_under(THREAD_OF_A)).await,
+        "admit"
+    );
+    assert_eq!(
+        cell(&family, &family.any, OBJECTS_HAS, has_under(THREAD_OF_A)).await,
+        "admit"
+    );
+    assert_eq!(
+        cell(
+            &family,
+            &family.named_a,
+            OBJECTS_HAS,
+            has_under(THREAD_OF_A)
+        )
+        .await,
+        "admit"
+    );
+    let refused = cell(&family, &family.own_b, OBJECTS_HAS, has_under(THREAD_OF_A)).await;
+    assert!(
+        refused.ends_with(":object_not_in_scope"),
+        "B's scope-own key under A's thread result: {refused}"
+    );
+    assert_eq!(
+        refused,
+        cell(&family, &family.own_b, OBJECTS_HAS, has_under(NO_THREAD)).await,
+        "another identity's thread answers as one that does not exist"
+    );
+}
+
+#[test]
+fn objects_has_under_a_thread_result_is_judged_at_its_owner() {
+    ryeos_engine::skip_without_live_bundles!();
+    let checked = std::thread::Builder::new()
+        .stack_size(STACK_BYTES)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .thread_stack_size(STACK_BYTES)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_objects_has())
         })
         .unwrap()
         .join();

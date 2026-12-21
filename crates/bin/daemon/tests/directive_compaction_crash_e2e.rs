@@ -126,6 +126,22 @@ async fn wait_chain_settled(
         let chain = chain_threads(rig, root).await;
         let terminal =
             !chain.is_empty() && chain.iter().all(|(_, s)| TERMINAL.contains(&s.as_str()));
+        // A fast host can finish the chain before the daemon's own service
+        // window ends; the boundary is then crossed by killing it once
+        // mid-chain, so the test never depends on the host's speed.
+        if respawns == 0 && !terminal && chain.len() >= 3 {
+            rig.h
+                .kill_daemon()
+                .await
+                .expect("kill the daemon mid-chain");
+            rig.h
+                .respawn_with(|_| {})
+                .await
+                .expect("respawn the daemon after the mid-chain kill");
+            respawns += 1;
+            stable = 0;
+            continue;
+        }
         if terminal && chain.len() == last_count {
             stable += 1;
         } else {
