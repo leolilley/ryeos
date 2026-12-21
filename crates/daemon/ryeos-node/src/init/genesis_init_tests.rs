@@ -263,6 +263,7 @@ fn a_profile_naming_a_role_no_installed_bundle_provides_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let trust = TrustStore::load_node_registry(&state).unwrap();
     let node = node_key(&state);
     let operator = lillux::crypto::load_signing_key(
@@ -366,6 +367,12 @@ fn cut_authority_log(state: &Path, keep: usize) {
     fs::remove_file(dir.join("head.json")).unwrap();
 }
 
+/// Take back a node's first-run completion, as a first run that crashed
+/// before completing leaves it: genesis is admitted only then.
+fn as_if_first_run_crashed(state: &Path) {
+    fs::remove_file(state.join(".ryeos/config/onboarding/init-completion.json")).unwrap();
+}
+
 fn rewrite_genesis_log(state: &Path) -> Result<()> {
     let node = node_key(state);
     let genesis = genesis::read_node_genesis(state, &node.public_key())
@@ -390,6 +397,7 @@ fn a_resumed_genesis_appends_the_grants_its_log_lacks_and_refuses_a_foreign_log(
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let node = node_key(&state);
     let read = || {
         ryeos_node_runtime::authority_log::AuthorityLog::open_read(&state, &node.public_key())
@@ -456,6 +464,7 @@ fn a_first_run_resumed_as_init_runs_keeps_every_logged_digest_true() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
     run_init(&make_opts(&state)).expect("init");
+    as_if_first_run_crashed(&state);
     let node = node_key(&state);
     let genesis = genesis::read_node_genesis(&state, &node.public_key())
         .unwrap()
