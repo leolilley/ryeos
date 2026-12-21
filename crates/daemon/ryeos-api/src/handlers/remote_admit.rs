@@ -47,12 +47,14 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         base64::engine::general_purpose::STANDARD
             .encode(state.identity.verifying_key().raw_bytes())
     );
+    let custody = node_key_custody(&state);
     let resp = client
         .admission_claim(
             &req.token,
             &local_public_key,
             req.label.as_deref(),
             &req.scopes,
+            custody,
         )
         .await?;
 
@@ -63,6 +65,40 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
         "local_site_id": state.threads.site_id(),
         "claim": resp,
     }))
+}
+
+/// Where this node's own key is held, as the node finds it by the same reader
+/// a custody condition uses: the key it loaded, on its own volume. `None` when
+/// the node cannot tell, so the claim states nothing and the remote refuses a
+/// token whose conditions ask for custody.
+///
+/// A key file on the node's own volume is stated to the remote as `file`: to
+/// the remote it is a key file on the claiming device, and a stated
+/// `node_volume_file` names the remote's own volume, which it accepts only
+/// when it found the file itself.
+pub fn node_key_custody(state: &AppState) -> Option<ryeos_node_runtime::condition::KeyCustody> {
+    let node = state.identity.fingerprint();
+    ryeos_node_runtime::condition::key_custody(
+        &state.config.app_root,
+        node,
+        &state.engine.trust_store,
+        node,
+        None,
+    )
+    .map(|(custody, _)| custody)
+    .and_then(stated_to_remote)
+}
+
+/// The custody a node states to a remote for a key it found as `found`.
+pub fn stated_to_remote(
+    found: ryeos_node_runtime::condition::KeyCustody,
+) -> Option<ryeos_node_runtime::condition::KeyCustody> {
+    use ryeos_node_runtime::condition::KeyCustody;
+    match found {
+        KeyCustody::NodeVolumeFile => Some(KeyCustody::File),
+        KeyCustody::Unknown => None,
+        other => Some(other),
+    }
 }
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {

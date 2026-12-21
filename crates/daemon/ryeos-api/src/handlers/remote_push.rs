@@ -25,8 +25,13 @@ pub const NODE_SIGNATURE_NOT_GRANTED: &str = "node_signature_not_granted";
 /// Whether the calling key is the node's own key. This is the one key
 /// comparison behind every node signature: the request's key, in either of
 /// its spellings (`fp:<hex>` or the bare fingerprint), against the node
-/// key's fingerprint.
+/// key's fingerprint. A request another node forwarded under a delegation
+/// from the node's key is not the node's key calling: what that delegation
+/// lent is judged like any other caller's grant.
 fn caller_is_node_key(state: &AppState, context: &crate::handler_context::HandlerContext) -> bool {
+    if context.delegated_via.is_some() {
+        return false;
+    }
     let key = context
         .fingerprint
         .strip_prefix("fp:")
