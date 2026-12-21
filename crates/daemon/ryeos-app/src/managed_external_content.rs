@@ -289,7 +289,6 @@ impl ManagedExternalContentActivation {
             match &component.shape {
                 ManagedActivationComponentShape::Mapped { members } => {
                     validate_mapped_component(
-                        component,
                         members,
                         &source_members,
                         &mut consumed_imports,
@@ -475,7 +474,6 @@ impl ManagedExternalContentActivation {
 }
 
 fn validate_mapped_component<'a>(
-    component: &'a ManagedActivationComponent,
     members: &'a [ManagedActivationComponentMember],
     source_members: &BTreeMap<(&'a str, &'a str), &'a ManagedActivationMember>,
     consumed_imports: &mut BTreeSet<(&'a str, &'a str)>,
