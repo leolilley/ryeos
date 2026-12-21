@@ -1,16 +1,13 @@
-//! The authority log is written by its named writers alone. Appending and
+//! The authority log is written by the act applier alone. Appending and
 //! trimming need a log opened to write (`AuthorityLog::open`, which takes the
-//! node key and the state lock); a reader opens it with `open_read`. This
-//! guard lists every product file that opens it to write.
+//! node key and the state lock); a reader opens it with `open_read`. The
+//! node's genesis and maintenance's retention trim write through the
+//! applier. This guard lists every product file that opens it to write.
 
 use std::path::{Path, PathBuf};
 
-/// The writers: the node's genesis, and maintenance's retention trim. The act
-/// applier joins this list.
-const WRITERS: &[&str] = &[
-    "crates/daemon/ryeos-api/src/authority_log_trim.rs",
-    "crates/daemon/ryeos-node/src/init/genesis.rs",
-];
+/// The one writer: the act applier.
+const WRITERS: &[&str] = &["crates/engine/ryeos-node-runtime/src/act_applier/mod.rs"];
 
 const OPEN_TO_WRITE: &str = "AuthorityLog::open(";
 

@@ -737,6 +737,7 @@ mod tests {
             parent_hashes: parents.iter().map(|parent| (*parent).to_string()).collect(),
             created_at: created_at.to_string(),
             source: source.to_string(),
+            restored_from: None,
         };
         write_object(cas_root, &snapshot.to_value())
     }
@@ -749,6 +750,7 @@ mod tests {
             parent_hashes: parents.iter().map(|parent| (*parent).to_string()).collect(),
             created_at: created_at.to_string(),
             source: source.to_string(),
+            restored_from: None,
         };
         SnapshotInfo {
             hash: hash.to_string(),
@@ -776,6 +778,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-07-14T00:00:00Z".to_string(),
             source: "manual_push".to_string(),
+            restored_from: None,
         };
         let value = snapshot.to_value();
         let canonical = lillux::canonical_json(&value).unwrap();
@@ -811,6 +814,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-07-14T00:00:00Z".to_string(),
             source: "manual_push".to_string(),
+            restored_from: None,
         }
         .to_value();
         value["created_at"] = serde_json::json!("2026-07-14T00:00:00+00:00");
@@ -840,6 +844,7 @@ mod tests {
             parent_hashes: parents.iter().map(|parent| (*parent).to_string()).collect(),
             created_at: created_at.to_string(),
             source: "fold_back".to_string(),
+            restored_from: None,
         }
         .to_value();
         value["schema"] = serde_json::json!(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);

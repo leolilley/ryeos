@@ -457,10 +457,10 @@ fn a_head_past_the_stored_log_is_a_broken_chain() {
     assert!(chain_broken(error));
 }
 
-/// The head signs the envelope window of the retention a writer passes, and
-/// a writer takes that retention from the node's authority_log section.
+/// An append carries the window the head already states, whatever
+/// retention it is given: only a trim signs a new window.
 #[test]
-fn the_head_signs_the_window_of_the_policys_retention() {
+fn an_append_keeps_the_window_the_head_states() {
     let node = node();
     let mut log = node.plant(&[10]);
     assert_eq!(log.head().unwrap().body.envelope_window_secs, WINDOW);
@@ -484,5 +484,5 @@ fn the_head_signs_the_window_of_the_policys_retention() {
         act(1, None, 1),
     )
     .unwrap();
-    assert_eq!(log.head().unwrap().body.envelope_window_secs, 3 * 86_400);
+    assert_eq!(log.head().unwrap().body.envelope_window_secs, WINDOW);
 }

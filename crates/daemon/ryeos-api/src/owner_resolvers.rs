@@ -125,8 +125,15 @@ pub fn registry() -> OwnerResolvers {
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
         ("project", project as ResolveOwner),
+<<<<<<< HEAD
         ("publication", publication as ResolveOwner),
         ("publication_root", publication_root as ResolveOwner),
+=======
+        (
+            "remote_worker_workflow",
+            crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
+        ),
+>>>>>>> origin/next
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
@@ -176,8 +183,12 @@ mod tests {
                     "command",
                     "fire",
                     "project",
+<<<<<<< HEAD
                     "publication",
                     "publication_root",
+=======
+                    "remote_worker_workflow",
+>>>>>>> origin/next
                     "schedule",
                     "thread"
                 ]
@@ -185,6 +196,7 @@ mod tests {
         } else {
             assert_eq!(
                 kinds,
+<<<<<<< HEAD
                 [
                     "command",
                     "project",
@@ -192,6 +204,9 @@ mod tests {
                     "publication_root",
                     "thread"
                 ]
+=======
+                ["command", "project", "remote_worker_workflow", "thread"]
+>>>>>>> origin/next
             );
         }
     }
