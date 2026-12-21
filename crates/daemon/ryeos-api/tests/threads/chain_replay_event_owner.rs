@@ -737,3 +737,63 @@ fn an_internal_replay_takes_the_shared_budget_and_refuses_typed_without_one() {
         other => panic!("not a typed refusal: {other:?}"),
     }
 }
+
+async fn trace_of(state: &Arc<AppState>, thread_id: &str) -> Result<Value, HandlerError> {
+    let a = identity(A);
+    ryeos_api::handlers::trace_inspect::handle(
+        ryeos_api::handlers::trace_inspect::Request {
+            thread_id: Some(thread_id.to_owned()),
+            chain_root_id: None,
+            after_chain_seq: None,
+            limit: 200,
+        },
+        user(A),
+        &proof_at(&a, Scope::Own, &a),
+        state.clone(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn trace_stops_earlier_after_a_lower_events_replay_value() {
+    use ryeos_app::event_store_service::{EventStoreService, ReplayBudgetUnset};
+    let (_tmp, _state_owner, mut state) = test_state::build_test_state();
+    seed_long_chain(&state, 0);
+    for n in 0..8 {
+        record_usage(&state, "T-root", 100 + n);
+    }
+    let shared = Arc::new(state.clone());
+    let full = trace_of(&shared, "T-root").await.unwrap();
+    let full_events = full["events"].as_array().unwrap().len();
+    assert!(full["next_cursor"].is_null(), "{full}");
+    assert!(full_events > 4, "{full}");
+
+    // The value the start reads from events/replay bounds trace's page.
+    let largest = full["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| serde_json::to_vec(&event["raw_event"]).unwrap().len())
+        .max()
+        .unwrap();
+    let lower = Arc::new(EventStoreService::new(state.state_store.clone()));
+    lower.set_shared_replay_budget(2 * (largest + 512)).unwrap();
+    state.events = lower;
+    let short = trace_of(&Arc::new(state.clone()), "T-root").await.unwrap();
+    let short_events = short["events"].as_array().unwrap().len();
+    assert!(
+        short_events > 0 && short_events < full_events,
+        "{short_events} of {full_events}"
+    );
+    assert!(short["next_cursor"].is_i64(), "{short}");
+
+    // Unset, trace refuses as the node's fault: 503, typed.
+    state.events = Arc::new(EventStoreService::new(state.state_store.clone()));
+    match trace_of(&Arc::new(state), "T-root").await {
+        Err(HandlerError::Structured { code, status, .. }) => {
+            assert_eq!(code, ReplayBudgetUnset::CODE);
+            assert_eq!(status, 503);
+        }
+        other => panic!("not a typed refusal: {other:?}"),
+    }
+}

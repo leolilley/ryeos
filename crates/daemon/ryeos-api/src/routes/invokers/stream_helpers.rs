@@ -303,4 +303,25 @@ mod tests {
         // Non-lifecycle stream events do not warrant a hint.
         assert!(!is_lifecycle_hint("cognition_out"));
     }
+
+    #[tokio::test]
+    async fn a_stream_replay_before_the_start_reads_the_budget_answers_a_typed_503() {
+        use axum::response::IntoResponse;
+        use ryeos_app::event_store_service::{EventStoreService, ReplayBudgetUnset};
+        let (_tmp, _store_owner, state) = crate::test_support::build_test_state();
+        assert_eq!(shared_replay_budget(&state.events).unwrap(), 6_291_456);
+
+        let unset = EventStoreService::new(state.state_store.clone());
+        let refused = shared_replay_budget(&unset).unwrap_err();
+        let RouteDispatchError::ServiceUnavailable { code, message } = &refused else {
+            panic!("not a node-cause refusal: {refused:?}");
+        };
+        assert_eq!(code, ReplayBudgetUnset::CODE);
+        assert!(message.contains("max_replay_bytes"), "{message}");
+        assert!(message.contains("service:events/replay"), "{message}");
+        assert_eq!(
+            refused.into_response().status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
 }
