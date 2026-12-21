@@ -765,7 +765,7 @@ fn write_node_key_grant(
     let fingerprint = lillux::signature::compute_fingerprint(&node_key.public_key());
     let public_key =
         base64::engine::general_purpose::STANDARD.encode(node_key.public_key().raw_bytes());
-    let identity = ryeos_state::principal_id::PrincipalId::solo(&fingerprint)
+    let identity = ryeos_state::principal_id::PrincipalId::solo(&format!("fp:{fingerprint}"))
         .expect("the node key's own identity");
     let content = ryeos_node_runtime::identity::GrantContent {
         identity: identity.clone(),
