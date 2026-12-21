@@ -1,11 +1,11 @@
-# ryeos:signed:2026-12-21T16:53:08Z:49497351935826dea5e1e0e51e851ea828088afcd6d099ab465a4fe51df1c229:ed25519.k2xEBvwVhZtHxL1wdCNiaVOUjEMZwBaqsRRKIEPwgqhhaagoqERXLJZFer2jYy0gs1g6nq3RKOVoUm0j2bqTCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:13Z:240fa9741e333f1352bd6472e15485dc33d8362d1e81d5783fa9281a7c90fdc6:ed25519.rHwE1wD0vBAwRJFQ6+dEPwr/FYdBHj1j73g86qUIrzH+MAX8TsLfp7U8E2G3j56K8oTfiZvbhvjlaBffmTpoAw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: publication.freeze
 owner:
   record_kind: publication_root
   request_field: [manifest_hash]
   when_absent: creates
-  non_owner_refusal: not_found
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.publication/freeze"]
 schema:
