@@ -109,6 +109,7 @@ pub fn capture_native_workspace_outputs(
                         max_entries: bounds.maximum_entries,
                         max_file_bytes: bounds.maximum_file_bytes,
                         max_total_bytes: bounds.maximum_total_bytes,
+                        max_blob_file_bytes: root.effective_blob_file_bytes,
                     },
                 )?;
                 match ryeos_state::external_content::capture_large_tree_optional(

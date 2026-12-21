@@ -109,7 +109,7 @@ impl ryeos_state::ExternalLargeContentSink for ScratchSink {
         let bytes = lillux::read_open_regular_file_exact_bounded(
             file,
             expected_size,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
+            ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
         )?;
         Ok((self.cas.store_blob(&bytes)?, expected_size))
     }
@@ -126,6 +126,7 @@ pub(super) fn large_capture_policy(
             max_entries: 16,
             max_file_bytes: 512 * 1024 * 1024,
             max_total_bytes: 1024 * 1024 * 1024,
+            max_blob_file_bytes: 32 * 1024 * 1024,
         },
     )
     .unwrap()

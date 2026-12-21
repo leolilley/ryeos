@@ -178,7 +178,7 @@ fn validate_retained_manifest(
             let value = ryeos_state::object_closure::load_exact_cas_object_with_cas(
                 cas,
                 hash,
-                ryeos_state::objects::MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64,
+                ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES as u64,
             )?;
             let manifest = ExternalContentManifestObject::from_value(&value)?;
             validate_manifest_entries(
@@ -286,6 +286,7 @@ mod tests {
                     storage,
                     declared_bounds: bounds.clone(),
                     effective_bounds: bounds.clone(),
+                    effective_blob_file_bytes: 32 * 1024 * 1024,
                 })
                 .collect(),
             products: Vec::new(),
