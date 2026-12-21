@@ -3357,8 +3357,8 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a chain root names its owner: the one check judges the caller at the chain''s owner, so the first identity''s shapes are admitted, another identity gets the answer a missing chain gets, and the remote shapes'' scope-own entries are dropped before the gate'
+  differs: false
+  why: ''
   changes_with: ''
 - kind: service
   id: fetch
@@ -5270,29 +5270,30 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
+  differs: false
+  why: ''
   changes_with: ''
+  not_reached: the test node has no remote configured, so the remote lookup stops every call; before it the handler checks only the remote project path's form, which the placeholders meet
 - kind: service
   id: remote/bundle-install
   gap: none
@@ -5346,9 +5347,10 @@ rows:
     g08_class: stopped:remote_name_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
+  differs: false
+  why: ''
   changes_with: ''
+  not_reached: the schema's placeholders name no remote, so every call stops remote_name_required before any remote is contacted; the gate's capability check is the only caller check
 - kind: service
   id: remote/delegate
   gap: none
@@ -5696,29 +5698,30 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:internal
-    g02_exact: stopped:internal
+    g02_exact: stopped:service_failed
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:internal
-    g05_second_key: stopped:internal
-    g06_remote_principal: stopped:internal
-    g07_remote_node: stopped:internal
-    g08_class: stopped:internal
+    g04_other: stopped:service_failed
+    g05_second_key: stopped:service_failed
+    g06_remote_principal: stopped:service_failed
+    g07_remote_node: stopped:service_failed
+    g08_class: stopped:service_failed
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
+  differs: false
+  why: ''
   changes_with: ''
+  not_reached: the placeholder descriptor path names no file, so every call stops reading it; the gate's capability check is the only caller check
 - kind: service
   id: remote/project-status
   gap: none
@@ -5772,9 +5775,10 @@ rows:
     g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
+  differs: false
+  why: ''
   changes_with: ''
+  not_reached: the placeholders build no pull root (missing field `kind`), so every call stops method_invalid_arg; past it the handler looks up the named remote before any output path is touched
 - kind: service
   id: remote/pull-worker-result
   gap: none
@@ -6394,30 +6398,30 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: stopped:method_invalid_arg
-    g02_exact: stopped:method_invalid_arg
+    g02_exact: stopped:authority_unavailable
     g03_none: refuse:missing_required_capability
-    g04_other: stopped:method_invalid_arg
-    g05_second_key: stopped:method_invalid_arg
-    g06_remote_principal: stopped:method_invalid_arg
-    g07_remote_node: stopped:method_invalid_arg
-    g08_class: stopped:method_invalid_arg
+    g04_other: stopped:authority_unavailable
+    g05_second_key: stopped:authority_unavailable
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
+    g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: false
   why: ''
   changes_with: ''
-  not_reached: the handler's own checks (the verified-caller test, HandlerContext::require_owner on a schedule it replaces, carried by that check's gate probe, and the caller grant's coverage of the schedule's capabilities) run past the input; the schema's placeholders build no schedule request (missing field `schema_version`), so every call stops `method_invalid_arg`
+  not_reached: the item names the schedule the request names, so a shape holding the capability at scope own has the schedule's owner read first, and on this node no scheduler answers that read (authority_unavailable); the remote shapes' scope-own entries are dropped before the gate; the full grant skips the read and stops at the schema's placeholders (missing field `schema_version`)
 - kind: service
   id: scheduler/resume
   gap: none
@@ -6503,8 +6507,8 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
+  differs: false
+  why: ''
   changes_with: ''
 - kind: service
   id: sync/jobs/list
@@ -6531,8 +6535,8 @@ rows:
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
+  differs: false
+  why: ''
   changes_with: ''
 - kind: service
   id: system/ingest-ignore
