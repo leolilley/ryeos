@@ -5838,7 +5838,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a project of the first identity: shapes at scope own of the first identity (g02_exact, g05_second_key, g06_remote_principal, g08_class) take the full grant''s answer; g04_other and g07_remote_node, whose scope does not reach that owner, get refuse:live_project_not_registered_to_caller, the answer a project that does not exist gets'
-  changes_with: AR-12a
+  changes_with: AR-17
   not_reached: the table's placeholder request names no checkout, record or upload on the node, and every shape that passes the gate stops on the input itself (`project_path must be absolute`), an answer an owner could act on; who reaches which checkout or record is judged by capability scope and tested in authority_family_projects, live_project_path and objects_read_scope_e2e
 - kind: service
   id: remote/reconcile-project-head
