@@ -4925,6 +4925,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
 - kind: service
   id: publication/list
   gap: none
@@ -4979,9 +4980,8 @@ rows:
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: ''
-  changes_with: ''
-  not_reached: the handler holds no caller check of its own, since the gate judges the freeze and the handler seals the caller's identity on the export; the table's node has no installed bundle named by the placeholder, so every admitted call stops `not_found`, the handler's answer for a bundle that is not installed. The two-identity freeze and the sealed owner are tested in the ryeos-engine publication tests and `authority_family_publication`
+  why: 'the publication is judged by the identity that owns the content it covers, so a signature by another identity is refused where the operator role alone was enough before'
+  changes_with: AR-42a1
 - kind: service
   id: publication/retire
   gap: none
@@ -5010,6 +5010,7 @@ rows:
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g06_remote_principal, g07_remote_node take the full grant''s answer, whose handler outcome is the same past the check'
   changes_with: AR-14
+  not_reached: the handler holds no caller check of its own, since the gate judges the retire against the publication's sealed owner, and the placeholder id is not a publication id, so every admitted call stops `publication_malformed`, the handler's answer for a malformed id, an answer an owner could act on; the owner's retire is tested in `authority_family_publication`
 - kind: service
   id: records/get
   gap: none
