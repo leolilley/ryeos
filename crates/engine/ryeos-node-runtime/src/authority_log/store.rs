@@ -18,6 +18,19 @@ use crate::state_lock::HeldStateLock;
 const LOG_FILE: &str = "log.jsonl";
 const HEAD_FILE: &str = "head.json";
 
+/// The envelope window a head states when the log has none to carry yet.
+/// An append and the repair at open carry the window the current head
+/// states, so they need no policy; only the log's first head takes this
+/// one, and only a trim sets a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FirstWindow(pub Option<u64>);
+
+impl From<&super::trim::Retention> for FirstWindow {
+    fn from(retention: &super::trim::Retention) -> Self {
+        Self(Some(retention.envelope_retention_secs))
+    }
+}
+
 /// A node's authority log, loaded and verified.
 #[derive(Debug)]
 pub struct AuthorityLog {
@@ -37,7 +50,7 @@ impl AuthorityLog {
         app_root: &Path,
         held: &dyn HeldStateLock,
         node_key: &Ed25519SigningKey,
-        retention: &super::trim::Retention,
+        first_window: impl Into<FirstWindow>,
         now: u64,
     ) -> Result<Self> {
         held.ensure_protects_app_root(app_root)?;
@@ -45,7 +58,8 @@ impl AuthorityLog {
         let mut log = Self::load(app_root, &dir, &node_key.public_key(), true)?;
         let head_seq = log.head.as_ref().map_or(0, |head| head.body.seq);
         if log.last_seq() > head_seq {
-            log.write_head(node_key, retention.envelope_retention_secs, now)?;
+            let window = log.window(first_window.into())?;
+            log.write_head(node_key, window, now)?;
         }
         Ok(log)
     }
@@ -146,12 +160,13 @@ impl AuthorityLog {
         &mut self,
         held: &dyn HeldStateLock,
         node_key: &Ed25519SigningKey,
-        retention: &super::trim::Retention,
+        first_window: impl Into<FirstWindow>,
         now: u64,
         kind: &str,
         body: Body,
     ) -> Result<Envelope> {
         self.ensure_held(held)?;
+        let window = self.window(first_window.into())?;
         let entry = self.next_entry(now, kind, body)?;
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("create {}", self.dir.display()))?;
@@ -167,8 +182,21 @@ impl AuthorityLog {
         file.sync_all()?;
         let envelope = entry.envelope.clone();
         self.entries.push(entry);
-        self.write_head(node_key, retention.envelope_retention_secs, now)?;
+        self.write_head(node_key, window, now)?;
         Ok(envelope)
+    }
+
+    /// The window a new head states: the current head's, or `first` when
+    /// the log has no head yet.
+    fn window(&self, first: FirstWindow) -> Result<u64> {
+        match (&self.head, first.0) {
+            (Some(head), _) => Ok(head.body.envelope_window_secs),
+            (None, Some(first)) => Ok(first),
+            (None, None) => anyhow::bail!(
+                "authority_log_window_unknown: the authority log has no head yet, so its first \
+                 entry needs the window the node's policy declares"
+            ),
+        }
     }
 
     pub(super) fn next_entry(&self, now: u64, kind: &str, body: Body) -> Result<Entry> {

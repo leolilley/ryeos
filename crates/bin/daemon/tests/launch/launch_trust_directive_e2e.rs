@@ -41,6 +41,9 @@ enum Draft {
     Unsigned,
     /// Signed by a key the node pinned and then revoked.
     SignedByRevokedKey,
+    /// A line in the shape before the domain-framed envelope: the signature
+    /// field is bare base64, with no algorithm tag.
+    OldShape,
 }
 
 /// Refer to the directive's context root, signed by the pinned publisher, whose
@@ -137,6 +140,15 @@ fn forged(body: &str) -> String {
     format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
 }
 
+/// The signature line of the format before the algorithm tag: the signature
+/// field is bare base64.
+fn old_shape(body: &str) -> String {
+    let hash = lillux::signature::content_hash(body);
+    let signature = base64::engine::general_purpose::STANDARD.encode([0xa7u8; 64]);
+    let fingerprint = "ab".repeat(32);
+    format!("<!-- ryeos:signed:2026-12-05T00:00:00Z:{hash}:{signature}:{fingerprint} -->\n{body}")
+}
+
 fn plant_directive(
     project: &Path,
     draft: Draft,
@@ -149,6 +161,7 @@ fn plant_directive(
         Draft::Forged => forged(&body),
         Draft::ForgedThenChanged => forged(&body).replace("Repeat whatever", "Repeat whatever!"),
         Draft::Unsigned => body,
+        Draft::OldShape => old_shape(&body),
         Draft::SignedByRevokedKey => {
             lillux::signature::sign_content(&body, revoked, "<!--", Some("-->"))
         }
@@ -500,6 +513,39 @@ async fn a_forged_header_launches_under_the_admit_and_is_refused_without_it() {
         refused.text()
     );
     assert!(!refused.reached_the_model());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_signed_in_the_old_line_shape_is_refused_even_under_the_admit() {
+    // The admit lets a draft with an unverifiable header run; a line in the
+    // old shape is not a header the node can read at all, so it is refused
+    // by its own typed code, and the answer names the item.
+    for admit in [false, true] {
+        let refused = launch_draft(
+            admit,
+            Draft::OldShape,
+            Reference::None,
+            None,
+            EndCondition::None,
+        )
+        .await;
+        assert!(
+            !refused.status.is_success(),
+            "admit={admit}: an old-shape item must not launch: {}",
+            refused.text()
+        );
+        assert!(
+            refused.text().contains("signature_malformed"),
+            "admit={admit}: the refusal must carry the typed code: {}",
+            refused.text()
+        );
+        assert!(
+            refused.text().contains("test/draft"),
+            "admit={admit}: the refusal must name the item: {}",
+            refused.text()
+        );
+        assert!(!refused.reached_the_model());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
