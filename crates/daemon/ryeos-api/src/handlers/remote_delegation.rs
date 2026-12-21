@@ -301,13 +301,18 @@ pub async fn tombstone(
             "delegation_digest must be a lowercase SHA-256 digest".into(),
         ));
     }
-    // The item declares no owner, so the gate admitted the caller at scope
-    // any of the service's capability, or the caller is the delegator. The
-    // delegator's own revoke is one identity comparison, through the one
-    // key-to-identity resolver: interim until a remote caller's scope-own
-    // entries reach the gate, when the item names the delegator as
-    // its owner and this comparison goes.
-    if !ctx.reaches_every_owner() {
+    // The item declares no owner, so every call the gate admits holds the
+    // service's capability at scope any. A remote caller's names cannot yet
+    // say whether they were meant for every owner: a remote principal's
+    // token scopes are direct scope-any entries, and a forwarded call lends
+    // the delegator's. So only a direct call from this node's own keys (no
+    // forwarding node, no origin site) revokes another identity's
+    // delegation; every other caller must act for the delegator's
+    // identity, through the one key-to-identity resolver. Interim until a
+    // remote caller's scope-own entries reach the gate, when the item
+    // names the delegator as its owner and this comparison goes.
+    let direct = ctx.delegated_via.is_none() && ctx.authenticated_origin_site_id.is_none();
+    if !(direct && ctx.reaches_every_owner()) {
         let delegator = acting_identity_of_key(&state.engine.trust_store, &req.delegator)
             .map_err(|_| delegator_refusal())?;
         let caller = acting_identity_of_key(&state.engine.trust_store, &ctx.fingerprint)?;

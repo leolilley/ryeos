@@ -1,7 +1,9 @@
-//! A delegation's tombstone on the receiving node: the identity that signed
-//! the delegation revokes its own with the service's capability at any
-//! scope; another identity is refused; a holder of the capability at scope
-//! any, as the gate admits it, revokes any.
+//! A delegation's tombstone on the receiving node, each call carrying the
+//! gate's proof as a real call does (the item declares no owner, so every
+//! admitted call holds the capability at scope any): the identity that
+//! signed the delegation revokes its own, from a remote node or forwarded;
+//! a remote or forwarded caller is refused another identity's; only a
+//! direct call from this node's own keys revokes any.
 
 use ryeos_api::handlers::remote_delegation::{TombstoneRequest, tombstone};
 use ryeos_api::test_support as test_state;
@@ -43,6 +45,20 @@ fn admitted_at_scope_any(state: &AppState, context: HandlerContext) -> HandlerCo
     context.with_gate_proof(proof)
 }
 
+fn remote(key: String) -> HandlerContext {
+    HandlerContext::new_with_authority(
+        key,
+        vec![REVOKE.to_owned()],
+        true,
+        Some(AuthorizedKeyPrincipalClass::RemotePrincipal),
+        Some("site:home".to_owned()),
+    )
+}
+
+fn other_identity() -> String {
+    format!("fp:{}", "b".repeat(64))
+}
+
 fn request(delegator: &str, digit: char) -> TombstoneRequest {
     TombstoneRequest {
         delegator: delegator.to_owned(),
@@ -51,38 +67,45 @@ fn request(delegator: &str, digit: char) -> TombstoneRequest {
 }
 
 #[tokio::test]
-async fn the_delegators_own_identity_revokes_its_delegation() {
+async fn a_remote_delegator_revokes_its_own_delegation() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let operator = operator_key(&state);
-    let answer = tombstone(
-        request(&operator, 'a'),
-        local(operator.clone(), &[REVOKE]),
-        Arc::new(state),
-    )
-    .await
-    .expect("the delegator revokes its own");
+    let caller = admitted_at_scope_any(&state, remote(operator.clone()));
+    let answer = tombstone(request(&operator, 'a'), caller, Arc::new(state))
+        .await
+        .expect("the delegator revokes its own");
     assert_eq!(answer["delegator"], operator);
 }
 
 #[tokio::test]
-async fn another_identity_may_not_revoke_a_delegation() {
+async fn a_remote_caller_is_refused_another_identitys_delegation() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let operator = operator_key(&state);
-    tombstone(
-        request(&operator, 'b'),
-        local(format!("fp:{}", "b".repeat(64)), &[REVOKE]),
-        Arc::new(state),
-    )
-    .await
-    .expect_err("another identity is refused");
+    let caller = admitted_at_scope_any(&state, remote(other_identity()));
+    tombstone(request(&operator, 'b'), caller, Arc::new(state))
+        .await
+        .expect_err("a remote scope-any holder of another identity is refused");
 }
 
 #[tokio::test]
-async fn a_scope_any_holder_revokes_any_delegation() {
+async fn a_forwarded_caller_is_refused_another_identitys_delegation() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let operator = operator_key(&state);
-    let caller = admitted_at_scope_any(&state, local(format!("fp:{}", "b".repeat(64)), &["*"]));
+    let caller = admitted_at_scope_any(
+        &state,
+        local(other_identity(), &[REVOKE]).with_delegated_via(Some("site:home".to_owned())),
+    );
     tombstone(request(&operator, 'c'), caller, Arc::new(state))
         .await
-        .expect("a scope-any holder revokes any delegation");
+        .expect_err("a forwarded call does not reach every owner");
+}
+
+#[tokio::test]
+async fn a_direct_local_scope_any_holder_revokes_any_delegation() {
+    let (_tmp, _owner, state) = test_state::build_test_state();
+    let operator = operator_key(&state);
+    let caller = admitted_at_scope_any(&state, local(other_identity(), &[REVOKE]));
+    tombstone(request(&operator, 'd'), caller, Arc::new(state))
+        .await
+        .expect("a direct scope-any holder revokes any delegation");
 }
