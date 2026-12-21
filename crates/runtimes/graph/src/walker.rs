@@ -168,6 +168,9 @@ pub struct Walker {
     thread_id: String,
     client: CallbackClient,
     checkpoint: Option<CheckpointWriter>,
+    /// The signed runtime item's bound on a state recorded beside a
+    /// checkpoint. A walker built without one (unit tests) records none.
+    step_state_max_bytes: Option<u64>,
     /// Deterministic unit-test seam for persistence-authority coverage. `None`
     /// in normal tests; absent from production builds entirely.
     #[cfg(test)]
@@ -227,6 +230,7 @@ impl Walker {
             thread_id,
             client,
             checkpoint,
+            step_state_max_bytes: None,
             #[cfg(test)]
             checkpoint_writes_before_failure: Mutex::new(None),
             #[cfg(test)]
@@ -237,6 +241,12 @@ impl Walker {
             follow_resume: Mutex::new(None),
             cancel_flag: None,
         }
+    }
+
+    /// Set the bound on a state recorded beside each checkpoint.
+    pub fn with_step_state_bound(mut self, bytes: u64) -> Self {
+        self.step_state_max_bytes = Some(bytes);
+        self
     }
 
     /// Arm a signal-driven cooperative cancel flag (set by the process `SIGTERM`
