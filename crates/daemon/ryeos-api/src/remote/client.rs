@@ -1918,12 +1918,16 @@ impl RemoteClient {
     }
 
     /// POST /admission/claim (unauthenticated route; claim is self-signed).
+    /// `custody` is where the claiming key is held, as this node finds it;
+    /// it is signed into the claim, and the remote judges it by its own
+    /// custody rule.
     pub async fn admission_claim(
         &self,
         token: &str,
         public_key: &str,
         label: Option<&str>,
         scopes: &[String],
+        custody: Option<ryeos_node_runtime::condition::KeyCustody>,
     ) -> Result<Value> {
         let origin_site_id = self.origin_site_id.as_deref().context(
             "admission claim requires a RemoteClient created from authenticated node state",
@@ -1945,7 +1949,7 @@ impl RemoteClient {
             &scopes,
             signed_at,
             &nonce,
-            None,
+            custody,
         );
         let content_hash = lillux::cas::sha256_hex(claim.as_bytes());
         let signature = self.identity.signing_key().sign(content_hash.as_bytes());
@@ -1962,6 +1966,9 @@ impl RemoteClient {
         });
         if let Some(label) = label {
             body["label"] = Value::String(label.to_string());
+        }
+        if let Some(custody) = custody {
+            body["custody"] = serde_json::to_value(custody)?;
         }
         self.unsigned_post("/admission/claim", &body).await
     }
