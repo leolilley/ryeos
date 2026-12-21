@@ -87,6 +87,7 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
                     capability(LIST, GrantScope::Own),
                     capability(SET_FACET, GrantScope::Own),
                     GrantCapability::any("ryeos.execute.tool.titled/weekly_review"),
+                    GrantCapability::any("ryeos.use.vault.operator"),
                 ],
             )?;
             write_authorized_key_with_capabilities(
@@ -179,7 +180,11 @@ async fn owner_service(h: &DaemonHarness, service: &str, parameters: Value) -> V
 
 /// Start the planted tool as the node's operator and rename it while it runs
 /// (a finished thread takes no more events). Returns the thread id.
-async fn run_and_rename(h: &DaemonHarness, project: &Path, rename_to: Option<&str>) -> String {
+async fn run_and_rename(
+    h: &DaemonHarness,
+    project: &Path,
+    rename_to: Option<&str>,
+) -> (String, Option<String>) {
     let run = async {
         let (status, run) = h
             .post_execute(TOOL, project.to_str().unwrap(), json!({}))
@@ -208,25 +213,30 @@ async fn run_and_rename(h: &DaemonHarness, project: &Path, rename_to: Option<&st
         // list tier carries the thread; list-built details carry no title).
         let got = owner_service(h, GET, json!({"thread_id": thread_id})).await;
         assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
+        let mut rename_thread = None;
         if let Some(title) = rename_to {
-            owner_service(
-                h,
-                SET_FACET,
-                json!({"thread_id": thread_id, "key": "title", "value": title}),
-            )
-            .await;
+            let (status, renamed) = h
+                .post_execute(
+                    &format!("service:{SET_FACET}"),
+                    ".",
+                    json!({"thread_id": thread_id, "key": "title", "value": title}),
+                )
+                .await
+                .expect("rename");
+            assert!(status.is_success(), "rename: {status} {renamed:#}");
+            rename_thread = renamed["thread"]["thread_id"].as_str().map(str::to_owned);
         }
-        thread_id
+        (thread_id, rename_thread)
     };
-    let (run, thread_id) = tokio::join!(run, while_running);
+    let (run, (thread_id, rename_thread)) = tokio::join!(run, while_running);
     assert_eq!(run["thread"]["thread_id"], thread_id.as_str(), "{run:#}");
-    thread_id
+    (thread_id, rename_thread)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_thread_title_is_read_and_renamed_by_its_owner() {
     let (h, _fixture, project) = start_node().await;
-    let thread_id = run_and_rename(&h, project.path(), Some("  Packing list ")).await;
+    let (thread_id, _) = run_and_rename(&h, project.path(), Some("  Packing list ")).await;
     let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
     assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
 
@@ -289,7 +299,7 @@ async fn a_non_operator_owner_reads_the_title_of_their_own_thread() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_sees_neither_the_thread_nor_its_title_in_the_list_tier() {
     let (h, _fixture, project) = start_node().await;
-    let thread_id = run_and_rename(&h, project.path(), Some("Packing list")).await;
+    let (thread_id, _) = run_and_rename(&h, project.path(), Some("Packing list")).await;
 
     // A key whose scope is its own reaches neither the thread nor its title.
     let stranger = scoped_key();
@@ -348,18 +358,13 @@ async fn a_graph_launch_stores_a_title_derived_from_its_item_ref() {
     assert_eq!(got["thread"]["title"], "titled_graph", "{got:#}");
 }
 
-/// A service launch with no stated title stores one derived from its item ref.
+/// A service launch with no stated title stores one derived from its item ref
+/// (a recorded service: the rename itself runs as one).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_launch_stores_a_title_derived_from_its_item_ref() {
-    let (h, _fixture, _project) = start_node().await;
-    let (status, run) = h
-        .post_execute("service:threads/list", ".", json!({}))
-        .await
-        .expect("run the service");
-    assert!(status.is_success(), "service run: {status} {run:#}");
-    let thread_id = run["thread"]["thread_id"]
-        .as_str()
-        .expect("service thread id");
-    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
-    assert_eq!(got["thread"]["title"], "list", "{got:#}");
+    let (h, _fixture, project) = start_node().await;
+    let (_, rename_thread) = run_and_rename(&h, project.path(), Some("Packing list")).await;
+    let service_thread = rename_thread.expect("the recorded service's thread id");
+    let got = owner_service(&h, GET, json!({"thread_id": service_thread})).await;
+    assert_eq!(got["thread"]["title"], "set_facet", "{got:#}");
 }
