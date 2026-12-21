@@ -186,7 +186,7 @@ async fn check_the_family() {
             "each of A's keys reads A's product: {detail}"
         );
         assert!(
-            detail.contains("missing"),
+            detail.contains("\"result\":null"),
             "no witness is published: {detail}"
         );
     }
