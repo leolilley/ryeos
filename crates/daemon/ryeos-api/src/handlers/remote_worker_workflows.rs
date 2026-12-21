@@ -580,9 +580,6 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    if !acts_for_same_identity(&state, &operation.operator_fingerprint, &operator) {
-        bail!("remote-worker workflow not found");
-    }
     drive_operation(state, operation, false, invocation_root).await
 }
 
@@ -966,16 +963,13 @@ pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>)
     ryeos_runtime::validate_runtime_thread_id(&req.source_work_id)
         .map_err(|e| typed_refusal("source_work_id_invalid", 400, e.to_string()))?;
     ctx.require_verified()?;
-    let operator = super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
+    super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     let job = state
         .state_store
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow not found")?;
     let operation: Operation = serde_json::from_value(job.operation.clone())?;
     validate_operation(&operation)?;
-    if !acts_for_same_identity(&state, &operation.operator_fingerprint, &operator) {
-        bail!("remote-worker workflow not found");
-    }
     validate_recorded_owner(&state, &operation)?;
     let retained = job
         .result
@@ -2175,19 +2169,6 @@ fn recorded_invocation_placement_admitted(
     }
 }
 
-/// Whether the key that started a workflow and the requesting key act for
-/// the same identity on this node now: any active key of the starting key's
-/// identity may resume or query it, and a retired key is refused.
-fn acts_for_same_identity(state: &AppState, started_by: &str, requesting: &str) -> bool {
-    let identity = |key: &str| {
-        ryeos_app::handler_context::acting_identity_of_key(&state.engine.trust_store, key).ok()
-    };
-    match (identity(started_by), identity(requesting)) {
-        (Some(started), Some(caller)) => started == caller,
-        _ => false,
-    }
-}
-
 fn validate_recorded_invocation(
     state: &AppState,
     invocation_root: &str,
@@ -3036,6 +3017,39 @@ fn exact_snapshot_execution_policy(
     };
     policy.validate()?;
     Ok(policy)
+}
+
+/// The owner of the workflow `source_work_id` names, for the service gate:
+/// the identity the key that started it acts for now. A workflow that does
+/// not exist, or whose id is malformed, is absent; one whose starting key no
+/// longer resolves to an identity is unowned, so only a call that reaches
+/// every owner reads or resumes it.
+pub(crate) fn record_owner(
+    state: &AppState,
+    source_work_id: &str,
+) -> std::result::Result<ryeos_app::owner_resolvers::RecordOwner, String> {
+    use ryeos_app::owner_resolvers::RecordOwner;
+    if ryeos_runtime::validate_runtime_thread_id(source_work_id).is_err() {
+        return Ok(RecordOwner::Absent);
+    }
+    let Some(job) = state
+        .state_store
+        .with_state_db(|db| db.get_sync_job(&job_id(source_work_id)))
+        .map_err(|error| format!("{error:#}"))?
+    else {
+        return Ok(RecordOwner::Absent);
+    };
+    let operation: Operation =
+        serde_json::from_value(job.operation).map_err(|error| format!("{error:#}"))?;
+    Ok(
+        match ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &operation.operator_fingerprint,
+        ) {
+            Ok(identity) => RecordOwner::Owned(identity),
+            Err(_) => RecordOwner::Unowned,
+        },
+    )
 }
 
 fn job_id(source_work_id: &str) -> String {
@@ -4552,5 +4566,80 @@ mod tests {
             disposition: ryeos_app::hosted_candidate_result::HostedCandidateDisposition::Retained,
         };
         HostedCandidateResultResponse::new(evidence, &signer).unwrap()
+    }
+
+    fn plant_workflow(state: &AppState, operator_fingerprint: &str) -> String {
+        let mut operation = operation_fixture();
+        operation.operator_fingerprint = operator_fingerprint.to_owned();
+        let source_work_id = operation.source_work_id.clone();
+        state
+            .state_store
+            .with_state_db(|db| {
+                db.create_sync_job_with_initial_progress(
+                    &NewSyncJob {
+                        job_id: job_id(&source_work_id),
+                        operation_type: OPERATION_TYPE.into(),
+                        operation: serde_json::to_value(&operation).unwrap(),
+                        peer: Some("default".into()),
+                        roots: vec!["d".repeat(64)],
+                        heads: Vec::new(),
+                        max_attempts: ryeos_state::SYNC_JOB_UNBOUNDED_ATTEMPTS,
+                    },
+                    SyncJobState::Running,
+                    "reserved",
+                    Some(&serde_json::to_value(Progress::new()).unwrap()),
+                )
+            })
+            .unwrap();
+        source_work_id
+    }
+
+    /// The gate reads a workflow's owner as the identity its starting key
+    /// acts for now; an unknown or malformed id is absent.
+    #[test]
+    fn a_workflow_is_owned_by_the_identity_of_the_key_that_started_it() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let identity = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, operator.fingerprint());
+        assert_eq!(
+            record_owner(&state, &started),
+            Ok(RecordOwner::Owned(identity))
+        );
+        assert_eq!(record_owner(&state, "T-absent"), Ok(RecordOwner::Absent));
+        assert_eq!(
+            record_owner(&state, "not a work id!"),
+            Ok(RecordOwner::Absent)
+        );
+    }
+
+    /// A key the node holds no record for is its own identity, so another
+    /// key's workflow is not the operator's.
+    #[test]
+    fn another_keys_workflow_is_not_the_operators() {
+        use ryeos_app::owner_resolvers::RecordOwner;
+        let (_tmp, _owner, state) = crate::test_support::build_test_state();
+        let operator = ryeos_node_runtime::operator_identity::test_support::load_operator(
+            &state.config.app_root,
+        )
+        .unwrap();
+        let operator = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            operator.fingerprint(),
+        )
+        .unwrap();
+        let started = plant_workflow(&state, &"c".repeat(64));
+        let Ok(RecordOwner::Owned(owner)) = record_owner(&state, &started) else {
+            panic!("another key's workflow is owned by that key's identity");
+        };
+        assert_ne!(owner, operator);
     }
 }

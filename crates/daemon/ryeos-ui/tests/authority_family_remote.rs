@@ -67,6 +67,13 @@ struct Service {
     schema: Value,
 }
 
+/// The family's services that declare the owner of the record they name.
+const OWNER_DECLARED: &[&str] = &[
+    "federation/heads/list",
+    "remote-worker-workflows/query",
+    "remote-worker-workflows/resume",
+];
+
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -212,7 +219,10 @@ async fn check_the_family() {
                 "{id}: scope own does not reach a service with no owner: {own}"
             );
         } else {
-            assert_eq!(id, "federation/heads/list", "{id}: declares no owner");
+            assert!(
+                OWNER_DECLARED.contains(&id),
+                "{id}: declares no owner, or is listed as one that does"
+            );
         }
         let any = cell(&keys, &keys.any, service).await;
         let signer = cell(&keys, &keys.signer, service).await;

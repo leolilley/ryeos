@@ -95,6 +95,10 @@ pub fn registry() -> OwnerResolvers {
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
         ("project", project as ResolveOwner),
+        (
+            "remote_worker_workflow",
+            crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
+        ),
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
