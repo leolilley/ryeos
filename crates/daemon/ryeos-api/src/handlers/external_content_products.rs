@@ -465,15 +465,15 @@ pub async fn produce_runtime_snapshot(
     Ok(serde_json::to_value(result)?)
 }
 
-pub async fn capture(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn capture(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::capture(state, ctx, req).await?,
+        ryeos_app::operator_external_content::products::capture(state, req).await?,
     )?)
 }
 
-pub async fn get(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn get(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     Ok(serde_json::to_value(
-        ryeos_app::operator_external_content::products::get(state, ctx, req).await?,
+        ryeos_app::operator_external_content::products::get(state, req).await?,
     )?)
 }
 
