@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 
 const IMPORT_ROOT: &str = "quarantine-inputs";
 const PAYLOAD_NAME: &str = "weights.bin";
-// Past the CAS-blob ceiling (`MAX_EXTERNAL_CONTENT_FILE_BYTES`, 32 MiB); a
+// Past the CAS-blob ceiling (the node's `content_tier.max_file_bytes`, 32 MiB in the shipped profiles); a
 // smaller file imported as large content lands in CAS, not the large-object
 // store this test damages.
 const PAYLOAD_BYTES: usize = 32 * 1024 * 1024 + 17;

@@ -489,7 +489,7 @@ fn observe_all(
     item_relative: &str,
     selected: &BTreeSet<usize>,
 ) -> Result<BTreeMap<String, String>> {
-    let mut budget = LaunchCaptureBudget::default();
+    let mut budget = LaunchCaptureBudget::at_format_ceilings();
     observe_all_with_budget(
         project,
         declarations,

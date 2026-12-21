@@ -546,7 +546,12 @@ mod tests {
         fs::write(tree.join(".ryeos/manifest.yaml"), &unsigned).unwrap();
 
         let cas = Arc::new(lillux::CasStore::new(temporary.path().join("cas")));
-        let captured = super::super::tree::capture_bundle_tree(&tree, cas.as_ref()).unwrap();
+        let captured = super::super::tree::capture_bundle_tree(
+            &tree,
+            cas.as_ref(),
+            &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+        )
+        .unwrap();
         let snapshot = "a".repeat(64);
         let source = Arc::new(ExactSource {
             expected_path: project.clone(),
@@ -676,7 +681,12 @@ mod tests {
         )
         .unwrap();
         let cas = Arc::new(lillux::CasStore::new(temporary.path().join("derived-cas")));
-        let captured = super::super::tree::capture_bundle_tree(&tree, cas.as_ref()).unwrap();
+        let captured = super::super::tree::capture_bundle_tree(
+            &tree,
+            cas.as_ref(),
+            &ryeos_state::LaunchCaptureBudget::at_format_ceilings(),
+        )
+        .unwrap();
         let snapshot = "c".repeat(64);
         let source = Arc::new(ExactSource {
             expected_path: project.to_path_buf(),

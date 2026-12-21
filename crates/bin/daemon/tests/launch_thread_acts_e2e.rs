@@ -301,26 +301,21 @@ async fn call(
         .await
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Result<()> {
-    let (mut daemon, fixture) = start_node().await?;
-    let project = common::process_scopes::tempdir()?;
-    plant_turn_graph(
-        project.path(),
-        &fixture.publisher,
-        "acts",
-        TURN_ITEM,
-        Some(&json!({"stub": {}})),
-        None,
-        &json!({"outcome": "completed", "text": ANSWER_TEXT}),
-    )?;
+/// Launch `graph` (one followed worker turn), wait for the worker thread it
+/// follows to settle and return `(graph thread, worker thread)`. `None` means
+/// the host cannot qualify process scopes and the case is skipped.
+async fn launch_and_settle(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    graph: &str,
+) -> Result<Option<(String, String)>> {
     let (status, body) = daemon
         .post_json(
             "/execute",
             json!({
-                "item_ref": "graph:acts",
+                "item_ref": &format!("graph:{graph}"),
                 "ref_bindings": {},
-                "project_path": project.path(),
+                "project_path": project,
                 "parameters": {},
                 "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
                     ryeos_app::execution_policy::ExecutionResponse::Wait,
@@ -358,7 +353,7 @@ async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Resu
                 common::process_scopes::skip_or_fail_unqualified(
                     "launch thread acts suite: no qualified node process-scope support",
                 );
-                return Ok(());
+                return Ok(None);
             }
             anyhow::bail!("the worker turn never settled.\n--- daemon stderr ---\n{stderr}");
         }
@@ -367,6 +362,26 @@ async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Resu
     daemon
         .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
         .await;
+    Ok(Some((parent, child)))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "acts",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    let Some((parent, child)) = launch_and_settle(&mut daemon, project.path(), "acts").await?
+    else {
+        return Ok(());
+    };
 
     // 1. The worker thread's read carries the acts its item signed; the graph
     //    thread that followed it carries none.
@@ -432,5 +447,120 @@ async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Resu
     .await?;
     assert_eq!(status.as_u16(), 409, "{refused:#}");
     assert_eq!(refused["code"], "command_not_allowed", "{refused:#}");
+    Ok(())
+}
+
+const ACTS_BUNDLE: &str = "claude-code-acts-fixture";
+const ACTS_ITEM: &str = "worker_execution:claude-code-acts-fixture/bounded-turn";
+
+/// Install [`ACTS_ITEM`]: the bundle's bounded turn with its `thread_acts`
+/// set to the given modes, in a synthetic bundle signed by the fixture
+/// publisher. Planting again over the same bundle re-signs the item.
+fn plant_acts_item(
+    state_path: &Path,
+    fixture: &FastFixture,
+    interrupt: &str,
+    followup: &str,
+    decline: &str,
+) -> Result<()> {
+    let source = common::workspace_root()
+        .join("bundles")
+        .join(BUNDLE_NAME)
+        .join(".ryeos/worker-executions/claude-code/bounded-turn.yaml");
+    let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
+    let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
+    item["category"] = serde_yaml::Value::from(ACTS_BUNDLE);
+    item["config"]["thread_acts"] = serde_yaml::from_str(&format!(
+        "{{interrupt: {{mode: {interrupt}}}, followup: {{mode: {followup}}}, decline: {{reason: {decline}}}}}"
+    ))?;
+    let bundle_root = state_path.join(".ryeos/bundles").join(ACTS_BUNDLE);
+    let path = bundle_root.join(format!(
+        ".ryeos/worker-executions/{ACTS_BUNDLE}/bounded-turn.yaml"
+    ));
+    std::fs::create_dir_all(path.parent().context("item path has no parent")?)?;
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&item)?,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    common::fast_fixture::register_fixture_bundle(state_path, ACTS_BUNDLE, &bundle_root, fixture)
+}
+
+/// A thread's `acts` as `threads/get` projects them.
+async fn acts_of(daemon: &DaemonHarness, project: &Path, thread: &str) -> Result<Option<Value>> {
+    let (status, read) = call(
+        daemon,
+        project,
+        "service:threads/get",
+        json!({"thread_id": thread}),
+    )
+    .await?;
+    anyhow::ensure!(status.is_success(), "threads/get failed: {status} {read:#}");
+    Ok(read.pointer("/result/thread/acts").cloned())
+}
+
+/// A thread's sealed acts survive an item re-sign: the item's `thread_acts` is
+/// changed and re-signed on the node, the node restarts, and the thread that
+/// launched before keeps the acts it sealed while a thread launched after the
+/// re-sign seals the new ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -> Result<()> {
+    let (mut daemon, fixture) = DaemonHarness::start_fast_development_hosted_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_claude_code(state_path, fixture)?;
+            plant_stub_environment(state_path, fixture)?;
+            plant_acts_item(state_path, fixture, "none", "none", "none")
+        },
+        |_| {},
+    )
+    .await?;
+    let project = common::process_scopes::tempdir()?;
+    for name in ["before", "after"] {
+        plant_turn_graph(
+            project.path(),
+            &fixture.publisher,
+            name,
+            ACTS_ITEM,
+            Some(&json!({"stub": {}})),
+            None,
+            &json!({"outcome": "completed", "text": ANSWER_TEXT}),
+        )?;
+    }
+    let Some((_, before)) = launch_and_settle(&mut daemon, project.path(), "before").await? else {
+        return Ok(());
+    };
+    let none = json!({"interrupt": "none", "followup": "none", "decline": "none"});
+    assert_eq!(
+        acts_of(&daemon, project.path(), &before).await?,
+        Some(none.clone())
+    );
+
+    plant_acts_item(
+        &daemon.state_path.clone(),
+        &fixture,
+        "mid_turn",
+        "between_turns",
+        "in_reply",
+    )?;
+    daemon.restart().await?;
+
+    assert_eq!(
+        acts_of(&daemon, project.path(), &before).await?,
+        Some(none),
+        "a thread that finished before the re-sign keeps the acts its launch sealed"
+    );
+    let Some((_, after)) = launch_and_settle(&mut daemon, project.path(), "after").await? else {
+        return Ok(());
+    };
+    assert_eq!(
+        acts_of(&daemon, project.path(), &after).await?,
+        Some(json!({"interrupt": "mid_turn", "followup": "between_turns", "decline": "in_reply"})),
+        "a thread launched after the re-sign seals the new acts"
+    );
     Ok(())
 }
