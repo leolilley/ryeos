@@ -241,12 +241,13 @@ fn gate_cap_consistency() {
         "service:bundle/install",
         "service:bundle/remove",
         "service:maintenance/gc",
+        "service:node/status",
         "service:threads/list",
         "service:threads/get",
     ];
 
     // Services that MUST have empty caps (public)
-    let cap_free = ["service:node/status", "service:bundle/list"];
+    let cap_free = ["service:bundle/list"];
 
     for svc_ref in &cap_required {
         let canonical = CanonicalRef::parse(svc_ref).unwrap();

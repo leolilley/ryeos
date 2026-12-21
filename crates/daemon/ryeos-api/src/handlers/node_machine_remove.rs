@@ -6,12 +6,11 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use serde_json::Value;
 
-use crate::handler_context::HandlerContext;
 use crate::machine_declaration;
 use crate::registry::ServiceDescriptor;
 
@@ -24,9 +23,7 @@ pub struct Request {
     pub label: String,
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("machine remove requires the configured local operator")?;
+pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let path =
         machine_declaration::remove_declaration(state.config.runtime_root().as_path(), &req.label)?;
     Ok(serde_json::json!({ "removed": req.label, "config_path": path }))
@@ -36,10 +33,10 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:node/machine/remove",
     endpoint: "node.machine.remove",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle(req, ctx, state).await
+            handle(req, state).await
         })
     },
 };
