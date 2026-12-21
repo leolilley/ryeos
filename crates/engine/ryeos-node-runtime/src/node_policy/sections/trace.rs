@@ -3,8 +3,10 @@
 //! `rotate_bytes` is the size past which the sink moves its file to the one
 //! rotated copy, so the sink holds at most twice it. The field has no daemon
 //! fallback: registration makes the section a required member of every
-//! complete node-policy generation. Code holds only the bounds node data may
-//! choose inside.
+//! complete node-policy generation. Code holds only a floor (below it the sink
+//! would rotate every few lines); the size is read once, when the node-policy
+//! snapshot first loads at start, and a later policy generation changes it only
+//! at the next start.
 
 use std::sync::Arc;
 
@@ -18,9 +20,6 @@ pub const SECTION_NAME: &str = "trace";
 
 /// Smallest size node data may set: one mebibyte.
 pub const MIN_ROTATE_BYTES: u64 = 1024 * 1024;
-
-/// Largest size node data may set: 256 MiB, so the sink holds at most 512 MiB.
-pub const MAX_ROTATE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,10 +35,8 @@ impl TracePolicy {
         if self.schema != 1 {
             bail!("trace node policy schema is not current");
         }
-        if self.rotate_bytes < MIN_ROTATE_BYTES || self.rotate_bytes > MAX_ROTATE_BYTES {
-            bail!(
-                "trace node policy rotate_bytes must be {MIN_ROTATE_BYTES} to {MAX_ROTATE_BYTES}"
-            );
+        if self.rotate_bytes < MIN_ROTATE_BYTES {
+            bail!("trace node policy rotate_bytes must be at least {MIN_ROTATE_BYTES}");
         }
         Ok(())
     }
@@ -107,13 +104,12 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_absent_field_a_size_outside_the_bounds_and_stale_or_unknown_keys() {
+    fn refuses_an_absent_field_a_size_below_the_floor_and_stale_or_unknown_keys() {
         let mut bad = vec![
             serde_json::json!({"schema": 1}),
             serde_json::json!({"rotate_bytes": 33554432}),
             serde_json::json!({"schema": 1, "rotate_bytes": 0}),
             serde_json::json!({"schema": 1, "rotate_bytes": MIN_ROTATE_BYTES - 1}),
-            serde_json::json!({"schema": 1, "rotate_bytes": MAX_ROTATE_BYTES + 1}),
             serde_json::json!({"schema": 2, "rotate_bytes": 33554432}),
             serde_json::json!({"schema": 1, "rotate_bytes": 33554432, "fallback": 1}),
         ];
@@ -124,7 +120,7 @@ mod tests {
                 "{body}"
             );
         }
-        for edge in [MIN_ROTATE_BYTES, MAX_ROTATE_BYTES] {
+        for edge in [MIN_ROTATE_BYTES, 8 * 1024 * 1024 * 1024] {
             TracePolicySection
                 .parse(
                     &context(),

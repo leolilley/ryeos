@@ -179,7 +179,10 @@ pub fn keeps_in_file_sink(metadata: &tracing::Metadata<'_>) -> bool {
     !(metadata.target() == TRUST_TARGET && *metadata.level() > tracing::Level::WARN)
 }
 
-/// Most bytes and most lines the sink holds while it waits to be opened.
+/// The bounds of the pre-policy buffer: the most bytes and the most lines the
+/// sink holds while it waits for the node policy to name its size. Code holds
+/// them because no policy is in reach yet; the oldest line is dropped past
+/// either and counted.
 pub const WAITING_MAX_BYTES: usize = 1024 * 1024;
 pub const WAITING_MAX_LINES: usize = 4096;
 
