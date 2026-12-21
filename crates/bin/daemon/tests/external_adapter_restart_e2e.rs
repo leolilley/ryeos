@@ -2668,6 +2668,25 @@ async fn ordinary_recorded_pass_of(
             "launch_id":launch_id,"detail":detail,"receipts":receipts,"chain":chain,
         })
     );
+    if detail["thread"]["status"] != "completed" {
+        // The root only says its child failed; the child's own thread carries
+        // the reason, so print every thread the node knows.
+        let listed = production_service(&fixture.harness, "service:threads/list", json!({}))
+            .await
+            .unwrap_or(Value::Null);
+        for row in listed["rows"].as_array().into_iter().flatten() {
+            if let Some(id) = row["thread_id"].as_str() {
+                let thread = production_service(
+                    &fixture.harness,
+                    "service:threads/get",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external thread {id}: {thread}");
+            }
+        }
+    }
     anyhow::ensure!(
         detail["thread"]["status"] == "completed",
         "recorded graph did not complete: {detail}"
