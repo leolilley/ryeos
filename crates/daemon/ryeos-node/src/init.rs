@@ -2972,6 +2972,22 @@ fn verify_init_completion_checking_capacity(
     }))
 }
 
+/// The substrate identity the node's sealed completion vouches for: the
+/// completion's integrity is proven and the recorded identity is the one it
+/// seals, but whether the live policy generation, registrations or capacity
+/// still match it is not asked. Replacing one policy member reads the host
+/// class here, because the member may be the operator's hand edit, which the
+/// generation loader refuses until the replacement publishes it signed.
+pub fn sealed_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
+    let sealed =
+        read_sealed_completion(app_root)?.context("node has no initialization completion")?;
+    let substrate_identity = load_substrate_identity_record(app_root)?;
+    if substrate_identity.digest()? != sealed.document.body.substrate_identity_digest {
+        bail!("substrate identity differs from the signed init completion record");
+    }
+    Ok(substrate_identity)
+}
+
 /// Refuse, by name and with its cure, a completion record of a shape this
 /// build no longer reads.
 fn refuse_old_completion(bytes: &[u8]) -> Result<()> {
