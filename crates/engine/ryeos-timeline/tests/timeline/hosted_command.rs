@@ -21,7 +21,21 @@ fn ev(seq: i64, event_type: &str, payload: Value) -> Value {
 }
 
 fn command(seq: i64, event_type: &str, command_sequence: u64, extra: Value) -> Value {
-    let mut payload = json!({"schema": 1, "command_sequence": command_sequence});
+    command_on(seq, event_type, "T-1", command_sequence, extra)
+}
+
+fn command_on(
+    seq: i64,
+    event_type: &str,
+    placement: &str,
+    command_sequence: u64,
+    extra: Value,
+) -> Value {
+    let mut payload = json!({
+        "schema": 1,
+        "placement_thread_id": placement,
+        "command_sequence": command_sequence,
+    });
     for (key, value) in extra.as_object().unwrap() {
         payload[key] = value.clone();
     }
@@ -39,11 +53,11 @@ fn committed(seq: i64, command_sequence: u64) -> Value {
 
 fn entry_state(timeline: &Timeline, id: &str) -> Option<String> {
     timeline.items.iter().find_map(|item| match item {
-        Item::Entry(e) if e.id == id => e.state.clone(),
+        Item::Entry(e) if e.id == format!("act:{id}") => e.state.clone(),
         Item::Cluster(c) => c
             .members
             .iter()
-            .find(|e| e.id == id)
+            .find(|e| e.id == format!("act:{id}"))
             .and_then(|e| e.state.clone()),
         _ => None,
     })
@@ -52,7 +66,7 @@ fn entry_state(timeline: &Timeline, id: &str) -> Option<String> {
 fn state_after(events: &[Value]) -> Option<String> {
     let timeline = fold(events, &definition()).unwrap();
     assert!(timeline.undeclared.is_empty(), "{:?}", timeline.undeclared);
-    entry_state(&timeline, "act:1")
+    entry_state(&timeline, "T-1/1")
 }
 
 #[test]
@@ -96,8 +110,42 @@ fn two_commands_are_two_entries() {
     ];
     let timeline = fold(&events, &definition()).unwrap();
     assert_eq!(
-        entry_state(&timeline, "act:1").as_deref(),
+        entry_state(&timeline, "T-1/1").as_deref(),
         Some("committed")
     );
-    assert_eq!(entry_state(&timeline, "act:2").as_deref(), Some("settled"));
+    assert_eq!(entry_state(&timeline, "T-1/2").as_deref(), Some("settled"));
+}
+
+/// A command sequence restarts at 1 on each placement thread, so two sessions'
+/// command 1 in one chain are two entries, and one's unknown outcome never
+/// becomes the other's state.
+#[test]
+fn two_placement_threads_command_one_are_two_entries() {
+    let events = [
+        command_on(
+            1,
+            "hosted_command.committed",
+            "T-1",
+            1,
+            json!({"command_kind": "route"}),
+        ),
+        command_on(2, "hosted_command.outcome_unknown", "T-1", 1, json!({})),
+        command_on(
+            3,
+            "hosted_command.committed",
+            "T-2",
+            1,
+            json!({"command_kind": "route"}),
+        ),
+        command_on(
+            4,
+            "hosted_command.settled",
+            "T-2",
+            1,
+            json!({"succeeded": true}),
+        ),
+    ];
+    let timeline = fold(&events, &definition()).unwrap();
+    assert_eq!(entry_state(&timeline, "T-1/1").as_deref(), Some("unknown"));
+    assert_eq!(entry_state(&timeline, "T-2/1").as_deref(), Some("settled"));
 }
