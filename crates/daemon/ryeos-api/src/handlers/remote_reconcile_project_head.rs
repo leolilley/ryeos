@@ -290,8 +290,9 @@ impl ReconciliationOperation {
     }
 }
 
-/// The requesting key's bare fingerprint, the form the run seals.
-fn requesting_key_fingerprint(ctx: &HandlerContext) -> Result<String> {
+/// The requesting key's bare fingerprint, the form a run seals as its
+/// driving key.
+pub(crate) fn requesting_key_fingerprint(ctx: &HandlerContext) -> Result<String> {
     let bare = ctx
         .fingerprint
         .strip_prefix("fp:")

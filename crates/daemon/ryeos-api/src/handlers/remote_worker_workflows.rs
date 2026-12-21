@@ -485,8 +485,11 @@ pub async fn start(
         .context("remote-worker workflow start requires a recorded service root")?
         .to_owned();
     ryeos_executor::executor::validate_service_invocation_id(&invocation_root)?;
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any. The workflow belongs to the requesting key, which drives it.
+    ctx.require_verified()?;
     let operator_fingerprint =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+        super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         &invocation_root,
@@ -563,7 +566,8 @@ pub async fn resume(
     let invocation_root = ctx
         .recorded_service_root_id()
         .context("remote-worker workflow resume requires a recorded service root")?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    let operator = super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     validate_recorded_invocation(
         &state,
         invocation_root,
@@ -576,7 +580,7 @@ pub async fn resume(
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow recovery projection is absent")?;
     let operation: Operation = serde_json::from_value(retained.operation)?;
-    if operation.operator_fingerprint != operator {
+    if !acts_for_same_identity(&state, &operation.operator_fingerprint, &operator) {
         bail!("remote-worker workflow not found");
     }
     drive_operation(state, operation, false, invocation_root).await
@@ -961,14 +965,15 @@ fn typed_remote_http_refusal(error: anyhow::Error) -> anyhow::Error {
 pub async fn query(req: QueryRequest, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     ryeos_runtime::validate_runtime_thread_id(&req.source_work_id)
         .map_err(|e| typed_refusal("source_work_id_invalid", 400, e.to_string()))?;
-    let operator = ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    ctx.require_verified()?;
+    let operator = super::remote_reconcile_project_head::requesting_key_fingerprint(&ctx)?;
     let job = state
         .state_store
         .with_state_db(|db| db.get_sync_job(&job_id(&req.source_work_id)))?
         .context("remote-worker workflow not found")?;
     let operation: Operation = serde_json::from_value(job.operation.clone())?;
     validate_operation(&operation)?;
-    if operation.operator_fingerprint != operator {
+    if !acts_for_same_identity(&state, &operation.operator_fingerprint, &operator) {
         bail!("remote-worker workflow not found");
     }
     validate_recorded_owner(&state, &operation)?;
@@ -2167,6 +2172,19 @@ fn recorded_invocation_placement_admitted(
             upstream_thread_id: _,
         } => born_in == chain_root_id && chain_root_id != thread_id,
         RecordedThreadPlacement::OtherMember { chain_root_id: _ } => false,
+    }
+}
+
+/// Whether the key that started a workflow and the requesting key act for
+/// the same identity on this node now: any active key of the starting key's
+/// identity may resume or query it, and a retired key is refused.
+fn acts_for_same_identity(state: &AppState, started_by: &str, requesting: &str) -> bool {
+    let identity = |key: &str| {
+        ryeos_app::handler_context::acting_identity_of_key(&state.engine.trust_store, key).ok()
+    };
+    match (identity(started_by), identity(requesting)) {
+        (Some(started), Some(caller)) => started == caller,
+        _ => false,
     }
 }
 
