@@ -552,6 +552,15 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
 
+
+## Bundle pull and verify, trust show, endorsements and content qualification proofs are judged by their capability
+
+`bundle/pull`, `bundle/verify`, `trust/show`, `endorsements/list` and `endorsements/record`, and the content qualification proof calls, no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its item names. `endorsements/list` is now judged at scope own or any: a holder at scope own reads only the endorsements whose project it speaks for, a holder at scope any reads all of them and the ledger head. `endorsements/record` gives the ledger head to every caller the gate admits. `bundle/pull` still refuses a forwarded request. A key that holds `bundle/verify` at scope any can now ask the node to inspect host paths the request names; check the grants you issued.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds these capabilities at scope any for a key you did not mean to let fetch a publication URL, read a signer's record, or inspect host paths.
+
 ## Cuts
 
 ### clean-cut
