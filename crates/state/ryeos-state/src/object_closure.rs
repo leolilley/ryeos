@@ -1867,8 +1867,7 @@ mod tests {
                 "message": null,
                 "parent_hashes": [],
                 "created_at": "2026-05-29T00:00:00Z",
-                "source": "test"
-            }),
+                "source": "test", "restored_from": null, }),
         );
 
         let report = collect_object_closure(&cas_root, [snapshot]).unwrap();
@@ -2185,14 +2184,13 @@ mod tests {
             json!({"kind": "bundle_event", "schema": 1}),
             json!({
                 "kind": "project_snapshot",
-                "schema": crate::objects::ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA - 1,
+                "schema": crate::objects::ProjectSnapshot::FIRST_HISTORY_SCHEMA - 1,
                 "project_tree_hash": h("11"),
                 "effective_policy_hash": h("12"),
                 "message": null,
                 "parent_hashes": [],
                 "created_at": "2026-07-14T00:00:00Z",
-                "source": "manual_push"
-            }),
+                "source": "manual_push", "restored_from": null, }),
             json!({"kind": "source_manifest"}),
             json!({"kind": "item_source"}),
             json!({"kind": crate::objects::GUEST_RUNTIME_MATERIALIZATION_SOURCE_KIND}),
@@ -2213,8 +2211,7 @@ mod tests {
             "message": null,
             "parent_hashes": [],
             "created_at": "2026-07-14T00:00:00Z",
-            "source": "manual_push"
-        });
+            "source": "manual_push", "restored_from": null, });
         assert!(validate_current_object(&superseded).is_ok());
         assert!(crate::objects::ProjectSnapshot::from_value(&superseded).is_err());
     }
@@ -2644,8 +2641,7 @@ mod tests {
                 "message": null,
                 "parent_hashes": [],
                 "created_at": "2026-05-29T00:00:00Z",
-                "source": "test"
-            }),
+                "source": "test", "restored_from": null, }),
         );
 
         let err = collect_object_closure_with_limit(&cas_root, [snapshot], Some(2)).unwrap_err();

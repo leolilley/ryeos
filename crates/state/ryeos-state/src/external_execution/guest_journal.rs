@@ -4778,6 +4778,7 @@ mod tests {
             created_at: "2026-09-20T00:00:00Z".into(),
             message: None,
             source: "external-native-capture-test".into(),
+            restored_from: None,
         };
         let base_hash = cas.store_object(&base.to_value()).unwrap();
         let (mut binding, owner, supervisor) = binding();
@@ -4885,6 +4886,7 @@ mod tests {
             created_at: "2026-09-20T00:00:01Z".into(),
             message: None,
             source: "external_candidate_terminal_capture".into(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&candidate.to_value()).unwrap();
         let observation = NativeWriterExclusionObservation {

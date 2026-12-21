@@ -837,6 +837,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-07-28T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
         StoredSnapshot {
@@ -884,6 +885,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-07-28T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         let missing_tree_hash = fixture.cas.store_object(&missing_tree.to_value()).unwrap();
         assert!(VerifiedProjectSnapshotClosure::load(&fixture.cas, &missing_tree_hash).is_err());
@@ -895,6 +897,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-07-28T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         };
         let missing_policy_hash = fixture
             .cas
