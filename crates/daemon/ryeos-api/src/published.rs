@@ -366,8 +366,8 @@ impl Refused {
                     .with(json!({ "retired_at": retired_at, "reason": reason.as_str() }))
             }
             PublicationRefusal::Expired => Self::new(StatusCode::GONE, "publication_expired"),
-            PublicationRefusal::SignerNotOperator => {
-                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_operator")
+            PublicationRefusal::SignerNotOwner | PublicationRefusal::SignerKeyNotActive => {
+                Self::new(StatusCode::FORBIDDEN, "publication_signer_not_owner")
             }
             other => Self::unavailable(other),
         }
@@ -427,7 +427,15 @@ fn reserve(app: &AppState, bytes: u64) -> Result<(), Refused> {
     }
 }
 
-/// The live publication `id`, whose operator key is still active.
+/// The owners of the node's frozen exports, as the verifier reads them.
+fn export_owners(app: &AppState) -> ryeos_engine::trust::FrozenExportOwners<'_> {
+    ryeos_engine::trust::FrozenExportOwners {
+        app_root: &app.config.app_root,
+        node_key: app.identity.signing_key().public_key(),
+    }
+}
+
+/// The live publication `id`, whose signing key still acts for its owner.
 fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
     let node_key = app.identity.signing_key().public_key();
     let state =
@@ -437,7 +445,7 @@ fn load_live(app: &AppState, id: &str) -> Result<StoredPublication, Refused> {
         .map_err(Refused::from_refusal)?
         .clone();
     stored
-        .check_operator(&app.engine.trust_store)
+        .check_signed(&app.engine.trust_store, &export_owners(app))
         .map_err(Refused::from_refusal)?;
     Ok(stored)
 }
@@ -451,7 +459,9 @@ fn list(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if matches!(state.status(now), PublicationStatus::Live(_))
-            && stored.check_operator(&app.engine.trust_store).is_ok()
+            && stored
+                .check_signed(&app.engine.trust_store, &export_owners(app))
+                .is_ok()
         {
             live.push(json!({
                 "id": stored.record.id,
@@ -590,7 +600,9 @@ fn index(app: &AppState) -> Result<Served, Refused> {
     for stored in &ledger.publications {
         let state = ledger.state_of(&stored.record.id);
         if !matches!(state.status(now), PublicationStatus::Live(_))
-            || stored.check_operator(&app.engine.trust_store).is_err()
+            || stored
+                .check_signed(&app.engine.trust_store, &export_owners(app))
+                .is_err()
         {
             continue;
         }

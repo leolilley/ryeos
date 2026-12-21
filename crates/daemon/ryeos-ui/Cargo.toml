@@ -91,6 +91,10 @@ path = "tests/authority_family_threads.rs"
 name = "authority_family_projects"
 path = "tests/authority_family_projects.rs"
 
+[[test]]
+name = "authority_family_publication"
+path = "tests/authority_family_publication.rs"
+
 # Source guard that names its own file path.
 [[test]]
 name = "item_titles_retired_guard"
