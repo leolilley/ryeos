@@ -1,0 +1,217 @@
+use super::*;
+use crate::authority_log::authority_log_dir;
+use crate::state_lock::{StateLock, default_lock_path};
+
+const RETENTION: Retention = Retention {
+    body_retention_secs: 1_000,
+    envelope_retention_secs: 1_000,
+    max_bytes: 1 << 30,
+};
+
+struct Node {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    lock: StateLock,
+    key: Ed25519SigningKey,
+}
+
+fn node() -> Node {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_path_buf();
+    let lock = StateLock::acquire(&default_lock_path(&root)).unwrap();
+    Node {
+        _dir: dir,
+        root,
+        lock,
+        key: lillux::crypto::signing_key_from_seed(&[9; 32]),
+    }
+}
+
+fn identity(tag: u8) -> PrincipalId {
+    format!("pid:v1:{}", format!("{tag:02x}").repeat(32))
+        .parse()
+        .unwrap()
+}
+
+impl Node {
+    fn applier(&self, now: u64) -> Applier<'_> {
+        Applier {
+            app_root: &self.root,
+            held: &self.lock,
+            node_key: &self.key,
+            retention: &RETENTION,
+            now,
+        }
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        self.applier(10).entries().unwrap()
+    }
+
+    fn pending(&self) -> Vec<String> {
+        match std::fs::read_dir(recover::pending_dir(&self.root)) {
+            Ok(read) => read
+                .map(|item| item.unwrap().file_name().to_string_lossy().into_owned())
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// A crash after the entry was logged and before the rename: the
+    /// staged file and the entry exist, the target is as it was.
+    fn crash_after_append(&self, target: &str, before: Option<&[u8]>, staged: &[u8]) -> u64 {
+        let path = self.root.join(target);
+        if let Some(before) = before {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, before).unwrap();
+        }
+        let mut log =
+            AuthorityLog::open(&self.root, &self.lock, &self.key, &RETENTION, 10).unwrap();
+        let seq = log.entries().len() as u64 + 1;
+        std::fs::create_dir_all(recover::pending_dir(&self.root)).unwrap();
+        std::fs::write(recover::staged_path(&self.root, seq), staged).unwrap();
+        log.append(
+            &self.lock,
+            &self.key,
+            &RETENTION,
+            10,
+            "role_change",
+            Body {
+                actor: identity(1),
+                subject: None,
+                act: serde_json::json!({"role": "member", "file": target}),
+                before: before.map(lillux::cas::sha256_hex),
+                after: Some(lillux::cas::sha256_hex(staged)),
+            },
+        )
+        .unwrap();
+        seq
+    }
+}
+
+fn file_act(target: &str, bytes: &[u8]) -> Act {
+    Act {
+        kind: "role_change".to_owned(),
+        actor: identity(1),
+        subject: None,
+        act: serde_json::json!({"role": "member"}),
+        write: Some(FileWrite {
+            target: PathBuf::from(target),
+            bytes: bytes.to_vec(),
+        }),
+    }
+}
+
+#[test]
+fn an_act_writes_its_file_and_exactly_one_entry_naming_both_digests() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    std::fs::create_dir_all(node.root.join(".ryeos/node/roles")).unwrap();
+    std::fs::write(node.root.join(target), b"old").unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    applier.write(&mut log, file_act(target, b"new")).unwrap();
+    assert_eq!(std::fs::read(node.root.join(target)).unwrap(), b"new");
+    let entries = node.entries();
+    assert_eq!(entries.len(), 1);
+    let body = entries[0].body.as_ref().unwrap();
+    assert_eq!(body.before, Some(lillux::cas::sha256_hex(b"old")));
+    assert_eq!(body.after, Some(lillux::cas::sha256_hex(b"new")));
+    assert_eq!(body.act["file"], target);
+    assert!(node.pending().is_empty(), "nothing is left staged");
+}
+
+#[test]
+fn a_target_outside_the_app_root_is_refused_and_nothing_is_written() {
+    let node = node();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    for target in ["../escape", "/etc/passwd"] {
+        assert!(applier.write(&mut log, file_act(target, b"x")).is_err());
+    }
+    assert!(node.entries().is_empty());
+    assert!(node.pending().is_empty());
+}
+
+fn genesis_body(n: u8) -> Body {
+    Body {
+        actor: identity(1),
+        subject: Some(identity(n)),
+        act: serde_json::json!({"issue": "genesis", "key": format!("fp:{n}")}),
+        before: None,
+        after: Some(format!("{n:064x}")),
+    }
+}
+
+#[test]
+fn genesis_is_admitted_into_an_empty_log_and_resumes_its_own_start() {
+    let node = node();
+    node.applier(10)
+        .genesis(vec![genesis_body(1)])
+        .expect("an empty log takes genesis");
+    node.applier(11)
+        .genesis(vec![genesis_body(1), genesis_body(2)])
+        .expect("a crashed first run resumes");
+    assert_eq!(node.entries().len(), 2);
+    let refused = node.applier(12).genesis(vec![genesis_body(3)]).unwrap_err();
+    assert!(matches!(refused, ActRefusal::Genesis(_)), "{refused}");
+    assert_eq!(node.entries().len(), 2, "a refused genesis writes nothing");
+}
+
+#[test]
+fn genesis_is_refused_once_the_first_run_has_completed() {
+    let node = node();
+    let completion = init_completion_path(&node.root);
+    std::fs::create_dir_all(completion.parent().unwrap()).unwrap();
+    std::fs::write(&completion, b"{}").unwrap();
+    let refused = node.applier(10).genesis(vec![genesis_body(1)]).unwrap_err();
+    assert!(matches!(refused, ActRefusal::Genesis(_)), "{refused}");
+    assert!(node.entries().is_empty());
+}
+
+#[test]
+fn recover_renames_a_logged_act_whose_target_still_holds_before() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    let seq = node.crash_after_append(target, Some(b"old"), b"new");
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.finished, vec![seq]);
+    assert_eq!(std::fs::read(node.root.join(target)).unwrap(), b"new");
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn recover_removes_a_staged_file_whose_rename_already_happened() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    let seq = node.crash_after_append(target, Some(b"old"), b"new");
+    std::fs::write(node.root.join(target), b"new").unwrap();
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.discarded, vec![seq]);
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn recover_removes_a_staged_file_no_entry_names() {
+    let node = node();
+    std::fs::create_dir_all(recover::pending_dir(&node.root)).unwrap();
+    std::fs::write(recover::staged_path(&node.root, 1), b"never logged").unwrap();
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.discarded, vec![1]);
+    assert!(node.entries().is_empty());
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn recover_refuses_a_target_that_holds_neither_digest() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    node.crash_after_append(target, Some(b"old"), b"new");
+    std::fs::write(node.root.join(target), b"someone else").unwrap();
+    let error = format!("{:#}", node.applier(10).recover().unwrap_err());
+    assert!(error.contains("authority_act_torn"), "{error}");
+    assert!(
+        authority_log_dir(&node.root).join("pending/1").exists(),
+        "a torn act is left for the operator to see"
+    );
+}

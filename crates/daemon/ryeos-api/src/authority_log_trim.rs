@@ -5,7 +5,6 @@
 
 use anyhow::{Context as _, Result};
 use ryeos_app::state::AppState;
-use ryeos_node_runtime::authority_log::AuthorityLog;
 use ryeos_node_runtime::node_policy::sections::authority_log::AuthorityLogPolicy;
 use ryeos_state::gc::GcResult;
 
@@ -26,11 +25,15 @@ pub(crate) fn trim_authority_log(state: &AppState, now: u64, result: &mut GcResu
         .retention();
     let held = state.controller_lifetime.as_ref();
     let node_key = state.identity.signing_key();
-    let mut log = AuthorityLog::open(app_root, held, node_key, &retention, now)
-        .context("open the authority log to trim it")?;
-    let report = log
-        .trim(held, node_key, &genesis.node.identity, retention, now)
-        .context("trim the authority log")?;
+    let report = ryeos_node_runtime::act_applier::Applier {
+        app_root,
+        held,
+        node_key,
+        retention: &retention,
+        now,
+    }
+    .checkpoint(&genesis.node.identity)
+    .context("trim the authority log")?;
     if report.over_size {
         tracing::warn!(
             max_bytes = retention.max_bytes,
