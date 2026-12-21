@@ -528,6 +528,14 @@ Operator steps:
 
 Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
 
+## Bundle-release services are judged by their capability alone
+
+The bundle-release services (bootstrap, status, submit, the build, capture, qualify and finalize steps, calibration, measurement and the catalog publish) no longer ask whether the caller is the node's operator or its local configured operator: each is judged at the gate by the capability its item names, at scope any. A key that holds one of these capabilities now runs the service, including a remote key; before, the handler refused every key but the operator's.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
+
 ## Having the node's key sign needs the node-signature capability
 
 A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the node's own key calls directly; a request another node forwards under a delegation from the node's key needs the capability among the names that delegation lends. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
