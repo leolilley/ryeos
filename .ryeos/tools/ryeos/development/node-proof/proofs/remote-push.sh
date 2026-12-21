@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T07:09:13Z:7762d19176e86660a003ee6471581dedd7520723bc311a406d7ff9812dc58cea:ed25519.UvsZ/SFhcdh/YyYXO/ghwJC0YKeaghBNeGgOxkDclEccikhrgNSoRQvI38W2lpF2TRlEt7/q97phithwL5Z2Dw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T08:07:45Z:b0d44e92eecd9ab483c3e6040993ece731d231ce8c9c4a779b1079aefef4193d:ed25519.l66ng4slNzg5lAX14CCbEggxlOKVm5Uia3qcyMSqbhXW9ASQUkMOfXQzKSlaFlDnAoHkKvxV8NkVoYS/jbrFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -100,7 +100,9 @@ note "node 1 site $site1; node 2 key fp $fp2"
 
 on_ok "$root2" execute service:remote/descriptor --no-project --no-stream \
     --input "$(python3 -I -c 'import json,sys; print(json.dumps({"name": sys.argv[1], "url": "http://" + sys.argv[2]}))' "$remote" "$bind2")"
-field yaml >"$work/descriptor.yaml"
+# The descriptor's bytes are signed: write them exactly as answered.
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d=d.get("result", d); sys.stdout.write(d["yaml"])' "$work/out" >"$work/descriptor.yaml" \
+    || die "node 2's descriptor answer carries no yaml"
 [[ -s "$work/descriptor.yaml" ]] || die "node 2's descriptor answer carries no yaml"
 chmod 0644 "$work/descriptor.yaml"
 on_ok "$root1" remote configure "$remote" --url "http://$bind2" --descriptor "$work/descriptor.yaml" \
