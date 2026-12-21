@@ -12,7 +12,6 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
-use ryeos_app::handler_error::typed_refusal;
 use ryeos_state::objects::{ProjectSnapshot, ProjectSnapshotLayoutSuperseded};
 use serde_json::Value;
 
@@ -92,31 +91,39 @@ where
 }
 
 fn refusal_for(walk: WalkRefusal, snapshot_hash: &str) -> anyhow::Error {
+    use ryeos_state::caller_refusal as refusal;
     match walk {
-        WalkRefusal::NotInHistory => typed_refusal(
-            "restore_snapshot_not_in_history",
-            404,
-            format!("snapshot {snapshot_hash} is not in the history of the observed head"),
-        )
-        .into(),
-        WalkRefusal::Incomplete { missing } => typed_refusal(
-            "restore_history_incomplete",
-            409,
-            format!("the history is missing snapshot {missing}; it may have been pruned"),
-        )
-        .into(),
-        WalkRefusal::LimitExceeded { limit } => typed_refusal(
-            "restore_history_limit_exceeded",
-            422,
-            format!("the history is longer than this node's restore walk limit of {limit}"),
-        )
-        .into(),
-        WalkRefusal::LayoutSuperseded { schema } => typed_refusal(
-            ProjectSnapshotLayoutSuperseded::CODE,
-            422,
-            ProjectSnapshotLayoutSuperseded { schema }.to_string(),
-        )
-        .into(),
+        WalkRefusal::NotInHistory => {
+            tracing::info!(
+                snapshot_hash,
+                "restore target is not in the observed history"
+            );
+            refusal::RESTORE_SNAPSHOT_NOT_IN_HISTORY.into_error()
+        }
+        WalkRefusal::Incomplete { missing } => {
+            tracing::warn!(
+                snapshot_hash,
+                missing,
+                "restore history is missing a snapshot"
+            );
+            refusal::RESTORE_HISTORY_INCOMPLETE.into_error()
+        }
+        WalkRefusal::LimitExceeded { limit } => {
+            tracing::warn!(
+                snapshot_hash,
+                limit,
+                "restore history exceeds the walk limit"
+            );
+            refusal::RESTORE_HISTORY_LIMIT_EXCEEDED.into_error()
+        }
+        WalkRefusal::LayoutSuperseded { schema } => {
+            tracing::info!(
+                snapshot_hash,
+                schema,
+                "restore history has a superseded layout"
+            );
+            refusal::PROJECT_SNAPSHOT_LAYOUT_SUPERSEDED.into_error()
+        }
     }
 }
 
@@ -126,7 +133,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let head_key = req.project.head_key(&owner);
     let advancer =
         ryeos_app::project_owner::head_advancer(&state, &ctx.fingerprint, head_key.owner())
-            .map_err(|error| typed_refusal("restore_not_owner", 403, format!("{error:#}")))?;
+            .map_err(|error| {
+                tracing::info!(error = %format!("{error:#}"), "restore by a key that does not act for the owner");
+                ryeos_state::caller_refusal::RESTORE_NOT_OWNER.into_error()
+            })?;
     let limit = state
         .node_policy
         .require::<ryeos_node_runtime::node_policy::sections::object_closure::NodeObjectClosurePolicy>()?
@@ -150,15 +160,8 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .state_store
         .with_state_db(|db| db.read_project_head(&head_key))?;
     if current.as_deref() != Some(req.expected_head.as_str()) {
-        return Err(typed_refusal(
-            "project_head_conflict",
-            409,
-            format!(
-                "restore expected head {}, the current head is {:?}",
-                req.expected_head, current
-            ),
-        )
-        .into());
+        tracing::info!(expected = %req.expected_head, current = ?current, "restore observed a stale head");
+        return Err(ryeos_state::caller_refusal::PROJECT_HEAD_CONFLICT.into_error());
     }
 
     let walked = walk_to_target(
