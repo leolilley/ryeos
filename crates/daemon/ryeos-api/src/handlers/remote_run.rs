@@ -361,12 +361,15 @@ fn authorize_execution_refs(
             "execute",
         );
         let policy = ryeos_runtime::authorizer::AuthorizationPolicy::require(&required);
-        state
-            .authorizer
-            .authorize(&ctx.scopes, &policy)
-            .map_err(|_| {
-                HandlerError::Forbidden(format!("missing required capability: {required}"))
-            })?;
+        let grant = ctx.caller_grant.as_ref();
+        crate::routes::caller_check::check_caller(
+            &state.authorizer,
+            grant,
+            &ctx.scopes,
+            &policy,
+            &crate::routes::caller_check::launch_target(grant),
+        )
+        .map_err(|_| HandlerError::Forbidden(format!("missing required capability: {required}")))?;
     }
     Ok(())
 }

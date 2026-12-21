@@ -2364,7 +2364,7 @@ async fn admit_execution_with_publication(
         },
         exec_ctx.plan_ctx.subject_resolution_authority.clone(),
     )
-    .map_err(RouteDispatchError::BadRequest)?;
+    .map_err(RouteDispatchError::from_parameter_normalization)?;
 
     // ── Phase 3: target-site forwarding ────────────────────────
     // After preflight validation passes, check whether the caller
