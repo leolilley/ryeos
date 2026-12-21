@@ -252,15 +252,24 @@ fn resolve_project_head(
     Ok(ResolvedRoot::objects(head.into_iter().collect()))
 }
 
-/// Whether the call reaches a record owned by `owner`: a call that reaches
-/// every owner reaches all of them, any other call its own identity's.
+/// Whether the call reaches a record owned by `owner`, by the scope the gate
+/// admitted it at.
 fn reaches_owner(
     ctx: &HandlerContext,
     trust: &ryeos_engine::trust::TrustStore,
     owner: Option<&PrincipalId>,
 ) -> bool {
-    ctx.reaches_every_owner()
-        || ryeos_runtime::grant_check::is_own(ctx.acting_identity(trust).as_ref(), owner)
+    // The one owner filter: every capability the gate judged must reach the
+    // owner under the scope that admitted it (any, own or named owners). A
+    // call with no proof reaches no one's records.
+    let Some(proof) = ctx.gate_proof.as_ref() else {
+        return false;
+    };
+    !proof.clauses().is_empty()
+        && proof.clauses().iter().all(|clause| {
+            crate::owner_filter::OwnerFilter::for_call(ctx, trust, proof, &clause.required)
+                .admits(owner)
+        })
 }
 
 fn resolve_thread_result(
@@ -602,13 +611,42 @@ fn thread_record_of(object: &Value) -> Option<Option<&str>> {
         .then(|| object.get("thread_id").and_then(Value::as_str))
 }
 
+/// Whether this read reaches the node's own secrets: the values the floor
+/// withholds are data the node's identity owns, so the read's own
+/// capabilities are judged by the one check at the node's identity. Scope any
+/// reaches them, as does a grant naming the node; a browser seat never does.
+fn reaches_node_secrets(state: &AppState, ctx: &HandlerContext) -> bool {
+    let required = ctx.gate_required();
+    let required: Vec<&str> = required.iter().map(String::as_str).collect();
+    if ctx.has_seat_reader() || required.is_empty() {
+        return false;
+    }
+    let Ok(node) = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &state.identity.principal_id(),
+    ) else {
+        return false;
+    };
+    state
+        .authorizer
+        .check(
+            &ctx.grant_at_gate(),
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require_all(&required),
+            &ryeos_runtime::grant_check::Target {
+                owner: ryeos_runtime::grant_check::Owner::Known(node),
+                resource: None,
+            },
+        )
+        .is_ok()
+}
+
 /// What a CAS read may serve of the objects that are thread or event records.
-/// They carry run output and error text, so a caller that is not the operator
-/// reads one only when it owns the thread it records, and then only when it
-/// holds none of the node's secrets. The operator's reads are unchanged. Built
-/// once per read.
+/// They carry run output and error text, so a caller whose read does not
+/// reach the node's secrets reads one only when it reaches the thread it
+/// records, and then only when it holds none of the node's secrets. A read
+/// that reaches the node's secrets is served unchanged. Built once per read.
 pub struct ThreadRecordGate {
-    /// `None` for the operator.
+    /// `None` for a read that reaches the node's secrets.
     floor: Option<ryeos_app::secret_floor::SecretFloor>,
     owned: std::collections::HashMap<String, bool>,
     /// The read is under a placement root, whose admission already decided
@@ -620,15 +658,15 @@ pub struct ThreadRecordGate {
 impl ThreadRecordGate {
     /// The gate for `ctx`. A floor that cannot be read refuses the caller.
     pub fn for_caller(state: &AppState, ctx: &HandlerContext) -> Result<Self, HandlerError> {
-        if ryeos_app::operator_authority::require_admitted_operator(state, ctx).is_ok() {
-            return Ok(Self::operator());
+        if reaches_node_secrets(state, ctx) {
+            return Ok(Self::unredacted());
         }
         match ryeos_app::secret_floor::SecretFloor::for_node(state) {
             Ok(floor) => Ok(Self::with_floor(floor)),
             Err(error) => {
                 tracing::warn!(
                     error = %format!("{error:#}"),
-                    "secret floor unavailable; thread records withheld from a non-operator reader"
+                    "secret floor unavailable; thread records withheld from a reader that does not reach the node's secrets"
                 );
                 Err(ryeos_app::secret_floor::withheld_refusal())
             }
@@ -647,7 +685,7 @@ impl ThreadRecordGate {
         Ok(gate)
     }
 
-    fn operator() -> Self {
+    fn unredacted() -> Self {
         Self {
             floor: None,
             owned: Default::default(),
@@ -844,9 +882,38 @@ mod tests {
             .unwrap()
     }
 
+    /// `ctx` as the gate admits it for a read at scope own of `identity`.
+    fn judged_own(ctx: HandlerContext, identity: Option<PrincipalId>) -> HandlerContext {
+        let capability = "ryeos.execute.service.objects/get";
+        let grant = ryeos_runtime::grant_check::CallerGrant {
+            identity,
+            entries: vec![ryeos_runtime::grant_check::GrantEntry {
+                capability: capability.to_owned(),
+                scope: ryeos_runtime::grant_check::Scope::Own,
+                resources: None,
+                conditions: ryeos_runtime::grant_check::Judged::Met,
+                source: ryeos_runtime::grant_check::EntrySource::Direct,
+            }],
+        };
+        let proof = ryeos_runtime::authorizer::Authorizer::new()
+            .check(
+                &grant,
+                &ryeos_runtime::authorizer::AuthorizationPolicy::require(capability),
+                &ryeos_runtime::grant_check::Target::reachable(),
+            )
+            .ok();
+        match proof {
+            Some(proof) => ctx.with_gate_proof(proof),
+            None => ctx,
+        }
+    }
+
     fn caller(digit: char) -> HandlerContext {
-        HandlerContext::new_with_authority(format!("fp:{digit}"), Vec::new(), true, None, None)
-            .with_identity(Some(pid(digit)))
+        judged_own(
+            HandlerContext::new_with_authority(format!("fp:{digit}"), Vec::new(), true, None, None)
+                .with_identity(Some(pid(digit))),
+            Some(pid(digit)),
+        )
     }
 
     fn event(thread_id: &str, text: &str) -> Value {
@@ -941,14 +1008,17 @@ mod tests {
         let hash = "ab".repeat(32);
         let record = event("T-1", "fine");
         // Another key of the owning identity reads the record.
-        let other_key = HandlerContext::new_with_authority(
-            "fp:second-key".to_owned(),
-            Vec::new(),
-            true,
-            None,
-            None,
-        )
-        .with_identity(Some(pid('a')));
+        let other_key = judged_own(
+            HandlerContext::new_with_authority(
+                "fp:second-key".to_owned(),
+                Vec::new(),
+                true,
+                None,
+                None,
+            )
+            .with_identity(Some(pid('a'))),
+            Some(pid('a')),
+        );
         ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
             .admit_with(
                 &ryeos_engine::trust::TrustStore::empty(),
@@ -960,8 +1030,10 @@ mod tests {
             .unwrap();
         // A key that acts for no identity owns nothing, even the record whose
         // owner field would once have named it.
-        let no_identity =
-            HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None);
+        let no_identity = judged_own(
+            HandlerContext::new_with_authority("fp:a".to_owned(), Vec::new(), true, None, None),
+            None,
+        );
         assert!(
             ThreadRecordGate::with_floor(ryeos_app::secret_floor::SecretFloor::from_values(vec![]))
                 .admit_with(
@@ -1039,7 +1111,7 @@ mod tests {
             panic!("expected a typed refusal");
         };
         assert_eq!(code, "secret_floor_withheld");
-        let mut operator = ThreadRecordGate::operator();
+        let mut operator = ThreadRecordGate::unredacted();
         operator
             .admit_entries_with(
                 &ryeos_engine::trust::TrustStore::empty(),
@@ -1051,15 +1123,15 @@ mod tests {
     }
 
     #[test]
-    fn the_operator_reads_every_thread_record_unchanged() {
+    fn a_read_reaching_the_node_secrets_reads_every_thread_record_unchanged() {
         const SECRET: &str = "sk-live-0123456789";
-        let mut gate = ThreadRecordGate::operator();
+        let mut gate = ThreadRecordGate::unredacted();
         gate.admit_with(
             &ryeos_engine::trust::TrustStore::empty(),
             &caller('f'),
             &"cd".repeat(32),
             &event("T-9", &format!("k {SECRET}")),
-            |_| panic!("the operator is never asked about ownership"),
+            |_| panic!("an unredacted read is never asked about ownership"),
         )
         .unwrap();
     }
@@ -1109,8 +1181,8 @@ mod tests {
         assert_eq!(code, "secret_floor_withheld");
         assert!(!body.to_string().contains(SECRET));
 
-        // The operator receives the secret-bearing record unchanged.
-        ThreadRecordGate::operator()
+        // A read reaching the node secrets receives the secret-bearing record unchanged.
+        ThreadRecordGate::unredacted()
             .admit_with(
                 &ryeos_engine::trust::TrustStore::empty(),
                 &caller('f'),

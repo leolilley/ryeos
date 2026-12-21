@@ -8,7 +8,9 @@
 //! `AuthorityUnavailable` (503).
 
 use ryeos_app::owner_resolvers::{OwnerResolvers, RecordOwner};
-use ryeos_app::service_owner::{NonOwnerRefusal, ServiceOwner, WhenAbsent, extract_service_owner};
+use ryeos_app::service_owner::{
+    NonOwnerRefusal, ServiceOwner, WhenAbsent, WhenRecordAbsent, extract_service_owner,
+};
 use ryeos_app::state::AppState;
 use ryeos_runtime::authorizer::{AuthorizationPolicy, Authorizer};
 use ryeos_runtime::grant_check::{CallerGrant, GrantRefusalReason, Owner, Proof, Refusal, Target};
@@ -66,6 +68,23 @@ fn caller_owner(ctx: &ExecutionContext) -> Owner {
         .map_or(Owner::NoneDeclared, Owner::Known)
 }
 
+/// The owner the gate judges a named record at. A record the request
+/// creates is judged at the caller's own identity only when it does not
+/// exist; one that exists with no owner stays scope any only, so a create
+/// cannot claim it, and an absent record of an item that does not create
+/// answers as another's would.
+fn found_owner(
+    record: RecordOwner,
+    when_record_absent: WhenRecordAbsent,
+    caller: impl FnOnce() -> Owner,
+) -> Owner {
+    match record {
+        RecordOwner::Owned(principal) => Owner::Known(principal),
+        RecordOwner::Absent if when_record_absent == WhenRecordAbsent::Creates => caller(),
+        RecordOwner::Unowned | RecordOwner::Absent => Owner::NoneDeclared,
+    }
+}
+
 /// What the service acts on. The item declares the owner of what it acts on:
 /// none (a node-wide service), the record its request names (read through
 /// the resolver registered for the record's kind), or a collection of the
@@ -86,7 +105,7 @@ pub(crate) fn target_of(
     };
     let declared = extract_service_owner(&verified.resolved.metadata.extra)
         .map_err(|refusal| unavailable(format!("{}: {refusal}", refusal.code())))?;
-    let (record_kind, fields, when_absent, non_owner) = match declared {
+    let (record_kind, fields, when_absent, when_record_absent, non_owner) = match declared {
         ServiceOwner::None => {
             return Ok(Acts {
                 target: Target::undeclared(),
@@ -105,8 +124,15 @@ pub(crate) fn target_of(
             record_kind,
             request_fields,
             when_absent,
+            when_record_absent,
             non_owner_refusal,
-        } => (record_kind, request_fields, when_absent, non_owner_refusal),
+        } => (
+            record_kind,
+            request_fields,
+            when_absent,
+            when_record_absent,
+            non_owner_refusal,
+        ),
     };
     let mut ids = Vec::new();
     for path in &fields {
@@ -146,8 +172,7 @@ pub(crate) fn target_of(
     let mut owner: Option<Owner> = None;
     for id in &ids {
         let found = match resolve(state, id) {
-            Ok(RecordOwner::Owned(principal)) => Owner::Known(principal),
-            Ok(RecordOwner::Unowned | RecordOwner::Absent) => Owner::NoneDeclared,
+            Ok(record) => found_owner(record, when_record_absent, || caller_owner(ctx)),
             Err(cause) => {
                 return Ok(Acts {
                     target: Target {

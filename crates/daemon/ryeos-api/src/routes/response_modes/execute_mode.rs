@@ -296,6 +296,20 @@ pub struct ProviderEnvironmentRecipient<'a> {
     pub principal: &'a str,
 }
 
+/// The capability names the run's live-project authority seals. A live run
+/// is admitted above only when the caller's grant holds the live capability
+/// at this checkout's owner, which a scope-own entry does for its identity's
+/// own checkout though no name of it is held everywhere. The sealed ceiling
+/// carries that capability beside the caller's names, so the run may do in
+/// this checkout what its caller may do here.
+fn sealed_capability_ceiling(policy: &ExecutionPolicy, caller_scopes: &[String]) -> Vec<String> {
+    let mut ceiling = caller_scopes.to_vec();
+    if let ProjectExecutionPolicy::LiveDirect { access, .. } = &policy.project {
+        ceiling.push(access.required_capability().to_owned());
+    }
+    ceiling
+}
+
 /// Resolve the portable policy and one already-selected project coordinate
 /// into the same persisted project authority used by ordinary execution.
 /// Callers must separately retain any selected CAS generation until that
@@ -694,7 +708,7 @@ pub fn resolve_execution_contract_with_posture(
         project_ctx.current_head_destination.as_ref(),
         state.threads.site_id(),
         &state.isolation,
-        caller_scopes,
+        &sealed_capability_ceiling(policy, caller_scopes),
         ProviderEnvironmentRecipient {
             environment: &state.provider_env,
             principal: acting_principal,
@@ -3245,7 +3259,7 @@ mod head_write_tests {
     }
 
     #[test]
-    fn an_advance_is_judged_at_the_head_owner_for_every_grant_shape() {
+    fn an_advance_is_judged_at_the_head_owner_on_every_grant_shape() {
         let authorizer = ryeos_runtime::authorizer::Authorizer::new();
         let (mine, theirs) = (pid('a'), pid('b'));
         let own = own_grant(&mine);
@@ -4079,6 +4093,19 @@ mod tests {
             validate_project_path_presence(&live, None),
             Err("project-backed execution policy requires project_path")
         );
+    }
+
+    #[test]
+    fn a_live_run_seals_the_live_capability_it_was_admitted_for() {
+        let names = vec!["ryeos.execute.tool.core/snapshot-create".to_owned()];
+        let live = ExecutionPolicy::local_live(ExecutionResponse::Wait);
+        let sealed = sealed_capability_ceiling(&live, &names);
+        assert!(sealed.contains(&names[0]));
+        assert!(
+            sealed.contains(&ryeos_app::execution_policy::LIVE_PROJECT_WRITE_CAPABILITY.to_owned())
+        );
+        let projectless = ExecutionPolicy::projectless(ExecutionResponse::Wait);
+        assert_eq!(sealed_capability_ceiling(&projectless, &names), names);
     }
 
     #[test]
