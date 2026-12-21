@@ -10,9 +10,9 @@
 //!
 //! - the operator's key runs the graph and its step succeeds;
 //! - a second key that is authorized for the graph, the service and the live
-//!   project, but is not the operator, runs the same graph and its step is
-//!   refused: for `remote/descriptor`, because its grant does not hold the
-//!   node-signature capability.
+//!   project, but not the node-signature capability `remote/descriptor`
+//!   needs, is refused the run at launch: the graph declares that capability,
+//!   and a thread holds nothing its caller did not lend.
 
 use ryeosd::test_support as common;
 
@@ -286,34 +286,27 @@ async fn an_operator_only_service_step_run_by_the_operator_succeeds() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_operator_only_service_step_run_by_a_non_operator_is_refused_as_a_non_operator() {
-    let (mut h, _fixture, project) = start_node().await;
+async fn a_key_without_the_node_signature_capability_cannot_run_the_step() {
+    let (h, _fixture, project) = start_node().await;
     let second = second_key();
 
+    // The graph declares the node-signature capability its step needs, and
+    // a thread never holds what its caller did not lend: the second key,
+    // authorized for the graph, the service and the live project but not
+    // that capability, is refused at launch, naming it.
     let (status, body) = run_graph_as(&h, &second, project.path()).await;
-    assert_eq!(
+    assert_ne!(
         status,
         reqwest::StatusCode::OK,
-        "the second key is authorized to run the graph, so the run is admitted and the step \
-         is what is refused: {body:#}"
+        "a key without the node-signature capability must not run the step: {body:#}"
     );
     assert_eq!(
-        body.pointer("/result/success").and_then(Value::as_bool),
-        Some(false),
-        "the non-operator's operator-only service step must fail: {body:#}"
-    );
-    // A non-operator never sees a failure's own text (its outcome is
-    // `handler_error`, with the reason withheld), so the refusal is read where
-    // the node records it: the daemon's own log of the withheld failure.
-    let mut text = step_failure_text(&h, &second, &body).await;
-    text.push('\n');
-    text.push_str(&h.drain_stderr_nonblocking().await);
-    assert!(
-        text.contains("handler_error"),
-        "the non-operator's step must end as a handler error: {text}"
+        body.get("code").and_then(Value::as_str),
+        Some("caller_capability_not_covered"),
+        "the launch is refused for the capability it does not hold: {body:#}"
     );
     assert!(
-        names_an_operator_refusal(&text),
-        "the step must be refused as a non-operator: {text}"
+        body.to_string().contains(NODE_SIGNATURE_CAP),
+        "the refusal names the node-signature capability: {body:#}"
     );
 }
