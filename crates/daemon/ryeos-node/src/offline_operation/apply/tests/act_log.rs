@@ -1,5 +1,6 @@
-//! A stopped-node grant issue writes its grant through the act applier: one
-//! authority log entry per applied act, none for a refused one.
+//! Stopped-node grant issues and withdrawals write through the act applier:
+//! one authority log entry per applied act, none for a refused one or for a
+//! withdrawal a rerun finds already done.
 
 use super::*;
 
@@ -54,4 +55,42 @@ fn a_refused_offline_grant_issue_writes_no_log_entry() {
     let report = apply_grant(&fx, arguments);
     assert!(grant_failed(&report), "{:?}", report.stopped);
     assert_eq!(log_entries(&fx).len(), before);
+}
+
+#[test]
+fn an_offline_revocation_writes_one_withdrawal_entry_and_its_rerun_none() {
+    let fx = fixture();
+    let (key, digest) = fx.remote_principal(&[RESTART_SCOPE], SITE, WildcardPolicy::Reject);
+    let target = fingerprint(&key);
+    let before = log_entries(&fx).len();
+    fx.drop_request(&revoke_request(&fx, &target, "key compromised"));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    let entries = log_entries(&fx);
+    assert_eq!(
+        entries.len(),
+        before + 1,
+        "exactly one entry for the withdrawal"
+    );
+    let last = entries.last().unwrap();
+    assert_eq!(last.envelope.kind, "grant_withdraw");
+    let body = last.body.as_ref().unwrap();
+    assert_eq!(body.before.as_deref(), Some(digest.as_str()));
+    assert_eq!(body.after, None, "the grant file is gone");
+    assert_eq!(body.act["key"], format!("fp:{target}"));
+    let files = body.act["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2, "the tombstone, then the grant's removal");
+    let grant = authorized_keys_dir(fx.path()).join(format!("{target}.toml"));
+    let grant = grant.strip_prefix(fx.path()).unwrap();
+    assert_eq!(files[1]["file"], grant.to_string_lossy().as_ref());
+    assert!(!fx.path().join(grant).exists());
+
+    fx.drop_request(&revoke_request(&fx, &target, "asked again"));
+    let report = fx.run();
+    assert_eq!(report.applied.len(), 1, "{:?}", report.stopped);
+    assert_eq!(
+        log_entries(&fx).len(),
+        before + 1,
+        "a rerun that finds the withdrawal done writes nothing"
+    );
 }

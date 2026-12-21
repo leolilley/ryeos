@@ -2008,6 +2008,114 @@ pub fn revoke_authorized_key_cascade(
     Ok(revoked)
 }
 
+/// One grant a revocation withdraws, worked out but not written: the
+/// tombstone to write (none when a sound one is there already), the grant
+/// file to remove with its digest (none when it is gone already), and the
+/// receipt the revocation reports.
+#[derive(Debug, Clone)]
+pub struct PlannedWithdrawal {
+    pub tombstone: Option<crate::grant_revocation::PlannedTombstone>,
+    pub grant_file: Option<(std::path::PathBuf, String)>,
+    pub receipt: RevokedAuthorizedKey,
+}
+
+/// What [`revoke_authorized_key_cascade`] would do, without writing: one
+/// [`PlannedWithdrawal`] for each grant [`plan_revocation_cascade`] names,
+/// in its order. The act applier writes them.
+pub fn plan_revocation_withdrawals(
+    auth_dir: &Path,
+    fingerprint: &str,
+    reason: &str,
+    revoked_by: &str,
+    keep_delegates: bool,
+    protected: &[String],
+    node_identity: &NodeIdentity,
+) -> Result<Vec<PlannedWithdrawal>> {
+    let revocations = crate::grant_revocation::revocations_dir(auth_dir);
+    let planned = plan_revocation_cascade(
+        auth_dir,
+        fingerprint,
+        keep_delegates,
+        protected,
+        node_identity,
+    )?;
+    let mut withdrawals = Vec::with_capacity(planned.len());
+    for step in planned {
+        let stated: String = reason.trim().chars().take(512).collect();
+        let reason = match &step.cascaded_from {
+            None => reason.to_owned(),
+            Some(granter) => format!("{stated} (delegate of revoked key {granter})"),
+        };
+        let reason = trimmed_reason(&reason)?.to_owned();
+        let Some(grant_digest) = step.grant_digest else {
+            let earlier = crate::grant_revocation::inspect_tombstones(&revocations, node_identity)?
+                .into_iter()
+                .find_map(|entry| match entry.state {
+                    crate::grant_revocation::TombstoneState::Sound(tombstone)
+                        if tombstone.fingerprint == step.fingerprint =>
+                    {
+                        Some(*tombstone)
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| AuthorizedKeyRevokeError::NotFound {
+                    fingerprint: step.fingerprint.clone(),
+                })?;
+            withdrawals.push(PlannedWithdrawal {
+                tombstone: None,
+                grant_file: None,
+                receipt: RevokedAuthorizedKey {
+                    fingerprint: earlier.fingerprint,
+                    grant_digest: earlier.grant_digest,
+                    revoked_at: earlier.revoked_at,
+                    revoked_by: earlier.revoked_by,
+                    reason: earlier.reason,
+                    already_revoked: true,
+                    cascaded_from: step.cascaded_from,
+                },
+            });
+            continue;
+        };
+        let grant_file = Some((
+            auth_dir.join(format!("{}.toml", step.fingerprint)),
+            grant_digest.clone(),
+        ));
+        let (tombstone, recorded) = match crate::grant_revocation::read_tombstone(
+            &revocations,
+            &grant_digest,
+            node_identity,
+        )? {
+            Some(earlier) => (None, earlier),
+            None => {
+                let planned = crate::grant_revocation::plan_tombstone(
+                    &revocations,
+                    &step.fingerprint,
+                    &grant_digest,
+                    revoked_by,
+                    &reason,
+                    node_identity,
+                )?;
+                let recorded = planned.tombstone.clone();
+                (Some(planned), recorded)
+            }
+        };
+        withdrawals.push(PlannedWithdrawal {
+            tombstone,
+            grant_file,
+            receipt: RevokedAuthorizedKey {
+                fingerprint: recorded.fingerprint,
+                grant_digest: recorded.grant_digest,
+                revoked_at: recorded.revoked_at,
+                revoked_by: recorded.revoked_by,
+                reason: recorded.reason,
+                already_revoked: false,
+                cascaded_from: step.cascaded_from,
+            },
+        });
+    }
+    Ok(withdrawals)
+}
+
 /// What reading one grant file found.
 #[derive(Debug, Clone)]
 pub enum GrantFileState {

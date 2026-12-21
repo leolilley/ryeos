@@ -1838,11 +1838,11 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
                 "key": format!("fp:{fingerprint}"),
                 "request_digest": ctx.request_digest,
             }),
-            write: Some(ryeos_node_runtime::act_applier::FileWrite {
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
                 target,
-                bytes: plan.signed,
-                replaces: plan.expected_hash,
-            }),
+                plan.signed,
+                plan.expected_hash,
+            )],
         },
     )?;
     let (dropped_scopes, transition) = (plan.dropped, plan.transition);
@@ -2912,8 +2912,9 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
     arguments.validate()?;
     let operator = operator_public(ctx)
         .context("load operator identity to protect its grant from a cascade")?;
-    let revoked = ryeos_node_runtime::identity::revoke_authorized_key_cascade(
-        &super::envelope::authorized_keys_dir(ctx.app_root),
+    let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
+    let planned = ryeos_node_runtime::identity::plan_revocation_withdrawals(
+        &keys_dir,
         &arguments.fingerprint,
         &arguments.reason,
         &ctx.request.signer_fingerprint,
@@ -2927,15 +2928,64 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
             None => error,
         }
     })?;
+    // Each withdrawal is one act, written by the act applier with its log
+    // entry: the tombstone first, so the grant is refused from then on,
+    // then the grant file's removal. A withdrawal already finished writes
+    // nothing.
+    let actor = super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?;
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(std::path::Path::to_path_buf)
+            .context("the grant directory is under the app root")
+    };
+    let mut acts = Vec::new();
+    for withdrawal in &planned {
+        let mut writes = Vec::new();
+        if let Some(tombstone) = &withdrawal.tombstone {
+            writes.push(ryeos_node_runtime::act_applier::FileWrite::put(
+                relative(&tombstone.path)?,
+                tombstone.signed.clone(),
+                None,
+            ));
+        }
+        if let Some((path, digest)) = &withdrawal.grant_file {
+            writes.push(ryeos_node_runtime::act_applier::FileWrite::remove(
+                relative(path)?,
+                digest.clone(),
+            ));
+        }
+        if writes.is_empty() {
+            continue;
+        }
+        let receipt = &withdrawal.receipt;
+        acts.push(ryeos_node_runtime::act_applier::Act {
+            kind: "grant_withdraw".to_owned(),
+            actor: actor.clone(),
+            subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
+            act: json!({
+                "withdraw": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{}", receipt.fingerprint),
+                "grant_digest": receipt.grant_digest,
+                "cascaded_from": receipt.cascaded_from.as_ref().map(|fp| format!("fp:{fp}")),
+                "request_digest": ctx.request_digest,
+            }),
+            writes,
+        });
+    }
+    super::act::apply_each(ctx, acts)?;
     Ok(json!({
-        "revoked": revoked.iter().map(|grant| json!({
-            "fingerprint": grant.fingerprint,
-            "grant_digest": grant.grant_digest,
-            "revoked_at": grant.revoked_at,
-            "reason": grant.reason,
-            "already_revoked": grant.already_revoked,
-            "cascaded_from": grant.cascaded_from,
-        })).collect::<Vec<_>>(),
+        "revoked": planned.iter().map(|withdrawal| {
+            let grant = &withdrawal.receipt;
+            json!({
+                "fingerprint": grant.fingerprint,
+                "grant_digest": grant.grant_digest,
+                "revoked_at": grant.revoked_at,
+                "reason": grant.reason,
+                "already_revoked": grant.already_revoked,
+                "cascaded_from": grant.cascaded_from,
+            })
+        }).collect::<Vec<_>>(),
     }))
 }
 

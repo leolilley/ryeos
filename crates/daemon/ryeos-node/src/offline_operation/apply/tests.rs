@@ -2602,7 +2602,10 @@ fn a_host_without_the_cores_refuses_remote_pin_and_bundle_replace() {
 
 // ── The authorization revocation ─────────────────────────────────────────
 
+/// A revocation request; the node's signed policy is planted first, since
+/// the act applier reads the authority log's retention from it.
 fn revoke_request(fx: &Fixture, fingerprint: &str, reason: &str) -> SignedRequest {
+    plant_authorization_policy(fx);
     fx.sign(fx.body(
         "node.authorization.revoke",
         json!({ "fingerprint": fingerprint, "reason": reason }),

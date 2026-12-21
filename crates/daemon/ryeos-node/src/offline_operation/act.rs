@@ -12,6 +12,16 @@ use super::table::{HandlerContext, lookup};
 
 /// Apply `act` as the signer of `ctx`'s request.
 pub(super) fn apply(ctx: &HandlerContext<'_>, act: Act) -> Result<Envelope> {
+    let mut envelopes = apply_each(ctx, vec![act])?;
+    Ok(envelopes.remove(0))
+}
+
+/// Apply `acts` in order as the signer of `ctx`'s request, judged once.
+/// None to apply judges nothing and writes nothing.
+pub(super) fn apply_each(ctx: &HandlerContext<'_>, acts: Vec<Act>) -> Result<Vec<Envelope>> {
+    if acts.is_empty() {
+        return Ok(Vec::new());
+    }
     let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
     let spec = lookup(&ctx.request.operation)
         .with_context(|| format!("no operation `{}`", ctx.request.operation))?;
@@ -37,7 +47,7 @@ pub(super) fn apply(ctx: &HandlerContext<'_>, act: Act) -> Result<Envelope> {
         retention: &retention,
         now: lillux::time::unix_secs_now(),
     }
-    .apply(
+    .apply_each(
         Admission::Offline {
             authorized_keys_dir: &keys_dir,
             node: ctx.node,
@@ -45,7 +55,7 @@ pub(super) fn apply(ctx: &HandlerContext<'_>, act: Act) -> Result<Envelope> {
             scope: &scope,
             local_socket: ctx.arrived_local,
         },
-        act,
+        acts,
     )
     .map_err(|refusal| match refusal {
         ActRefusal::Failed(error) => error,

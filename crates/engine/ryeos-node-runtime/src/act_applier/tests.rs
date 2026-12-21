@@ -68,8 +68,11 @@ impl Node {
         let mut log =
             AuthorityLog::open(&self.root, &self.lock, &self.key, &RETENTION, 10).unwrap();
         let seq = log.entries().len() as u64 + 1;
-        std::fs::create_dir_all(recover::pending_dir(&self.root)).unwrap();
-        std::fs::write(recover::staged_path(&self.root, seq), staged).unwrap();
+        let staging = recover::staging_dir(&self.root, seq);
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("0"), staged).unwrap();
+        let before = before.map(lillux::cas::sha256_hex);
+        let after = Some(lillux::cas::sha256_hex(staged));
         log.append(
             &self.lock,
             &self.key,
@@ -79,9 +82,12 @@ impl Node {
             Body {
                 actor: identity(1),
                 subject: None,
-                act: serde_json::json!({"role": "member", "file": target}),
-                before: before.map(lillux::cas::sha256_hex),
-                after: Some(lillux::cas::sha256_hex(staged)),
+                act: serde_json::json!({
+                    "role": "member",
+                    "files": [{"file": target, "before": before, "after": after}],
+                }),
+                before,
+                after,
             },
         )
         .unwrap();
@@ -95,11 +101,11 @@ fn file_act(target: &str, replaces: Option<&[u8]>, bytes: &[u8]) -> Act {
         actor: identity(1),
         subject: None,
         act: serde_json::json!({"role": "member"}),
-        write: Some(FileWrite {
-            target: PathBuf::from(target),
-            bytes: bytes.to_vec(),
-            replaces: replaces.map(lillux::cas::sha256_hex),
-        }),
+        writes: vec![FileWrite::put(
+            PathBuf::from(target),
+            bytes.to_vec(),
+            replaces.map(lillux::cas::sha256_hex),
+        )],
     }
 }
 
@@ -120,7 +126,7 @@ fn an_act_writes_its_file_and_exactly_one_entry_naming_both_digests() {
     let body = entries[0].body.as_ref().unwrap();
     assert_eq!(body.before, Some(lillux::cas::sha256_hex(b"old")));
     assert_eq!(body.after, Some(lillux::cas::sha256_hex(b"new")));
-    assert_eq!(body.act["file"], target);
+    assert_eq!(body.act["files"][0]["file"], target);
     assert!(node.pending().is_empty(), "nothing is left staged");
 }
 
@@ -201,8 +207,9 @@ fn recover_removes_a_staged_file_whose_rename_already_happened() {
 #[test]
 fn recover_removes_a_staged_file_no_entry_names() {
     let node = node();
-    std::fs::create_dir_all(recover::pending_dir(&node.root)).unwrap();
-    std::fs::write(recover::staged_path(&node.root, 1), b"never logged").unwrap();
+    let staging = recover::staging_dir(&node.root, 1);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("0"), b"never logged").unwrap();
     let report = node.applier(10).recover().unwrap();
     assert_eq!(report.discarded, vec![1]);
     assert!(node.entries().is_empty());
@@ -242,6 +249,76 @@ fn an_act_worked_out_against_another_file_is_refused_and_nothing_is_written() {
         std::fs::read(node.root.join(target)).unwrap(),
         b"changed since"
     );
+    assert!(node.entries().is_empty());
+    assert!(node.pending().is_empty());
+}
+
+/// A withdrawal: a record written, then the grant it ends removed.
+fn withdrawal(record: &str, grant: &str) -> Act {
+    Act {
+        kind: "grant_withdraw".to_owned(),
+        actor: identity(1),
+        subject: Some(identity(2)),
+        act: serde_json::json!({"withdraw": "offline"}),
+        writes: vec![
+            FileWrite::put(PathBuf::from(record), b"tombstone".to_vec(), None),
+            FileWrite::remove(PathBuf::from(grant), lillux::cas::sha256_hex(b"grant")),
+        ],
+    }
+}
+
+#[test]
+fn an_act_of_several_files_publishes_them_in_order_under_one_entry() {
+    let node = node();
+    let (record, grant) = (".ryeos/keys/revoked/a.toml", ".ryeos/keys/a.toml");
+    std::fs::create_dir_all(node.root.join(".ryeos/keys")).unwrap();
+    std::fs::write(node.root.join(grant), b"grant").unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    applier.write(&mut log, withdrawal(record, grant)).unwrap();
+    assert_eq!(std::fs::read(node.root.join(record)).unwrap(), b"tombstone");
+    assert!(!node.root.join(grant).exists());
+    let entries = node.entries();
+    assert_eq!(entries.len(), 1);
+    let body = entries[0].body.as_ref().unwrap();
+    assert_eq!(body.before, Some(lillux::cas::sha256_hex(b"grant")));
+    assert_eq!(body.after, None, "the last change settles the act");
+    assert_eq!(body.act["files"].as_array().unwrap().len(), 2);
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn recover_finishes_a_removal_the_crash_left() {
+    let node = node();
+    let (record, grant) = (".ryeos/keys/revoked/a.toml", ".ryeos/keys/a.toml");
+    std::fs::create_dir_all(node.root.join(".ryeos/keys")).unwrap();
+    std::fs::write(node.root.join(grant), b"grant").unwrap();
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    applier.write(&mut log, withdrawal(record, grant)).unwrap();
+    // As if the crash came after the record was published and before the
+    // grant was removed.
+    std::fs::write(node.root.join(grant), b"grant").unwrap();
+    let staging = recover::staging_dir(&node.root, 1);
+    std::fs::create_dir_all(&staging).unwrap();
+    std::fs::write(staging.join("1"), b"").unwrap();
+    let report = node.applier(10).recover().unwrap();
+    assert_eq!(report.finished, vec![1]);
+    assert!(!node.root.join(grant).exists());
+    assert_eq!(std::fs::read(node.root.join(record)).unwrap(), b"tombstone");
+    assert!(node.pending().is_empty());
+}
+
+#[test]
+fn an_act_that_changes_one_file_twice_is_refused() {
+    let node = node();
+    let target = ".ryeos/node/roles/member.yaml";
+    let mut act = file_act(target, None, b"one");
+    act.writes
+        .push(FileWrite::put(PathBuf::from(target), b"two".to_vec(), None));
+    let applier = node.applier(10);
+    let mut log = applier.open_log().unwrap();
+    assert!(applier.write(&mut log, act).is_err());
     assert!(node.entries().is_empty());
     assert!(node.pending().is_empty());
 }

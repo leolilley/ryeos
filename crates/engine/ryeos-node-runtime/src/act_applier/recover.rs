@@ -1,21 +1,23 @@
-//! What a crash leaves between an act's steps, and how it is settled. A
-//! staged file is `pending/<seq>` in the log's directory, named by the
-//! sequence of the entry it belongs to.
+//! What a crash leaves between an act's steps, and how it is settled. An
+//! act's staged files are `pending/<seq>/<n>` in the log's directory: the
+//! sequence of the entry they belong to, and each file's place in the act.
+//! A staged file still there is a change not yet published.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
+use serde_json::Value;
 
 use crate::authority_log::{AuthorityLog, authority_log_dir};
 
 /// What [`recover`] did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RecoverReport {
-    /// Staged files renamed onto their targets: the entry was logged and
-    /// the rename had not happened.
+    /// Acts whose entry was logged and some change not yet published; the
+    /// changes left were published.
     pub finished: Vec<u64>,
-    /// Staged files removed: their entry was never logged, or the rename
-    /// had already happened.
+    /// Acts whose staging was removed: their entry was never logged, or
+    /// every change had already been published.
     pub discarded: Vec<u64>,
 }
 
@@ -23,29 +25,57 @@ pub(super) fn pending_dir(app_root: &Path) -> PathBuf {
     authority_log_dir(app_root).join("pending")
 }
 
-pub(super) fn staged_path(app_root: &Path, seq: u64) -> PathBuf {
+pub(super) fn staging_dir(app_root: &Path, seq: u64) -> PathBuf {
     pending_dir(app_root).join(seq.to_string())
+}
+
+pub(super) fn sync_dir(dir: &Path) -> Result<()> {
+    std::fs::File::open(dir)
+        .and_then(|directory| directory.sync_all())
+        .with_context(|| format!("sync {}", dir.display()))
+}
+
+fn parent_of(target: &Path) -> Result<&Path> {
+    target
+        .parent()
+        .context("an act's target has a parent directory")
 }
 
 /// Rename the staged file onto its target, then sync the target's
 /// directory.
 pub(super) fn publish(staged: &Path, target: &Path) -> Result<()> {
-    let parent = target
-        .parent()
-        .context("an act's target has a parent directory")?;
+    let parent = parent_of(target)?;
     std::fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     std::fs::rename(staged, target)
         .with_context(|| format!("rename {} onto {}", staged.display(), target.display()))?;
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .with_context(|| format!("sync {}", parent.display()))?;
-    Ok(())
+    sync_dir(parent)
 }
 
-/// Settle every staged file: rename it when its entry is logged, its bytes
-/// are the entry's `after` and the target still holds `before`; remove it
-/// when the target already holds `after` or no entry names it. Anything
-/// else is `authority_act_torn`, and the node does not open.
+/// Remove the target a removal names, sync its directory, then drop the
+/// removal's marker.
+pub(super) fn unpublish(marker: &Path, target: &Path) -> Result<()> {
+    match std::fs::remove_file(target) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error).with_context(|| format!("remove {}", target.display())),
+    }
+    sync_dir(parent_of(target)?)?;
+    std::fs::remove_file(marker).with_context(|| format!("remove {}", marker.display()))
+}
+
+/// Remove an act's emptied staging directory and sync the pending one.
+pub(super) fn finish(app_root: &Path, staging: &Path) -> Result<()> {
+    std::fs::remove_dir_all(staging).with_context(|| format!("remove {}", staging.display()))?;
+    sync_dir(&pending_dir(app_root))
+}
+
+/// Settle every staged act. With no entry for it, its staging is removed.
+/// Otherwise each change still staged is settled in the act's order: a
+/// write is renamed onto its target when the staged bytes are its `after`
+/// and the target holds its `before`, and dropped when the target already
+/// holds `after`; a removal removes a target that holds `before`, and is
+/// dropped when the target is gone. Anything else is
+/// `authority_act_torn`, and the node does not open.
 pub(super) fn recover(app_root: &Path, log: &AuthorityLog) -> Result<RecoverReport> {
     let mut report = RecoverReport::default();
     let dir = pending_dir(app_root);
@@ -58,44 +88,76 @@ pub(super) fn recover(app_root: &Path, log: &AuthorityLog) -> Result<RecoverRepo
     for item in read {
         let item = item?;
         let name = item.file_name().to_string_lossy().into_owned();
-        let Ok(seq) = name.parse::<u64>() else {
-            bail!(
+        match name.parse::<u64>() {
+            Ok(seq) if item.file_type()?.is_dir() => staged.push(seq),
+            _ => bail!(
                 "authority_act_torn: {} is not a staged act",
                 item.path().display()
-            );
-        };
-        staged.push(seq);
+            ),
+        }
     }
     staged.sort_unstable();
     for seq in staged {
-        let path = staged_path(app_root, seq);
+        let staging = staging_dir(app_root, seq);
         let entry = log.entries().iter().find(|entry| entry.envelope.seq == seq);
         let Some(entry) = entry else {
-            std::fs::remove_file(&path)?;
+            finish(app_root, &staging)?;
             report.discarded.push(seq);
             continue;
         };
         let Some(body) = &entry.body else {
             bail!("authority_act_torn: staged act {seq} names an entry whose body is gone");
         };
-        let Some(file) = body.act.get("file").and_then(|file| file.as_str()) else {
-            bail!("authority_act_torn: staged act {seq} names an entry that writes no file");
+        let Some(files) = body.act.get("files").and_then(Value::as_array) else {
+            bail!("authority_act_torn: staged act {seq} names an entry that changes no file");
         };
-        let target = app_root.join(super::relative_target(Path::new(file))?);
-        let current = super::file_digest(&target)?;
-        let staged_digest = super::file_digest(&path)?;
-        if current.is_some() && current == body.after {
-            std::fs::remove_file(&path)?;
-            report.discarded.push(seq);
-        } else if staged_digest == body.after && current == body.before {
-            publish(&path, &target)?;
+        let mut published = false;
+        for (n, change) in files.iter().enumerate() {
+            let staged = staging.join(n.to_string());
+            if !staged.exists() {
+                continue;
+            }
+            published |= settle(app_root, seq, change, &staged)?;
+        }
+        finish(app_root, &staging)?;
+        if published {
             report.finished.push(seq);
         } else {
-            bail!(
-                "authority_act_torn: staged act {seq} for {file}: the target holds neither the \
-                 entry's before nor its after, or the staged bytes are not its after"
-            );
+            report.discarded.push(seq);
         }
     }
     Ok(report)
+}
+
+/// Settle one staged change; true when it was published now.
+fn settle(app_root: &Path, seq: u64, change: &Value, staged: &Path) -> Result<bool> {
+    let digest = |key: &str| change.get(key).and_then(Value::as_str).map(str::to_owned);
+    let Some(file) = change.get("file").and_then(Value::as_str) else {
+        bail!("authority_act_torn: staged act {seq} lists a change with no file");
+    };
+    let (before, after) = (digest("before"), digest("after"));
+    let target = app_root.join(super::relative_target(Path::new(file))?);
+    let current = super::file_digest(&target)?;
+    match after {
+        Some(_) if current == after => {
+            std::fs::remove_file(staged)?;
+            Ok(false)
+        }
+        Some(_) if super::file_digest(staged)? == after && current == before => {
+            publish(staged, &target)?;
+            Ok(true)
+        }
+        None if current.is_none() => {
+            std::fs::remove_file(staged)?;
+            Ok(false)
+        }
+        None if current == before => {
+            unpublish(staged, &target)?;
+            Ok(true)
+        }
+        _ => bail!(
+            "authority_act_torn: staged act {seq} for {file}: the target holds neither the \
+             change's before nor its after, or the staged bytes are not its after"
+        ),
+    }
 }

@@ -2,13 +2,16 @@
 //! change and its authority log entry as one transaction, and returns the
 //! entry's envelope. Nothing else appends to the authority log.
 //!
-//! The change and its entry are two files, so they are written in an order
-//! that leaves one answer after a crash:
-//! 1. the new file is written to the log's `pending/<seq>`, on the app
-//!    root's filesystem, and synced;
-//! 2. the entry, naming the target and its `before` and `after` digests, is
-//!    appended and synced;
-//! 3. the staged file is renamed onto the target and the directory synced.
+//! The change and its entry are separate files, so they are written in an
+//! order that leaves one answer after a crash:
+//! 1. each new file is written to the log's `pending/<seq>/<n>`, on the app
+//!    root's filesystem, and synced; a file the act removes stages an empty
+//!    marker;
+//! 2. the entry, naming each target with its `before` and `after` digests,
+//!    is appended and synced;
+//! 3. in the act's order, each staged file is renamed onto its target, or
+//!    its target removed, and the directory synced; then the staging
+//!    directory goes.
 //!
 //! [`Applier::recover`] runs at open, under the state lock, and finishes or
 //! discards what a crash left between those steps.
@@ -59,14 +62,35 @@ pub enum Admission<'a> {
     },
 }
 
-/// One file an act writes: its path under the app root, its new bytes, and
-/// the digest it must hold now (none: it must not exist), so an act worked
-/// out against one file never replaces another.
+/// One file an act changes: its path under the app root, its new bytes
+/// (none: the act removes it), and the digest it must hold now (none: it
+/// must not exist), so an act worked out against one file never replaces
+/// another.
 #[derive(Debug, Clone)]
 pub struct FileWrite {
     pub target: PathBuf,
-    pub bytes: Vec<u8>,
+    pub bytes: Option<Vec<u8>>,
     pub replaces: Option<String>,
+}
+
+impl FileWrite {
+    /// Write `bytes` to `target`, which holds `replaces` now.
+    pub fn put(target: PathBuf, bytes: Vec<u8>, replaces: Option<String>) -> Self {
+        Self {
+            target,
+            bytes: Some(bytes),
+            replaces,
+        }
+    }
+
+    /// Remove `target`, which holds `replaces` now.
+    pub fn remove(target: PathBuf, replaces: String) -> Self {
+        Self {
+            target,
+            bytes: None,
+            replaces: Some(replaces),
+        }
+    }
 }
 
 /// An act to apply.
@@ -75,10 +99,13 @@ pub struct Act {
     pub kind: String,
     pub actor: PrincipalId,
     pub subject: Option<PrincipalId>,
-    /// What the act did, as its log entry records it. The applier adds the
-    /// target's path as `file` when the act writes one.
+    /// What the act did, as its log entry records it. The applier adds
+    /// each file it changes, with its digests, as `files`.
     pub act: Value,
-    pub write: Option<FileWrite>,
+    /// The files the act changes, in the order they are published. The
+    /// last one settles the act: its digests are the entry's `before` and
+    /// `after`.
+    pub writes: Vec<FileWrite>,
 }
 
 /// Why an act was not applied. Nothing was written.
@@ -124,9 +151,23 @@ impl Applier<'_> {
 
     /// Judge `act`, then write its change and its entry as one transaction.
     pub fn apply(&self, admission: Admission<'_>, act: Act) -> Result<Envelope, ActRefusal> {
+        let mut envelopes = self.apply_each(admission, vec![act])?;
+        Ok(envelopes.remove(0))
+    }
+
+    /// Judge the signer once, then apply `acts` in order, each its own
+    /// transaction. A crash between two leaves the earlier ones applied;
+    /// an operation whose rerun converges finishes the rest.
+    pub fn apply_each(
+        &self,
+        admission: Admission<'_>,
+        acts: Vec<Act>,
+    ) -> Result<Vec<Envelope>, ActRefusal> {
         self.judge(&admission)?;
         let mut log = self.open_log()?;
-        Ok(self.write(&mut log, act)?)
+        acts.into_iter()
+            .map(|act| self.write(&mut log, act).map_err(ActRefusal::Failed))
+            .collect()
     }
 
     fn judge(&self, admission: &Admission<'_>) -> Result<(), ActRefusal> {
@@ -167,15 +208,39 @@ impl Applier<'_> {
             actor,
             subject,
             mut act,
-            write,
+            writes,
         } = act;
-        let Some(write) = write else {
+        let mut planned = Vec::with_capacity(writes.len());
+        for write in writes {
+            let relative = relative_target(&write.target)?;
+            if planned
+                .iter()
+                .any(|(other, _, _): &(PathBuf, _, _)| *other == relative)
+            {
+                bail!("an act changes {} once", relative.display());
+            }
+            let before = file_digest(&self.app_root.join(&relative))?;
+            if before != write.replaces {
+                bail!(
+                    "authority_act_stale: {} changed after the act was worked out",
+                    relative.display()
+                );
+            }
+            planned.push((relative, before, write.bytes));
+        }
+        let (before, after) = planned.last().map_or((None, None), |(_, before, bytes)| {
+            (
+                before.clone(),
+                bytes.as_deref().map(lillux::cas::sha256_hex),
+            )
+        });
+        if planned.is_empty() {
             let body = Body {
                 actor,
                 subject,
                 act,
-                before: None,
-                after: None,
+                before,
+                after,
             };
             return log.append(
                 self.held,
@@ -185,50 +250,69 @@ impl Applier<'_> {
                 &kind,
                 body,
             );
+        }
+        let Value::Object(map) = &mut act else {
+            bail!("an act that changes a file records its act as an object");
         };
-        let relative = relative_target(&write.target)?;
-        let target = self.app_root.join(&relative);
+        map.insert(
+            "files".to_owned(),
+            Value::Array(
+                planned
+                    .iter()
+                    .map(|(relative, before, bytes)| {
+                        serde_json::json!({
+                            "file": relative.to_string_lossy(),
+                            "before": before,
+                            "after": bytes.as_deref().map(lillux::cas::sha256_hex),
+                        })
+                    })
+                    .collect(),
+            ),
+        );
         let seq = log.entries().last().map_or(0, |entry| entry.envelope.seq) + 1;
-        let staged = recover::staged_path(self.app_root, seq);
-        let before = file_digest(&target)?;
-        if before != write.replaces {
-            bail!(
-                "authority_act_stale: {} changed after the act was worked out",
-                relative.display()
-            );
-        }
-        let after = lillux::cas::sha256_hex(&write.bytes);
-        write_synced(&staged, &write.bytes)?;
-        if let Value::Object(map) = &mut act {
-            map.insert(
-                "file".to_owned(),
-                Value::String(relative.to_string_lossy().into_owned()),
-            );
-        } else {
-            bail!("an act that writes a file records its act as an object");
-        }
-        let body = Body {
-            actor,
-            subject,
-            act,
-            before,
-            after: Some(after),
-        };
-        let envelope = match log.append(
-            self.held,
-            self.node_key,
-            self.retention,
-            self.now,
-            &kind,
-            body,
-        ) {
+        let staging = recover::staging_dir(self.app_root, seq);
+        let staged = (|| {
+            for (n, (_, _, bytes)) in planned.iter().enumerate() {
+                write_synced(
+                    &staging.join(n.to_string()),
+                    bytes.as_deref().unwrap_or(&[]),
+                )?;
+            }
+            recover::sync_dir(&staging)
+        })();
+        let appended = staged.and_then(|()| {
+            log.append(
+                self.held,
+                self.node_key,
+                self.retention,
+                self.now,
+                &kind,
+                Body {
+                    actor,
+                    subject,
+                    act,
+                    before,
+                    after,
+                },
+            )
+        });
+        let envelope = match appended {
             Ok(envelope) => envelope,
             Err(error) => {
-                let _ = std::fs::remove_file(&staged);
+                let _ = std::fs::remove_dir_all(&staging);
                 return Err(error);
             }
         };
-        recover::publish(&staged, &target)?;
+        for (n, (relative, _, bytes)) in planned.iter().enumerate() {
+            let staged = staging.join(n.to_string());
+            let target = self.app_root.join(relative);
+            if bytes.is_some() {
+                recover::publish(&staged, &target)?;
+            } else {
+                recover::unpublish(&staged, &target)?;
+            }
+        }
+        recover::finish(self.app_root, &staging)?;
         Ok(envelope)
     }
 
