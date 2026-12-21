@@ -2436,8 +2436,40 @@ fn authorize_client_operation_carries_the_conditions_of_the_entry_it_passes_on()
 }
 
 #[test]
-fn authorize_client_operation_never_grants_offline_or_wildcard_scopes() {
-    for scope in ["ryeos.offline.node.allow-restart", "ryeos.execute.*"] {
+fn authorize_client_operation_passes_an_offline_name_on_only_through_an_entry_that_may_be_passed_on()
+ {
+    // The first holder's entry for an operation that does not need the
+    // machine carries pass_on: written. An operation that needs the machine
+    // is held kept, with its condition: refused.
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.allow-restart"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
+    let fx = fixture();
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(
+        &fx,
+        grant_arguments(
+            &peer,
+            &["ryeos.offline.node.reset.authorization"],
+            "remote_principal",
+            false,
+        ),
+    );
+    assert!(grant_failed(&report), "{report:?}");
+}
+
+#[test]
+fn authorize_client_operation_never_grants_wildcard_scopes() {
+    for scope in ["ryeos.execute.*", "ryeos.offline.*"] {
         let fx = fixture();
         let peer = lillux::crypto::generate_signing_key();
         apply_grant(&fx, grant_arguments(&peer, &[scope], "remote_node", false));

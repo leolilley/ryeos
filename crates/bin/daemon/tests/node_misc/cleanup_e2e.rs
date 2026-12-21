@@ -751,3 +751,113 @@ async fn online_gc_on_a_node_with_no_live_session_reports_an_empty_parked_list()
         "a node with no live session parks none: {body:#}"
     );
 }
+
+// ── Test: the node's own gc entry admits the node's key, not a forwarded one ──
+
+/// Write the node key's grant: the node-own role, as a local client or as a
+/// remote node bound to an origin site (what a forwarded request presents).
+fn write_node_key_grant(
+    state_path: &std::path::Path,
+    node_key: &lillux::crypto::Ed25519SigningKey,
+    forwarded_from: Option<&str>,
+) {
+    use base64::Engine as _;
+    let fingerprint = lillux::signature::compute_fingerprint(&node_key.public_key());
+    let public_key =
+        base64::engine::general_purpose::STANDARD.encode(node_key.public_key().raw_bytes());
+    let identity = ryeos_engine::trust::TrustStore::load_node_registry(state_path)
+        .expect("the node's registry")
+        .owner_for(&format!("fp:{fingerprint}"))
+        .expect("the node key's own identity")
+        .principal;
+    let content = ryeos_node_runtime::identity::GrantContent {
+        identity: identity.clone(),
+        label: "node-own".to_owned(),
+        roles: vec!["node-own".to_owned()],
+        capabilities: Vec::new(),
+        conditions: Vec::new(),
+    };
+    let terms = ryeos_node_runtime::identity::GrantTerms {
+        issued: ryeos_node_runtime::identity::Issuance::admission(identity, "genesis"),
+        ..ryeos_node_runtime::identity::GrantTerms::for_tests()
+    };
+    let directory = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/auth/authorized_keys");
+    match forwarded_from {
+        None => {
+            ryeos_node_runtime::identity::write_authorized_key_toml(
+                &directory,
+                &fingerprint,
+                &public_key,
+                &content,
+                "2026-01-01T00:00:00Z",
+                &terms,
+                node_key,
+                ryeos_node_runtime::identity::WildcardPolicy::AllowBootstrap,
+            )
+            .expect("the node key's own grant");
+        }
+        Some(site) => {
+            // The local grant gives way to the forwarded one.
+            for entry in std::fs::read_dir(&directory).expect("the grants directory") {
+                std::fs::remove_file(entry.expect("a grant file").path())
+                    .expect("remove the grant");
+            }
+            ryeos_node_runtime::identity::write_authorized_remote_node_key_toml(
+                &directory,
+                &fingerprint,
+                &public_key,
+                &content,
+                "2026-01-01T00:00:00Z",
+                &terms,
+                site,
+                node_key,
+            )
+            .expect("the node key's grant as a remote node");
+        }
+    }
+}
+
+async fn gc_signed_by_node_key(h: &DaemonHarness) -> (reqwest::StatusCode, serde_json::Value) {
+    let node_key = h.node_key.clone().expect("fast fixture node key");
+    let body = serde_json::json!({
+        "item_ref": "service:maintenance/gc",
+        "ref_bindings": {},
+        "project_path": null,
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::projectless(
+            ryeos_app::execution_policy::ExecutionResponse::Wait,
+        ),
+    });
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let mut request = ryeos_http_egress::client_builder()
+        .build()
+        .expect("the HTTP client builds")
+        .post(format!("http://{}/execute", h.bind))
+        .header("content-type", "application/json")
+        .body(bytes.clone());
+    for (name, value) in
+        common::build_signed_headers_for_bytes(&node_key, &node_key, "POST", "/execute", &bytes)
+    {
+        request = request.header(name, value);
+    }
+    let response = request.send().await.expect("post /execute");
+    let status = response.status();
+    let body = response.json().await.unwrap_or(serde_json::json!({}));
+    (status, body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_node_own_gc_entry_admits_the_node_key() {
+    let (h, _fixture) = DaemonHarness::start_fast().await.expect("start daemon");
+    let node_key = h.node_key.clone().expect("fast fixture node key");
+
+    // The positive control: the node's own key, as a local client.
+    write_node_key_grant(&h.state_path, &node_key, None);
+    let (status, body) = gc_signed_by_node_key(&h).await;
+    assert!(
+        status.is_success(),
+        "the node's own gc fire: {status} {body}"
+    );
+}

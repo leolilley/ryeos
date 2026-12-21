@@ -15,9 +15,58 @@ use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
 use ryeos_state::project_sync::ProjectSyncScope;
 
-/// Code a request for `outbound_principal: node` from a key that is not the
-/// node's admitted operator is refused with.
-pub const OUTBOUND_PRINCIPAL_NODE_OPERATOR_ONLY: &str = "outbound_principal_node_operator_only";
+/// The capability that lets a caller have the node's key sign for it.
+pub const NODE_SIGNATURE_CAPABILITY: &str = "ryeos.sign.node.outbound";
+
+/// Code a call is refused with when it would have the node's key sign for a
+/// caller whose grant does not hold [`NODE_SIGNATURE_CAPABILITY`].
+pub const NODE_SIGNATURE_NOT_GRANTED: &str = "node_signature_not_granted";
+
+/// Whether the calling key is the node's own key. This is the one key
+/// comparison behind every node signature: the request's key, in either of
+/// its spellings (`fp:<hex>` or the bare fingerprint), against the node
+/// key's fingerprint.
+fn caller_is_node_key(state: &AppState, context: &crate::handler_context::HandlerContext) -> bool {
+    let key = context
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&context.fingerprint);
+    key == state.identity.fingerprint()
+}
+
+/// Admit a call that has the node's key sign. An outbound call is signed by
+/// the caller's own key, or under the caller's own delegation; signing with a
+/// key that is not the caller's, the node's, needs
+/// [`NODE_SIGNATURE_CAPABILITY`] at scope any. When the calling key is the
+/// node's key, the node's signature is that caller's own, so no grant is
+/// asked. This names no kind of caller: another key acting for the node's
+/// identity needs the capability like any other key.
+pub fn require_node_signature(
+    state: &AppState,
+    context: &crate::handler_context::HandlerContext,
+) -> Result<(), crate::handler_error::HandlerError> {
+    context.require_verified()?;
+    if caller_is_node_key(state, context) {
+        return Ok(());
+    }
+    state
+        .authorizer
+        .check(
+            &context.grant_at_gate(),
+            &ryeos_runtime::authorizer::AuthorizationPolicy::require(NODE_SIGNATURE_CAPABILITY),
+            &ryeos_runtime::grant_check::Target::undeclared(),
+        )
+        .map(|_| ())
+        .map_err(|_| {
+            ryeos_app::handler_error::typed_refusal(
+                NODE_SIGNATURE_NOT_GRANTED,
+                403,
+                "this call has the node's key sign for you; your grant does not hold \
+                 `ryeos.sign.node.outbound` at scope any. Omit outbound_principal to go \
+                 out as yourself",
+            )
+        })
+}
 
 /// Which principal an outbound remote call is made as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -32,17 +81,15 @@ pub enum OutboundPrincipal {
 
 impl OutboundPrincipal {
     /// The principal an outbound call is made as. An explicit choice stands;
-    /// otherwise a call is made as the caller, except when the caller is the
-    /// node itself, which has no delegation to present.
+    /// otherwise a call is made as the caller, except when the calling key is
+    /// the node's own key, which has no delegation to present.
     pub fn resolve(
         requested: Option<Self>,
         state: &AppState,
         context: &crate::handler_context::HandlerContext,
     ) -> Self {
         requested.unwrap_or_else(|| {
-            if context.fingerprint == state.identity.principal_id()
-                || context.fingerprint == state.identity.fingerprint()
-            {
+            if caller_is_node_key(state, context) {
                 Self::Node
             } else {
                 Self::Delegated
@@ -50,28 +97,17 @@ impl OutboundPrincipal {
         })
     }
 
-    /// [`Self::resolve`] for a request that may name its outbound principal.
-    /// The node key signs for the operator alone: `node` is admitted only for
-    /// the node's admitted operator, or for the node itself as the caller;
-    /// any other caller is refused, never quietly sent as itself.
-    pub fn resolve_admitted(
+    /// [`Self::resolve`] for a request that may name its outbound principal:
+    /// `node` is admitted by [`require_node_signature`], never quietly sent
+    /// as the caller.
+    pub fn admit(
         requested: Option<Self>,
         state: &AppState,
         context: &crate::handler_context::HandlerContext,
     ) -> Result<Self, crate::handler_error::HandlerError> {
         let principal = Self::resolve(requested, state, context);
-        let caller_is_node = context.fingerprint == state.identity.principal_id()
-            || context.fingerprint == state.identity.fingerprint();
-        if principal == Self::Node
-            && !caller_is_node
-            && ryeos_app::operator_authority::require_admitted_operator(state, context).is_err()
-        {
-            return Err(ryeos_app::handler_error::typed_refusal(
-                OUTBOUND_PRINCIPAL_NODE_OPERATOR_ONLY,
-                403,
-                "outbound_principal `node` makes the node key sign; only the node's admitted \
-                 operator may ask for it. Omit it to push or run as yourself",
-            ));
+        if principal == Self::Node {
+            require_node_signature(state, context)?;
         }
         Ok(principal)
     }
@@ -152,7 +188,7 @@ pub async fn handle(
     state: Arc<AppState>,
 ) -> Result<Value> {
     // Judged before any path is touched, so a refused request learns nothing.
-    let principal = OutboundPrincipal::resolve_admitted(req.outbound_principal, &state, &context)?;
+    let principal = OutboundPrincipal::admit(req.outbound_principal, &state, &context)?;
     // The path names a live directory on the host, so it is admitted like any
     // other live project path.
     let canonical_abs =

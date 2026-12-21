@@ -411,26 +411,23 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     assert!(text.contains("not a forwarded one"), "{text}");
 }
 
-/// Pulling a bundle, reading a signer's trust record and importing an
-/// admitted root are the operator's alone: every other key is refused as a
-/// non-operator before anything is fetched, read or imported.
+/// Pulling a bundle and reading a signer's trust record are the operator's
+/// alone: every other key is refused as a non-operator before anything is
+/// fetched or read. (Importing an admitted root has the node's key sign; its
+/// check is in remote_node_signature.rs.)
 #[tokio::test]
-async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operator() {
+async fn bundle_pull_and_trust_show_refuse_every_key_but_the_operator() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     // bundle.pull reads its request before its handler judges the caller, so
     // it gets a well-formed one; the refusal still comes before anything is
-    // fetched. The other two refuse before their request is read.
+    // fetched. trust.show refuses before its request is read.
     let pull = json!({
         "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
-    for (endpoint, params) in [
-        ("bundle.pull", pull),
-        ("trust.show", json!({})),
-        ("remote.import-admitted-root-advanced", json!({})),
-    ] {
+    for (endpoint, params) in [("bundle.pull", pull), ("trust.show", json!({}))] {
         for (label, ctx) in [
             ("another local key", another_local_key()),
             ("a foreign remote principal", foreign_remote_principal()),
