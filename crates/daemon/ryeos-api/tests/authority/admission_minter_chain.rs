@@ -432,11 +432,17 @@ async fn a_token_names_an_offline_operation_only_through_an_entry_the_minter_may
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
     const PASSES: &str = "ryeos.offline.node.allow-restart";
     const KEPT: &str = "ryeos.offline.node.reset.authorization";
-    operator_holds_offline_names(&state, PASSES, KEPT);
+    // The operator holds `*` with leave to pass it on: an offline name rides
+    // on it like any other name.
+    test_state::operator_passes_on(&state);
     let state = Arc::new(state);
     mint_naming(&state, PASSES)
         .await
-        .expect("an entry that may be passed on is minted");
+        .expect("a name under an entry that may be passed on is minted");
+    // Now the operator also holds one offline name kept (no leave to pass on):
+    // a wildcard role can no longer be given, because the kept entry sits
+    // inside its reach and refuses to cover it.
+    operator_holds_offline_names(&state, PASSES, KEPT);
     let refused = mint_naming(&state, KEPT)
         .await
         .expect_err("a kept entry is not minted");
