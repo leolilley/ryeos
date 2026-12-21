@@ -11,7 +11,8 @@
 //! - the operator's key runs the graph and its step succeeds;
 //! - a second key that is authorized for the graph, the service and the live
 //!   project, but is not the operator, runs the same graph and its step is
-//!   refused with an operator refusal.
+//!   refused: for `remote/descriptor`, because its grant does not hold the
+//!   node-signature capability.
 
 use ryeosd::test_support as common;
 
@@ -37,6 +38,9 @@ const OPERATOR_REFUSAL_CODES: &[&str] = &[
     "operator_key_required",
     "operator_class_required",
     "operator_rejects_remote_node",
+    // A node-key remote service refuses a key without the node-signature
+    // capability.
+    "node_signature_not_granted",
 ];
 
 /// The sentences those refusals carry as context, for a step error that keeps
@@ -47,6 +51,7 @@ const OPERATOR_REFUSAL_SENTENCES: &[&str] = &[
     "a remote_principal is an operator only if its own key is the configured operator key or an active operator signer here",
     "action requires an authenticated admitted-operator class",
     "operator actions reject remote_node grants",
+    "this call has the node's key sign for you",
 ];
 
 fn second_key() -> Ed25519SigningKey {
