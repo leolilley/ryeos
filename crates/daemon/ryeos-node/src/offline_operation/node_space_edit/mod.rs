@@ -1,17 +1,19 @@
-//! Node-space role files edited by hand on a stopped node, judged at the
-//! next start before the daemon serves.
+//! Node-space role files changed on a stopped node, judged at the next
+//! start before the daemon serves.
 //!
-//! A role in the node's own space counts only under the node's key, so a
-//! file edited by hand no longer loads. At start each such file must carry
-//! an edit line signed by a holder of the role-change scope against the
-//! authority log head the node stands at; the node then takes the edit as
-//! one logged act and signs the file with its own key. A file with no edit
-//! line, a line that does not verify or names another head, or a signer the
-//! one check refuses stops the start, naming the file. There is no path
-//! that accepts an edit and only marks it.
+//! The log's signed head records the node-space role files as the node last
+//! wrote them. At start every role file must be the one the head records,
+//! or carry an edit line signed by a holder of the role-change scope against
+//! the head the node stands at; the node then takes the edit as one logged
+//! act and signs the file with its own key. A file that differs from the
+//! head with no edit line (a hand edit, an older version the node once
+//! signed, a file added or removed), a line that does not verify or names
+//! another head, or a signer the one check refuses stops the start, naming
+//! the file. There is no path that accepts a change and only marks it.
 
 pub mod line;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -23,14 +25,11 @@ use ryeos_node_runtime::state_lock::HeldStateLock;
 
 use crate::init::genesis::ROLE_CHANGE_SCOPE;
 
-/// Where node-space role items live under the app root.
-pub const NODE_ROLES_DIR: &str = ".ryeos/node/roles";
+pub use ryeos_node_runtime::authority_log::node_roles::NODE_ROLES_DIR;
+use ryeos_node_runtime::authority_log::node_roles::{ROLE_FILE_MAX_BYTES, is_role_file_name};
 
 /// The log entry kind of an accepted role edit.
 pub const ROLE_CHANGE_KIND: &str = "role_change";
-
-/// Role files are small; anything larger is not a role.
-const ROLE_FILE_MAX_BYTES: u64 = 1024 * 1024;
 
 /// One edit the start accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,8 +45,10 @@ pub struct AcceptedEdit {
 /// Why the start refused an edited file. Each names the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditRefusal {
-    Unsigned {
-        file: String,
+    /// Role files that are not the ones the log's head records and carry no
+    /// edit line: changed, added or removed without an act.
+    NotLogged {
+        files: Vec<String>,
     },
     Invalid {
         file: String,
@@ -63,10 +64,11 @@ pub enum EditRefusal {
 impl std::fmt::Display for EditRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unsigned { file } => write!(
+            Self::NotLogged { files } => write!(
                 f,
-                "{}: {file} was changed by hand and carries neither the node's signature nor a holder's edit line; sign the edit with `ryeos node sign-edit` or restore the file",
-                self.code()
+                "{}: {} differ from the role files the node's authority log records, and carry no holder's edit line: sign an edit with `ryeos node sign-edit`, or restore the file the node last wrote (a file that is missing is one the log records)",
+                self.code(),
+                files.join(", ")
             ),
             Self::Invalid { file, reason } => write!(f, "{}: {file}: {reason}", self.code()),
             Self::NotGranted {
@@ -87,7 +89,7 @@ impl std::error::Error for EditRefusal {}
 impl EditRefusal {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unsigned { .. } => "node_space_edit_unsigned",
+            Self::NotLogged { .. } => "node_space_role_not_logged",
             Self::Invalid { .. } => "node_space_edit_invalid",
             Self::NotGranted { .. } => "node_space_edit_not_granted",
         }
@@ -103,44 +105,47 @@ struct Pending {
     digest: String,
 }
 
-/// Judge and take every hand-edited node-space role file of the node at
-/// `app_root`, under the state lock `held`. Runs after the crash settle, so
-/// the head it reads counts every logged act. A node with no edited file
-/// reads no log.
+/// Check the node-space role files of the node at `app_root` against the
+/// verified head, then judge and take each one that carries an edit line,
+/// under the state lock `held`. Runs after the crash settle, so the head it
+/// reads counts every logged act.
 pub(crate) fn settle_edits(
     app_root: &Path,
     node: &NodeIdentity,
     held: &dyn HeldStateLock,
 ) -> Result<Vec<AcceptedEdit>> {
-    let pending = edited_files(app_root, node)?;
-    if pending.is_empty() {
-        return Ok(Vec::new());
-    }
     let retention = AuthorityLogPolicy::load_offline(app_root, node)
         .ok()
         .map(|policy| policy.retention());
     let now = lillux::time::unix_secs_now();
     // The one read of the head: verified under the node key and against the
     // stored chain. A head that does not verify stops the start here.
-    let head = {
-        let log = AuthorityLog::open(
-            app_root,
-            held,
-            node.signing_key(),
-            ryeos_node_runtime::authority_log::FirstWindow(
-                retention
-                    .as_ref()
-                    .map(|retention| retention.envelope_retention_secs),
-            ),
-            now,
-        )?;
-        log.head().map(line::head_token).ok_or_else(|| {
-            anyhow!(EditRefusal::Invalid {
-                file: pending[0].relative.display().to_string(),
-                reason: "the node's authority log has no head, so no edit can name one".to_owned(),
-            })
-        })?
-    };
+    let log = AuthorityLog::open(
+        app_root,
+        held,
+        node.signing_key(),
+        ryeos_node_runtime::authority_log::FirstWindow(
+            retention
+                .as_ref()
+                .map(|retention| retention.envelope_retention_secs),
+        ),
+        now,
+    )?;
+    let logged = log
+        .head()
+        .and_then(|head| head.body.node_roles.clone())
+        .unwrap_or_default();
+    let pending = edited_files(app_root, &logged)?;
+    if pending.is_empty() {
+        return Ok(Vec::new());
+    }
+    let head = log.head().map(line::head_token).ok_or_else(|| {
+        anyhow!(EditRefusal::Invalid {
+            file: pending[0].relative.display().to_string(),
+            reason: "the node's authority log has no head, so no edit can name one".to_owned(),
+        })
+    })?;
+    drop(log);
     let keys_dir = super::envelope::authorized_keys_dir(app_root);
     let trust = ryeos_engine::trust::TrustStore::load_node_registry(app_root)
         .map_err(|error| anyhow!("load the node signer registry: {error}"))?;
@@ -324,31 +329,32 @@ pub fn sign_edit_file(
     })
 }
 
-/// The role files in the node's own space whose node signature does not
-/// verify, in path order. A file with no edit line refuses here.
-fn edited_files(app_root: &Path, node: &NodeIdentity) -> Result<Vec<Pending>> {
+/// The role files in the node's own space that carry an edit line, in path
+/// order. Every other role file must be exactly the one the verified head
+/// records: a file that differs, was added, or is missing stops the start,
+/// naming each one.
+fn edited_files(app_root: &Path, logged: &BTreeMap<String, String>) -> Result<Vec<Pending>> {
     let directory = app_root.join(NODE_ROLES_DIR);
-    let read = match std::fs::read_dir(&directory) {
-        Ok(read) => read,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+    let mut names = Vec::new();
+    match std::fs::read_dir(&directory) {
+        Ok(read) => {
+            for item in read {
+                let name = item?.file_name().to_string_lossy().into_owned();
+                if is_role_file_name(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
             return Err(error).with_context(|| format!("read {}", directory.display()));
-        }
-    };
-    let mut names = Vec::new();
-    for item in read {
-        let name = item?.file_name().to_string_lossy().into_owned();
-        let role = name
-            .strip_suffix(".yaml")
-            .or_else(|| name.strip_suffix(".yml"));
-        if let Some(role) = role {
-            names.push((name.clone(), role.to_owned()));
         }
     }
     names.sort();
     let mut pending = Vec::new();
-    for (name, role) in names {
-        let relative = Path::new(NODE_ROLES_DIR).join(&name);
+    let mut not_logged = Vec::new();
+    for name in &names {
+        let relative = Path::new(NODE_ROLES_DIR).join(name);
         let file = relative.display().to_string();
         let bytes = lillux::read_regular_file_bounded_no_follow(
             &app_root.join(&relative),
@@ -361,40 +367,37 @@ fn edited_files(app_root: &Path, node: &NodeIdentity) -> Result<Vec<Pending>> {
             })
         })?;
         let digest = lillux::cas::sha256_hex(&bytes);
-        let text = String::from_utf8(bytes).map_err(|_| {
-            anyhow!(EditRefusal::Invalid {
-                file: file.clone(),
-                reason: "it is not UTF-8".to_owned(),
-            })
-        })?;
-        if node_signed(&text, node) {
+        if logged.get(name) == Some(&digest) {
             continue;
         }
-        let Some((line, body)) = line::split(&text) else {
-            return Err(anyhow!(EditRefusal::Unsigned { file }));
-        };
-        pending.push(Pending {
-            relative,
-            role,
-            line,
-            body: body.to_owned(),
-            digest,
-        });
+        let edit = std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(line::split)
+            .map(|(line, body)| (line, body.to_owned()));
+        match edit {
+            Some((line, body)) => pending.push(Pending {
+                relative,
+                role: name
+                    .trim_end_matches(".yaml")
+                    .trim_end_matches(".yml")
+                    .to_owned(),
+                line,
+                body,
+                digest,
+            }),
+            None => not_logged.push(file),
+        }
+    }
+    for name in logged.keys() {
+        if !names.contains(name) {
+            not_logged.push(Path::new(NODE_ROLES_DIR).join(name).display().to_string());
+        }
+    }
+    if !not_logged.is_empty() {
+        not_logged.sort();
+        return Err(anyhow!(EditRefusal::NotLogged { files: not_logged }));
     }
     Ok(pending)
-}
-
-/// Whether `text` carries the node's own valid item signature.
-fn node_signed(text: &str, node: &NodeIdentity) -> bool {
-    lillux::signature::verified_leading_body(
-        lillux::signature::envelope::LineDomain::Item,
-        text,
-        line::COMMENT_PREFIX,
-        None,
-        node.verifying_key(),
-        node.fingerprint(),
-    )
-    .is_ok()
 }
 
 #[cfg(test)]

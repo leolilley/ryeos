@@ -123,14 +123,19 @@ fn only_the_named_files_call_a_grant_or_policy_writer_directly() {
     assert_eq!(found, named, "a new direct writer of grant or policy files");
 }
 
-/// A node-space role counts only under the node's key, so the only write
-/// that can leave a role file the node trusts is one the node signs. Every
-/// product file naming the role directory is listed with what it does
-/// there; the one that writes is the start's edit judgement, which writes
-/// through the act applier. A new file naming the directory fails here.
-const ROLE_DIRECTORY_NEEDLE: &str = "node/roles";
+/// A node-space role counts only while it is the file the log's head
+/// records, so the only write that can leave a role file the node trusts is
+/// an act the head records. Every product file naming the role directory is
+/// listed with what it does there; the one that writes is the start's edit
+/// judgement, which writes through the act applier. A new file naming the
+/// directory fails here.
+const ROLE_DIRECTORY_NEEDLES: &[&str] = &["node/roles", "NODE_ROLES_DIR"];
 
 const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
+    (
+        "crates/bin/cli/src/node_sign_edit.rs",
+        "the sign-edit command; the edit line it writes is trusted only once the start takes it as an act",
+    ),
     (
         "crates/daemon/ryeos-bundle/src/preflight.rs",
         "checks the namespaces a bundle may ship; writes nothing in the node's space",
@@ -148,6 +153,14 @@ const ROLE_DIRECTORY_MENTIONS: &[(&str, &str)] = &[
         "takes a holder-signed edit and writes the node-signed file through the act applier",
     ),
     (
+        "crates/engine/ryeos-node-runtime/src/act_applier/mod.rs",
+        "records the role files an act leaves in the head it signs",
+    ),
+    (
+        "crates/engine/ryeos-node-runtime/src/authority_log/node_roles.rs",
+        "defines the directory and reads the node-signed role files a head records",
+    ),
+    (
         "crates/engine/ryeos-node-runtime/src/role.rs",
         "names the directory roles are read from; reads only",
     ),
@@ -161,9 +174,10 @@ fn only_the_named_files_name_the_node_role_directory() {
     let mut found: Vec<String> = files
         .iter()
         .filter(|path| {
-            std::fs::read_to_string(path)
-                .unwrap_or_default()
-                .contains(ROLE_DIRECTORY_NEEDLE)
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            ROLE_DIRECTORY_NEEDLES
+                .iter()
+                .any(|needle| text.contains(needle))
         })
         .map(|path| {
             path.strip_prefix(&root)

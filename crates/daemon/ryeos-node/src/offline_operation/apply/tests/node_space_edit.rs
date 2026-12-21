@@ -80,16 +80,95 @@ fn node_signed(fx: &Fixture, name: &str) -> bool {
 }
 
 #[test]
-fn a_role_file_the_node_signed_is_left_alone() {
+fn a_clean_start_reads_the_logged_roles_and_passes() {
     let (fx, _) = fixture_with_head();
+    assert!(
+        settle(&fx).unwrap().edits.is_empty(),
+        "no role files at all"
+    );
+    plant(&fx, "editors", &signed_edit(&fx, ROLE, &fx.operator));
+    settle(&fx).unwrap();
+    let before = log(&fx).entries().len();
+    assert!(settle(&fx).unwrap().edits.is_empty());
+    assert_eq!(log(&fx).entries().len(), before);
+}
+
+#[test]
+fn the_head_records_the_role_file_an_edit_leaves() {
+    let (fx, _) = fixture_with_head();
+    plant(&fx, "editors", &signed_edit(&fx, ROLE, &fx.operator));
+    settle(&fx).unwrap();
+    let recorded = log(&fx).head().unwrap().body.node_roles.clone().unwrap();
+    assert_eq!(
+        recorded.get("editors.yaml").map(String::as_str),
+        Some(lillux::cas::sha256_hex(&std::fs::read(role_path(&fx, "editors")).unwrap()).as_str())
+    );
+}
+
+#[test]
+fn an_older_node_signed_version_restored_after_a_later_edit_is_refused() {
+    let (fx, _) = fixture_with_head();
+    plant(&fx, "editors", &signed_edit(&fx, ROLE, &fx.operator));
+    settle(&fx).unwrap();
+    let first = std::fs::read(role_path(&fx, "editors")).unwrap();
+    assert!(node_signed(&fx, "editors"));
+    plant(&fx, "editors", &signed_edit(&fx, WIDER, &fx.operator));
+    settle(&fx).unwrap();
+    std::fs::write(role_path(&fx, "editors"), &first).unwrap();
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+    assert!(error.to_string().contains("editors.yaml"), "{error:#}");
+}
+
+#[test]
+fn a_logged_role_file_that_was_deleted_is_refused() {
+    let (fx, _) = fixture_with_head();
+    plant(&fx, "editors", &signed_edit(&fx, ROLE, &fx.operator));
+    settle(&fx).unwrap();
+    std::fs::remove_file(role_path(&fx, "editors")).unwrap();
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+    assert!(error.to_string().contains("editors.yaml"), "{error:#}");
+}
+
+#[test]
+fn a_node_signed_role_file_added_without_an_act_is_refused() {
+    let (fx, _) = fixture_with_head();
+    // Signed by this node's key, but no act put it there.
     plant(
         &fx,
         "editors",
         &lillux::signature::sign_content(ROLE, fx.node.signing_key(), "#", None),
     );
-    let before = log(&fx).entries().len();
-    assert!(settle(&fx).unwrap().edits.is_empty());
-    assert_eq!(log(&fx).entries().len(), before);
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+    std::fs::remove_file(role_path(&fx, "editors")).unwrap();
+    // Signed by another node's key.
+    let other = lillux::crypto::generate_signing_key();
+    plant(
+        &fx,
+        "readers",
+        &lillux::signature::sign_content(ROLE, &other, "#", None),
+    );
+    let error = settle(&fx).unwrap_err();
+    assert_eq!(
+        refusal(&error).code(),
+        "node_space_role_not_logged",
+        "{error:#}"
+    );
+    assert!(error.to_string().contains("readers.yaml"), "{error:#}");
 }
 
 #[test]
@@ -98,7 +177,7 @@ fn a_hand_edit_with_no_edit_line_refuses_the_start_naming_the_file() {
     plant(&fx, "editors", ROLE);
     let error = settle(&fx).unwrap_err();
     let refused = refusal(&error);
-    assert_eq!(refused.code(), "node_space_edit_unsigned");
+    assert_eq!(refused.code(), "node_space_role_not_logged");
     assert!(
         error.to_string().contains(".ryeos/node/roles/editors.yaml"),
         "{error:#}"
@@ -171,7 +250,7 @@ fn a_holders_edit_is_taken_as_one_logged_act_and_signed_by_the_node() {
 }
 
 #[test]
-fn a_restored_edit_after_a_later_edit_of_the_same_role_is_refused_as_replayed() {
+fn a_restored_edit_line_after_a_later_edit_of_the_same_role_is_refused_as_replayed() {
     let (fx, _) = fixture_with_head();
     let first = signed_edit(&fx, ROLE, &fx.operator);
     plant(&fx, "editors", &first);
@@ -290,18 +369,15 @@ fn an_edit_whose_body_changed_after_signing_is_refused() {
 #[test]
 fn sign_edit_replaces_the_stale_node_line_and_the_next_start_takes_the_edit() {
     let (fx, _) = fixture_with_head();
-    plant(
-        &fx,
-        "editors",
-        &lillux::signature::sign_content(ROLE, fx.node.signing_key(), "#", None),
-    );
+    plant(&fx, "editors", &signed_edit(&fx, ROLE, &fx.operator));
+    settle(&fx).unwrap();
     // The holder edits the body by hand; the node's line no longer verifies.
     let stale = std::fs::read_to_string(role_path(&fx, "editors")).unwrap();
     let (node_line, _) = stale.split_once('\n').unwrap();
     plant(&fx, "editors", &format!("{node_line}\n{WIDER}"));
     assert_eq!(
         refusal(&settle(&fx).unwrap_err()).code(),
-        "node_space_edit_unsigned"
+        "node_space_role_not_logged"
     );
     let signed = crate::offline_operation::node_space_edit::sign_edit_file(
         fx.path(),
