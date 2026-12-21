@@ -132,7 +132,11 @@ async fn owner_service(h: &DaemonHarness, service: &str, parameters: Value) -> V
         .post_execute(&format!("service:{service}"), ".", parameters)
         .await
         .unwrap_or_else(|error| panic!("{service}: {error:#}"));
-    assert!(status.is_success(), "{service}: {status} {body:#}");
+    assert!(
+        status.is_success(),
+        "{service}: {status} {body:#}\ndaemon stderr:\n{}",
+        h.stderr_tail(40)
+    );
     body["result"].clone()
 }
 
