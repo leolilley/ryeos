@@ -479,7 +479,7 @@ impl Authorizer {
             let mut refusal: Option<Refusal> = None;
             let mut admitted = None;
             for required in &clause.any_of {
-                match judge_required(grant, required, target) {
+                match judge_required(grant, required, clause.exact, target) {
                     Ok(clause_proof) => {
                         admitted = Some(clause_proof);
                         break;
@@ -528,13 +528,20 @@ fn stronger(kept: Option<Refusal>, found: Refusal) -> Refusal {
 fn judge_required(
     grant: &CallerGrant,
     required: &str,
+    exact: bool,
     target: &Target,
 ) -> Result<ClauseProof, Refusal> {
     let pattern = RequiredPattern::parse(required);
     let matching: Vec<&GrantEntry> = grant
         .entries
         .iter()
-        .filter(|entry| pattern.matches(&entry.capability))
+        .filter(|entry| {
+            if exact {
+                entry.capability == required
+            } else {
+                pattern.matches(&entry.capability)
+            }
+        })
         .collect();
     let Some(top) = matching
         .iter()

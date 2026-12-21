@@ -249,3 +249,22 @@ fn a_first_holder_entry_needs_the_local_socket_exactly_when_the_table_says_so() 
     assert_eq!(unlock[0].conditions, vec![Condition::LocalSocket {}]);
     assert!(!unlock[0].pass_on);
 }
+
+#[test]
+fn a_first_holder_holds_each_exact_grant_service_on_the_local_socket_only() {
+    use ryeos_node_runtime::condition::Condition;
+    let capabilities = super::first_holder_offline_capabilities();
+    for name in super::EXACT_LOCAL_SERVICE_CAPABILITIES {
+        let entries: Vec<_> = capabilities
+            .iter()
+            .filter(|capability| capability.name == name)
+            .collect();
+        assert_eq!(entries.len(), 1, "one entry for {name}");
+        assert_eq!(
+            entries[0].conditions,
+            vec![Condition::LocalSocket {}],
+            "{name}"
+        );
+        assert!(!entries[0].pass_on, "{name}");
+    }
+}
