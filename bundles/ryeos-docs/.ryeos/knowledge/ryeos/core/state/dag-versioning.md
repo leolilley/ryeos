@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:003200f5cf9c0af0805dae3c5b42ec7e214c4cb72a0c80376d881b9dc85140d2:ed25519.3AkLc0iKgjdAhA9cPbTHnWuBLkUCKf9VuBHQ3gIKu1BUywB2PqD9sQbW292JkLn6qZTusfcJ2DHDQmSfwrvuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T23:23:40Z:f1259e4da194a71cc5a77c055921c1fc276acbef5b772c119b32ae2fcde35f54:ed25519.tBLpUtNzRGUfG6L3wqhlWuxlQf5ckT9UlsqRnTasKEcRgqbz9Inl1fpYudNunyHUqtBpTyUQL53CVWmD/PEXAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 
 ---
 category: ryeos/core/state
@@ -36,6 +36,25 @@ When a new snapshot is created, the head ref advances to the new hash.
 The old snapshot remains in CAS — it is reachable from the DAG until GC
 prunes it.
 
+## Restoring an Earlier Snapshot
+
+`project/restore` makes an earlier snapshot of a project the head again as a
+new version. The caller names the snapshot and the head it observed. The node
+walks the history from that head, refuses a snapshot that is not in it, and
+writes a new snapshot with the target's tree and policy, the observed head as
+its only parent, `source` set to `restore` and `restored_from` holding the
+target's hash. The head then advances to it by compare-and-set, so a head that
+moved since the caller looked is refused with `project_head_conflict`.
+
+History only grows: the snapshots between the target and the old head stay
+reachable, and a restore counts with deliberate snapshots in retention. The
+walk stops at the node's `restore_history_walk_limit` (a required field of the
+object-closure policy; zero refuses every restore). A restore does not revive
+authority: the target's tree and policy are checked against the node's current
+policy as a push is, and nothing the old version granted is granted again.
+Only the project's owner may restore. A snapshot of a layout the node no longer
+reads (schema 6 or earlier) is refused with `project_snapshot_layout_superseded`.
+
 ## Retention Policy
 
 Snapshots are retained according to a `RetentionPolicy` with two
@@ -43,7 +62,7 @@ categories:
 
 | Field | Default | Matches |
 |---|---|---|
-| `manual_pushes` | 10 | Operator snapshots: `source == "push"` or `source == "snapshot_create"` (`ryeos snapshot create`) |
+| `manual_pushes` | 10 | Operator snapshots: `source == "push"`, `source == "snapshot_create"` (`ryeos snapshot create`) or `source == "restore"` |
 | `auto_snapshots` | 30 | Every other source: fold-backs, remote sync, captures, and any unknown source |
 
 The head snapshot is **always** kept regardless of policy.
