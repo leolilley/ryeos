@@ -896,6 +896,7 @@ fn signer_standing_refusal(error: &DispatchError) -> Option<&ryeos_engine::trust
             TrustError::SignerRevoked { .. }
                 | TrustError::SignerRetired { .. }
                 | TrustError::SignerRetiredUnheld { .. }
+                | TrustError::PrincipalKeyRevoked { .. }
         )
         .then_some(trust)
     })
@@ -1486,6 +1487,19 @@ mod tests {
         }));
         assert_eq!(retired.http_status(), StatusCode::FORBIDDEN);
         assert_eq!(retired.code(), "trust_signer_retired");
+        // A key its principal's pinned record revoked, for an item the record
+        // does not vouch for, answers its own code on the same path.
+        let record_revoked = DispatchError::Internal(
+            anyhow::Error::new(EngineError::Trust(TrustError::PrincipalKeyRevoked {
+                fingerprint: "12".repeat(32),
+                principal: format!("pid:v1:{}", "34".repeat(32)),
+            }))
+            .context("verify the launch root"),
+        );
+        assert_eq!(record_revoked.http_status(), StatusCode::FORBIDDEN);
+        assert_eq!(record_revoked.code(), "principal_key_revoked");
+        let body = crate::structured_error::dispatch_error_value(&record_revoked);
+        assert_eq!(body["code"], "principal_key_revoked");
         let other = DispatchError::Internal(anyhow::Error::new(EngineError::Trust(
             TrustError::Unreadable {
                 path: "x".into(),
