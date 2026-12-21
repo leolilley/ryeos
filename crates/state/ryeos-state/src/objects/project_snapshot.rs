@@ -314,6 +314,8 @@ mod tests {
             .remove("project_manifest_hash");
         assert!(ProjectSnapshot::from_value(&current).is_err());
         current["message"] = Value::Null;
+        assert!(ProjectSnapshot::from_value(&current).is_err());
+        current["restored_from"] = Value::Null;
         assert!(ProjectSnapshot::from_value(&current).is_ok());
     }
 
@@ -327,6 +329,7 @@ mod tests {
             "parent_hashes": ["ef".repeat(32)],
             "created_at": "2026-04-23T00:00:00Z",
             "source": "snapshot_create",
+            "restored_from": null,
         })
     }
 
@@ -344,22 +347,89 @@ mod tests {
                 .starts_with("project_snapshot_layout_superseded:")
         );
         assert!(error.to_string().contains("capture the project again"));
+        // The first superseded layout is refused the same way, and a layout
+        // that predates both is not a snapshot at all.
+        let earlier =
+            ProjectSnapshot::from_value(&head(ProjectSnapshot::FIRST_HISTORY_SCHEMA)).unwrap_err();
+        assert!(
+            earlier
+                .downcast_ref::<ProjectSnapshotLayoutSuperseded>()
+                .is_some()
+        );
         assert!(ProjectSnapshot::from_value(&head(ProjectSnapshot::SCHEMA)).is_ok());
+    }
+
+    fn restore_head(restored_from: Value, source: &str) -> Value {
+        let mut value = head(ProjectSnapshot::SCHEMA);
+        value["source"] = json!(source);
+        value["restored_from"] = restored_from;
+        value
+    }
+
+    #[test]
+    fn a_restore_snapshot_round_trips_with_its_link_and_parent() {
+        let original = ProjectSnapshot {
+            project_tree_hash: "ab".repeat(32),
+            effective_policy_hash: "cd".repeat(32),
+            message: None,
+            parent_hashes: vec!["ef".repeat(32)],
+            created_at: "2026-04-23T00:00:00Z".to_string(),
+            source: ProjectSnapshot::SOURCE_RESTORE.to_string(),
+            restored_from: Some("12".repeat(32)),
+        };
+        let restored = ProjectSnapshot::from_value(&original.to_value()).unwrap();
+        assert_eq!(restored.restored_from, Some("12".repeat(32)));
+        assert_eq!(restored.parent_hashes, vec!["ef".repeat(32)]);
+        assert_eq!(restored.source, "restore");
+    }
+
+    #[test]
+    fn restored_from_is_required_for_a_restore_and_refused_on_any_other_source() {
+        let link = json!("12".repeat(32));
+        assert!(ProjectSnapshot::from_value(&restore_head(link.clone(), "restore")).is_ok());
+        assert!(ProjectSnapshot::from_value(&restore_head(Value::Null, "restore")).is_err());
+        for source in ["push", "snapshot_create", "fold_back"] {
+            assert!(
+                ProjectSnapshot::from_value(&restore_head(link.clone(), source)).is_err(),
+                "{source}"
+            );
+        }
+        assert!(
+            ProjectSnapshot::from_value(&restore_head(json!("not-a-hash"), "restore")).is_err()
+        );
+        // The field is part of the wire: its absence is not read as null.
+        let mut absent = restore_head(Value::Null, "push");
+        absent.as_object_mut().unwrap().remove("restored_from");
+        assert!(ProjectSnapshot::from_value(&absent).is_err());
+    }
+
+    #[test]
+    fn retention_counts_a_restore_with_the_deliberate_snapshots() {
+        assert!(ProjectSnapshot::is_operator_source(
+            ProjectSnapshot::SOURCE_RESTORE
+        ));
+        assert!(!ProjectSnapshot::is_operator_source("fold_back"));
     }
 
     #[test]
     fn history_reads_both_layouts_keeps_each_schema_and_refuses_others() {
         for schema in [
+            ProjectSnapshot::FIRST_HISTORY_SCHEMA,
             ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA,
             ProjectSnapshot::SCHEMA,
         ] {
-            let history = ProjectSnapshotHistory::from_value(&head(schema)).unwrap();
+            let mut value = head(schema);
+            if schema != ProjectSnapshot::SCHEMA {
+                // A superseded layout has no `restored_from`.
+                value.as_object_mut().unwrap().remove("restored_from");
+            }
+            let history = ProjectSnapshotHistory::from_value(&value).unwrap();
             assert_eq!(history.schema, schema);
             assert_eq!(history.project_tree_hash, "ab".repeat(32));
             assert_eq!(history.parent_hashes, vec!["ef".repeat(32)]);
             assert_eq!(
                 history.is_superseded_layout(),
-                schema == ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
+                schema != ProjectSnapshot::SCHEMA
             );
         }
         assert!(ProjectSnapshotHistory::from_value(&head(4)).is_err());
@@ -379,6 +449,7 @@ mod tests {
             "parent_hashes": ["cd".repeat(32), 7],
             "created_at": "2026-04-23T00:00:00Z",
             "source": "manual_push",
+            "restored_from": null,
         });
         assert!(ProjectSnapshot::from_value(&value).is_err());
     }
