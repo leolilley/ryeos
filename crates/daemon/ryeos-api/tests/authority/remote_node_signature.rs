@@ -68,7 +68,19 @@ fn without_the_capability(state: &AppState) -> Vec<(&'static str, HandlerContext
                 Some(format!("site:{}", "c".repeat(64))),
             ),
         ),
+        (
+            "the node's key forwarded under a delegation",
+            forwarded_node_key(state, service_caps()),
+        ),
     ]
+}
+
+/// The node's own key forwarded by another node under a delegation that
+/// lends `scopes`.
+fn forwarded_node_key(state: &AppState, scopes: Vec<String>) -> HandlerContext {
+    let mut ctx = local(state.identity.principal_id(), scopes);
+    ctx.delegated_via = Some(format!("site:{}", "e".repeat(64)));
+    ctx
 }
 
 /// Keys that are past the node-signature check: a key holding the
@@ -92,6 +104,14 @@ fn past_the_check(state: &AppState) -> Vec<(&'static str, HandlerContext)> {
         (
             "the node's own key, bare",
             local(state.identity.fingerprint().to_owned(), Vec::new()),
+        ),
+        (
+            "the node's key forwarded under a delegation lending the capability",
+            forwarded_node_key(state, {
+                let mut lent = service_caps();
+                lent.push(NODE_SIGNATURE_CAPABILITY.to_owned());
+                lent
+            }),
         ),
     ]
 }

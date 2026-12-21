@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:24:11Z:193a0bd60a8a0503a154edb7a45fc18e23f73873c1caa9969f4d171368bec4fd:ed25519.53bLzJMUZKty0fIbrd0Q6wR/1jEoH2gkaK7iqs1iLOYkqkoa0VDBiV450/fxSdp/Wy/47HR9oC06HzwU6yxVDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T13:54:44Z:cfec611c6c2c79bd10724746aaa7b89636cd60596b4d92e389cd7b32b8b8e776:ed25519.33nhwI0Y/+ZB/i97yb5EzX4PVA0ZkF4XkHK6HAoW8qQTZzfR1ksFzlgTrhRtbaH6l8vvo+x0+mCFf/6yB9rBCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ```yaml
 category: "ryeos/development"
 name: "build-and-test"
@@ -98,8 +98,9 @@ Hard rules:
 - Do not edit signed bundle YAML and leave the old signature.
 - Do not verify source bundles without `--registry-root`; installed bundle
   registrations may be stale while you are repairing the source tree.
-- Use `.dev-keys/PUBLISHER_DEV.pem` for dev bundles. Do not use old `--seed 42`
-  docs or ad-hoc keys.
+- Use the dev key for dev bundles (where it is and how to check it: the
+  `## Dev key` section of `signing.md`). Do not use old `--seed 42` docs or
+  ad-hoc keys.
 
 ## Init/reinit after bundle changes
 
