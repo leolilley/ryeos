@@ -12553,8 +12553,12 @@ mod tests {
                 |_relative, _directory| Ok(false),
                 |_relative, _file| Ok(()),
             )
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        let limit = crate::traversal_limit::DirectoryLimitExceeded::in_chain(&error)
+            .expect("a walk over its depth is refused with the typed limit");
+        assert_eq!(limit.limit, crate::traversal_limit::DirectoryLimit::Depth);
+        assert_eq!(limit.value, 1);
+        let error = error.to_string();
         assert!(error.contains("maximum depth 1"), "{error}");
 
         let unsupported = tempfile::tempdir().unwrap();
