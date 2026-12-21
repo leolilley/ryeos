@@ -342,7 +342,7 @@ fn signed_consumer_environment_requires_its_exact_retained_binding() -> Result<(
                 max_links_per_object: 100_000,
                 local_verification: None,
             },
-        )]),
+        ), Arc::new(ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord::test_record())]),
     );
     let authority = state.state_store.pinned_state_authority()?;
     let cas = authority.cas_store()?;

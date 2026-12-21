@@ -27,6 +27,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_stop(false)
+}
+
+/// The fixture whose operator holds the stop name as the full role does
+/// (`passes_on` false: no leave to hand it on) or with leave to hand it on.
+fn fixture_with_stop(passes_on: bool) -> Fixture {
     crate::offline_operation::limits::test_limits::set(Some(
         crate::offline_operation::limits::test_limits::FIXTURE,
     ));
@@ -44,7 +50,7 @@ fn fixture() -> Fixture {
     );
     std::fs::create_dir_all(runtime.state()).unwrap();
     write_operator_genesis(root.path(), &node, &operator);
-    write_operator_first_grant(root.path(), &node, &operator);
+    write_operator_first_grant(root.path(), &node, &operator, passes_on);
     let store = Store::for_app_root(root.path());
     store.create_layout().unwrap();
     Fixture {
@@ -114,7 +120,12 @@ fn operator_identity(
     )
 }
 
-fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &Ed25519SigningKey) {
+fn write_operator_first_grant(
+    app_root: &Path,
+    node: &NodeIdentity,
+    operator: &Ed25519SigningKey,
+    stop_passes_on: bool,
+) {
     let directory = authorized_keys_dir(app_root);
     std::fs::create_dir_all(&directory).unwrap();
     crate::init::genesis::write_genesis_grant(
@@ -144,6 +155,12 @@ fn write_operator_first_grant(app_root: &Path, node: &NodeIdentity, operator: &E
                 ryeos_node_runtime::grant_body::GrantCapability::any(CONDITIONED_NAME)
                     .when(ryeos_node_runtime::condition::Condition::LocalSocket {}),
             );
+            let stop = ryeos_node_runtime::grant_body::GrantCapability::any(
+                ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE,
+            );
+            content
+                .capabilities
+                .push(if stop_passes_on { stop } else { stop.kept() });
             content
         },
         Some(ryeos_node_runtime::condition::KeyCustody::NodeVolumeFile),
@@ -2375,6 +2392,21 @@ fn authorize_client_operation_passes_on_only_what_the_signer_holds() {
             "{scope}"
         );
     }
+}
+
+#[test]
+fn the_stop_name_passes_on_only_through_an_entry_that_may_be_passed_on() {
+    let stop = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
+    // Held as the full role holds it, with no leave to pass it on: refused.
+    let fx = fixture_with_stop(false);
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(&fx, grant_arguments(&peer, &[stop], "remote_node", false));
+    assert!(grant_failed(&report), "{report:?}");
+    // The same name in an entry that carries pass_on: written.
+    let fx = fixture_with_stop(true);
+    let peer = lillux::crypto::generate_signing_key();
+    let report = apply_grant(&fx, grant_arguments(&peer, &[stop], "remote_node", false));
+    assert_eq!(report.applied.len(), 1, "{:?}", report.refused);
 }
 
 #[test]

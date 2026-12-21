@@ -13,8 +13,7 @@ use crate::object_closure::{ObjectClosureLimits, collect_object_closure_with_cas
 use crate::objects::{
     Attestation, EXTERNAL_CONTENT_MANIFEST_KIND, EXTERNAL_LARGE_CONTENT_MANIFEST_KIND,
     ExternalContentManifestEntryKind, ExternalContentManifestObject,
-    ExternalLargeContentManifestObject, MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
-    MAX_LARGE_CONTENT_MANIFEST_BYTES,
+    ExternalLargeContentManifestObject, MAX_LARGE_CONTENT_MANIFEST_BYTES,
 };
 use crate::{CasMutationGuard, PinnedStateAuthority, Signer};
 
@@ -383,7 +382,7 @@ fn verify_product_subject(
             let value = crate::object_closure::load_exact_cas_object_with_cas(
                 &cas,
                 &evidence.manifest_hash,
-                (MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
+                (MAX_LARGE_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
             )?;
             let manifest = ExternalContentManifestObject::from_value(&value)?;
             ensure_manifest_metrics(
@@ -456,7 +455,7 @@ pub fn verify_product_manifest_against_bounds(
             let value = crate::object_closure::load_exact_cas_object_with_cas(
                 &cas,
                 &evidence.manifest_hash,
-                (MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
+                (MAX_LARGE_CONTENT_MANIFEST_BYTES as u64).min(limits.max_object_bytes),
             )?;
             let manifest = ExternalContentManifestObject::from_value(&value)?;
             ensure_manifest_metrics(

@@ -71,8 +71,8 @@ async fn start() -> World {
                 &fixture.node,
                 &["ryeos.execute.*"],
             )?;
-            // Registration names no owner, so only a scope-any entry admits it;
-            // every other service Q calls is judged at the schedule's owner.
+            // Q registers at scope any; every other service Q calls is judged
+            // at the schedule's owner at scope own.
             write_authorized_key_with_capabilities(
                 state_path,
                 &q_plant,
@@ -402,5 +402,56 @@ async fn a_node_owned_schedule_is_paused_only_by_a_scope_that_reaches_the_node()
             "scheduler.resume of the node's schedule as P1"
         )["enabled"],
         true
+    );
+}
+
+/// A scope-own key registers a schedule of its own, which its identity then
+/// owns and lists; registering over another identity's schedule id answers as
+/// a schedule it cannot see.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scope_own_key_registers_its_own_schedule_and_not_over_anothers() {
+    let w = start().await;
+    let (status, body) = call(
+        &w,
+        &w.p1,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    result(status, &body, "scheduler.register as P1");
+
+    let own_id = "owner-identity-own";
+    let (status, body) = call(&w, &w.r, "service:scheduler/register", registration(own_id)).await;
+    let created = result(status, &body, "scheduler.register as R at scope own");
+    assert_eq!(created["created"], true, "{created:#}");
+    assert!(
+        created.get("spec_path").is_none(),
+        "the answer names no node path: {created:#}"
+    );
+    assert!(
+        listed(&w, &w.r).await.contains(&own_id.to_owned()),
+        "R's list holds the schedule it registered"
+    );
+    let (status, body) = call(&w, &w.r, "service:scheduler/register", registration(own_id)).await;
+    assert_eq!(
+        result(status, &body, "R updates its own schedule")["created"],
+        false
+    );
+
+    let (status, body) = call(
+        &w,
+        &w.r,
+        "service:scheduler/register",
+        registration(SCHEDULE_ID),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "R may not register over P's schedule: {body:#}"
+    );
+    assert!(
+        listed(&w, &w.p1).await.contains(&SCHEDULE_ID.to_owned()),
+        "P's schedule is still P's"
     );
 }

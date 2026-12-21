@@ -2,8 +2,9 @@
 //! parse the request or act. Each case sends params no service would accept:
 //! a caller that is let past the operator check meets the parse refusal, so an
 //! operator refusal for a refused caller shows the check came first and that
-//! no effect ran. The node's own key and the operator are never refused by
-//! the operator check.
+//! no effect ran. The operator is never refused by the operator check.
+//! (`maintenance/gc` is judged by its capability at the gate, so it is not
+//! here.)
 
 use ryeos_api::test_support as test_state;
 
@@ -15,7 +16,6 @@ use ryeos_node_runtime::identity::AuthorizedKeyPrincipalClass;
 use serde_json::{Value, json};
 
 const SERVICES: &[&str] = &[
-    "maintenance.gc",
     "external-execution.settle-unknown-allocation",
     "bundle-release.submit",
 ];
@@ -125,41 +125,4 @@ async fn the_operator_is_not_refused_by_the_operator_check() {
             .unwrap_err();
         assert!(!is_operator_refusal(&error), "{endpoint}: {error:#}");
     }
-}
-
-#[tokio::test]
-async fn maintenance_gc_admits_the_node_key_as_a_schedule_fire_presents_it() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    for fingerprint in [
-        state.identity.principal_id(),
-        state.identity.fingerprint().to_owned(),
-    ] {
-        for class in [None, Some(AuthorizedKeyPrincipalClass::LocalClient)] {
-            let ctx = context(fingerprint.clone(), class, None);
-            let error = call(state.clone(), "maintenance.gc", ctx, unparseable())
-                .await
-                .unwrap_err();
-            assert!(!is_operator_refusal(&error), "{error:#}");
-            assert!(
-                format!("{error:#}").contains("invalid gc params"),
-                "{error:#}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn the_node_key_with_a_forwarding_origin_is_not_a_node_fire() {
-    let (_tmp, _state_owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    let ctx = context(
-        state.identity.principal_id(),
-        Some(AuthorizedKeyPrincipalClass::RemoteNode),
-        site(),
-    );
-    let error = call(state, "maintenance.gc", ctx, unparseable())
-        .await
-        .unwrap_err();
-    assert!(is_operator_refusal(&error), "{error:#}");
 }

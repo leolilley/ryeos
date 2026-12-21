@@ -289,7 +289,6 @@ impl ManagedExternalContentActivation {
             match &component.shape {
                 ManagedActivationComponentShape::Mapped { members } => {
                     validate_mapped_component(
-                        component,
                         members,
                         &source_members,
                         &mut consumed_imports,
@@ -306,7 +305,7 @@ impl ManagedExternalContentActivation {
                     if prefix.len() > ryeos_state::objects::MAX_EXTERNAL_CONTENT_PATH_BYTES {
                         bail!("whole-tree activation prefix exceeds the portable path bound");
                     }
-                    validate_component_bounds(bounds, component.storage)?;
+                    validate_component_bounds(bounds)?;
                     let source_recipe = self.source_by_id(source)?;
                     if !source_recipe.members.is_empty() {
                         bail!("whole-tree activation source cannot also select members");
@@ -475,7 +474,6 @@ impl ManagedExternalContentActivation {
 }
 
 fn validate_mapped_component<'a>(
-    component: &'a ManagedActivationComponent,
     members: &'a [ManagedActivationComponentMember],
     source_members: &BTreeMap<(&'a str, &'a str), &'a ManagedActivationMember>,
     consumed_imports: &mut BTreeSet<(&'a str, &'a str)>,
@@ -510,15 +508,9 @@ fn validate_mapped_component<'a>(
                 bail!("activation tree component repeats a target path");
             }
             insert_tree_namespace(target, &mut tree_entries);
-            let maximum_entries = match component.storage {
-                ManagedComponentStorage::Content => {
-                    ryeos_state::objects::MAX_EXTERNAL_CONTENT_ENTRIES
-                }
-                ManagedComponentStorage::LargeContent => {
-                    ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES
-                }
-            };
-            if tree_entries.len() > maximum_entries {
+            // The format's own bound; the node's `content_tier` figures apply
+            // where the component's content is captured.
+            if tree_entries.len() > ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES {
                 bail!("activation tree component exceeds the portable entry bound");
             }
         }
@@ -532,39 +524,21 @@ fn validate_mapped_component<'a>(
         component_maximum_bytes = component_maximum_bytes
             .checked_add(member.maximum_bytes)
             .ok_or_else(|| anyhow::anyhow!("activation component byte bound overflow"))?;
-        if component.storage == ManagedComponentStorage::Content
-            && member.maximum_bytes > ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES
-        {
-            bail!("ordinary-content activation member has a large-content byte bound");
-        }
         if !consumed_imports.insert((mapping.source.as_str(), mapping.member.as_str())) {
             bail!("an imported activation member is consumed more than once");
         }
     }
-    if component.storage == ManagedComponentStorage::Content
-        && component_maximum_bytes > ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES
-    {
-        bail!("ordinary-content activation component has an excessive aggregate byte bound");
-    }
     Ok(())
 }
 
-fn validate_component_bounds(
-    bounds: &ManagedActivationComponentBounds,
-    storage: ManagedComponentStorage,
-) -> anyhow::Result<()> {
-    let (maximum_entries, maximum_file_bytes, maximum_total_bytes) = match storage {
-        ManagedComponentStorage::Content => (
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_ENTRIES,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_TOTAL_BYTES,
-        ),
-        ManagedComponentStorage::LargeContent => (
-            ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES,
-            ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
-            ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
-        ),
-    };
+fn validate_component_bounds(bounds: &ManagedActivationComponentBounds) -> anyhow::Result<()> {
+    // The format's own bounds for either tier; the node's `content_tier`
+    // figures apply where the component's content is captured.
+    let (maximum_entries, maximum_file_bytes, maximum_total_bytes) = (
+        ryeos_state::objects::MAX_LARGE_CONTENT_MANIFEST_ENTRIES,
+        ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES,
+        ryeos_state::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
+    );
     if bounds.maximum_entries == 0
         || bounds.maximum_entries > maximum_entries
         || bounds.maximum_depth == 0

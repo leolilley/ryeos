@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-18T23:12:19Z:ee3ecd69ed5152fd0fcd593d1aefb824d091027d770a36a55104393a60cc99f5:ed25519.tQPlbXhjp99wVV1lcugwkoBsW04FzTftl7XUzW94bYlOpikVO0pO0s9xIy9FvkN3oFsoTqpY9ksBa89uAng5Dg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-20T22:09:50Z:35f9bc25aed742e6742dfb16e72b41e33f43be8b6d2fb0278f35a807a8fb57f5:ed25519.llFW1r9qCnJEUdNk8JazcYaWH9uas5EZgw2pCX6lP9bBa3QNXiTlW0dkoUMnyNOLKW6mD8VyUEc2Q8vAG2E1BQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Thread timeline definition: how a chain's events fold into timeline items.
 # Declarative data read by the timeline service; the fold engine names no event type itself.
 category: ryeos/ui/timeline
@@ -585,30 +585,31 @@ events:
     - emit:
         - {type: ask, key: [payload.approval_id], state: delivery_expired, tone: [{default: warn}]}
   # A command sent to a hosted worker is one entity, keyed by its sequence in
-  # the session: it is committed, then contacts the worker, then settles, fails
+  # the session and the placement thread that hosts it (a sequence restarts at 1
+  # on each placement thread): it is committed, then contacts the worker, then settles, fails
   # before any contact (safe to retry) or ends with an unknown outcome.
   hosted_command.committed:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: committed
           tone: [{default: accent}]
           project: {headline: {join: [{path: payload.command_kind, prefix: "command "}]}, route: payload.route_id}
   hosted_command.contacting:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: contacting}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: contacting}
   hosted_command.settled:
     - emit:
         - type: activity
-          key: [payload.command_sequence]
+          key: [payload.placement_thread_id, payload.command_sequence]
           state: {from: payload.succeeded, map: {"true": settled, "false": failed}, default: settled}
           tone: [{default: good}]
   hosted_command.failed_uncontacted:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: not_sent, tone: [{default: warn}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: not_sent, tone: [{default: warn}]}
   hosted_command.outcome_unknown:
     - emit:
-        - {type: activity, key: [payload.command_sequence], state: unknown, tone: [{default: danger}]}
+        - {type: activity, key: [payload.placement_thread_id, payload.command_sequence], state: unknown, tone: [{default: danger}]}
   worker_session.restored:
     - emit:
         - type: marker

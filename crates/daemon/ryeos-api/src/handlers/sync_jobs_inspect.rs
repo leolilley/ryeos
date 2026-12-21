@@ -64,25 +64,15 @@ pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
 
 /// Sync jobs are the node's own, with no owner on the record: a job names
 /// its peer, its roots and heads, and for a handoff the principal it runs for.
-/// Only the node's admitted operator reads them; any other key is refused with
-/// the typed operator refusal.
-pub async fn handle_for_operator(
-    req: Request,
-    ctx: &ryeos_app::handler_context::HandlerContext,
-    state: Arc<AppState>,
-) -> Result<Value> {
-    ryeos_app::operator_authority::require_admitted_operator(&state, ctx)?;
-    handle(req, state).await
-}
-
+/// The item declares no owner, so the gate admits a caller only at scope any.
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:sync/jobs/inspect",
     endpoint: "sync.jobs.inspect",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, _ctx, _proof, state| {
         Box::pin(async move {
             let req: Request = crate::handler_error::parse_request(params)?;
-            handle_for_operator(req, &ctx, state).await
+            handle(req, state).await
         })
     },
 };
