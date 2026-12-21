@@ -24,6 +24,10 @@
 #                                                     # build once, then one archive per shard in
 #                                                     # DIR/shard-K/workspace.tar.zst, cut by test
 #                                                     # binary (runner-host/lib/test-archive-shards.py)
+#     ./scripts/gate.sh --nextest-archive-shards DIR --archive-shards N --archive-select FILE
+#                                                     # the same, for only the test binaries the classifier's
+#                                                     # test_packages JSON in FILE selects: no shard takes "the
+#                                                     # rest", and a shard the selection leaves empty has no archive
 #     ./scripts/gate.sh --nextest-run-archive FILE [--partition hash:1/8]
 #                                                     # run an archive (or a partition of it), no compiling
 #     ./scripts/gate.sh --crash-archive FILE          # build the crash-qualification archive + CLI
@@ -92,6 +96,7 @@ bundle_set="development"
 nextest_archive=""
 nextest_run_archive=""
 nextest_archive_shards=""
+archive_select=""
 archive_shards=""
 crash_archive=""
 crash_run_archive=""
@@ -123,12 +128,13 @@ while [[ $# -gt 0 ]]; do
             crash_qualification_only=1
             shift
             ;;
-        --nextest-archive|--nextest-run-archive|--nextest-archive-shards|--archive-shards|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
+        --nextest-archive|--nextest-run-archive|--nextest-archive-shards|--archive-shards|--archive-select|--crash-archive|--crash-run-archive|--crash-phase|--crash-partition)
             [[ $# -ge 2 && -n "$2" ]] || { gate_fail "$1 requires a value"; exit 2; }
             case "$1" in
                 --nextest-archive) nextest_archive="$2" ;;
                 --nextest-archive-shards) nextest_archive_shards="$2" ;;
                 --archive-shards) archive_shards="$2" ;;
+                --archive-select) archive_select="$2" ;;
                 --nextest-run-archive) nextest_run_archive="$2" ;;
                 --crash-archive) crash_archive="$2" ;;
                 --crash-run-archive) crash_run_archive="$2" ;;
@@ -190,6 +196,10 @@ if (( archive_modes == 1 )); then
 fi
 if [[ ( -n "$nextest_archive_shards" && ! "$archive_shards" =~ ^[1-9][0-9]*$ ) || ( -z "$nextest_archive_shards" && -n "$archive_shards" ) ]]; then
     gate_fail "--nextest-archive-shards needs --archive-shards N (N a positive count), and --archive-shards goes only with it"
+    exit 2
+fi
+if [[ -n "$archive_select" && ( -z "$nextest_archive_shards" || ! -f "$archive_select" ) ]]; then
+    gate_fail "--archive-select goes with --nextest-archive-shards and names an existing file"
     exit 2
 fi
 if [[ -n "$nextest_archive_shards" && ${#selected_packages[@]} -ne 0 ]]; then
@@ -542,9 +552,18 @@ if [[ "$crash_qualification_only" != "1" ]]; then
                 >"$nextest_archive_shards/plan/group-$group.json"
             group_args+=(--group-listing "$group=$nextest_archive_shards/plan/group-$group.json")
         done < <(python3 -I -B "$shard_tool" groups)
+        select_args=()
+        [[ -z "$archive_select" ]] || select_args=(--select "$archive_select")
         python3 -I -B "$shard_tool" plan --binaries "$nextest_archive_shards/plan/binaries.json" \
-            "${group_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
+            "${group_args[@]}" "${select_args[@]}" --shards "$archive_shards" --out-dir "$nextest_archive_shards/plan"
+        archived_shards=()
         for ((shard = 1; shard <= archive_shards; shard++)); do
+            # A selection can leave a shard with nothing to run: it gets no archive and no job.
+            if [[ -n "$archive_select" && ! -s "$nextest_archive_shards/plan/shard-$shard.binaries" ]]; then
+                gate_info "shard $shard/$archive_shards has no selected binary: no archive"
+                continue
+            fi
+            archived_shards+=("$shard")
             mkdir -p "$nextest_archive_shards/shard-$shard"
             gate_info "cargo nextest archive shard $shard/$archive_shards ($(wc -l <"$nextest_archive_shards/plan/shard-$shard.binaries") binaries)"
             "$CARGO" nextest archive "${workspace_args[@]}" "${feature_args[@]}" "${cargo_jobs_args[@]}" "${nextest_args[@]}" \
@@ -555,7 +574,7 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             chmod 0644 "$nextest_archive_shards/shard-$shard/planned-binaries"
             verify_args=(--archive "$nextest_archive_shards/shard-$shard/workspace.tar.zst"
                 --planned "$nextest_archive_shards/shard-$shard/planned-binaries")
-            if ((shard == archive_shards)); then
+            if ((shard == archive_shards)) && [[ -z "$archive_select" ]]; then
                 : >"$nextest_archive_shards/shard-$shard/planned-rest"
                 chmod 0644 "$nextest_archive_shards/shard-$shard/planned-rest"
                 verify_args+=(--rest)
@@ -563,12 +582,19 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             python3 -I -B "$shard_tool" verify "${verify_args[@]}" \
                 || { gate_fail "shard $shard's archive does not hold what the plan gave it"; exit 1; }
         done
+        # A matrix over no shard is a workflow error, so a selection that archives nothing fails here, named.
+        if [[ ${#archived_shards[@]} -eq 0 ]]; then
+            gate_fail "the selection holds no test binary: no shard archive was made, and the shard jobs have nothing to run"
+            exit 1
+        fi
         shard_archives=()
-        for ((shard = 1; shard <= archive_shards; shard++)); do
+        for shard in "${archived_shards[@]}"; do
             shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")
         done
-        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${shard_archives[@]}" \
+        python3 -I -B "$shard_tool" union --binaries "$nextest_archive_shards/plan/binaries.json" "${select_args[@]}" "${shard_archives[@]}" \
             || { gate_fail "the shard archives together do not hold exactly the workspace's test binaries"; exit 1; }
+        printf '%s\n' "${archived_shards[@]}" | python3 -I -c 'import json,sys; print(json.dumps([int(l) for l in sys.stdin.read().split()]))' \
+            >"$nextest_archive_shards/plan/archived-shards.json"
         mkdir -p "$nextest_archive_shards/extras"
         gate_pack_extras "$nextest_archive_shards/extras/workspace.tar.zst.extras.tar"
         exit 0
