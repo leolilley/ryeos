@@ -1229,25 +1229,7 @@ sites:
   callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: capture
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
   function: capture_batch_blocking
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: capture_guarded
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/products.rs
-  function: get
   term: require_admitted_operator(
   calls: 1
   callee: operator_authority::require_admitted_operator
