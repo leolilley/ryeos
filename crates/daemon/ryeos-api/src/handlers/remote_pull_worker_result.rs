@@ -182,13 +182,19 @@ impl PullIntent {
     }
 
     /// The sealed local head, which must be the delegator's own: the
-    /// delegator key must speak for the head's owner on this node now.
+    /// identity the delegator key acts for on this node now is the head's
+    /// owner. This decides whose head is written, not who may call.
     fn delegator_local_head(
         &self,
         state: &AppState,
     ) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         let head = self.local_head()?;
-        if !ryeos_app::project_owner::speaks_for(state, &self.delegator_fingerprint, head.owner()) {
+        let owns = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &self.delegator_fingerprint,
+        )
+        .is_ok_and(|identity| &identity == head.owner());
+        if !owns {
             bail!("hosted worker-result pull local head is not the delegator's own");
         }
         Ok(head)
@@ -266,8 +272,10 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
     let delegator_fingerprint = crate::remote::client::delegator_fingerprint(&ctx)?;
     let (local_project_path, remote, target_project_path, project_name, remote_owner) =
         resolve_initial_route(&state, &req.remote, &req.project)?;
-    let delegator_owner =
-        ryeos_app::project_owner::owner_principal(&state, &delegator_fingerprint)?;
+    let delegator_owner = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &delegator_fingerprint,
+    )?;
     let local_head_ref =
         ryeos_state::project_identity::ProjectHeadKey::owned_by(&delegator_owner, &project_name)
             .ref_path();

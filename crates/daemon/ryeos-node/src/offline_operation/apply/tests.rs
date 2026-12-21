@@ -1645,8 +1645,11 @@ fn install_full_role(app_root: &Path) {
     .unwrap();
 }
 
+/// A reset request; the node's signed policy is planted first, since the
+/// act applier reads the authority log's retention from it.
 fn reset_request(fx: &Fixture) -> SignedRequest {
     install_full_role(fx.path());
+    plant_authorization_policy(fx);
     fx.sign(fx.body("node.reset.authorization", json!({})))
 }
 
@@ -2233,6 +2236,13 @@ fn plant_authorization_policy(fx: &Fixture) {
         lillux::signature::sign_content(body, fx.node.signing_key(), "#", None),
     )
     .unwrap();
+    let log =
+        "schema: 1\nbody_retention_days: 90\nenvelope_retention_days: 365\nmax_bytes: 67108864\n";
+    std::fs::write(
+        directory.join("authority_log.yaml"),
+        lillux::signature::sign_content(log, fx.node.signing_key(), "#", None),
+    )
+    .unwrap();
 }
 
 fn apply_grant(fx: &Fixture, arguments: Value) -> ApplyReport {
@@ -2627,7 +2637,10 @@ fn a_host_without_the_cores_refuses_remote_pin_and_bundle_replace() {
 
 // ── The authorization revocation ─────────────────────────────────────────
 
+/// A revocation request; the node's signed policy is planted first, since
+/// the act applier reads the authority log's retention from it.
 fn revoke_request(fx: &Fixture, fingerprint: &str, reason: &str) -> SignedRequest {
+    plant_authorization_policy(fx);
     fx.sign(fx.body(
         "node.authorization.revoke",
         json!({ "fingerprint": fingerprint, "reason": reason }),
@@ -4435,3 +4448,5 @@ fn a_backup_signed_whole_by_another_node_is_refused_against_the_original_pin() {
 mod gate_probe;
 
 mod admission;
+
+mod act_log;

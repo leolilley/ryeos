@@ -26,6 +26,12 @@ fn client_key() -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[0x71; 32])
 }
 
+/// A second local client, which holds the release-start capability and
+/// nothing else.
+fn holder_key() -> Ed25519SigningKey {
+    Ed25519SigningKey::from_seed(&[0x72; 32])
+}
+
 /// A node that publishes the `official` namespace and serves the
 /// bundle-release services.
 async fn start() -> (DaemonHarness, FastFixture) {
@@ -95,9 +101,22 @@ async fn start_with_completed_genesis(
         move |state_path, _, fixture| {
             plant_release_catalog(state_path, fixture, NAMESPACE)?;
             if authorize_non_operator {
-                // A local client that is not the operator, admitted with every
-                // scope, written before the start like the rest of the state.
-                write_authorized_key_with_scopes(state_path, &client_key(), &fixture.node, &["*"])?;
+                // Two local clients that are not the operator, written before
+                // the start like the rest of the state: one holds a capability
+                // that is not the release-start one, the other holds exactly
+                // the release-start capability.
+                write_authorized_key_with_scopes(
+                    state_path,
+                    &client_key(),
+                    &fixture.node,
+                    &["ryeos.execute.service.threads/list"],
+                )?;
+                write_authorized_key_with_scopes(
+                    state_path,
+                    &holder_key(),
+                    &fixture.node,
+                    &["ryeos.execute.service.bundle-release/bootstrap"],
+                )?;
             }
             let store = ReleaseRecordStore::for_app_root(state_path);
             let genesis = store.begin_catalog_run(
@@ -198,30 +217,45 @@ async fn the_operators_bootstrap_of_a_catalog_with_a_completed_genesis_is_refuse
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_non_operator_bootstrap_of_an_existing_catalog_is_refused_as_non_operator() {
+async fn a_caller_without_the_release_start_capability_is_refused_before_the_catalog_is_read() {
     let (h, _fixture) = start_with_completed_genesis(true).await;
     let intruder = client_key();
     let before = records(&h).load_all().expect("load").len();
 
     let (status, reply) = execute_as(&h, &intruder, SERVICE, request(&h)).await;
-    // The operator check's own refusal: a key that reached it was verified
-    // and admitted as a local client (an unknown key is refused before it),
-    // and is neither the configured operator key nor an Active Operator
-    // signer.
     assert_eq!(status, 403, "{reply:#}");
     assert!(
-        reply.to_string().contains("\"operator_key_required\""),
-        "the refusal is not the operator check's: {reply:#}"
+        reply
+            .to_string()
+            .contains("ryeos.execute.service.bundle-release/bootstrap"),
+        "the refusal names the missing capability: {reply:#}"
     );
     assert!(
         !reply.to_string().contains(GENESIS_EXISTS_CODE),
-        "the genesis answer reached a non-operator: {reply:#}"
+        "the genesis answer reached a caller without the capability: {reply:#}"
+    );
+    assert!(
+        !reply.to_string().contains("local_operator_required"),
+        "{reply:#}"
     );
     assert_eq!(
         records(&h).load_all().expect("load").len(),
         before,
         "a refused bootstrap wrote a record"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_holder_of_the_release_start_capability_who_is_not_the_operator_reaches_the_genesis_answer()
+ {
+    let (h, _fixture) = start_with_completed_genesis(true).await;
+    let holder = holder_key();
+    let before = records(&h).load_all().expect("load").len();
+
+    let (status, reply) = execute_as(&h, &holder, SERVICE, request(&h)).await;
+    assert_eq!(status, 409, "{reply:#}");
+    assert!(reply.to_string().contains(GENESIS_EXISTS_CODE), "{reply:#}");
+    assert_eq!(records(&h).load_all().expect("load").len(), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
