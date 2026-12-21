@@ -194,11 +194,7 @@ pub fn external_runtime_recipe_source(
     let (storage, maximum_file_bytes, maximum_total_bytes) = if large_runtime {
         ("large_content", 536_870_912, 1_073_741_824)
     } else {
-        (
-            "content",
-            ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES,
-            134_217_728,
-        )
+        ("content", 32 * 1024 * 1024, 134_217_728)
     };
     let relationship = format!(
         r#"category: fixtures

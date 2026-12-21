@@ -89,7 +89,7 @@ impl RetainedWorkspaceOutputContent {
             }
             WorkspaceOutputCaptureState::Captured { manifest_hash, .. } => {
                 let max_bytes = match root.storage {
-                    ProductStorage::Content => crate::objects::MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+                    ProductStorage::Content => crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES,
                     ProductStorage::LargeContent => {
                         crate::objects::MAX_LARGE_CONTENT_MANIFEST_BYTES
                     }

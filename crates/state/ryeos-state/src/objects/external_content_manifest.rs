@@ -27,21 +27,15 @@ pub const EXTERNAL_REALIZATIONS_DERIVED_KEY: &str = "effective_external_realizat
 /// The single manifest path a file-shaped realization stores its content
 /// under. Wire-level: both manifest kinds spell file shape the same way.
 pub const FILE_REALIZATION_ENTRY_PATH: &str = "content";
-/// Ordinary CAS-content tier. Its byte/entry ceilings are deliberately smaller
-/// than the large-content tier and must not constrain the tier-blind wire.
-pub const MAX_EXTERNAL_CONTENT_ENTRIES: usize = 10_000;
 /// Meaning-blind per-launch entry ceiling across both storage tiers. Admission
 /// still applies the selected manifest tier and the node's narrower policy.
 /// This fits the existing remote closure link ceiling; large manifests retain
 /// their independent serialized-byte ceiling as well.
 pub const MAX_EXTERNAL_REALIZATION_ENTRIES: usize = 65_536;
-pub const MAX_EXTERNAL_CONTENT_MANIFEST_BYTES: usize = 1024 * 1024;
-pub const MAX_EXTERNAL_CONTENT_FILE_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_EXTERNAL_CONTENT_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 /// Pure DoS sanity for byte claims on the tier-blind realization wire. The
 /// real byte policy is per storage tier and lives where the manifest kind is
-/// known: the content caps above on this object and in its capture walk, and
-/// the large-content caps on that manifest object and at ingest.
+/// known: the node's `content_tier` policy where ordinary content is captured,
+/// and the large-content caps on that manifest object and at ingest.
 pub const MAX_REALIZATION_CLAIMED_BYTES: u64 = 1024 * 1024 * 1024 * 1024;
 pub const MAX_EXTERNAL_CONTENT_PATH_BYTES: usize = 4096;
 pub const MAX_INLINE_SYMLINK_TARGET_BYTES: usize = 4096;

@@ -138,7 +138,7 @@ pub(super) fn import(
                     let bytes = ryeos_state::object_closure::load_exact_cas_blob_with_cas(
                         &cas,
                         hash,
-                        ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES
+                        ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES
                             .min(policy.limits.max_file_bytes),
                     )?;
                     if entry.size != Some(bytes.len() as u64) {

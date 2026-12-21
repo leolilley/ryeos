@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result, ensure};
 use lillux::{PinnedDirectory, PinnedRegularFile};
 use ryeos_state::objects::{
     ExternalContentKind, ExternalContentMode, ExternalContentMountRoot, ExternalContentRealization,
-    ExternalContentRealizationSet, ExternalRealizationDelivery, MAX_EXTERNAL_CONTENT_FILE_BYTES,
+    ExternalContentRealizationSet, ExternalRealizationDelivery, MAX_LARGE_CONTENT_FILE_BYTES,
     canonical_value_digest,
 };
 use std::io::Read as _;
@@ -290,7 +290,7 @@ fn open_member(
 
 fn verify_executable(member: &PinnedRegularFile, selected: &CheckerMemberSelection) -> Result<()> {
     ensure!(
-        (1..=MAX_EXTERNAL_CONTENT_FILE_BYTES).contains(&selected.bytes),
+        (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&selected.bytes),
         "checker executable exceeds cap"
     );
     member.require_executable()?;
@@ -307,7 +307,7 @@ fn verify_executable(member: &PinnedRegularFile, selected: &CheckerMemberSelecti
 
 fn verify_script_snapshot(bytes: &[u8], selected: &CheckerMemberSelection) -> Result<()> {
     ensure!(
-        (1..=MAX_EXTERNAL_CONTENT_FILE_BYTES).contains(&selected.bytes)
+        (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&selected.bytes)
             && u64::try_from(bytes.len())? == selected.bytes
             && lillux::sha256_hex(bytes) == selected.sha256,
         "retained checker script snapshot differs from selected exact bytes/hash"
@@ -321,7 +321,7 @@ fn read_script(member: &PinnedRegularFile, selected: &CheckerMemberSelection) ->
     let mut reader = member.stable_reader_exact(
         selected.bytes,
         &selected.sha256,
-        MAX_EXTERNAL_CONTENT_FILE_BYTES,
+        MAX_LARGE_CONTENT_FILE_BYTES,
     )?;
     let mut bytes = Vec::with_capacity(usize::try_from(selected.bytes)?);
     reader.read_to_end(&mut bytes)?;
@@ -525,7 +525,7 @@ mod tests {
         assert!(verify_script_snapshot(b"abc", &selected).is_ok());
         assert!(verify_script_snapshot(b"abd", &selected).is_err());
         assert!(verify_script_snapshot(b"abcd", &selected).is_err());
-        selected.bytes = MAX_EXTERNAL_CONTENT_FILE_BYTES + 1;
+        selected.bytes = MAX_LARGE_CONTENT_FILE_BYTES + 1;
         assert!(verify_script_snapshot(b"abc", &selected).is_err());
     }
 

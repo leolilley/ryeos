@@ -77,7 +77,7 @@ pub(crate) struct CheckerMemberSelection {
 impl CheckerProgramSelector {
     pub(crate) fn validate(&self) -> Result<()> {
         use ryeos_state::objects::{
-            MAX_EXTERNAL_CONTENT_FILE_BYTES, validate_canonical_project_relative_path,
+            MAX_LARGE_CONTENT_FILE_BYTES, validate_canonical_project_relative_path,
         };
         ensure!(
             self.schema == "ryeos.codex.semantic_checker_program.v1"
@@ -114,7 +114,7 @@ impl CheckerProgramSelector {
             validate_canonical_project_relative_path(&member.path)?;
             ensure!(
                 member.path.len() <= 1024
-                    && (1..=MAX_EXTERNAL_CONTENT_FILE_BYTES).contains(&member.bytes),
+                    && (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&member.bytes),
                 "checker member exceeds fixed native file bound"
             );
             validate_canonical_hash("checker member digest", &member.sha256)?;
@@ -123,7 +123,7 @@ impl CheckerProgramSelector {
                 .ok_or_else(|| anyhow::anyhow!("checker selected bytes overflow"))?;
         }
         ensure!(
-            total <= 3 * MAX_EXTERNAL_CONTENT_FILE_BYTES,
+            total <= 3 * MAX_LARGE_CONTENT_FILE_BYTES,
             "checker selected file aggregate exceeds bound"
         );
         ensure!(
@@ -570,7 +570,7 @@ mod tests {
                 }
                 "oversize" => {
                     changed["semantic_checker"]["code"]["script"]["bytes"] =
-                        json!(ryeos_state::objects::MAX_EXTERNAL_CONTENT_FILE_BYTES + 1);
+                        json!(ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES + 1);
                 }
                 "escape" => {
                     changed["semantic_checker"]["runtime"]["loader"]["path"] = json!("../loader");

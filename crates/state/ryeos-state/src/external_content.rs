@@ -20,8 +20,8 @@ pub mod retained_workspace_output;
 pub mod runtime_member;
 
 use crate::objects::{
-    ExternalContentManifestEntryKind, ExternalContentManifestObject,
-    MAX_EXTERNAL_CONTENT_FILE_BYTES, MAX_EXTERNAL_CONTENT_MANIFEST_BYTES,
+    ExternalContentManifestEntryKind, ExternalContentManifestObject, MAX_LARGE_CONTENT_FILE_BYTES,
+    MAX_LARGE_CONTENT_MANIFEST_BYTES,
 };
 
 /// Manifest plus every verified payload required to materialize it.
@@ -1127,7 +1127,7 @@ impl VerifiedExternalContentClosure {
         let value = crate::object_closure::load_exact_cas_object_with_cas(
             cas,
             manifest_hash,
-            MAX_EXTERNAL_CONTENT_MANIFEST_BYTES as u64,
+            MAX_LARGE_CONTENT_MANIFEST_BYTES as u64,
         )
         .with_context(|| format!("load external content manifest {manifest_hash}"))?;
         let manifest = ExternalContentManifestObject::from_value(&value)?;
@@ -1140,7 +1140,7 @@ impl VerifiedExternalContentClosure {
                         .blob_hash
                         .as_deref()
                         .expect("validated file entry has blob hash"),
-                    MAX_EXTERNAL_CONTENT_FILE_BYTES,
+                    MAX_LARGE_CONTENT_FILE_BYTES,
                     entry.size,
                 ),
                 ExternalContentManifestEntryKind::Symlink => continue,
