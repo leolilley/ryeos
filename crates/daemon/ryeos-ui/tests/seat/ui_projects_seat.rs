@@ -433,8 +433,8 @@ async fn another_identitys_seat_forgets_none_of_its_projects() {
     // A's registration.
     let beta_seat = crate::ui_two_principal_reads::seat_on(&state, &beta, alpha_checkout.path());
     let state = Arc::new(state);
-    let forget = |seat: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
-                  local_id: &str| {
+    let forget_project = |seat: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,
+                          local_id: &str| {
         crate::ui_two_principal_reads::call_service(
             &ryeos_ui::handlers::ui_projects::RYEOS_UI_PROJECTS_FORGET_DESCRIPTOR,
             &state,
@@ -450,10 +450,10 @@ async fn another_identitys_seat_forgets_none_of_its_projects() {
         .to_string();
     assert_ne!(alpha, beta, "two identities");
 
-    let foreign = forget(beta_seat.clone(), &alpha_id)
+    let foreign = forget_project(beta_seat.clone(), &alpha_id)
         .await
         .expect("a foreign id is answered");
-    let missing = forget(beta_seat.clone(), "prj_00000000000000000000000000000000")
+    let missing = forget_project(beta_seat.clone(), "prj_00000000000000000000000000000000")
         .await
         .expect("an unregistered id is answered");
     assert_eq!(
@@ -469,7 +469,7 @@ async fn another_identitys_seat_forgets_none_of_its_projects() {
         "A still lists its project"
     );
 
-    let own = forget(beta_seat, &beta_id)
+    let own = forget_project(beta_seat, &beta_id)
         .await
         .expect("B forgets its own project");
     assert_eq!(own["removed"], 1, "B's own project is forgotten: {own}");
