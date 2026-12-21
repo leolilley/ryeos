@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 
 mod configuration_absence;
 #[cfg(test)]
+mod opencode_double_tests;
+#[cfg(test)]
 mod replay_tests;
 mod workload_client_broker;
 
