@@ -6409,14 +6409,14 @@ rows:
     g03_none: refuse:missing_required_capability
     g04_other: stopped:authority_unavailable
     g05_second_key: stopped:authority_unavailable
-    g06_remote_principal: refuse:missing_required_capability
-    g07_remote_node: refuse:missing_required_capability
+    g06_remote_principal: stopped:authority_unavailable
+    g07_remote_node: stopped:authority_unavailable
     g08_class: stopped:authority_unavailable
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
-  differs: false
-  why: ''
-  changes_with: ''
+  differs: true
+  why: 'a remote or forwarded caller''s scope-own entries are dropped before the gate today, so shapes g06_remote_principal and g07_remote_node are refused missing_required_capability; once they reach the gate those shapes have the schedule''s owner read first as the local scope-own shapes do'
+  changes_with: AR-17
   not_reached: the item names the schedule the request names, so a shape holding the capability at scope own has the schedule's owner read first, and on this node no scheduler answers that read (authority_unavailable); the remote shapes' scope-own entries are dropped before the gate; the full grant skips the read and stops at the schema's placeholders (missing field `schema_version`)
 - kind: service
   id: scheduler/resume
