@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T18:08:14Z:8b1860792626e539e98401822fcf13a250e7438195135de2f3beccb55fb3f374:ed25519.1P1vmTVFclgyqDOmHxRGXDv6QdJHHVEcUiHRUGNeMhqwL1tBBkxjN5gMyMcFb1w+0wRF8sB96X9Yoomhh5BnBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T18:39:16Z:1d119c044c1725bca9699d7b0f27c59c07e987d9d908c19b23fabbb18b235df6:ed25519.Yl1P97nA3ZdHT4oERdpKiBeU6GO/mTGaWcEfCQDnpGWOwZie5ehNPzV0OuChm+yOq4RvILXXVyDJUwrvU0j8Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -160,8 +160,8 @@ stopped_step "two-key record pinned" pin_record record1
 via_bob="$(as_key bob project/status "$(path_input "$work/alice-project")")"
 expect_prefix "1. bob on alice's checkout answers" "200 " "$via_bob"
 expect_same "1. the status is the same from either key" "$(body_of "$own")" "$(body_of "$via_bob")"
-owner_alice="$(as_key alice project/owner "$(path_input "$work/alice-project")")"
-owner_bob="$(as_key bob project/owner "$(path_input "$work/alice-project")")"
+owner_alice="$(as_key alice project/owner "{}")"
+owner_bob="$(as_key bob project/owner "{}")"
 expect_prefix "1. alice's owner lookup answers" "200 " "$owner_alice"
 expect_same "1. the owner is the same from either key" "$(body_of "$owner_alice")" "$(body_of "$owner_bob")"
 carol_status="$(as_key carol project/status "$(path_input "$work/alice-project")")"
