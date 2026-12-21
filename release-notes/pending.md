@@ -21,7 +21,7 @@ A thread of a worker execution item now carries `acts` in its read: the `interru
 
 ## A worker thread takes an interrupt or a follow-up only as its item signed
 
-An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status.
+An interrupt and an operator follow-up on a worker thread are now allowed only when the acts sealed with its launch take them (a mode other than `none`). An act the item signed as `none` is refused with `thread_act_not_supported` and mode `none`; a thread launched before this release sealed nothing, so it takes neither and is refused with mode `not_sealed`. The thread's read reports its follow-up fact the same way. Cancel and kill are unchanged. Through `commands/submit` the refusal is a 409 with the code `thread_act_not_supported`, the act and the mode, not a 500. A command the thread's kind or status does not allow (such as a cancel of a settled thread) is likewise a 409 with the code `command_not_allowed`, the command and the thread's status. An operator follow-up on a worker thread whose item signed `none` (or that sealed nothing) is refused through `threads/input` with the same `thread_act_not_supported` 409, naming the mode, not the earlier kind-based notice.
 
 ## Cuts` here, in the
 version's own notes file, or (for a stable version) in its release
@@ -271,6 +271,8 @@ How many offline requests an inbox holds, how long a request may live, and the l
 
 A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
 
+A `ryeos init` that named no profile used to seal the new completion with no limits, dropping what `node.limits.set` had recorded; such a node refuses every offline request with `offline_limits_unconfigured` and needs `ryeos init` run again, naming a profile. An init now keeps the recorded limits, and refuses with the integrity error when the recorded completion does not verify instead of sealing none.
+
 ## Offline authorize-client refuses what its signer does not hold
 
 `ryeos node authorize-client` on a stopped node now passes on only what the signing key holds at that moment with leave to pass it on, as the live command does, and the grant it writes carries the conditions of the entries that give it. It no longer writes any scope the signer asks for. A name the signer holds only through a role is passed on only while the node's installed bundles can be read; if they cannot (a missing, ambiguous or untrusted role, or a bundle that does not load), the command refuses with `issuer_not_holding` naming the role refusal. Repair the bundles with `node.bundle.replace`, or run authorize-client on the live node.
@@ -493,6 +495,22 @@ documentation and the activation guides does.
 ## Typed refusals and one fixed internal line
 
 A request the node cannot serve for a reason the caller can act on now answers a stable code with a fixed text and the status of its class, where it used to answer `internal` with a text that could carry a path or a key name: `vault_store_refused` (500), `project_schedules_need_scheduler` (422), `service_requires_daemon` and `service_requires_stopped_node` (400), `qualification_attestation_hash_mismatch`, `attestation_not_product_qualification`, `attestation_not_content_qualification`, `publication_root_not_staged`, `upload_capability_other_principal`, `large_object_chunk_hash_mismatch` and `product_transfer_other_operator` (400), and `qualified_product_not_received`, `large_object_chunk_out_of_order`, `content_qualification_not_published` and `accepted_testimony_immutable` (409). Any other internal failure answers code `internal` with one fixed line; its cause is written to the node's log. A client that matched an internal answer's text must match the code instead. Nothing stored changes.
+
+## A chain replay page stops after its item's scan bound
+
+`events/chain_replay` now reads at most `limits.max_scanned_events` of the chain's events for one page, kept or not, a bound its signed item must declare (core declares 4096); a service item that lacks a limit its handler reads, or declares one no handler reads, is refused when the node starts (`service_limit_missing`, `service_limit_unknown`). A page the bound stops answers `truncated: "scan_bound"` with `next_cursor` at the last event read, so a page may be empty and still carry a cursor; a page the replay byte budget stops answers `truncated: "byte_budget"`. A client pages on while `next_cursor` is set.
+
+Detector: none: an answer field and an item limit; no stored record changes
+Operator steps:
+- None: core's item declares the bound. A replaced chain_replay item must declare `limits.max_scanned_events`.
+
+## A key at scope own registers its own schedules
+
+`scheduler/register` now names the schedule it acts on (`owner: {record_kind: schedule, request_field: schedule_id, when_record_absent: creates}`), so a capability at scope own admits registering a schedule id that does not exist yet, owned by the caller's identity, and updating the caller's own schedules; a schedule of another identity answers `not_found`, and a schedule that exists with no owner is still reached only at scope any. A service item may declare `when_record_absent: creates` only beside one required request field; any other form is refused when the node starts (`service_when_record_absent_not_allowed`). The register answer no longer carries `spec_path`, and the `schedule_id_reuse_refused` message no longer names the fire-history path.
+
+Detector: none: an item owner form and an answer field; no stored record changes
+Operator steps:
+- None: a key that registered at scope any keeps doing so.
 
 ## Cuts
 
