@@ -532,6 +532,14 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
 
+## A delegation's tombstone is revoked by its delegator's identity or at scope any
+
+`identity/revoke-delegation` on the receiving node no longer checks for the configured operator. A caller holding the service's capability at scope any revokes any delegation; otherwise the caller's key must act for the same identity as the delegation's `delegator` key (any active key of that identity, not only the signing key; a retired key is refused).
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds the capability at scope any.
+
 ## Cuts
 
 ### clean-cut

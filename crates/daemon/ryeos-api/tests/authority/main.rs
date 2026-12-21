@@ -6,6 +6,7 @@ mod admission_minter_chain;
 mod command_admission;
 mod credential_profile_owner_identity;
 mod credential_profiles_list;
+mod delegation_revoke;
 mod disclosure_class;
 mod disclosure_session_class;
 mod endorsements_list_owner;

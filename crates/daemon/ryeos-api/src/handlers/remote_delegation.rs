@@ -15,6 +15,7 @@ use crate::handler_error::{HandlerError, HandlerResult};
 use crate::registry::ServiceDescriptor;
 use crate::remote::client::{RemoteClient, delegator_fingerprint};
 use crate::remote::config;
+use ryeos_app::handler_context::acting_identity_of_key;
 use ryeos_app::handler_error::delegation_handler_error;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
@@ -300,14 +301,19 @@ pub async fn tombstone(
             "delegation_digest must be a lowercase SHA-256 digest".into(),
         ));
     }
-    let is_delegator = ctx.fingerprint == req.delegator;
-    let is_operator =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx).is_ok();
-    if !is_delegator && !is_operator {
-        return Err(HandlerError::Forbidden(
-            "only the principal that signed a delegation, or this node's operator, may revoke it"
-                .into(),
-        ));
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any of the service's capability, or the caller is the delegator. The
+    // delegator's own revoke is one identity comparison, through the one
+    // key-to-identity resolver: interim until a remote caller's scope-own
+    // entries reach the gate, when the item names the delegator as
+    // its owner and this comparison goes.
+    if !ctx.reaches_every_owner() {
+        let delegator = acting_identity_of_key(&state.engine.trust_store, &req.delegator)
+            .map_err(|_| delegator_refusal())?;
+        let caller = acting_identity_of_key(&state.engine.trust_store, &ctx.fingerprint)?;
+        if delegator != caller {
+            return Err(delegator_refusal());
+        }
     }
     let revocations = ryeos_engine::roots::RuntimeRoot::new(state.config.app_root.clone())
         .delegation_revocations_dir();
@@ -329,6 +335,16 @@ pub async fn tombstone(
         "revoked_by": tombstone.revoked_by,
         "delegated_via": tombstone.delegated_via,
     }))
+}
+
+/// The refusal of a revoke by a caller that is neither the delegator's
+/// identity nor a holder of the service's capability at scope any.
+fn delegator_refusal() -> HandlerError {
+    HandlerError::Forbidden(
+        "only the identity that signed a delegation, or a holder of this service's capability \
+         at scope any, may revoke it"
+            .into(),
+    )
 }
 
 pub const TOMBSTONE: ServiceDescriptor = ServiceDescriptor {
