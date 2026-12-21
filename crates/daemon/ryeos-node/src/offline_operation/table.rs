@@ -72,6 +72,8 @@ pub struct HandlerContext<'a> {
     pub inputs: &'a VerifiedInputs,
     pub host: &'a dyn OfflineHost,
     pub node: &'a NodeIdentity,
+    /// Whether the request arrived on the node's operator socket.
+    pub arrived_local: bool,
 }
 
 impl HandlerContext<'_> {

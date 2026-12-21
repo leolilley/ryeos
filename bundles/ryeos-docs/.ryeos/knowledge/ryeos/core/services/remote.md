@@ -1,4 +1,4 @@
-<!-- ryeos:signed:2026-12-18T16:25:00Z:22c2ce60098b6b45bd55dcd7aa5a4cd4a44ba7f8d54df0c72a1eddf0503c13fb:ed25519.gyBhXC6aeNHYQ4KSFEENupqHJl1Gyx7B6ypU9Ug613WJmxUOhADMPS9rn0inIKTxPz2o3jDKT9EbRuF3JJX2Aw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
+<!-- ryeos:signed:2026-12-21T07:26:06Z:450e1c4089cef0b10159e324cf2184bc1f7094bf402e9fd4c4f6fc0f482ec135:ed25519.Eaq2A1I2Z7Q1kg3j+ElZHLflrxri27T5wpsXn7vCsGa6fI7gXVgy/anxwSxSmkNH6k7Z34zxCG80q4wkKPsLCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea -->
 ---
 category: ryeos/core/services
 tags: [service, remote, pushed-head, transfer, capabilities]
@@ -56,7 +56,7 @@ The authoritative matrix is in
   delegation. The source node co-signs each exact request, and its
   independently admitted `remote_node` grant must carry
   `ryeos.attest.request.forwarded-operator`.
-- `remote configure` (configured local operator only) stores remote identity,
+- `remote configure` (its capability at scope any) stores remote identity,
   vault fingerprint, URL, ingest-ignore config and the pin source as a
   node-signed record in the local system space under
   `.ryeos/node/remotes/<name>.yaml`. Projects never contribute remotes.
@@ -73,19 +73,20 @@ The authoritative matrix is in
   uses signed requests checked against target-node grants. Admission and
   online `authorize-key` are create-only and cannot replace/reclassify an
   existing fingerprint.
-- `remote doctor` is an operator diagnostic: it combines remote discovery,
-  pinned-identity checks, signed authorization probing, project binding
-  checks, and next-step commands.
+- `remote doctor` is a diagnostic the node's key signs (it needs
+  `ryeos.sign.node.outbound`, like every call that has the node's key sign):
+  it combines remote discovery, pinned-identity checks, signed authorization
+  probing, project binding checks, and next-step commands.
 - `remote push` and `remote execute` build a transfer policy from the union of
   the source and target nodes' signed ingest-ignore exclusions. This keeps
   source-forbidden content out of local CAS/upload and target-forbidden content
   out of the generation. The receiving node rechecks its current policy before
   HEAD publication or reconciliation.
 - `remote reconcile-project-head` is the explicit full-project DAG convergence
-  operation. It requires exact expected local and remote configured-operator
-  HEADs plus an explicit `local` or `remote` content winner. It creates one
-  two-parent generation, publishes remote-first, and advances the local HEAD
-  through a durable recovery job. It never silently rebases a handoff.
+  operation. It requires exact expected local and remote HEADs of the
+  requesting key's identity plus an explicit `local` or `remote` content
+  winner. It creates one two-parent generation, publishes remote-first, and
+  advances the local HEAD through a durable recovery job. It never silently rebases a handoff.
 - `remote execute` is synchronous in v1: push, execute, pull, apply.
 - `remote bundle-install` stages the fetched bundle: nothing is installed
   while the node runs. A signed `node.bundle.apply-staged` request applies

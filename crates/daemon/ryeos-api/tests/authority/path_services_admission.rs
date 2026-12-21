@@ -261,90 +261,6 @@ async fn admitting_services_do_not_refuse_the_operator_at_admission() {
     }
 }
 
-/// The bundle-release services that read a project path, a release input's
-/// project path or an executable path from the request.
-const BUNDLE_RELEASE_PATH_SERVICES: &[&str] = &[
-    "bundle-release.authority-measure",
-    "bundle-release.input-inspect",
-    "bundle-release.core-seed-inspect",
-    "bundle-release.core-seed-build",
-    "bundle-release.core-seed-capture",
-    "bundle-release.core-seed-qualify",
-    "bundle-release.generation-build",
-    "bundle-release.generation-capture",
-    "bundle-release.generation-qualify",
-    "bundle-release.substrate-build",
-    "bundle-release.substrate-qualify",
-];
-
-#[tokio::test]
-async fn bundle_release_path_services_are_the_operators_alone() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    // A request that names paths: the refusal comes before it is read.
-    let request = json!({
-        "project_path": "/nonexistent-ih77-bundle-release",
-        "publisher_executable_path": "/nonexistent-ih77-bundle-release/publisher",
-        "release_input": {"project_path": "/nonexistent-ih77-bundle-release"},
-    });
-    for endpoint in BUNDLE_RELEASE_PATH_SERVICES {
-        for (label, ctx) in [
-            ("another local key", another_local_key()),
-            ("a foreign remote principal", foreign_remote_principal()),
-        ] {
-            let error = call(state.clone(), endpoint, ctx, request.clone())
-                .await
-                .expect_err(endpoint);
-            assert!(
-                is_not_operator_refusal(&error),
-                "{endpoint}, {label}: {error:#}"
-            );
-        }
-        // The operator is past the operator check: this request is not a valid
-        // one, so it is refused for that, never as a non-operator.
-        if let Err(error) = call(state.clone(), endpoint, operator(&state), request.clone()).await {
-            assert!(
-                !is_not_operator_refusal(&error),
-                "{endpoint}, operator: {error:#}"
-            );
-        }
-    }
-}
-
-/// Bundle-release operations served by the generic release handler, which
-/// requires the admitted operator before it reads any request.
-const GENERIC_RELEASE_SERVICES: &[&str] = &[
-    "bundle-release.status",
-    "bundle-release.request-authorization",
-    "bundle-release.substrate-release-authorization",
-];
-
-#[tokio::test]
-async fn the_generic_release_handler_refuses_every_key_but_the_operator() {
-    let (_tmp, _owner, state) = test_state::build_test_state();
-    let state = Arc::new(state);
-    for endpoint in GENERIC_RELEASE_SERVICES {
-        for (label, ctx) in [
-            ("another local key", another_local_key()),
-            ("a foreign remote principal", foreign_remote_principal()),
-        ] {
-            let error = call(state.clone(), endpoint, ctx, json!({}))
-                .await
-                .expect_err(endpoint);
-            assert!(
-                is_not_operator_refusal(&error),
-                "{endpoint}, {label}: {error:#}"
-            );
-        }
-        if let Err(error) = call(state.clone(), endpoint, operator(&state), json!({})).await {
-            assert!(
-                !is_not_operator_refusal(&error),
-                "{endpoint}, operator: {error:#}"
-            );
-        }
-    }
-}
-
 /// A pull's item declares no owner, so the gate admits it only at scope
 /// any; past the gate, the named remote is looked up before the output
 /// directory is touched, so a pull to an unknown remote creates nothing.
@@ -411,26 +327,23 @@ async fn items_revised_refuses_a_forwarded_request_even_from_the_operators_key()
     assert!(text.contains("not a forwarded one"), "{text}");
 }
 
-/// Pulling a bundle, reading a signer's trust record and importing an
-/// admitted root are the operator's alone: every other key is refused as a
-/// non-operator before anything is fetched, read or imported.
+/// Pulling a bundle and reading a signer's trust record are the operator's
+/// alone: every other key is refused as a non-operator before anything is
+/// fetched or read. (Importing an admitted root has the node's key sign; its
+/// check is in remote_node_signature.rs.)
 #[tokio::test]
-async fn bundle_pull_trust_show_and_root_import_refuse_every_key_but_the_operator() {
+async fn bundle_pull_and_trust_show_refuse_every_key_but_the_operator() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     // bundle.pull reads its request before its handler judges the caller, so
     // it gets a well-formed one; the refusal still comes before anything is
-    // fetched. The other two refuse before their request is read.
+    // fetched. trust.show refuses before its request is read.
     let pull = json!({
         "source": "https://publisher.invalid/published/none",
         "node": format!("fp:{}", "0".repeat(64)),
         "expect": "0".repeat(64),
     });
-    for (endpoint, params) in [
-        ("bundle.pull", pull),
-        ("trust.show", json!({})),
-        ("remote.import-admitted-root-advanced", json!({})),
-    ] {
+    for (endpoint, params) in [("bundle.pull", pull), ("trust.show", json!({}))] {
         for (label, ctx) in [
             ("another local key", another_local_key()),
             ("a foreign remote principal", foreign_remote_principal()),

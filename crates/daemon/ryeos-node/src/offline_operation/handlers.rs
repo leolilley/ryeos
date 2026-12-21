@@ -408,9 +408,6 @@ impl AuthorizeClientArguments {
             !self.scopes.iter().any(|scope| scope.contains('*')),
             "a delegated grant names exact scopes; wildcards are refused"
         );
-        // Offline-operation scopes are granted only by the node's local
-        // operator: a delegated grant cannot widen who may sign.
-        ryeos_node_runtime::identity::reject_offline_scopes(&self.scopes)?;
         ryeos_node_runtime::identity::validate_canonical_site_id(&self.origin_site_id)
             .context("origin site id is not canonical")?;
         Ok(())
@@ -1647,6 +1644,7 @@ pub(crate) fn reset_execution_history_for_test(
         inputs: &inputs,
         host: &BareHost,
         node: &node,
+        arrived_local: false,
     })
 }
 
@@ -1802,22 +1800,49 @@ pub(super) fn authorize_client(ctx: &HandlerContext<'_>) -> Result<Value> {
     };
     // The canonical reconciliation, under the state lock the application
     // holds: the node is stopped, so a class or origin change is allowed
-    // when the request asks for it.
-    let (path, dropped_scopes, transition) =
-        ryeos_node_runtime::identity::reconcile_authorized_key_toml_scopes_for_subject(
-            &super::envelope::authorized_keys_dir(ctx.app_root),
-            &fingerprint,
-            &arguments.public_key,
-            &content,
-            &lillux::time::iso8601_from_unix_secs(issued_at),
-            &terms,
-            ctx.node,
-            ryeos_node_runtime::identity::WildcardPolicy::Reject,
-            arguments.merge_scopes,
-            subject,
-            arguments.allow_semantic_conversion,
-        )
-        .context("reconcile the authorized-key grant")?;
+    // when the request asks for it. The grant is written by the act
+    // applier, with its log entry.
+    let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
+    let subject_identity = content.identity.clone();
+    let plan = ryeos_node_runtime::identity::plan_authorized_key_reconcile_for_subject(
+        &keys_dir,
+        &fingerprint,
+        &arguments.public_key,
+        &content,
+        &lillux::time::iso8601_from_unix_secs(issued_at),
+        &terms,
+        ctx.node,
+        ryeos_node_runtime::identity::WildcardPolicy::Reject,
+        arguments.merge_scopes,
+        subject,
+        arguments.allow_semantic_conversion,
+    )
+    .context("reconcile the authorized-key grant")?;
+    let path = keys_dir.join(format!("{fingerprint}.toml"));
+    let target = path
+        .strip_prefix(ctx.app_root)
+        .context("the grant directory is under the app root")?
+        .to_path_buf();
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "grant_issue".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: Some(subject_identity),
+            act: json!({
+                "issue": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{fingerprint}"),
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                target,
+                plan.signed,
+                plan.expected_hash,
+            )],
+        },
+    )?;
+    let (dropped_scopes, transition) = (plan.dropped, plan.transition);
     Ok(json!({
         "fingerprint": fingerprint,
         "path": path,
@@ -2774,22 +2799,36 @@ pub(super) fn authorization_reset_effect(ctx: &HandlerContext<'_>) -> Result<Val
         // request whose digest the receipt records.
         Some((ctx.request.signer_fingerprint.as_str(), ctx.request_digest)),
     )?;
-    lillux::sync_tree_durable(&staging)
-        .context("durably flush reset authorized-key namespace before publication")?;
-    if lillux::inspect_optional_entry_no_follow(&authorized_keys_dir)?.is_some() {
-        // Exchange keeps the live namespace present at every instant. The
-        // exchanged staging path becomes the retired tree only after the new
-        // namespace is durably published in the parent directory.
-        lillux::atomic_exchange_paths(&authorized_keys_dir, &staging)
-            .map_err(anyhow::Error::from)
-            .context("atomically publish reset authorized-key namespace")?;
-        lillux::remove_dir_all_durable(&staging)
-            .context("durably remove retired authorized-key namespace")?;
-    } else {
-        lillux::rename_path_noreplace_durable(&staging, &authorized_keys_dir)
-            .map_err(anyhow::Error::from)
-            .context("durably publish initial authorized-key namespace")?;
-    }
+    // The act applier puts the new namespace in place in one exchange, so
+    // the live namespace is whole at every instant, and logs the reset.
+    let relative = |path: &Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(Path::to_path_buf)
+            .context("the authorized-key namespace is under the app root")
+    };
+    let target = relative(&authorized_keys_dir)?;
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "authorization_reset".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: Some(ryeos_node_runtime::identity::identity_of_key(
+                &trust,
+                operator.fingerprint(),
+            )?),
+            act: json!({
+                "reset": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{}", operator.fingerprint()),
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::tree(
+                target.clone(),
+                relative(&staging)?,
+                ryeos_node_runtime::act_applier::tree_digest(&authorized_keys_dir)?,
+            )],
+        },
+    )?;
     Ok(json!({
         "operator_fingerprint": operator.fingerprint(),
         "authorized_keys_dir": authorized_keys_dir,
@@ -2884,8 +2923,9 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
     arguments.validate()?;
     let operator = operator_public(ctx)
         .context("load operator identity to protect its grant from a cascade")?;
-    let revoked = ryeos_node_runtime::identity::revoke_authorized_key_cascade(
-        &super::envelope::authorized_keys_dir(ctx.app_root),
+    let keys_dir = super::envelope::authorized_keys_dir(ctx.app_root);
+    let planned = ryeos_node_runtime::identity::plan_revocation_withdrawals(
+        &keys_dir,
         &arguments.fingerprint,
         &arguments.reason,
         &ctx.request.signer_fingerprint,
@@ -2899,15 +2939,64 @@ pub(super) fn authorization_revoke_effect(ctx: &HandlerContext<'_>) -> Result<Va
             None => error,
         }
     })?;
+    // Each withdrawal is one act, written by the act applier with its log
+    // entry: the tombstone first, so the grant is refused from then on,
+    // then the grant file's removal. A withdrawal already finished writes
+    // nothing.
+    let actor = super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?;
+    let relative = |path: &std::path::Path| {
+        path.strip_prefix(ctx.app_root)
+            .map(std::path::Path::to_path_buf)
+            .context("the grant directory is under the app root")
+    };
+    let mut acts = Vec::new();
+    for withdrawal in &planned {
+        let mut writes = Vec::new();
+        if let Some(tombstone) = &withdrawal.tombstone {
+            writes.push(ryeos_node_runtime::act_applier::FileWrite::put(
+                relative(&tombstone.path)?,
+                tombstone.signed.clone(),
+                None,
+            ));
+        }
+        if let Some((path, digest)) = &withdrawal.grant_file {
+            writes.push(ryeos_node_runtime::act_applier::FileWrite::remove(
+                relative(path)?,
+                digest.clone(),
+            ));
+        }
+        if writes.is_empty() {
+            continue;
+        }
+        let receipt = &withdrawal.receipt;
+        acts.push(ryeos_node_runtime::act_applier::Act {
+            kind: "grant_withdraw".to_owned(),
+            actor: actor.clone(),
+            subject: super::act::identity_of(ctx, &receipt.fingerprint).ok(),
+            act: json!({
+                "withdraw": "offline",
+                "operation": ctx.request.operation,
+                "key": format!("fp:{}", receipt.fingerprint),
+                "grant_digest": receipt.grant_digest,
+                "cascaded_from": receipt.cascaded_from.as_ref().map(|fp| format!("fp:{fp}")),
+                "request_digest": ctx.request_digest,
+            }),
+            writes,
+        });
+    }
+    super::act::apply_each(ctx, acts)?;
     Ok(json!({
-        "revoked": revoked.iter().map(|grant| json!({
-            "fingerprint": grant.fingerprint,
-            "grant_digest": grant.grant_digest,
-            "revoked_at": grant.revoked_at,
-            "reason": grant.reason,
-            "already_revoked": grant.already_revoked,
-            "cascaded_from": grant.cascaded_from,
-        })).collect::<Vec<_>>(),
+        "revoked": planned.iter().map(|withdrawal| {
+            let grant = &withdrawal.receipt;
+            json!({
+                "fingerprint": grant.fingerprint,
+                "grant_digest": grant.grant_digest,
+                "revoked_at": grant.revoked_at,
+                "reason": grant.reason,
+                "already_revoked": grant.already_revoked,
+                "cascaded_from": grant.cascaded_from,
+            })
+        }).collect::<Vec<_>>(),
     }))
 }
 
@@ -3080,6 +3169,7 @@ managed_activation:
                 inputs: &inputs,
                 host: &BareHost,
                 node: &node,
+                arrived_local: false,
             })
         };
         // A node whose bindings already match its bundles: the effect and its
@@ -3163,6 +3253,7 @@ managed_activation:
             inputs: &inputs,
             host: &BareHost,
             node: &node,
+            arrived_local: false,
         })
         .unwrap_err();
         assert!(
@@ -3236,6 +3327,7 @@ managed_activation:
             inputs: &inputs,
             host: &BareHost,
             node: &node,
+            arrived_local: false,
         };
         policy_apply(&context).expect("first application");
         let first = crate::verify_init_completion(&state).unwrap().unwrap();

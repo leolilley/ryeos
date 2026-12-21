@@ -11,6 +11,7 @@ pub mod registry;
 
 pub mod calibration_policy;
 
+pub mod act_applier;
 pub mod admission_token;
 pub mod authority_log;
 pub mod bundle_bootstrap;

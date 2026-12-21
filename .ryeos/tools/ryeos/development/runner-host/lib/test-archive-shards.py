@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:22Z:3f589d232eaca6b62e330f7d5d05552746b740aae260bbc55a1a2a9bfbd7dd68:ed25519.01UyKA7BFEha/owve63HLa3nHHW496q8ZwNUnkJZAP5Jnm3FW0Ohs5AwhThro950AHwme/xJ+baGDruTN/+lAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:52:12Z:62f4a81922a8e1d7c0e176fb2ceb6df28476524f93c59a7b1f2b2c9c85ffbd08:ed25519.VpCw1NkzcSmE4zXHNN1eKCZQuw2f/qQemFTbp31xgxxdXtnQy5kftNEAOb95nsVvSqo2CHiskFwrW3OHIi+uBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -21,6 +21,12 @@ own binaries, and the shard runs every test in it.
             binaries, heaviest first onto the least-loaded shard. Shards 1..N-1
             name their binaries; shard N is every binary the others do not
             name, so a binary the plan never saw still runs.
+            With --select (the classifier's test_packages JSON) the plan covers
+            only the binaries that selection runs: consumer groups keep their
+            selected members (a group with none is dropped), every shard names
+            its binaries (there is no shard that takes the rest, so an
+            unselected binary is in no shard), and a shard the selection leaves
+            empty gets an empty filterset file, which its job skips.
   seconds   reads nextest run output and prints per-binary test seconds in the
             form of workspace-test-binary-seconds.yaml
   verify    reads the binaries an archive actually holds (its
@@ -112,6 +118,38 @@ def matching_binaries(listing: dict) -> set[str]:
     return found
 
 
+def selected_ids(ids: list[str], entries: list[dict]) -> set[str]:
+    """The binary ids the classifier's test_packages entries run, with the classifier's meaning.
+
+    A package with no narrowing argument runs every one of its binaries; `--test t` is `pkg::t`, `--lib` is `pkg`,
+    `--bins` is every `pkg::bin/*`; `--no-tests=pass` narrows nothing; any other argument leaves the whole package."""
+    chosen: set[str] = set()
+    for entry in entries:
+        package, args = entry["package"], list(entry.get("args") or [])
+        whole = {b for b in ids if b == package or b.startswith(f"{package}::")}
+        if not args:
+            chosen |= whole
+            continue
+        narrowed: set[str] = set()
+        i, widened = 0, False
+        while i < len(args):
+            arg = args[i]
+            if arg == "--test" and i + 1 < len(args):
+                narrowed.add(f"{package}::{args[i + 1]}")
+                i += 2
+                continue
+            if arg == "--lib":
+                narrowed.add(package)
+            elif arg == "--bins":
+                narrowed |= {b for b in ids if b.startswith(f"{package}::bin/")}
+            elif arg != "--no-tests=pass":
+                widened = True
+                break
+            i += 1
+        chosen |= whole if widened else narrowed & set(ids)
+    return chosen
+
+
 def binary_filterset(ids: list[str]) -> str:
     for binary_id in ids:
         if not re.fullmatch(r"[A-Za-z0-9_:./-]+", binary_id):
@@ -123,9 +161,10 @@ def plan(
     binaries: dict[str, float],
     group_members: dict[str, set[str]],
     shards: int,
+    allow_empty: bool = False,
 ) -> tuple[list[list[str]], dict[str, int]]:
     """Assign weighted binaries to shards; returns (shard binary lists, group -> 1-based shard)."""
-    if shards < 2:
+    if shards < (1 if allow_empty else 2):
         raise Fault("at least two shards are needed")
     for name, members in group_members.items():
         unknown = sorted(members - set(binaries))
@@ -171,8 +210,26 @@ def weights(paths: dict[str, Path | None], seconds: dict[str, float]) -> dict[st
     return out
 
 
-def write_plan(out_dir: Path, assigned: list[list[str]], where: dict[str, int], all_ids: list[str]) -> None:
+def write_plan(
+    out_dir: Path,
+    assigned: list[list[str]],
+    where: dict[str, int],
+    all_ids: list[str],
+    selected: bool = False,
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
+    if selected:
+        # A selection names every binary it runs on exactly one shard; nothing is left for a last shard to take.
+        every = [b for group in assigned for b in group]
+        if len(every) != len(set(every)):
+            raise Fault("a binary is named by two shards")
+        if sorted(every) != sorted(all_ids):
+            raise Fault("the shards do not name exactly the selected binaries")
+        for k, group in enumerate(assigned, start=1):
+            (out_dir / f"shard-{k}.filterset").write_text(binary_filterset(group) + "\n" if group else "")
+            (out_dir / f"shard-{k}.binaries").write_text("".join(f"{b}\n" for b in group))
+        (out_dir / "groups.json").write_text(json.dumps(where, sort_keys=True) + "\n")
+        return
     named = [b for group in assigned[:-1] for b in group]
     if len(named) != len(set(named)):
         raise Fault("a binary is named by two shards")
@@ -235,6 +292,16 @@ def union_faults(all_ids: set[str], per_archive: dict[str, set[str]]) -> list[st
     return faults
 
 
+def selection(ids: set[str], file: str) -> set[str]:
+    entries = json.loads(Path(file).read_text())
+    if not isinstance(entries, list) or not all(isinstance(e, dict) and isinstance(e.get("package"), str) for e in entries):
+        raise Fault(f"{file} is not a list of test_packages entries")
+    chosen = selected_ids(sorted(ids), entries)
+    if not chosen:
+        raise Fault(f"{file} selects no test binary of the listing")
+    return chosen
+
+
 def parse_seconds(texts: list[str]) -> dict[str, float]:
     table: dict[str, float] = {}
     for text in texts:
@@ -255,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--binaries", required=True, help="binaries-only nextest list JSON")
     p.add_argument("--group-listing", action="append", default=[], metavar="NAME=FILE")
     p.add_argument("--shards", type=int, required=True)
+    p.add_argument("--select", help="the classifier's test_packages JSON: plan only the binaries it runs")
     p.add_argument("--out-dir", required=True)
     s = sub.add_parser("seconds")
     s.add_argument("logs", nargs="+")
@@ -264,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--rest", action="store_true", help="the last shard: more than the plan is allowed")
     u = sub.add_parser("union")
     u.add_argument("--binaries", required=True, help="binaries-only nextest list JSON of the whole workspace")
+    u.add_argument("--select", help="the classifier's test_packages JSON: the archives must hold exactly its binaries")
     u.add_argument("archives", nargs="+")
     args = parser.parse_args(argv)
     try:
@@ -294,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "union":
             all_ids = set(test_binaries(json.loads(Path(args.binaries).read_text())))
+            if args.select:
+                all_ids = selection(all_ids, args.select)
             per = {a: archive_ids(archive_listing(Path(a))) for a in args.archives}
             faults = union_faults(all_ids, per)
             if faults:
@@ -311,9 +382,14 @@ def main(argv: list[str] | None = None) -> int:
         missing = sorted(set(groups) - set(listings))
         if missing:
             raise Fault(f"no listing for group(s) {missing}")
+        if args.select:
+            chosen = selection(set(paths), args.select)
+            paths = {b: p for b, p in paths.items() if b in chosen}
+            listings = {n: m & chosen for n, m in listings.items()}
+            listings = {n: m for n, m in listings.items() if m}
         weight = weights(paths, load_seconds())
-        assigned, where = plan(weight, listings, args.shards)
-        write_plan(Path(args.out_dir), assigned, where, sorted(paths))
+        assigned, where = plan(weight, listings, args.shards, allow_empty=bool(args.select))
+        write_plan(Path(args.out_dir), assigned, where, sorted(paths), selected=bool(args.select))
         for k, group in enumerate(assigned, start=1):
             print(f"shard {k}: {len(group)} binaries, weight {sum(weight[b] for b in group):.0f}")
         for name in sorted(where):
