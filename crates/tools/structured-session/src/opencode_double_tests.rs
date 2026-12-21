@@ -38,7 +38,7 @@ fn opencode_schemas() -> HashMap<String, Value> {
         .collect()
 }
 
-fn start_with(without_cwd: bool) -> std::result::Result<Value, String> {
+fn start_the_shipped_session() -> std::result::Result<Value, String> {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -53,15 +53,7 @@ fn start_with(without_cwd: bool) -> std::result::Result<Value, String> {
         "/usr/bin/python3",
         root.path().to_str().unwrap(),
         home.to_str().unwrap(),
-        {
-            let mut profile = opencode_profile();
-            if without_cwd {
-                for route in &mut profile.routes {
-                    route.workspace_fields.clear();
-                }
-            }
-            profile
-        },
+        opencode_profile(),
         "session".to_owned(),
         HashSet::from([
             RouteEffectClass::SessionMutation,
@@ -93,15 +85,12 @@ fn start_with(without_cwd: bool) -> std::result::Result<Value, String> {
     started
 }
 
+/// The shipped start and its persist step succeed against the double, with
+/// the shipped profile and schemas unchanged.
 #[test]
-fn the_shipped_session_start_names_a_field_its_own_schema_refuses() {
-    let refused = start_with(false).expect_err("the shipped start is refused");
-    assert!(refused.contains("schema_violation"), "{refused}");
-}
-
-#[test]
-fn without_that_field_the_double_answers_start_and_persist() {
-    let started = start_with(true).unwrap_or_else(|error| panic!("start was refused: {error}"));
+fn the_shipped_session_start_and_persist_succeed_against_the_double() {
+    let started = start_the_shipped_session()
+        .unwrap_or_else(|error| panic!("the shipped start was refused: {error}"));
     assert_eq!(
         started["response"]["result"]["id"], SESSION_ID,
         "{started:#}"

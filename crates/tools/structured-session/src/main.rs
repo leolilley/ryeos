@@ -15,6 +15,7 @@ mod opencode_double_tests;
 #[cfg(test)]
 mod replay_tests;
 mod workload_client_broker;
+mod workspace_field_check;
 
 const WIRE_PROTOCOL: &str = "ryeos.structured-session";
 const WIRE_VERSION: u32 = 2;
@@ -3255,6 +3256,7 @@ impl StructuredWorkload {
             .as_ref()
             .map(|requirement| requirement.runtime_recipe.cwd.clone())
             .unwrap_or_else(|| workspace.to_owned());
+        workspace_field_check::refuse_forbidden_workspace_fields(&profile, &schemas)?;
         // Inspect the actual local startup and route filesystem before the
         // workload can bootstrap or select a thread configuration loader.
         configuration_absence::require_absent(
