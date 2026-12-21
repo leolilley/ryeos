@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:27a1caec14a0fa2270ad481356b63f79b284d1ca7d94ff68e2a2eb99df9d9be9:ed25519.BN7LLHIjq4zX0f6jY3O7T1oLWHoZGx8FcP3ep+VlVeXsv4OzUpNQStNrjPZH68K1evfvXJQnzJOiQfzv0z+aDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T18:46:36Z:7d1f7aab7360d7067662f44c4c9bba3a9f8ec0842575fc0b5fb5e92258aa89db:ed25519.MY5IsTu8pPTAqeU/G3yOJ63gsKSEytnfkwS/aAV+HySib0MZLhvGKRvoq1u8iWthgV5ZtsycOBXCsvKUxosPBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core profile: the substrate alone.
 schema: 1
 exact_bundles:
@@ -203,12 +203,12 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 2
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
@@ -218,6 +218,14 @@ policies:
     # generated, in seconds. Code holds the bounds, at least one hour and at
     # most max_lifetime_days.
     index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations

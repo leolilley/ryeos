@@ -1700,3 +1700,19 @@ Operator steps:
 2. Move the old store aside: `<app>/.ryeos/state/publications/`.
 3. Start the node, freeze each export again with `ryeos publication freeze` and publish it again; a link printed before the change stops verifying, so re-share the new one.
 
+## Publication limits an owner could want different are node policy fields
+
+The publication policy section is now schema 3 and requires `max_stored` (most publications the store holds, live and retired), `retired_report_days` (how long the capability report lists a retired publication) and `clock_skew_secs` (how far a record's creation time may differ from the node's clock); a policy that omits one refuses to load. The fixed 180-day ceiling on `max_lifetime_days` is gone: the policy's own value is the only bound. The 256-publication cap, the 30-day report window and the 300-second clock allowance are the values every shipped profile now carries, and changing one changes the next publish with no rebuild. The per-request read bounds and the frozen-manifest bounds stay in code: a puller with no node policy applies them before it trusts anything, and a reason sits beside each.
+
+### node-policy section publication.rs
+
+The `publication` section moved from schema 2 to schema 3 with the three new required fields.
+
+Operator steps:
+1. A node whose policy generation holds a schema 2 `publication` section replaces its policy generation from its profile (init with the replace flag), which takes the new section.
+2. A node with a changed publication section copies its own values for the three new fields from the profile's, then edits them.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/publication.rs::SECTION_SCHEMA
+
+The publication policy section's accepted schema is now 3.
+

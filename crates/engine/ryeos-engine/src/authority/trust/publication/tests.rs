@@ -6,6 +6,15 @@ use crate::authority::trust::{SignerRecord, SignerRole, SignerScope, compute_fin
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
 
+/// The node's publish limits in these tests.
+fn limits(max_lifetime_days: u32) -> PublishLimits {
+    PublishLimits {
+        max_lifetime_days,
+        max_stored: 256,
+        clock_skew_secs: 300,
+    }
+}
+
 fn key(seed: u8) -> Ed25519SigningKey {
     Ed25519SigningKey::from_seed(&[seed; 32])
 }
@@ -84,7 +93,7 @@ impl Node {
             &fp(&self.owner_key),
             record,
             signature,
-            90,
+            limits(90),
             NOW,
         )
     }
@@ -149,7 +158,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
         &fp(&other),
         record.clone(),
         signature,
-        90,
+        limits(90),
         NOW,
     );
     assert_eq!(refused, Err(PublicationRefusal::SignerNotOwner));
@@ -163,7 +172,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
         &fp(&node.owner_key),
         record.clone(),
         forged,
-        90,
+        limits(90),
         NOW,
     );
     assert_eq!(refused, Err(PublicationRefusal::BadSignature));
@@ -177,7 +186,7 @@ fn a_record_signed_by_a_key_that_does_not_act_for_the_owner_or_with_a_bad_signat
         &fp(&node.owner_key),
         record,
         signature,
-        90,
+        limits(90),
         NOW,
     );
     assert_eq!(refused, Err(PublicationRefusal::SignerKeyNotActive));
@@ -205,7 +214,7 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
             &fp(&node.owner_key),
             record.clone(),
             other,
-            90,
+            limits(90),
             NOW,
         );
         assert!(
@@ -221,14 +230,14 @@ fn an_operator_signature_in_another_base64_form_is_refused_so_one_signature_has_
         &fp(&node.owner_key),
         record,
         standard,
-        90,
+        limits(90),
         NOW,
     )
     .unwrap();
 }
 
 #[test]
-fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
+fn not_after_must_be_future_and_within_the_nodes_own_maximum() {
     let node = Node::new();
     assert_eq!(
         node.publish(node.record('3', NOW - 1)),
@@ -238,27 +247,48 @@ fn not_after_must_be_future_and_within_the_node_and_code_maximum() {
         node.publish(node.record('3', NOW + 91 * DAY)),
         Err(PublicationRefusal::NotAfterTooFar { max_days: 90 })
     );
-    // Node data above the code maximum is clamped.
-    let record = node.record('4', NOW + 181 * DAY);
-    let signature = record.sign_operator(&node.owner_key).unwrap();
-    let refused = publish_record(
-        node.root.path(),
-        &node.node,
-        &node.trust(),
-        &node.owners(),
-        &fp(&node.owner_key),
-        record,
-        signature,
-        10_000,
-        NOW,
-    );
-    assert_eq!(
-        refused,
-        Err(PublicationRefusal::NotAfterTooFar {
-            max_days: PUBLICATION_HARD_MAX_LIFETIME_DAYS
-        })
-    );
     assert!(node.publish(node.record('5', NOW + 90 * DAY)).is_ok());
+    // A node whose policy allows longer admits it: the limit is data.
+    let publish_with = |digit: char, limits: PublishLimits, created: u64| {
+        let mut record = node.record(digit, NOW + 200 * DAY);
+        record.created_at = lillux::time::iso8601_from_unix_secs(created);
+        let signature = record.sign_operator(&node.owner_key).unwrap();
+        publish_record(
+            node.root.path(),
+            &node.node,
+            &node.trust(),
+            &node.owners(),
+            &fp(&node.owner_key),
+            record,
+            signature,
+            limits,
+            NOW,
+        )
+    };
+    let longer = PublishLimits {
+        max_lifetime_days: 365,
+        ..limits(90)
+    };
+    assert!(publish_with('4', longer, NOW).is_ok());
+    // The node's clock allowance is data too.
+    assert!(matches!(
+        publish_with('6', longer, NOW - 301),
+        Err(PublicationRefusal::Malformed(_))
+    ));
+    let lax = PublishLimits {
+        clock_skew_secs: 600,
+        ..longer
+    };
+    assert!(publish_with('6', lax, NOW - 301).is_ok());
+    // So is the store's capacity: three are stored, so a limit of three refuses a fourth.
+    let full = PublishLimits {
+        max_stored: 3,
+        ..longer
+    };
+    assert!(matches!(
+        publish_with('7', full, NOW),
+        Err(PublicationRefusal::Store(_))
+    ));
 }
 
 #[test]
@@ -657,7 +687,7 @@ fn only_a_key_of_the_identity_that_owns_the_root_signs_its_publication() {
             &fp(signer_key),
             record,
             signature,
-            90,
+            limits(90),
             NOW,
         )
     };
@@ -704,7 +734,7 @@ fn a_root_with_no_owner_or_no_record_is_published_by_nobody() {
             &fp(&node.owner_key),
             record,
             signature,
-            90,
+            limits(90),
             NOW,
         );
         assert_eq!(refused.map(|_| ()), Err(refusal));

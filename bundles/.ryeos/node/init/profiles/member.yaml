@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:fc51129339b44b3307640bec1cd087e71f95926420d61f5611a88525e21fdebc:ed25519.YLgC59qXw4prlQsT6iMIUV/53QYjrWw1CpgTHKboNOTPr7mweA07TOzMzC0V5jF4tAzTdNcmD5RkSkL+IsNKBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T18:46:36Z:095f548001a25580eceda7fc2de66c4aaef616a076b4eaa95c3e4b0126e9d4ea:ed25519.fUbg5jG9UGbX18XSMfUD2kZ20i7z3JOGjb3Wu1eI1wwZ/3yDd6vq3vsb/DDdSMP/lL3eq6Bc7SrzhBz5WgZuDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # The durable node that hosts members: standard's bundles and policy on a
 # hosted container whose floor requires a durable root, with sign-up on. No
 # member class is declared yet, so no key is admitted into one.
@@ -250,12 +250,12 @@ policies:
     # the public node.
     routes: {}
   publication:
-    schema: 2
+    schema: 3
     # What this node publishes to strangers. daily_bytes caps the bytes the
     # /published routes serve over a rolling 24 hours, across every publication
     # and reader: it bounds the bill, not availability, since a stranger can use
     # up the day's cap. max_lifetime_days bounds how far ahead a publication's
-    # not_after may be; code adds a hard maximum node data cannot raise.
+    # not_after may be.
     daily_bytes: 1073741824
     max_lifetime_days: 90
     # Most /published requests worked at once, node-wide; one past it is
@@ -265,6 +265,14 @@ policies:
     # generated, in seconds. Code holds the bounds, at least one hour and at
     # most max_lifetime_days.
     index_validity_secs: 259200
+    # Most publications the store holds, live and retired together; one past
+    # it is refused. Retired ones stay, so the count only grows.
+    max_stored: 256
+    # Days the capability report lists a retired publication.
+    retired_report_days: 30
+    # Seconds a record's creation time may differ from this node's clock when
+    # it is published (the signing device's clock is its owner's).
+    clock_skew_secs: 300
   publication_lane:
     schema: 1
     # What a bundle pulled from a publication may carry. admit_activations
