@@ -1221,11 +1221,35 @@ pub(super) fn policy_accept_shipped(ctx: &HandlerContext<'_>) -> Result<Value> {
     // Accepting is the operator's act: the request must be the node's own
     // operator's, not a delegated signer's.
     ctx.operator_authorized()?;
-    let accepted = crate::unreapplied_sections::write_acceptances(
+    let (accepted, bytes) = crate::unreapplied_sections::signed_acceptances(
         ctx.app_root,
         ctx.node.signing_key(),
         &arguments.sections,
         ctx.request_digest,
+    )?;
+    // The record is written by the act applier, with its log entry.
+    let record = crate::unreapplied_sections::acceptances_path(ctx.app_root);
+    super::act::apply(
+        ctx,
+        ryeos_node_runtime::act_applier::Act {
+            kind: "policy_change".to_owned(),
+            actor: super::act::identity_of(ctx, &ctx.request.signer_fingerprint)?,
+            subject: None,
+            act: json!({
+                "change": "accept_shipped",
+                "operation": ctx.request.operation,
+                "sections": accepted.iter().map(|entry| &entry.section).collect::<Vec<_>>(),
+                "request_digest": ctx.request_digest,
+            }),
+            writes: vec![ryeos_node_runtime::act_applier::FileWrite::put(
+                record
+                    .strip_prefix(ctx.app_root)
+                    .context("the acceptance record is under the app root")?
+                    .to_path_buf(),
+                bytes,
+                ryeos_node_runtime::act_applier::file_digest(&record)?,
+            )],
+        },
     )?;
     Ok(json!({
         "accepted": accepted,
