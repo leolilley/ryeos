@@ -984,16 +984,11 @@ async fn only_the_nodes_own_operator_key_can_sign_an_apply() {
 async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_can() {
     let (_a, mut b, fixture, publication, digest) = puller_with_a_stage().await;
     let principal = principal_key();
-    write_authorized_key_with_scopes(
-        &b.state_path,
-        &principal,
-        &fixture.node,
-        &[LIST_CAP, CLEAR_CAP],
-    )
-    .expect("authorize the principal");
+    write_authorized_key_with_scopes(&b.state_path, &principal, &fixture.node, &[LIST_CAP])
+        .expect("authorize the principal");
 
-    // A key that holds the capability but is not the operator cannot clear,
-    // not even to free its own share.
+    // A key that holds the listing capability but not the clearing one cannot
+    // clear, not even to free its own share.
     let (status, refused) = execute_with(
         &b,
         &principal,
@@ -1001,10 +996,10 @@ async fn the_operator_clears_stages_by_digest_by_refusal_or_all_and_nobody_else_
         json!({ "digests": [digest] }),
     )
     .await;
-    assert_ne!(status, 200, "{refused:#}");
+    assert_eq!(status, 403, "{refused:#}");
     assert!(
         stage_dir(&b, &digest).is_dir(),
-        "a non-operator cleared a stage"
+        "a key without the capability cleared a stage"
     );
 
     // Exactly one selector, and a stage the node does not hold is typed.
