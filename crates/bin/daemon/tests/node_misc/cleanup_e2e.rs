@@ -777,7 +777,9 @@ fn write_node_key_grant(
         issued: ryeos_node_runtime::identity::Issuance::admission(identity, "genesis"),
         ..ryeos_node_runtime::identity::GrantTerms::for_tests()
     };
-    let directory = state_path.join(".ai/node/auth/authorized_keys");
+    let directory = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/auth/authorized_keys");
     match forwarded_from {
         None => {
             ryeos_node_runtime::identity::write_authorized_key_toml(

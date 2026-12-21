@@ -430,7 +430,6 @@ async fn mint_naming(
 async fn a_token_names_an_offline_operation_only_through_an_entry_the_minter_may_pass_on() {
     ryeos_engine::skip_without_live_bundles!();
     let (_tmp, _owner, state) = test_state::build_test_state_with_bundles_and_hosted_policy(600);
-    test_state::operator_passes_on(&state);
     const PASSES: &str = "ryeos.offline.node.allow-restart";
     const KEPT: &str = "ryeos.offline.node.reset.authorization";
     operator_holds_offline_names(&state, PASSES, KEPT);
