@@ -29,6 +29,10 @@ pub struct ProjectSnapshot {
     /// keeps operator snapshots in their own bucket; see
     /// [`ProjectSnapshot::is_operator_source`].
     pub source: String,
+    /// The snapshot a restore snapshot was made from: its tree and policy are
+    /// that snapshot's, its parent is the head it replaced. Present exactly
+    /// when `source` is [`ProjectSnapshot::SOURCE_RESTORE`].
+    pub restored_from: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +46,9 @@ struct ProjectSnapshotWire {
     parent_hashes: Vec<String>,
     created_at: String,
     source: String,
+    /// Absent in the superseded layouts, which are refused before it is read.
+    #[serde(default)]
+    restored_from: Value,
 }
 
 impl ProjectSnapshot {
@@ -49,24 +56,39 @@ impl ProjectSnapshot {
     /// identifiers remain occupied even though no legacy reader is provided.
     /// Schema 6 is the first layout whose tree keeps the project's control
     /// directory at `.ryeos`; schema 5 trees kept it under the old name.
-    pub const SCHEMA: u32 = 6;
+    /// Schema 7 adds `restored_from`.
+    pub const SCHEMA: u32 = 7;
 
     /// The last schema whose layout is superseded by [`Self::SCHEMA`]. Such a
-    /// head is kept as history (see [`ProjectSnapshotHistory`]) but is never
-    /// launched, applied, transferred or captured from.
-    pub const SUPERSEDED_LAYOUT_SCHEMA: u32 = 5;
+    /// head, and every earlier one down to [`Self::FIRST_HISTORY_SCHEMA`], is
+    /// kept as history (see [`ProjectSnapshotHistory`]) but is never
+    /// launched, applied, transferred, captured from or restored.
+    pub const SUPERSEDED_LAYOUT_SCHEMA: u32 = 6;
+
+    /// The earliest schema history still reads.
+    pub const FIRST_HISTORY_SCHEMA: u32 = 5;
+
+    /// Whether `schema` is a superseded layout that history reads.
+    pub fn is_superseded_schema(schema: u32) -> bool {
+        (Self::FIRST_HISTORY_SCHEMA..=Self::SUPERSEDED_LAYOUT_SCHEMA).contains(&schema)
+    }
 
     /// Source of a snapshot pushed from a remote node by an operator.
     pub const SOURCE_PUSH: &'static str = "push";
     /// Source of a snapshot an operator made with `ryeos snapshot create`.
     pub const SOURCE_SNAPSHOT_CREATE: &'static str = "snapshot_create";
+    /// Source of a snapshot a restore made from an earlier snapshot of the
+    /// same project.
+    pub const SOURCE_RESTORE: &'static str = "restore";
 
     /// Whether `source` is an operator's deliberate snapshot. Retention counts
     /// these against `manual_pushes`; every other source (fold-backs, remote
     /// sync, captures, and any unknown string) counts against
     /// `auto_snapshots`.
     pub fn is_operator_source(source: &str) -> bool {
-        source == Self::SOURCE_PUSH || source == Self::SOURCE_SNAPSHOT_CREATE
+        source == Self::SOURCE_PUSH
+            || source == Self::SOURCE_SNAPSHOT_CREATE
+            || source == Self::SOURCE_RESTORE
     }
 
     /// Serialize to a CAS JSON object.
@@ -80,6 +102,7 @@ impl ProjectSnapshot {
             "parent_hashes": self.parent_hashes,
             "created_at": self.created_at,
             "source": self.source,
+            "restored_from": self.restored_from,
         })
     }
 
@@ -93,7 +116,7 @@ impl ProjectSnapshot {
                 wire.kind
             );
         }
-        if wire.schema == Self::SUPERSEDED_LAYOUT_SCHEMA {
+        if Self::is_superseded_schema(wire.schema) {
             return Err(ProjectSnapshotLayoutSuperseded {
                 schema: wire.schema,
             }
@@ -105,6 +128,9 @@ impl ProjectSnapshot {
                 Self::SCHEMA,
                 wire.schema
             );
+        }
+        if value.get("restored_from").is_none() {
+            anyhow::bail!("project_snapshot restored_from is required (null when absent)");
         }
         validate_canonical_hash("project_tree_hash", &wire.project_tree_hash)?;
         validate_canonical_hash("effective_policy_hash", &wire.effective_policy_hash)?;
@@ -123,6 +149,19 @@ impl ProjectSnapshot {
             super::validate_trimmed_control_free("project_snapshot message", message, false)?;
         }
 
+        let restored_from =
+            required_nullable_string("project_snapshot restored_from", &wire.restored_from)?;
+        match (&restored_from, wire.source == Self::SOURCE_RESTORE) {
+            (Some(hash), true) => validate_canonical_hash("restored_from", hash)?,
+            (None, true) => {
+                anyhow::bail!("project_snapshot of source restore requires restored_from")
+            }
+            (Some(_), false) => {
+                anyhow::bail!("project_snapshot restored_from is only valid when source is restore")
+            }
+            (None, false) => {}
+        }
+
         Ok(Self {
             project_tree_hash: wire.project_tree_hash,
             effective_policy_hash: wire.effective_policy_hash,
@@ -130,6 +169,7 @@ impl ProjectSnapshot {
             parent_hashes: wire.parent_hashes,
             created_at: wire.created_at,
             source: wire.source,
+            restored_from,
         })
     }
 }
@@ -185,18 +225,22 @@ impl ProjectSnapshotHistory {
             .and_then(Value::as_u64)
             .ok_or_else(|| anyhow::anyhow!("project_snapshot history has no schema"))?;
         let schema = u32::try_from(schema).context("project_snapshot schema out of range")?;
-        if schema != ProjectSnapshot::SCHEMA && schema != ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
-        {
+        if schema != ProjectSnapshot::SCHEMA && !ProjectSnapshot::is_superseded_schema(schema) {
             anyhow::bail!(
-                "project_snapshot history schema {schema} is neither {} nor {}",
+                "project_snapshot history schema {schema} is neither {} nor a superseded layout ({} to {})",
                 ProjectSnapshot::SCHEMA,
+                ProjectSnapshot::FIRST_HISTORY_SCHEMA,
                 ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
             );
         }
-        // The wire fields are identical across the two layouts: validate them
-        // exactly as the current reader does, under the current schema number.
+        // The wire fields of the superseded layouts are those of the current
+        // one without `restored_from`: validate them exactly as the current
+        // reader does, under the current schema number and with the link null.
         let mut current = value.clone();
         current["schema"] = Value::from(ProjectSnapshot::SCHEMA);
+        if schema != ProjectSnapshot::SCHEMA {
+            current["restored_from"] = Value::Null;
+        }
         let snapshot = ProjectSnapshot::from_value(&current)?;
         Ok(Self {
             schema,
@@ -210,7 +254,7 @@ impl ProjectSnapshotHistory {
 
     /// Whether this head is of the superseded layout.
     pub fn is_superseded_layout(&self) -> bool {
-        self.schema == ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA
+        ProjectSnapshot::is_superseded_schema(self.schema)
     }
 }
 
@@ -235,6 +279,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-04-23T00:00:00Z".to_string(),
             source: "fold_back".to_string(),
+            restored_from: None,
         };
         let value = original.to_value();
         let restored = ProjectSnapshot::from_value(&value).unwrap();
@@ -347,6 +392,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-04-23T00:00:00Z".to_string(),
             source: "snapshot_create".to_string(),
+            restored_from: None,
         };
         let value = original.to_value();
         let restored = ProjectSnapshot::from_value(&value).unwrap();

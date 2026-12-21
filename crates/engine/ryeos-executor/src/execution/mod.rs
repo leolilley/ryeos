@@ -477,6 +477,7 @@ fn store_project_snapshot(
         parent_hashes: Vec::new(),
         created_at: lillux::time::iso8601_now(),
         source: source.to_string(),
+        restored_from: None,
     };
     staged_roots.store_object_admitted(guard, cas, &snapshot.to_value())
 }
@@ -1413,6 +1414,7 @@ pub(crate) fn store_foldback_snapshot(
         parent_hashes: vec![current_snapshot_hash.to_string()],
         created_at: lillux::time::iso8601_now(),
         source: "workspace_foldback".to_string(),
+        restored_from: None,
     };
     publication.staged_roots_mut().store_object_admitted(
         cas_mutation_guard,
@@ -3461,6 +3463,7 @@ pub(crate) mod pinned_child_authority_tests {
             parent_hashes: Vec::new(),
             created_at: "2026-08-11T00:00:00Z".to_owned(),
             source: "private-workspace-test".to_owned(),
+            restored_from: None,
         };
         let snapshot_hash = cas.store_object(&snapshot.to_value()).unwrap();
         let cache_root = tempfile::tempdir().unwrap();
@@ -3562,6 +3565,7 @@ pub(crate) mod pinned_child_authority_tests {
             parent_hashes: Vec::new(),
             created_at: "2026-11-25T00:00:00Z".to_owned(),
             source: "control-tree-test".to_owned(),
+            restored_from: None,
         };
         cas.store_object(&snapshot.to_value()).unwrap()
     }

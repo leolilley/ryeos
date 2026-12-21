@@ -830,6 +830,7 @@ fn build_merge_snapshot(
         ]),
         created_at: operation.merge_created_at.clone(),
         source: "remote_project_head_reconcile".to_owned(),
+        restored_from: None,
     }
 }
 
@@ -1429,6 +1430,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-08-28T00:00:00Z".to_owned(),
             source: "local".to_owned(),
+            restored_from: None,
         };
         let remote = ProjectSnapshot {
             project_tree_hash: "6".repeat(64),
@@ -1437,6 +1439,7 @@ mod tests {
             parent_hashes: vec![],
             created_at: "2026-08-28T01:00:00Z".to_owned(),
             source: "remote".to_owned(),
+            restored_from: None,
         };
         let merge = build_merge_snapshot(&operation, &local, &remote);
         assert_eq!(merge.project_tree_hash, remote.project_tree_hash);
