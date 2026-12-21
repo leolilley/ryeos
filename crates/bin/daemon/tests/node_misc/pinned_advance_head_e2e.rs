@@ -522,7 +522,10 @@ project_path = sys.argv[sys.argv.index("--project-path") + 1]
 pathlib.Path(project_path).joinpath("{BUNDLE_WRITTEN}").write_text(
     "written by a bundle tool\n", encoding="utf-8"
 )
-print(json.dumps({{"written": True}}))
+# The tool's own directory is mounted into the project root for this run, so
+# its mount target exists there while the run holds it.
+target = pathlib.Path(project_path).joinpath(".ryeos/tools/{BUNDLE_TOOL_BUNDLE}/probe")
+print(json.dumps({{"written": True, "mount_target_present": target.is_dir()}}))
 "#
     );
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE_TOOL_BUNDLE);
@@ -588,6 +591,16 @@ async fn a_bundle_item_directory_tool_runs_pinned_on_an_enforced_node_without_pl
         panic!("bundle tool run did not complete: {status}: {body:#}\n--- stderr ---\n{stderr}");
     }
     assert!(!project.path().join(BUNDLE_WRITTEN).exists());
+    // The run declared a mount target for the tool's directory in the
+    // project root, which the capture then had to drop: without one the
+    // checks below would pass with nothing to drop.
+    let probe = find_with_key(&body, "mount_target_present")
+        .unwrap_or_else(|| panic!("the tool reported no mount target: {body:#}"));
+    assert_eq!(
+        probe["mount_target_present"],
+        json!(true),
+        "the tool's directory is mounted inside the project root: {body:#}"
+    );
 
     h.stop_gracefully().await?;
     let (head, files) = read_head_and_tree(&h.state_path, &fixture, project.path(), None)?;
