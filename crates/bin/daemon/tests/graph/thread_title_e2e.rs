@@ -224,7 +224,11 @@ async fn run_and_rename(
                 )
                 .await
                 .expect("rename");
-            assert!(status.is_success(), "rename: {status} {renamed:#}");
+            assert!(
+                status.is_success(),
+                "rename: {status} {renamed:#}\n{}",
+                h.stderr_tail(40)
+            );
             rename_thread = renamed["thread"]["thread_id"].as_str().map(str::to_owned);
         }
         (thread_id, rename_thread)
