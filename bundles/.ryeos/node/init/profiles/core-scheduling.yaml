@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-21T12:40:53Z:2f746e0d67f9f6ef8874ac47b5ada037ff7ec94c3a5079e94107bc29540b913a:ed25519.o4P89VQLyJLNmDgMKTBPe+xXPQdST31a/YAmBVMc/UDavLliiMa6nze/Ty5LmGPHSDVuRNf7hh23LA9vrT0mCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T15:34:44Z:453d853ae9525bad61f5d6fa467249557cb2ee08736ec81b0d4543882fc42243:ed25519.ybioZOWCF4UdEGg9kZGBAtuLhxQAFwCZc5MA6oM1XN6zdQDcuoIRCLUJFohmpX20o7UeilFsNLeCpLHlvPayDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus scheduling.
 schema: 1
 exact_bundles:
@@ -162,7 +162,7 @@ policies:
     producer_resource_ceiling: null
     resource_authority: null
   object_closure:
-    schema: 1
+    schema: 2
     max_roots: 256
     max_objects: 32768
     max_blobs: 32768
@@ -172,6 +172,7 @@ policies:
     max_total_blob_bytes: 134217728
     max_response_bytes: 268435456
     max_links_per_object: 100000
+    restore_history_walk_limit: 10000
   # Bounds on staged bundles, in bytes and in stages, for the whole node and for one requesting key.
   bundle_staging:
     schema: 1
