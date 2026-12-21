@@ -1842,8 +1842,22 @@ fn handle_append_event_batch(
 }
 
 fn handle_replay_events(params: &serde_json::Value, state: &AppState) -> Result<serde_json::Value> {
-    let params: EventReplayParams =
-        serde_json::from_value(params.clone()).context("invalid events.replay params")?;
+    // A runtime never names the byte budget: its pages take the shared one
+    // the daemon read from the signed replay item at start.
+    let mut params = params
+        .as_object()
+        .cloned()
+        .context("invalid events.replay params: not an object")?;
+    anyhow::ensure!(
+        !params.contains_key("byte_budget"),
+        "invalid events.replay params: a runtime does not name the byte budget"
+    );
+    params.insert(
+        "byte_budget".to_owned(),
+        serde_json::Value::from(state.events.shared_replay_budget()?),
+    );
+    let params: EventReplayParams = serde_json::from_value(serde_json::Value::Object(params))
+        .context("invalid events.replay params")?;
     if params.limit == 0 || params.limit > MAX_RUNTIME_REPLAY_PAGE_LIMIT {
         anyhow::bail!(
             "runtime events.replay limit must be between 1 and {}",
@@ -6177,6 +6191,45 @@ mod tests {
             Vec::new(),
             test_provenance(&state, "/test"),
             "0".repeat(64),
+        );
+        // A runtime's replay names no byte budget and takes the shared one;
+        // one that names a budget is refused.
+        let live = dispatch(
+            rpc(
+                "runtime.replay_events",
+                json!({
+                    "callback_token": cbt.token,
+                    "thread_id": "T-events-1",
+                    "limit": 10,
+                }),
+            ),
+            &state,
+        )
+        .await;
+        assert!(
+            live.error.is_none(),
+            "runtime replay failed: {:?}",
+            live.error
+        );
+        let named = dispatch(
+            rpc(
+                "runtime.replay_events",
+                json!({
+                    "callback_token": cbt.token,
+                    "thread_id": "T-events-1",
+                    "limit": 10,
+                    "byte_budget": 1,
+                }),
+            ),
+            &state,
+        )
+        .await;
+        assert!(
+            rpc_err(&named)
+                .message
+                .contains("a runtime does not name the byte budget"),
+            "{:?}",
+            named.error
         );
         let finalize_resp = dispatch(
             rpc(
