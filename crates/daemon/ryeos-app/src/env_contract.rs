@@ -197,6 +197,15 @@ fn pending_removal_cut(source: &std::ffi::OsStr, _quarantine: &std::ffi::OsStr) 
 #[cfg(feature = "crash-qualification-test-support")]
 pub const FOLLOW_DELIVERY_TEST_CUT_ENV: &str = "RYEOS_FOLLOW_DELIVERY_TEST_CUT";
 
+/// Test-only crash-cut selector for an owner's candidate publication, as one
+/// boundary: `publishing_reserved` (the reservation is rooted and the session
+/// is `publishing`, HEAD not yet contacted) or `head_advanced` (HEAD names the
+/// candidate, no result fact yet). Read in-process by the daemon itself; never
+/// forwarded into any spawned child environment and absent from production
+/// builds.
+#[cfg(feature = "crash-qualification-test-support")]
+pub const CANDIDATE_PUBLICATION_TEST_CUT_ENV: &str = "RYEOS_CANDIDATE_PUBLICATION_TEST_CUT";
+
 /// Line prefix a process writes to stderr when it parks at a selected
 /// test-only crash cut, followed by `<site>:<boundary>`. The qualification
 /// harness waits for this line and then SIGKILLs the parked process.
@@ -781,6 +790,7 @@ mod tests {
                 (LAUNCH_WINDOW_HALT_TEST_CUT_ENV, "halted_unsettled"),
                 (CHILD_LINEAGE_TEST_CUT_ENV, "linked_unrecorded"),
                 (PENDING_REMOVAL_TEST_CUT_ENV, "moved_before_unlink"),
+                (CANDIDATE_PUBLICATION_TEST_CUT_ENV, "publishing_reserved"),
                 (FOLLOW_DELIVERY_TEST_CUT_ENV, "terminal_marked"),
             ]))
             .unwrap()
@@ -792,6 +802,7 @@ mod tests {
         assert!(!map.contains_key(LAUNCH_WINDOW_HALT_TEST_CUT_ENV));
         assert!(!map.contains_key(CHILD_LINEAGE_TEST_CUT_ENV));
         assert!(!map.contains_key(PENDING_REMOVAL_TEST_CUT_ENV));
+        assert!(!map.contains_key(CANDIDATE_PUBLICATION_TEST_CUT_ENV));
         assert!(!map.contains_key(FOLLOW_DELIVERY_TEST_CUT_ENV));
     }
 

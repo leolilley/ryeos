@@ -117,7 +117,7 @@ fn create_thread_with_usage(
 
 /// A seat of `principal` bound to `root`. The binding seals no project
 /// identity: `principal` registered nothing there.
-fn seat_on(
+pub(crate) fn seat_on(
     state: &AppState,
     principal: &str,
     root: &std::path::Path,
@@ -282,7 +282,7 @@ async fn assert_foreign_answers_as_missing(
 }
 
 /// Run one seat service `descriptor` for `attachment` with `params`.
-async fn call_service(
+pub(crate) async fn call_service(
     descriptor: &ryeos_api::registry::ServiceDescriptor,
     state: &Arc<AppState>,
     attachment: Arc<ryeos_ui::browser_session::AdmittedBindingAttachment>,

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use crate::handler_context::HandlerContext;
@@ -28,10 +28,8 @@ fn default_remote() -> String {
 }
 
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    // Bindings live in the node-signed pin record, so only the configured
-    // local operator may change them.
-    ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)
-        .context("remote bind-project requires the configured local operator")?;
+    // Bindings live in the node-signed pin record; the item declares no
+    // owner, so the gate admitted the caller only at scope any.
     config::validate_remote_project_path(&req.remote_project)?;
     let local = config::canonical_local_project_path(&req.project)?;
     let local_key = config::local_project_identity(&local)?.to_owned();

@@ -1092,9 +1092,16 @@ pub fn write_authorized_key_signed_by(
 /// operation as the exact direct entry a first holder's grant names.
 pub fn operator_first_holder_capabilities() -> Vec<ryeos_node_runtime::grant_body::GrantCapability>
 {
-    std::iter::once(ryeos_node_runtime::grant_body::GrantCapability::any("*"))
-        .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
-        .collect()
+    // The full role's exact stop name, which its wildcard never carries.
+    [
+        ryeos_node_runtime::grant_body::GrantCapability::any("*"),
+        ryeos_node_runtime::grant_body::GrantCapability::any(
+            ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE,
+        ),
+    ]
+    .into_iter()
+    .chain(ryeos_node::init::genesis::first_holder_offline_capabilities())
+    .collect()
 }
 
 /// Like [`write_authorized_key_with_scopes`], each capability held at scope

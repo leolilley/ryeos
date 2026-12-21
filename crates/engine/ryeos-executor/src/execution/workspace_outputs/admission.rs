@@ -41,17 +41,9 @@ pub(crate) fn derive_initial_partition(
     }
     let snapshot_hash =
         snapshot_hash.context("workspace outputs require an admitted pinned generation")?;
-    let node = &state
+    let record = state
         .node_policy
-        .require::<ExternalContentImportPolicyRecord>()?
-        .limits;
-    let bounds = ryeos_state::LargeContentCaptureBounds {
-        max_depth: node.max_depth,
-        max_entries: node.max_entries,
-        max_file_bytes: node.max_file_bytes,
-        max_total_bytes: node.max_total_bytes,
-    };
-    bounds.validate()?;
+        .require::<ExternalContentImportPolicyRecord>()?;
     let authority = state.state_store.pinned_state_authority()?;
     let _guard = authority.acquire_shared_guard()?;
     let cas = authority.cas_store()?;
@@ -68,6 +60,8 @@ pub(crate) fn derive_initial_partition(
     for declaration in &recipe.declarations.output_roots {
         // Check floor and every ancestor, even when the output is absent.
         ryeos_state::ExternalCapturePolicy::new(declaration.path.clone(), &matcher)?;
+        let bounds = record.capture_bounds(declaration.storage);
+        bounds.validate()?;
         let root = WorkspaceOutputRoot::admit(declaration, &bounds)?;
         for source_path in source.tree().tree().files.keys() {
             if paths_overlap(source_path, &root.path) {
@@ -477,6 +471,7 @@ mod tests {
                 storage: root.storage,
                 declared_bounds: root.bounds.clone(),
                 effective_bounds: root.bounds.clone(),
+                effective_blob_file_bytes: 32 * 1024 * 1024,
             })
             .collect();
         let mut result = WorkspaceOutputPartition {

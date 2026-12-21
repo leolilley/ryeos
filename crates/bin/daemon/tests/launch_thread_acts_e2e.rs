@@ -1,0 +1,566 @@
+//! End-to-end: a launched worker thread's read and refusals follow the acts
+//! its item signed.
+//!
+//! The `claude-code` bundle's adapter runs in stub mode, as in the worker
+//! follow suite, so no model and no network are involved. A graph follows one
+//! bounded turn; the settled worker thread is then read with `threads/get` and
+//! commanded over the wire.
+//!
+//! 1. The thread's read carries `acts` equal to the item's signed block (the
+//!    shipped item declares `none` for interrupt, follow-up and decline), and
+//!    the graph thread that followed it carries none.
+//! 2. An interrupt and an operator follow-up on the worker thread are refused
+//!    `thread_act_not_supported` with status 409 and the sealed mode `none`.
+//! 3. A cancel of the settled thread is refused `command_not_allowed` with
+//!    status 409.
+//!
+//! Prerequisites match the worker follow suite: the Core and `claude-code`
+//! bundles prepared, and a host that qualifies process scopes (a host that
+//! cannot skips the case rather than failing it).
+
+#![cfg(unix)]
+#![recursion_limit = "256"]
+
+use ryeosd::test_support as common;
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result};
+use lillux::crypto::Ed25519SigningKey;
+use ryeos_app::runtime_db::NewCredentialProfile;
+use ryeos_app::state_store::NodeIdentitySigner;
+use ryeos_app::test_support::TestStateStore;
+use ryeos_node_runtime::identity::NodeIdentity;
+use serde_json::{Value, json};
+
+use common::DaemonHarness;
+use common::fast_fixture::FastFixture;
+
+const BUNDLE_NAME: &str = "claude-code";
+const TURN_ITEM: &str = "worker_execution:claude-code/bounded-turn";
+/// A synthetic test bundle holding one item: the bundle's trusted-lane
+/// environment without its pinned Claude Code tree, which the stub-driven
+/// turns never run.
+const ENVIRONMENT_BUNDLE: &str = "claude-code-stub-environment-fixture";
+const ENVIRONMENT_REF: &str =
+    "config:claude-code-stub-environment-fixture/environments/trusted-lane";
+const CREDENTIAL_PROFILE_ID: &str = "credential:claude-code-follow-e2e";
+
+/// The two host-provided names the bundle's environment delivers.
+const KEY_NAME: &str = "ANTHROPIC_API_KEY";
+const URL_NAME: &str = "ANTHROPIC_BASE_URL";
+const KEY_VALUE: &str = "stub-key-follow-e2e-0123456789abcdef";
+const URL_VALUE: &str = "http://127.0.0.1:9";
+
+/// The turn prompt. The stub reports `prompt.len() / 4` input tokens and
+/// `text.len() / 4` output tokens, which the cost assertions rely on.
+const PROMPT: &str = "Summarise the project in one short line.";
+const ANSWER_TEXT: &str = "answer text";
+
+fn principal_of_fingerprint(fingerprint: &str) -> String {
+    format!("fp:{fingerprint}")
+}
+
+fn open_daemon_state(state_path: &Path) -> Result<TestStateStore> {
+    let identity_path = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node/identity/private_key.pem");
+    let identity = NodeIdentity::load(&identity_path)
+        .with_context(|| format!("load daemon identity {}", identity_path.display()))?;
+    let signer = std::sync::Arc::new(NodeIdentitySigner::from_identity(&identity));
+    let mut head_trust = ryeos_state::refs::TrustStore::new();
+    head_trust.insert(
+        identity.fingerprint().to_owned(),
+        identity.verifying_key().clone(),
+    );
+    TestStateStore::open(state_path, signer, std::sync::Arc::new(head_trust))
+}
+
+/// Replace the node-signed `sealed_vault_names` section so that `operator` is
+/// the only recipient and writer of both delivered names.
+fn write_sealed_vault_names(
+    state_path: &Path,
+    node: &Ed25519SigningKey,
+    operator: &str,
+) -> Result<()> {
+    let list = json!({"principals": [operator], "capabilities": []});
+    let entry = |name: &str| json!({"name": name, "recipients": list, "writers": list});
+    let body = serde_yaml::to_string(&json!({
+        "schema": 1,
+        "names": [entry(KEY_NAME), entry(URL_NAME)],
+    }))?;
+    let signed = lillux::signature::sign_content(&body, node, "#", None);
+    std::fs::write(
+        state_path.join(".ryeos/node/policies/sealed_vault_names.yaml"),
+        signed,
+    )?;
+    Ok(())
+}
+
+fn plant_sealed_vault_secrets(state_path: &Path, secrets: &HashMap<String, String>) -> Result<()> {
+    let vault_dir = state_path
+        .join(ryeos_engine::AI_DIR)
+        .join("node")
+        .join("vault");
+    let sk = lillux::vault::VaultSecretKey::generate();
+    lillux::vault::write_secret_key(&vault_dir.join("private_key.pem"), &sk)?;
+    let pk = sk.public_key();
+    lillux::vault::write_public_key(&vault_dir.join("public_key.pem"), &pk)?;
+    let store_path = ryeos_app::vault::default_sealed_store_path(state_path);
+    ryeos_app::vault::write_sealed_secrets(&store_path, &pk, secrets)?;
+    Ok(())
+}
+
+/// Install the prepared `claude-code` bundle exactly as published, the sealed
+/// vault holding its two delivered names, and an operator-owned credential
+/// profile that activates from them.
+fn plant_claude_code(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    common::require_bundles_prepared(&["core", BUNDLE_NAME])
+        .context("the claude-code bundle must be prepared (populated and published) first")?;
+    plant_sealed_vault_secrets(
+        state_path,
+        &HashMap::from([
+            (KEY_NAME.to_owned(), KEY_VALUE.to_owned()),
+            (URL_NAME.to_owned(), URL_VALUE.to_owned()),
+        ]),
+    )?;
+    let operator = principal_of_fingerprint(&fixture.user_fp());
+    write_sealed_vault_names(state_path, &fixture.node, &operator)?;
+
+    ryeos_app::private_artifact_home::create(
+        &state_path.join(ryeos_engine::AI_DIR).join("state"),
+        BUNDLE_NAME,
+        &BTreeMap::new(),
+    )?;
+    let store = open_daemon_state(state_path)?;
+    store.create_credential_profile(NewCredentialProfile {
+        activation: ryeos_app::runtime_db::CredentialActivation::delivered_secret([
+            KEY_NAME, URL_NAME,
+        ])?,
+        profile_id: CREDENTIAL_PROFILE_ID,
+        owner_principal: &operator,
+        owner_identity: &ryeos_engine::trust::SuccessionGraph::default()
+            .ownership_of(operator.strip_prefix("fp:").unwrap_or(&operator))
+            .unwrap()
+            .principal,
+        home_id: BUNDLE_NAME,
+    })?;
+    Ok(())
+}
+
+/// The graph's declared authority: the turn item, its environment, and the
+fn write_graph(project: &Path, signer: &Ed25519SigningKey, name: &str, body: &str) -> Result<()> {
+    let graphs = project.join(".ryeos/graphs");
+    std::fs::create_dir_all(&graphs)?;
+    std::fs::write(
+        graphs.join(format!("{name}.yaml")),
+        lillux::signature::sign_content(body, signer, "#", None),
+    )?;
+    Ok(())
+}
+fn plant_turn_graph(
+    project: &Path,
+    signer: &Ed25519SigningKey,
+    name: &str,
+    item: &str,
+    session_start: Option<&Value>,
+    continue_from: Option<&str>,
+    stub: &Value,
+) -> Result<()> {
+    let capability = item
+        .strip_prefix("worker_execution:")
+        .context("turn item is not a worker execution")?;
+    let continue_line = continue_from
+        .map(|id| format!("          continue_from: \"{id}\"\n"))
+        .unwrap_or_default();
+    let session_start_line = session_start
+        .map(|payload| format!("            session_start_payload: {payload}\n"))
+        .unwrap_or_default();
+    let body = format!(
+        r#"category: test
+version: "1.0.0"
+requires:
+  capabilities:
+    declared:
+      - ryeos.execute.worker_execution.{capability}
+      - ryeos.execute.config.claude-code-stub-environment-fixture/environments/trusted-lane
+      - ryeos.runtime.dedicated_session.start
+      - ryeos.runtime.dedicated_session.command
+      - ryeos.runtime.dedicated_session.terminate
+config:
+  start: turn
+  nodes:
+    turn:
+      node_type: action
+      follow: true
+      action:
+        item_id: "{item}"
+        ref_bindings:
+          environment: "{ENVIRONMENT_REF}"
+        params:
+          credential_profile_id: "{CREDENTIAL_PROFILE_ID}"
+{continue_line}          goal:
+{session_start_line}            turn_start_payload:
+              prompt: "{PROMPT}"
+              stub: {stub}
+      assign:
+        child_thread_id: "${{result.child_thread_id}}"
+        status: "${{result.status}}"
+        outcome_kind: "${{result.outcome_kind}}"
+        text: "${{result.result.result.text}}"
+      on_error: recover
+      next:
+        type: unconditional
+        to: done
+    done:
+      node_type: return
+      output:
+        probe:
+          route: completed
+          child_thread_id: "${{state.child_thread_id}}"
+          status: "${{state.status}}"
+          outcome_kind: "${{state.outcome_kind}}"
+          text: "${{state.text}}"
+    recover:
+      node_type: return
+      output:
+        probe:
+          route: recovered
+          child_thread_id: "${{state._outcome.child_thread_id}}"
+          status: "${{state._outcome.status}}"
+          outcome_kind: "${{state._outcome.outcome_kind}}"
+          outcome_dump: "${{state._outcome}}"
+"#
+    );
+    write_graph(project, signer, name, &body)
+}
+
+/// Install [`ENVIRONMENT_REF`]: the bundle's trusted-lane environment with no
+/// external content and a literal executable path, in a synthetic bundle
+/// signed by the fixture publisher. The stub driver never runs the path.
+fn plant_stub_environment(state_path: &Path, fixture: &FastFixture) -> Result<()> {
+    let source = common::workspace_root()
+        .join("bundles")
+        .join(BUNDLE_NAME)
+        .join(".ryeos/config/claude-code/environments/trusted-lane.yaml");
+    let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
+    let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
+    item["category"] = serde_yaml::Value::from(format!("{ENVIRONMENT_BUNDLE}/environments"));
+    item["external_content"] = serde_yaml::Value::Sequence(Vec::new());
+    let executable: serde_yaml::Value =
+        serde_yaml::from_str("{kind: literal, value: /stub/claude-code/bin/claude}")?;
+    item["configuration"]["process_environment"]["CLAUDE_CODE_EXECUTABLE"] = executable;
+    let bundle_root = state_path.join(".ryeos/bundles").join(ENVIRONMENT_BUNDLE);
+    let path = bundle_root.join(format!(
+        ".ryeos/config/{ENVIRONMENT_BUNDLE}/environments/trusted-lane.yaml"
+    ));
+    std::fs::create_dir_all(path.parent().context("item path has no parent")?)?;
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&item)?,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    common::fast_fixture::register_fixture_bundle(
+        state_path,
+        ENVIRONMENT_BUNDLE,
+        &bundle_root,
+        fixture,
+    )
+}
+async fn start_node() -> Result<(DaemonHarness, FastFixture)> {
+    DaemonHarness::start_fast_development_hosted_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_claude_code(state_path, fixture)?;
+            plant_stub_environment(state_path, fixture)
+        },
+        |_| {},
+    )
+    .await
+}
+
+/// Post one daemon service and return its status and body.
+async fn call(
+    daemon: &DaemonHarness,
+    project: &Path,
+    service: &str,
+    params: Value,
+) -> Result<(reqwest::StatusCode, Value)> {
+    daemon
+        .post_execute(
+            service,
+            project.to_str().context("project path is not UTF-8")?,
+            params,
+        )
+        .await
+}
+
+/// Launch `graph` (one followed worker turn), wait for the worker thread it
+/// follows to settle and return `(graph thread, worker thread)`. `None` means
+/// the host cannot qualify process scopes and the case is skipped.
+async fn launch_and_settle(
+    daemon: &mut DaemonHarness,
+    project: &Path,
+    graph: &str,
+) -> Result<Option<(String, String)>> {
+    let (status, body) = daemon
+        .post_json(
+            "/execute",
+            json!({
+                "item_ref": &format!("graph:{graph}"),
+                "ref_bindings": {},
+                "project_path": project,
+                "parameters": {},
+                "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_pinned_capture(
+                    ryeos_app::execution_policy::ExecutionResponse::Wait,
+                )
+                .retain_child_results()?,
+            }),
+        )
+        .await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "graph launch returned {status}: {body:#}"
+    );
+    let parent = body
+        .pointer("/thread/thread_id")
+        .and_then(Value::as_str)
+        .context("graph launch returned no parent thread id")?
+        .to_owned();
+
+    // The worker thread is the child the parent settles.
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let child = loop {
+        let events = daemon.principal_events().await;
+        let settled = events.iter().find_map(|(thread, event, payload)| {
+            (event == "child_thread_settled" && *thread == parent)
+                .then(|| payload.get("child_thread_id").and_then(Value::as_str))
+                .flatten()
+                .map(str::to_owned)
+        });
+        if let Some(child) = settled {
+            break child;
+        }
+        if Instant::now() >= deadline {
+            let stderr = daemon.drain_stderr_nonblocking().await;
+            if stderr.contains("qualified node process-scope support") {
+                common::process_scopes::skip_or_fail_unqualified(
+                    "launch thread acts suite: no qualified node process-scope support",
+                );
+                return Ok(None);
+            }
+            anyhow::bail!("the worker turn never settled.\n--- daemon stderr ---\n{stderr}");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    daemon
+        .wait_for_thread_terminal_event(&child, Duration::from_secs(60))
+        .await;
+    Ok(Some((parent, child)))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_launched_worker_thread_reads_and_refuses_as_its_item_signed() -> Result<()> {
+    let (mut daemon, fixture) = start_node().await?;
+    let project = common::process_scopes::tempdir()?;
+    plant_turn_graph(
+        project.path(),
+        &fixture.publisher,
+        "acts",
+        TURN_ITEM,
+        Some(&json!({"stub": {}})),
+        None,
+        &json!({"outcome": "completed", "text": ANSWER_TEXT}),
+    )?;
+    let Some((parent, child)) = launch_and_settle(&mut daemon, project.path(), "acts").await?
+    else {
+        return Ok(());
+    };
+
+    // 1. The worker thread's read carries the acts its item signed; the graph
+    //    thread that followed it carries none.
+    let (status, read) = call(
+        &daemon,
+        project.path(),
+        "service:threads/get",
+        json!({"thread_id": child}),
+    )
+    .await?;
+    anyhow::ensure!(status.is_success(), "threads/get failed: {status} {read:#}");
+    assert_eq!(
+        read.pointer("/result/thread/acts"),
+        Some(&json!({"interrupt": "none", "followup": "none", "decline": "none"})),
+        "the shipped item signs none for all three acts: {read:#}"
+    );
+    let (status, parent_read) = call(
+        &daemon,
+        project.path(),
+        "service:threads/get",
+        json!({"thread_id": parent}),
+    )
+    .await?;
+    anyhow::ensure!(
+        status.is_success(),
+        "threads/get failed: {status} {parent_read:#}"
+    );
+    assert!(
+        parent_read.pointer("/result/thread/acts").is_none(),
+        "a thread that is not a worker execution projects no acts: {parent_read:#}"
+    );
+
+    // 2. An interrupt and an operator follow-up are refused with the typed 409
+    //    and the sealed mode.
+    let (status, refused) = call(
+        &daemon,
+        project.path(),
+        "service:commands/submit",
+        json!({"thread_id": child, "command_type": "interrupt"}),
+    )
+    .await?;
+    assert_eq!(status.as_u16(), 409, "{refused:#}");
+    assert_eq!(refused["code"], "thread_act_not_supported", "{refused:#}");
+    assert_eq!(refused["mode"], "none", "{refused:#}");
+    let (status, refused) = call(
+        &daemon,
+        project.path(),
+        "service:threads/input",
+        json!({"input": "more", "target": {"kind": "thread", "thread_id": child}}),
+    )
+    .await?;
+    assert_eq!(status.as_u16(), 409, "{refused:#}");
+    assert_eq!(refused["code"], "thread_act_not_supported", "{refused:#}");
+    assert_eq!(refused["mode"], "none", "{refused:#}");
+
+    // 3. A cancel of the settled thread is refused as a typed 409.
+    let (status, refused) = call(
+        &daemon,
+        project.path(),
+        "service:commands/submit",
+        json!({"thread_id": child, "command_type": "cancel"}),
+    )
+    .await?;
+    assert_eq!(status.as_u16(), 409, "{refused:#}");
+    assert_eq!(refused["code"], "command_not_allowed", "{refused:#}");
+    Ok(())
+}
+
+const ACTS_BUNDLE: &str = "claude-code-acts-fixture";
+const ACTS_ITEM: &str = "worker_execution:claude-code-acts-fixture/bounded-turn";
+
+/// Install [`ACTS_ITEM`]: the bundle's bounded turn with its `thread_acts`
+/// set to the given modes, in a synthetic bundle signed by the fixture
+/// publisher. Planting again over the same bundle re-signs the item.
+fn plant_acts_item(
+    state_path: &Path,
+    fixture: &FastFixture,
+    interrupt: &str,
+    followup: &str,
+    decline: &str,
+) -> Result<()> {
+    let source = common::workspace_root()
+        .join("bundles")
+        .join(BUNDLE_NAME)
+        .join(".ryeos/worker-executions/claude-code/bounded-turn.yaml");
+    let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&source)?);
+    let mut item: serde_yaml::Value = serde_yaml::from_str(&body)?;
+    item["category"] = serde_yaml::Value::from(ACTS_BUNDLE);
+    item["config"]["thread_acts"] = serde_yaml::from_str(&format!(
+        "{{interrupt: {{mode: {interrupt}}}, followup: {{mode: {followup}}}, decline: {{reason: {decline}}}}}"
+    ))?;
+    let bundle_root = state_path.join(".ryeos/bundles").join(ACTS_BUNDLE);
+    let path = bundle_root.join(format!(
+        ".ryeos/worker-executions/{ACTS_BUNDLE}/bounded-turn.yaml"
+    ));
+    std::fs::create_dir_all(path.parent().context("item path has no parent")?)?;
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&item)?,
+            &fixture.publisher,
+            "#",
+            None,
+            common::fast_fixture::FAST_FIXTURE_TIME,
+        ),
+    )?;
+    common::fast_fixture::register_fixture_bundle(state_path, ACTS_BUNDLE, &bundle_root, fixture)
+}
+
+/// A thread's `acts` as `threads/get` projects them.
+async fn acts_of(daemon: &DaemonHarness, project: &Path, thread: &str) -> Result<Option<Value>> {
+    let (status, read) = call(
+        daemon,
+        project,
+        "service:threads/get",
+        json!({"thread_id": thread}),
+    )
+    .await?;
+    anyhow::ensure!(status.is_success(), "threads/get failed: {status} {read:#}");
+    Ok(read.pointer("/result/thread/acts").cloned())
+}
+
+/// A thread's sealed acts survive an item re-sign: the item's `thread_acts` is
+/// changed and re-signed on the node, the node restarts, and the thread that
+/// launched before keeps the acts it sealed while a thread launched after the
+/// re-sign seals the new ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_thread_that_finished_before_an_item_re_sign_keeps_its_sealed_acts() -> Result<()> {
+    let (mut daemon, fixture) = DaemonHarness::start_fast_development_hosted_with(
+        |state_path: &Path, _user: &Path, fixture: &FastFixture| {
+            plant_claude_code(state_path, fixture)?;
+            plant_stub_environment(state_path, fixture)?;
+            plant_acts_item(state_path, fixture, "none", "none", "none")
+        },
+        |_| {},
+    )
+    .await?;
+    let project = common::process_scopes::tempdir()?;
+    for name in ["before", "after"] {
+        plant_turn_graph(
+            project.path(),
+            &fixture.publisher,
+            name,
+            ACTS_ITEM,
+            Some(&json!({"stub": {}})),
+            None,
+            &json!({"outcome": "completed", "text": ANSWER_TEXT}),
+        )?;
+    }
+    let Some((_, before)) = launch_and_settle(&mut daemon, project.path(), "before").await? else {
+        return Ok(());
+    };
+    let none = json!({"interrupt": "none", "followup": "none", "decline": "none"});
+    assert_eq!(
+        acts_of(&daemon, project.path(), &before).await?,
+        Some(none.clone())
+    );
+
+    plant_acts_item(
+        &daemon.state_path.clone(),
+        &fixture,
+        "mid_turn",
+        "between_turns",
+        "in_reply",
+    )?;
+    daemon.restart().await?;
+
+    assert_eq!(
+        acts_of(&daemon, project.path(), &before).await?,
+        Some(none),
+        "a thread that finished before the re-sign keeps the acts its launch sealed"
+    );
+    let Some((_, after)) = launch_and_settle(&mut daemon, project.path(), "after").await? else {
+        return Ok(());
+    };
+    assert_eq!(
+        acts_of(&daemon, project.path(), &after).await?,
+        Some(json!({"interrupt": "mid_turn", "followup": "between_turns", "decline": "in_reply"})),
+        "a thread launched after the re-sign seals the new acts"
+    );
+    Ok(())
+}

@@ -900,12 +900,11 @@ mod tests {
         )
         .unwrap();
         let operator_key = operator.principal_id();
-        let operator_owner = state
-            .engine
-            .trust_store
-            .owner_for(&operator_key)
-            .unwrap()
-            .principal;
+        let operator_owner = crate::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &operator_key,
+        )
+        .unwrap();
         let added = lillux::crypto::Ed25519SigningKey::from_seed(&[0x61; 32]);
         let added_key = format!(
             "fp:{}",
