@@ -2671,6 +2671,26 @@ async fn ordinary_recorded_pass_of(
     if detail["thread"]["status"] != "completed" {
         // The root only says its child failed; the child's own thread carries
         // the reason, so print every thread the node knows.
+        let children = production_service(
+            &fixture.harness,
+            "service:threads/children",
+            json!({"thread_id": root}),
+        )
+        .await
+        .unwrap_or(Value::Null);
+        eprintln!("recorded external children of {root}: {children}");
+        for child in children["children"].as_array().into_iter().flatten() {
+            if let Some(id) = child["thread_id"].as_str() {
+                let diagnostics = production_service(
+                    &fixture.harness,
+                    "service:threads/diagnostics",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external child diagnostics {id}: {diagnostics}");
+            }
+        }
         let listed = production_service(&fixture.harness, "service:threads/list", json!({}))
             .await
             .unwrap_or(Value::Null);
