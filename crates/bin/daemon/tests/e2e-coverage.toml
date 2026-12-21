@@ -543,6 +543,10 @@ paths = ["crates/daemon/ryeos-app/src/project_root_guard.rs", "crates/daemon/rye
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-executor", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 paths = ["crates/daemon/ryeos-app/src/live_project_path.rs", "crates/kernel/lillux/src/secure_fs.rs"]
 
+[tests.live_session_gc_e2e]
+covers = ["ryeos-api", "ryeos-executor", "ryeos-state"]
+paths = ["crates/bin/daemon/src/test_support/live_session.rs", "crates/daemon/ryeos-api/src/maintenance.rs", "crates/daemon/ryeos-api/src/maintenance_park.rs", "crates/daemon/ryeos-app/src/persistent_session*"]
+
 [tests.loop_guards_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
 
