@@ -271,6 +271,8 @@ How many offline requests an inbox holds, how long a request may live, and the l
 
 A node initialised by an earlier build has a completion that records none, so it refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the limits its profile names. `node.limits.set` cannot be the way out, because it is itself an offline request.
 
+A `ryeos init` that named no profile used to seal the new completion with no limits, dropping what `node.limits.set` had recorded; such a node refuses every offline request with `offline_limits_unconfigured` and needs `ryeos init` run again, naming a profile. An init now keeps the recorded limits, and refuses with the integrity error when the recorded completion does not verify instead of sealing none.
+
 ## Offline authorize-client refuses what its signer does not hold
 
 `ryeos node authorize-client` on a stopped node now passes on only what the signing key holds at that moment with leave to pass it on, as the live command does, and the grant it writes carries the conditions of the entries that give it. It no longer writes any scope the signer asks for. A name the signer holds only through a role is passed on only while the node's installed bundles can be read; if they cannot (a missing, ambiguous or untrusted role, or a bundle that does not load), the command refuses with `issuer_not_holding` naming the role refusal. Repair the bundles with `node.bundle.replace`, or run authorize-client on the live node.

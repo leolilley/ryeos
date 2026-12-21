@@ -1077,7 +1077,10 @@ fn run_init_under_lock_on_storage(
     };
     // What the node recorded before this init changed anything: a policy
     // generation replacement outdates the record before the new one is sealed.
-    let previous_offline_limits = sealed_offline_limits(&opts.app_root).ok().flatten();
+    // A record that fails its integrity check is an error here, never "no
+    // limits": sealing nothing would drop every limit offline requests are
+    // judged by.
+    let previous_offline_limits = sealed_offline_limits(&opts.app_root)?;
     progress(InitPhase::PreparingLayout, None, None, None)?;
     // ── 0. Source exists? ──
     require_source_dir(opts)?;
@@ -2036,14 +2039,12 @@ fn run_init_under_lock_on_storage(
     )?;
     // The profile the owner chose fills the limits; an init that selects none
     // keeps what the node already records, which is nothing on a first init.
-    let init_limits = match selected_node_profile
-        .as_ref()
-        .and_then(|profile| profile.offline_limits)
-    {
-        Some(limits) => Some(limits),
-        None => sealed_offline_limits(&opts.app_root)?,
-    };
-    // A profile's limits replace differing sealed ones only by this explicit
+    let init_limits = chosen_offline_limits(
+        selected_node_profile
+            .as_ref()
+            .and_then(|profile| profile.offline_limits),
+        previous_offline_limits,
+    ); // A profile's limits replace differing sealed ones only by this explicit
     // choice, and the report names each old and new value.
     let offline_limits_replacement = match (previous_offline_limits, init_limits) {
         (Some(previous), Some(new)) if previous != new => {
@@ -2851,6 +2852,16 @@ fn read_sealed_completion(app_root: &Path) -> Result<Option<SealedCompletion>> {
 /// record still has limits: the operations that repair that drift are offline
 /// requests judged by them. `None` is a node that has no completion or whose
 /// completion records none.
+/// The limits a new completion carries: the chosen profile's, else what the
+/// node recorded before this init changed anything (never a second read, which
+/// a policy generation replacement has already outdated).
+fn chosen_offline_limits(
+    profile: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+    previous: Option<ryeos_node_runtime::offline_limits::OfflineLimits>,
+) -> Option<ryeos_node_runtime::offline_limits::OfflineLimits> {
+    profile.or(previous)
+}
+
 pub fn sealed_offline_limits(
     app_root: &Path,
 ) -> Result<Option<ryeos_node_runtime::offline_limits::OfflineLimits>> {
@@ -7864,6 +7875,22 @@ mod tests {
             })
         );
         assert_eq!(sealed_offline_limits(&state).unwrap(), Some(profile));
+    }
+
+    #[test]
+    fn an_init_naming_no_profile_keeps_the_limits_read_before_it_changed_anything() {
+        let recorded = ryeos_node_runtime::offline_limits::OfflineLimits {
+            max_inbox_requests: 3,
+            max_request_lifetime_secs: 7200,
+            default_request_lifetime_secs: 600,
+        };
+        let profile = authored_profile("standard").offline_limits.unwrap();
+        assert_eq!(chosen_offline_limits(None, Some(recorded)), Some(recorded));
+        assert_eq!(chosen_offline_limits(None, None), None);
+        assert_eq!(
+            chosen_offline_limits(Some(profile), Some(recorded)),
+            Some(profile)
+        );
     }
 
     #[test]
