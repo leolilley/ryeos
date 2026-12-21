@@ -4,7 +4,7 @@
 //! capability is refused naming it.
 //!
 //! - the owner runs a tool; the thread's title is the one derived from its item
-//!   ref, read through `threads.get` and the list tier;
+//!   ref, read through `threads.get` (the list tier carries the thread, not its title);
 //! - the owner renames it through `threads.set_facet` and reads the new title;
 //! - a key holding the thread services at its own scope only gets not found on
 //!   the thread, finds neither the thread nor its title in the list, and cannot
@@ -158,14 +158,17 @@ async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stran
     // in the list tier.
     let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
     assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
+    // The owner's list carries the thread (list-built details carry no title;
+    // the exact read does).
     let listed = owner_service(&h, LIST, json!({})).await;
-    let row = listed["rows"]
-        .as_array()
-        .expect("list rows")
-        .iter()
-        .find(|row| row["thread_id"] == thread_id.as_str())
-        .unwrap_or_else(|| panic!("owner's list lacks the thread: {listed:#}"));
-    assert_eq!(row["title"], "weekly_review", "{row:#}");
+    assert!(
+        listed["rows"]
+            .as_array()
+            .expect("list rows")
+            .iter()
+            .any(|row| row["thread_id"] == thread_id.as_str()),
+        "owner's list lacks the thread: {listed:#}"
+    );
 
     // The owner renames; the new title is the one read.
     owner_service(
