@@ -38,8 +38,7 @@ fn opencode_schemas() -> HashMap<String, Value> {
         .collect()
 }
 
-#[test]
-fn the_double_answers_the_shipped_session_start_and_its_persist_step() {
+fn start_with(without_cwd: bool) -> std::result::Result<Value, String> {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     std::fs::create_dir(&home).unwrap();
@@ -54,7 +53,15 @@ fn the_double_answers_the_shipped_session_start_and_its_persist_step() {
         "/usr/bin/python3",
         root.path().to_str().unwrap(),
         home.to_str().unwrap(),
-        opencode_profile(),
+        {
+            let mut profile = opencode_profile();
+            if without_cwd {
+                for route in &mut profile.routes {
+                    route.workspace_fields.clear();
+                }
+            }
+            profile
+        },
         "session".to_owned(),
         HashSet::from([
             RouteEffectClass::SessionMutation,
