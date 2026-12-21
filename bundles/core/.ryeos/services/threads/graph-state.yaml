@@ -1,8 +1,8 @@
-# ryeos:signed:2026-12-21T11:19:00Z:f2e521f3bc76cd004a9bebd6bd66ef5db0a8321569a70e16d08a889771ecd004:ed25519./0bBSisaqLRxMcY+pe2dXFyDbSH6tCk45UAdRhSCDSmdRp+sxxEFoC12O93HW3mOHx3qsIefodNtdd8o0/F1AQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T15:10:50Z:ebcab540f349afbf0b7ad7b1aa367b99810b186e49212840f40d7ac00864dbf9:ed25519.kmO61XNwTFKvnDGPBhEg12SCTxQuZuf2BO8S8sSuxVIVYLQjCNKuIBZ6pvs54cJ89WEjhQ9rJheJz+AAvxRVBw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 category: "threads"
 name: "graph-state"
 kind: service
-endpoint: threads.graph_state
+endpoint: threads.graph-state
 owner:
   record_kind: thread
   request_field: thread_id

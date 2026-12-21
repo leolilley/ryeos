@@ -1,4 +1,4 @@
-//! `threads.graph_state` — the state variables a graph thread held at a step.
+//! `threads.graph-state` — the state variables a graph thread held at a step.
 //!
 //! The graph runtime records its state beside each durable checkpoint, as one
 //! `graph_state_recorded` event, or notes that the state was over the signed
@@ -128,7 +128,7 @@ pub async fn handle(
 
 pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:threads/graph-state",
-    endpoint: "threads.graph_state",
+    endpoint: "threads.graph-state",
     availability: ServiceAvailability::DaemonOnly,
     handler: |params, ctx, _proof, state| {
         Box::pin(async move {
