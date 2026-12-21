@@ -613,6 +613,10 @@ covers = ["ryeos-api", "ryeos-http-transport", "ryeos-node", "ryeos-node-runtime
 paths = ["crates/state/ryeos-state/src/large_object_store.rs", "crates/state/ryeos-state/src/sync.rs"]
 authority = true
 
+[tests.project_restore_e2e]
+covers = ["ryeos-api", "ryeos-state"]
+paths = ["crates/daemon/ryeos-api/src/handlers/project_restore.rs", "crates/state/ryeos-state/src/objects/project_snapshot.rs"]
+
 [tests.project_registration_e2e]
 covers = ["ryeos-node", "ryeos-node-runtime"]
 paths = ["crates/state/ryeos-state/src/project_discovery.rs", "crates/state/ryeos-state/src/project_identity.rs"]
