@@ -221,7 +221,9 @@ impl EventStoreService {
     }
 
     /// Set the shared replay byte budget from the verified
-    /// `service:events/replay` item, once, at start.
+    /// `service:events/replay` item, once, at start. The catalog is fixed
+    /// for the daemon's life today; any way of installing or updating a
+    /// bundle on a running node must refresh this value in the same step.
     pub fn set_shared_replay_budget(&self, bytes: usize) -> Result<()> {
         self.shared_replay_budget
             .set(bytes)
