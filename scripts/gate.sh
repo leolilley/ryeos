@@ -582,6 +582,11 @@ if [[ "$crash_qualification_only" != "1" ]]; then
             python3 -I -B "$shard_tool" verify "${verify_args[@]}" \
                 || { gate_fail "shard $shard's archive does not hold what the plan gave it"; exit 1; }
         done
+        # A matrix over no shard is a workflow error, so a selection that archives nothing fails here, named.
+        if [[ ${#archived_shards[@]} -eq 0 ]]; then
+            gate_fail "the selection holds no test binary: no shard archive was made, and the shard jobs have nothing to run"
+            exit 1
+        fi
         shard_archives=()
         for shard in "${archived_shards[@]}"; do
             shard_archives+=("$nextest_archive_shards/shard-$shard/workspace.tar.zst")

@@ -1248,6 +1248,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # The uploads are written out for shards 1 to 8, the most [merge_gate] shard_count_max allows today;
+      # raising that key past 8 needs an upload step for each new shard.
       - name: Upload the shard 1 test archive
         if: ${{ contains(fromJSON(steps.archived.outputs.list), 1) }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
