@@ -66,19 +66,44 @@ fn into_error(refusal: &ryeos_node::bundle_staging::StagingRefusal) -> anyhow::E
     ))
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
-    let operator = ryeos_app::operator_authority::require_admitted_operator(&state, &ctx)?;
+pub async fn handle(
+    req: Request,
+    ctx: HandlerContext,
+    proof: ryeos_runtime::grant_check::Proof,
+    state: Arc<AppState>,
+) -> Result<Value> {
     let selector = req.selector()?;
+    let reach_filter = crate::owner_filter::OwnerFilter::for_call(
+        &ctx,
+        &state.engine.trust_store,
+        &proof,
+        "ryeos.execute.service.bundle/stage-clear",
+    );
+    let operator = ctx.fingerprint.clone();
 
     let app_root = state.config.app_root.clone();
     let node_key = state.identity.signing_key().public_key();
     let cleared = {
         let selector = selector.clone();
+        let state = state.clone();
         tokio::task::spawn_blocking(move || -> Result<Cleared> {
             match StagingArea::open_if_present(&app_root).map_err(|e| into_error(&e))? {
-                Some(area) => area
-                    .remove_matching(&selector, &node_key)
-                    .map_err(|e| into_error(&e)),
+                Some(area) => {
+                    let reaches = |stage: &ryeos_node::bundle_staging::StagedBundle| {
+                        reach_filter.admits(
+                            crate::owner_resolvers::stage_owner(&state, &stage.record).as_ref(),
+                        )
+                    };
+                    area.remove_matching_reaching(
+                        &selector,
+                        &node_key,
+                        &ryeos_node::bundle_staging::clear::Reach {
+                            stage: &reaches,
+                            remnants: reach_filter == crate::owner_filter::OwnerFilter::Every,
+                        },
+                    )
+                    .map_err(|e| into_error(&e))
+                }
                 // A node that never staged has no area: there is nothing to
                 // remove, and naming a stage it does not hold is not found.
                 None => match &selector {
@@ -119,14 +144,14 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:bundle/stage-clear",
     endpoint: "bundle.stage-clear",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
+    handler: |params, ctx, proof, state| {
         Box::pin(async move {
             let req: Request = if params.is_null() {
                 Request::default()
             } else {
                 crate::handler_error::parse_request(params)?
             };
-            handle(req, ctx, state).await
+            handle(req, ctx, proof, state).await
         })
     },
 };

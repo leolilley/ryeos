@@ -537,6 +537,15 @@ Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
 
+
+## Staged bundles are owned by the identity that staged them
+
+`bundle/stage-clear` is judged by its capability at scope own or any, in place of the operator check. A staged bundle's record now seals the identity its staging key acted for (`requested_by_identity`); a stage made before this build has none, and its owner is the identity its staging key acts for now, read when the stage is judged, or no one when the key acts for none. A holder at scope own clears only its identity's stages, and `apply_refused` and `all` reach only those; a holder at scope any also clears the crash remnants and stale temporary directories, which belong to no one. A stage another identity staged answers as one that does not exist. A request may now name a list of records in an owner field: each is judged, and records of different owners need scope any.
+
+Detector: none: who may clear changes; a new field is added to new staging records and old records stay readable
+Operator steps:
+- None: stages made before this build keep working. A key you retired owns no stage made before this build, so only a scope-any holder clears those.
+
 ## Cuts
 
 ### clean-cut
