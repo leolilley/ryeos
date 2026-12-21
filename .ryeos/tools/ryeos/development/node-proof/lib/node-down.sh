@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T09:51:06Z:cbcab47ceed5a0f28d5935b8fcfdcd056f9504fdbb37d7df9be216db1dfe9579:ed25519.EoKEkWdBfNRLIy379Zt0mDH9BVGmiHzzvBXKHvMkkuXR613+nMyO1ogNXrL6o4BsKE5ZH7h+4uJkrOgPovqJBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:50:29Z:32efb951c47fb0562eebab6d99a2e11e8295607f2403e8d436302d89463885af:ed25519.VIoS6upafM+OfI0gauOvEhhtfwKiBosDr3V5SCPGlyaOoLVK8eqnSgBlgWgDAvfwKduKg/+IZQAaLi4LfBpvAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI helper in the development bundle; lib/ is excluded from
 # Tool resolution, so this is signed source, not an admitted Tool. It grants no
 # RyeOS authority.
@@ -26,10 +26,9 @@
 # `sudo -n`.
 #
 # With NODE_DOWN_HOLD_UNTIL_RESTARTED=1 (a proof of the retry above) the first
-# stop is followed by a wait until the supervisor has restarted the refused
-# service once more (one more bind refusal in its log), and only then the
-# retire runs, so the retire finds the node running and the retry is reached
-# on every run, not by a race. Only a node whose start was refused for its bind
+# stop waits until the supervisor has restarted the refused service once more
+# (one more bind refusal in its log), and only then the stop and the retire
+# run, so the retry is reached on every run, not by a race. Only a node whose start was refused for its bind
 # can be held this way; any other node never restarts and the wait times out
 # after 60 s and the retire runs as usual.
 #
@@ -96,16 +95,20 @@ elif [[ "$associated" == 1 && -x "$ryeos_bin" ]]; then
         if ((attempt == 1)) && [[ "${NODE_DOWN_HOLD_UNTIL_RESTARTED:-}" == 1 && -f "$service_log_dir/current" ]]; then
             bind_refusals_before="$(grep -c 'failed to bind' "$service_log_dir/current" || true)"
         fi
-        timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
-            || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
         if ((attempt == 1)) && [[ "${NODE_DOWN_HOLD_UNTIL_RESTARTED:-}" == 1 && -f "$service_log_dir/current" ]]; then
             hold_deadline=$((SECONDS + 60))
             while (($(grep -c 'failed to bind' "$service_log_dir/current" || true) <= bind_refusals_before)) \
                 && ((SECONDS < hold_deadline)); do
                 sleep 1
             done
-            printf 'node-down: held until the supervisor restarted %s (bind refusals %s before the stop)\n' "$name" "$bind_refusals_before" >&2
+            if (($(grep -c 'failed to bind' "$service_log_dir/current" || true) > bind_refusals_before)); then
+                printf 'node-down: the supervisor restarted %s after bind refusal %s; stopping it now\n' "$name" "$bind_refusals_before" >&2
+            else
+                printf 'node-down: %s was not restarted within 60 s of bind refusal %s\n' "$name" "$bind_refusals_before" >&2
+            fi
         fi
+        timeout 120 "$ryeos_bin" stop >/dev/null 2>&1 \
+            || timeout 60 "$ryeos_bin" stop --force >/dev/null 2>&1 || true
         # After the stop, so the log ends with the orderly stop; before the
         # retire, which may remove the service's directories.
         ((attempt > 1)) || copy_logs
