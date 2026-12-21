@@ -528,6 +528,14 @@ Operator steps:
 
 Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
 
+## Bundle-release services are judged by their capability alone
+
+The bundle-release services (bootstrap, status, submit, the build, capture, qualify and finalize steps, calibration, measurement and the catalog publish) no longer ask whether the caller is the node's operator or its local configured operator: each is judged at the gate by the capability its item names, at scope any. A key that holds one of these capabilities now runs the service, including a remote key; before, the handler refused every key but the operator's.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None: the operator's full grant holds every capability at scope any. Check that no grant you issued holds a `bundle-release` capability at scope any for a key you did not mean to let start or run a release.
+
 ## Having the node's key sign needs the node-signature capability
 
 A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the node's own key calls directly; a request another node forwards under a delegation from the node's key needs the capability among the names that delegation lends. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
@@ -1716,6 +1724,12 @@ The core read service `service:authority-log/read` answers on the schema `ryeos.
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+Stopped-node grant changes are authority acts. `node.authorize-client`, `node.authorization.revoke` and `node.reset.authorization` write their files together with one authority log entry per act: `grant_issue`, one `grant_withdraw` for each grant a revocation withdraws (its tombstone, then the grant file's removal), and `authorization_reset` for the whole new grant directory. Each act's new files are staged under the authority log's `pending/` directory before its entry is appended, so a crash leaves one answer: the next offline pass, before it applies any request, finishes an act whose entry was logged and drops one whose entry was not, and applies nothing (`AuthorityActTorn`) when the files hold neither the act's before nor its after. A revocation rerun that finds a grant already withdrawn writes nothing. The daemon settles a staged act the same way at start, before it serves. An act's entry carries the envelope window the log's signed head already states, so offline revoke and reset work on a node whose policy generation does not load; trimming the authority log waits for a policy that loads. A grant directory that holds anything but regular files is refused by the reset (`authority_act_tree_not_flat`).
+
+Detector: none: no stored record changes shape; the log gains entries
+Operator steps:
+- None.
 
 Core now ships a signed role `mcp-server` (`node/roles/mcp-server.yaml`) for the MCP server's key: `ryeos.execute.service.threads/list`, `threads/get` and `threads/result`, each at scope own, and nothing else, so the server reads only the threads it started and is refused launching, granting, endorsing and cancelling with a missing-capability error. Grant a new MCP key by this role (the integration page says how); a key granted by scopes before this release keeps working unchanged, and no migration is made.
 
