@@ -223,6 +223,36 @@ impl NodePolicySection for ExternalContentImportPolicySection {
 }
 
 impl ExternalContentImportPolicyRecord {
+    /// The node's capture bounds for one storage tier. Ordinary content is
+    /// held to `content_tier`, narrowed by the import limits; large content
+    /// is held to the import limits. Both seal `content_tier.max_file_bytes`
+    /// as the blob versus chunked switch.
+    pub fn capture_bounds(
+        &self,
+        storage: ryeos_state::external_content::products::ProductStorage,
+    ) -> ryeos_state::LargeContentCaptureBounds {
+        use ryeos_state::external_content::products::ProductStorage;
+        let limits = &self.limits;
+        match storage {
+            ProductStorage::Content => ryeos_state::LargeContentCaptureBounds {
+                max_depth: limits.max_depth,
+                max_entries: limits.max_entries.min(self.content_tier.max_entries),
+                max_file_bytes: limits.max_file_bytes.min(self.content_tier.max_file_bytes),
+                max_total_bytes: limits
+                    .max_total_bytes
+                    .min(self.content_tier.max_total_bytes),
+                max_blob_file_bytes: self.content_tier.max_file_bytes,
+            },
+            ProductStorage::LargeContent => ryeos_state::LargeContentCaptureBounds {
+                max_depth: limits.max_depth,
+                max_entries: limits.max_entries,
+                max_file_bytes: limits.max_file_bytes,
+                max_total_bytes: limits.max_total_bytes,
+                max_blob_file_bytes: self.content_tier.max_file_bytes,
+            },
+        }
+    }
+
     pub fn validate(&self) -> anyhow::Result<()> {
         if self.schema != EXTERNAL_CONTENT_POLICY_SCHEMA {
             bail!("external-content import policy schema is not current");

@@ -198,13 +198,6 @@ pub fn verify_current(
         .require::<NodeObjectClosurePolicy>()?
         .closure_limits()?;
     let policy = state.node_policy.require::<ryeos_node_runtime::node_policy::sections::external_content::ExternalContentImportPolicyRecord>()?;
-    let node_bounds = ryeos_state::LargeContentCaptureBounds {
-        max_entries: policy.limits.max_entries,
-        max_depth: policy.limits.max_depth,
-        max_file_bytes: policy.limits.max_file_bytes,
-        max_total_bytes: policy.limits.max_total_bytes,
-        max_blob_file_bytes: policy.content_tier.max_file_bytes,
-    };
     let mut witnesses = Vec::with_capacity(result.products.len());
     for product in &result.products {
         if product.qualification_hash.is_some() {
@@ -232,7 +225,7 @@ pub fn verify_current(
             .evidence
             .declaration
             .bounds
-            .intersect(&node_bounds)?;
+            .intersect(&policy.capture_bounds(witness.evidence.declaration.storage))?;
         ryeos_state::external_content::products::publication::verify_product_manifest_against_bounds(
             &authority, &witness.evidence, &ProductBounds {
                 maximum_entries: bounds.max_entries, maximum_depth: bounds.max_depth,

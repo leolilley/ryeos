@@ -100,22 +100,15 @@ fn import_inner(
         &cas,
         &request.result_project_snapshot_hash,
     )?;
-    let mut bounds = ryeos_state::LargeContentCaptureBounds {
-        max_depth: policy.limits.max_depth,
-        max_entries: policy.limits.max_entries,
-        max_file_bytes: policy.limits.max_file_bytes.min(request.maximum_bytes),
-        max_total_bytes: request.maximum_bytes,
-        max_blob_file_bytes: policy.content_tier.max_file_bytes,
+    let storage = match request.storage {
+        ImportStorage::Content => ryeos_state::external_content::products::ProductStorage::Content,
+        ImportStorage::LargeContent => {
+            ryeos_state::external_content::products::ProductStorage::LargeContent
+        }
     };
-    if request.storage == ImportStorage::Content {
-        bounds.max_depth = bounds.max_depth.min(ryeos_state::MAX_CAPTURE_DEPTH);
-        bounds.max_entries = bounds.max_entries.min(ryeos_state::MAX_CAPTURE_ENTRIES);
-        bounds.max_total_bytes = bounds.max_total_bytes.min(ryeos_state::MAX_CAPTURE_BYTES);
-        bounds.max_file_bytes = bounds
-            .max_file_bytes
-            .min(ryeos_state::MAX_CAPTURE_FILE_BYTES)
-            .min(bounds.max_total_bytes);
-    }
+    let mut bounds = policy.capture_bounds(storage);
+    bounds.max_total_bytes = bounds.max_total_bytes.min(request.maximum_bytes);
+    bounds.max_file_bytes = bounds.max_file_bytes.min(bounds.max_total_bytes);
     let capture_policy = ryeos_state::LargeContentCapturePolicy::new(
         request.path.clone(),
         state.ignore_matcher.as_ref(),
