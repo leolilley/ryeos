@@ -2684,6 +2684,14 @@ async fn ordinary_recorded_pass_of(
                 .await
                 .unwrap_or(Value::Null);
                 eprintln!("recorded external thread {id}: {thread}");
+                let diagnostics = production_service(
+                    &fixture.harness,
+                    "service:threads/diagnostics",
+                    json!({"thread_id": id}),
+                )
+                .await
+                .unwrap_or(Value::Null);
+                eprintln!("recorded external diagnostics {id}: {diagnostics}");
             }
         }
     }
