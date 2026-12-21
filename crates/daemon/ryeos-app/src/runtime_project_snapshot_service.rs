@@ -582,6 +582,7 @@ fn create(ctx: &SnapshotContext<'_>, message: Option<String>, allow_empty: bool)
         parent_hashes: parent_hashes.clone(),
         created_at: lillux::time::iso8601_now(),
         source: ProjectSnapshot::SOURCE_SNAPSHOT_CREATE.to_string(),
+        restored_from: None,
     };
     let snapshot_hash = ctx.cas.store_object(&snapshot.to_value())?;
     let signer = NodeIdentitySigner::from_identity(&state.identity);
@@ -1248,6 +1249,7 @@ mod tests {
             parent_hashes: Vec::new(),
             created_at: "2026-11-30T00:00:00Z".to_owned(),
             source: "test".to_owned(),
+            restored_from: None,
         }
         .to_value();
         superseded["schema"] = serde_json::Value::from(ProjectSnapshot::SUPERSEDED_LAYOUT_SCHEMA);

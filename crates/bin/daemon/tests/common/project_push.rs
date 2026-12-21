@@ -129,6 +129,7 @@ fn capture_snapshot(
         parent_hashes: parent.map(str::to_owned).into_iter().collect(),
         created_at: lillux::time::iso8601_now(),
         source: "push".to_owned(),
+        restored_from: None,
     };
     let snapshot_value = snapshot.to_value();
     let snapshot_hash = object_hash(&snapshot_value)?;
