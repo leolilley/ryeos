@@ -826,12 +826,6 @@ sites:
   calls: 1
   callee: Authorizer::authorize
   changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/maintenance_gc.rs
-  function: <item>
-  term: require_admitted_operator_or_this_node(
-  calls: 1
-  callee: operator_authority::require_admitted_operator_or_this_node
-  changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/models_options.rs
   function: answer
   term: ctx.require_owner(
@@ -843,24 +837,6 @@ sites:
   term: .authorize(
   calls: 1
   callee: Authorizer::authorize
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/node_machine_declare.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/node_machine_remove.rs
-  function: handle
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
-  changes_with: ''
-- file: crates/daemon/ryeos-api/src/handlers/offline_operations.rs
-  function: require_stop_authority
-  term: require_local_configured_operator(
-  calls: 1
-  callee: operator_authority::require_local_configured_operator
   changes_with: ''
 - file: crates/daemon/ryeos-api/src/handlers/product_qualification_launch.rs
   function: handle_source
@@ -1246,12 +1222,6 @@ sites:
   calls: 1
   callee: operator_authority::require_admitted_operator
   changes_with: ''
-- file: crates/daemon/ryeos-app/src/operator_external_content/product_qualification/runtime_identity.rs
-  function: reconstruct_current_direct_artifact_identity
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
-  changes_with: ''
 - file: crates/daemon/ryeos-app/src/operator_external_content/product_receipt.rs
   function: accept_imported_product
   term: require_local_configured_operator(
@@ -1413,12 +1383,6 @@ sites:
   term: speaks_for(
   calls: 1
   callee: TrustStore::speaks_for
-  changes_with: ''
-- file: crates/daemon/ryeos-app/src/provider_inventory.rs
-  function: run_provider_inventory
-  term: require_admitted_operator(
-  calls: 1
-  callee: operator_authority::require_admitted_operator
   changes_with: ''
 - file: crates/daemon/ryeos-app/src/scheduled_execution_authority.rs
   function: judge_live_grant

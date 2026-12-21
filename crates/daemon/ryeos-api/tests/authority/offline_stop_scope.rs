@@ -1,7 +1,7 @@
 //! Queueing an offline operation and stopping the node are separate scopes.
 //! A delivery that asks for `stop: now` is refused before anything is queued
-//! unless the caller is the node's local configured operator or holds the
-//! exact stop scope; no wildcard in a grant satisfies it.
+//! unless the caller holds the exact stop scope; no wildcard in a grant
+//! satisfies it, and the node's local configured operator is no exception.
 
 use ryeos_api::test_support as test_state;
 
@@ -282,16 +282,12 @@ async fn a_queue_only_key_still_queues_without_a_stop() {
 }
 
 #[tokio::test]
-async fn the_local_configured_operator_stops_without_the_scope() {
+async fn the_local_configured_operator_holding_only_a_wildcard_does_not_stop_the_node() {
     let rig = rig();
     let (context, request) = rig.operator_delivery();
-    let result = rig
-        .submit(&context, &request, Some(StopWhen::Now))
-        .await
-        .unwrap();
-    assert_eq!(result["stop"], "requested");
-    assert_eq!(rig.queued(), 1);
-    assert!(rig.stop_ran().await);
+    assert_stop_scope_required(rig.submit(&context, &request, Some(StopWhen::Now)).await);
+    assert_eq!(rig.queued(), 0);
+    assert!(!rig.stop_ran().await);
 }
 
 #[tokio::test]
