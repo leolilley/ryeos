@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-21T16:10:52Z:5514a5165574a82b5a799e5f9303dc88491f7247e12e5651005d030980e5d442:ed25519.ifrZoNJpBVprQzw+h69xpu+/4470qo9rTIH3w3tDB9lWzZ/f9HLmgUcGVG1Sp12yvQmLY19yaQ1FooP+LQNmCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:71b269be0ceb076acb9c9e79ae9571db6f83e85852d93e87e6b865349af3cc3a:ed25519.7dfLak8pxx/PVGkXKvPNEPymWcuEblmVcfbUPmJc/GfvnGeO/I8JLoNmxinAxNBNJ/SLpUz6zxhpgNpPh2ayCA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bootstrap-runtime-source-operation
 owner:
   record_kind: bootstrap_operation
   request_field: operation_id
-  non_owner_refusal: not_found
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-operation"]
 schema:

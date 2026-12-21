@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-21T16:10:53Z:b9599f9e652c1b9d71dda95beaeadcb0a095dfbc48d089dd74e022364f55f005:ed25519.Zszp7y8nmG6HfFxXa3DSqYI9I1DyVtxDcGHcfFUUBRIJbyLXAtegXFC327T2nqQCowMjfzvetBaqe9r3+uGzDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:a3dddedf8315ff493bb38efbdd93cdbe2e511590d528c6437e3cead0a130d2f7:ed25519.TOxvRHVKQUngNFRLCOtuLveQNfMGzpMEhuoL32ev/1oH1HS7IPEjfNQW1GXV+l/5uPugMyNcQySuQWryPY2dCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.observe-runtime-snapshot-qualification
 owner:
   record_kind: qualification_operation
   request_field: qualification_operation_id
-  non_owner_refusal: not_found
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/observe-runtime-snapshot-qualification"]
 schema:
