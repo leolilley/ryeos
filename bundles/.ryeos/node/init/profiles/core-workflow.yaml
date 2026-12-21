@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T21:34:03Z:664e923812a7b25db30e8d5833a6287d28278626e66016d6af1a57bccb5dd7e2:ed25519.X6tV+q3tLUGvfclGKdYrMtUnlnsC2oaSEh4I6f4YSWMn291Lwf0NW9yDcUHgjcOGJdEf1j8FZgyz7Kp8gle7Bg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:34:29Z:217595d2fbef7cc4766654fbe6b2cb91d78d2afa17e4db6763eb645a70e46009:ed25519.4WLTNj0rZVeux0h4eRLbVH3JqSGjYniCYjpjUF0Aajki/N6kR0lvvk9T0KQJJ5me2kaG9B0SU5DunW1aCEzdDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Core plus the graph workflow bundles.
 schema: 1
 exact_bundles:
@@ -550,6 +550,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800

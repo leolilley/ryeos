@@ -30,6 +30,7 @@ pub mod sealed_vault_names;
 pub mod self_enrolment;
 pub mod thread_attachments;
 pub mod thread_history;
+pub mod trace;
 pub mod ui_browser_sessions;
 pub mod ui_inspection;
 

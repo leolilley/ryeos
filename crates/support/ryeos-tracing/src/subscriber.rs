@@ -12,6 +12,7 @@
 //! - `RYEOS_TRACE_JSON` — if set, output structured JSON instead of pretty human format
 
 use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -68,9 +69,14 @@ impl SubscriberConfig {
     /// `fmt::layer().json()` that appends structured ndjson lines to
     /// `<app_root>/.ryeos/state/trace-events.ndjson`. The file survives daemon
     /// restart so test harnesses can tail across runs, and is size-capped:
-    /// past [`TRACE_ROTATE_BYTES`] it rotates to `trace-events.ndjson.1`
-    /// (replacing the previous generation), bounding disk usage at ~2× the
-    /// cap regardless of daemon lifetime.
+    /// past the size the node's signed `trace` policy names it rotates to
+    /// `trace-events.ndjson.1` (replacing the previous generation), bounding
+    /// disk usage at ~2× the cap regardless of daemon lifetime.
+    ///
+    /// The policy loads after the subscriber is installed, so the file is not
+    /// opened here: the returned [`TraceSinkOpener`] opens it once the size is
+    /// known, and lines written before then wait in a bounded buffer (the
+    /// stderr layer carries them at once).
     ///
     /// The file sink deliberately ignores `RUST_LOG` for trust-verification
     /// spans: [`keeps_in_file_sink`] drops everything below `warn` from
@@ -78,7 +84,7 @@ impl SubscriberConfig {
     /// about 1,900 times per tool call, so recording each one filled a small
     /// disk in hours. An operator who wants them reads stderr, which still
     /// follows `RUST_LOG`.
-    pub fn for_daemon_with_file_sink(state_dir: &Path) -> Self {
+    pub fn for_daemon_with_file_sink(state_dir: &Path) -> (Self, TraceSinkOpener) {
         // Ensure the .ryeos/state/ directory exists before opening the file.
         let state_dir_path = state_dir.join(".ryeos").join("state");
         if let Err(e) = std::fs::create_dir_all(&state_dir_path) {
@@ -94,8 +100,8 @@ impl SubscriberConfig {
             .join(".ryeos")
             .join("state")
             .join("trace-events.ndjson");
-        let writer = SharedFileWriter::open(&trace_path, TRACE_ROTATE_BYTES)
-            .expect("failed to open trace-events.ndjson for writing");
+        let writer = SharedFileWriter::waiting(&trace_path);
+        let opener = TraceSinkOpener(writer.clone());
 
         // Build the registry: stderr (human) + file (ndjson).
         let filter = EnvFilter::try_from_default_env()
@@ -129,10 +135,13 @@ impl SubscriberConfig {
             .with(file_layer)
             .try_init();
 
-        Self {
-            default_filter: DAEMON_DEFAULT_FILTER.into(),
-            ..Self::default()
-        }
+        (
+            Self {
+                default_filter: DAEMON_DEFAULT_FILTER.into(),
+                ..Self::default()
+            },
+            opener,
+        )
     }
 
     /// Config suitable for the graph runtime.
@@ -160,10 +169,6 @@ impl SubscriberConfig {
     }
 }
 
-/// Rotate the trace sink once the file passes this many bytes. With the one
-/// rotated copy the sink holds at most twice this: 64 MiB.
-pub const TRACE_ROTATE_BYTES: u64 = 32 * 1024 * 1024; // 32 MiB
-
 /// The target of the signature-verification spans, which are far too frequent
 /// for the on-disk sink.
 pub const TRUST_TARGET: &str = "ryeos_engine::authority::trust";
@@ -174,21 +179,41 @@ pub fn keeps_in_file_sink(metadata: &tracing::Metadata<'_>) -> bool {
     !(metadata.target() == TRUST_TARGET && *metadata.level() > tracing::Level::WARN)
 }
 
+/// Most bytes and most lines the sink holds while it waits to be opened.
+pub const WAITING_MAX_BYTES: usize = 1024 * 1024;
+pub const WAITING_MAX_LINES: usize = 4096;
+
 /// A size-capped `MakeWriter` sharing one appending `File` across all tracing
 /// writes. Each write acquires the mutex, appends a line, and releases. Once
 /// the file passes the rotation threshold it is renamed to `<name>.1`
 /// (replacing any previous generation) and a fresh file is opened — total
 /// disk usage stays bounded at ~2× the threshold.
+///
+/// A sink made with [`SharedFileWriter::waiting`] has no file and no size yet:
+/// it holds the first lines in a bounded buffer until [`TraceSinkOpener::open`]
+/// is given the size.
+#[derive(Clone)]
 pub struct SharedFileWriter(Arc<Mutex<TraceSink>>);
 
-struct TraceSink {
+enum TraceSink {
+    /// No size is known yet: lines wait here, oldest dropped past the bounds.
+    Waiting {
+        path: std::path::PathBuf,
+        lines: std::collections::VecDeque<Vec<u8>>,
+        bytes: usize,
+        dropped: u64,
+    },
+    Open(OpenSink),
+}
+
+struct OpenSink {
     file: std::fs::File,
     path: std::path::PathBuf,
     bytes: u64,
     rotate_at: u64,
 }
 
-impl TraceSink {
+impl OpenSink {
     /// Rename the current file to `<name>.1` and open a fresh one. Failures
     /// are swallowed (a trace sink must never take the daemon down); the
     /// counter resets either way so a failing rotation is retried once per
@@ -211,6 +236,15 @@ impl TraceSink {
         }
         self.bytes = 0;
     }
+
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.bytes >= self.rotate_at {
+            self.rotate();
+        }
+        let n = self.file.write(buf)?;
+        self.bytes += n as u64;
+        Ok(n)
+    }
 }
 
 impl SharedFileWriter {
@@ -218,14 +252,81 @@ impl SharedFileWriter {
     /// past `rotate_at` bytes. An already-oversized file rotates on the
     /// first write.
     pub fn open(path: &Path, rotate_at: u64) -> std::io::Result<Self> {
+        Ok(Self(Arc::new(Mutex::new(TraceSink::Open(OpenSink::at(
+            path, rotate_at,
+        )?)))))
+    }
+
+    /// A sink at `path` with no file and no size yet. Nothing touches the
+    /// disk until [`TraceSinkOpener::open`].
+    pub fn waiting(path: &Path) -> Self {
+        Self(Arc::new(Mutex::new(TraceSink::Waiting {
+            path: path.to_path_buf(),
+            lines: std::collections::VecDeque::new(),
+            bytes: 0,
+            dropped: 0,
+        })))
+    }
+}
+
+impl OpenSink {
+    fn at(path: &Path, rotate_at: u64) -> std::io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
-        Ok(Self(Arc::new(Mutex::new(TraceSink {
+        Ok(Self {
             file,
             path: path.to_path_buf(),
             bytes,
             rotate_at,
-        }))))
+        })
+    }
+}
+
+/// Opens the daemon's waiting trace sink once the node policy names its size.
+pub struct TraceSinkOpener(SharedFileWriter);
+
+impl TraceSinkOpener {
+    /// An opener for a waiting sink made elsewhere (tests drive one directly).
+    pub fn for_writer(writer: &SharedFileWriter) -> Self {
+        Self(writer.clone())
+    }
+
+    /// Create the file, write one line saying how many early lines were
+    /// dropped when the waiting buffer overflowed, then the buffered lines in
+    /// order, and from here on write straight to the file, rotating past
+    /// `rotate_at` bytes.
+    pub fn open(self, rotate_at: u64) -> std::io::Result<()> {
+        let mut sink = self
+            .0
+            .0
+            .lock()
+            .map_err(|e| std::io::Error::other(format!("lock poisoned: {e}")))?;
+        let TraceSink::Waiting {
+            path,
+            lines,
+            dropped,
+            ..
+        } = &mut *sink
+        else {
+            return Ok(());
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut open = OpenSink::at(path, rotate_at)?;
+        if *dropped > 0 {
+            open.write(
+                format!(
+                    "{{\"level\":\"WARN\",\"fields\":{{\"message\":\"{dropped} trace lines were dropped before the sink opened\"}}}}\n"
+                )
+                .as_bytes(),
+            )?;
+        }
+        for line in lines.drain(..) {
+            open.write(&line)?;
+        }
+        *sink = TraceSink::Open(open);
+        Ok(())
     }
 }
 
@@ -235,12 +336,28 @@ impl std::io::Write for &SharedFileWriter {
             .0
             .lock()
             .map_err(|e| std::io::Error::other(format!("lock poisoned: {e}")))?;
-        if sink.bytes >= sink.rotate_at {
-            sink.rotate();
+        match &mut *sink {
+            TraceSink::Open(open) => open.write(buf),
+            TraceSink::Waiting {
+                lines,
+                bytes,
+                dropped,
+                ..
+            } => {
+                lines.push_back(buf.to_vec());
+                *bytes += buf.len();
+                while *bytes > WAITING_MAX_BYTES || lines.len() > WAITING_MAX_LINES {
+                    match lines.pop_front() {
+                        Some(old) => {
+                            *bytes -= old.len();
+                            *dropped += 1;
+                        }
+                        None => break,
+                    }
+                }
+                Ok(buf.len())
+            }
         }
-        let n = sink.file.write(buf)?;
-        sink.bytes += n as u64;
-        Ok(n)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -248,7 +365,10 @@ impl std::io::Write for &SharedFileWriter {
             .0
             .lock()
             .map_err(|e| std::io::Error::other(format!("lock poisoned: {e}")))?;
-        sink.file.flush()
+        match &mut *sink {
+            TraceSink::Open(open) => open.file.flush(),
+            TraceSink::Waiting { .. } => Ok(()),
+        }
     }
 }
 

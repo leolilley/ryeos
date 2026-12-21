@@ -1,4 +1,4 @@
-# ryeos:signed:2026-12-19T21:34:03Z:3b44e941c1b933f277a9c609192c36de8d3979b5fcda57e8d6b6f3daa0460eb2:ed25519.R90jPq58vhfwozc0MKJEMeY3eXlGQbnn6465MAcBbvCA60d2DsEiW114cfAmTnKvvs57Dx3cKwVvlnWiY+0SDQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:34:29Z:c2e16e14b9119face083ea905c1925d346c086d047fd0b658909ec80c1ea6f7c:ed25519.u5GnvsnTXfuCgxjCny+E+SYbfqW+BplcJY1EN5CJjKLZMgbcwM9Tws9LF4dboTnCG3n0STE6RNLkvwaypCOIDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Controller of remote Codex authoring leases: runs the Codex app server
 # and the render-sandbox lease adapter, and runs no schedules.
 schema: 1
@@ -640,6 +640,9 @@ policies:
   sealed_vault_names:
     schema: 1
     names: []
+  trace:
+    schema: 1
+    rotate_bytes: 33554432
   ui_browser_sessions:
     schema: 7
     session_ttl_secs: 28800
