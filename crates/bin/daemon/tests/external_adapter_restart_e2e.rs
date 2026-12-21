@@ -2687,12 +2687,13 @@ async fn ordinary_recorded_pass_of(
                     || line.contains(" WARN ")
                     || line.to_ascii_lowercase().contains("refus")
                     || line.to_ascii_lowercase().contains("failed")
+                    || line.contains("ordinary-direct")
             })
             .collect();
         eprintln!(
-            "recorded external daemon stderr, {} noteworthy lines (last 40):\n{}",
+            "recorded external daemon stderr, {} noteworthy lines (last 60):\n{}",
             noteworthy.len(),
-            noteworthy[noteworthy.len().saturating_sub(40)..].join("\n")
+            noteworthy[noteworthy.len().saturating_sub(60)..].join("\n")
         );
         for child in children["children"].as_array().into_iter().flatten() {
             if let Some(id) = child["thread_id"].as_str() {
@@ -2762,6 +2763,13 @@ async fn recorded_external_tool_replays_after_real_daemon_restart() -> anyhow::R
     use ryeos_runtime::callback_contract::{
         RuntimeDispatchEffectClass, RuntimeDispatchPublication, RuntimeDispatchSource,
     };
+    // SAFETY: set before any thread of this test runs; this test is run alone.
+    unsafe {
+        std::env::set_var(
+            "RUST_LOG",
+            "info,ryeosd=debug,ryeos_executor=debug,ryeos_graph_runtime=debug",
+        );
+    }
     let mut fixture = prepare_public_ordinary_fixture(true).await?;
     let (first, executed, first_chain, first_root) =
         ordinary_recorded_pass(&fixture, "L-f87889391aeb628e19d2cf0ab3444501").await?;
