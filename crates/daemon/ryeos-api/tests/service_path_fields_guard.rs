@@ -642,6 +642,13 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "owner_principal(",
     ),
     (
+        "project/restore",
+        "project",
+        Class::OwnerFiltered,
+        "crates/daemon/ryeos-api/src/handlers/project_restore.rs",
+        "owner_principal(",
+    ),
+    (
         "tool/env-check",
         "project_path",
         Class::Admitted,
