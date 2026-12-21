@@ -532,6 +532,14 @@ Operator steps:
 
 Declaring or removing a machine, `maintenance/gc`, the provider inventory and the qualification verifier no longer ask whether the caller is the node's operator: each is judged at the gate by the capability its service item names. `node/doctor`, `node/logs` and `node/status` now name `ryeos.execute.service.node/doctor`, `.../logs` and `.../status` where they named none, so a role that lists names instead of `*` must list the ones its holder needs (the shipped profiles already list `node/status` for browser sessions). A request that stops the node needs the exact `ryeos.execute.service.offline-operations/stop` name, and the node's own operator is no longer excused: the `full` role now carries that name, and a role or grant that lists names must add it. `node doctor` and `node logs` are refused to a key that holds neither `*` nor those names; grant the names to keep them.
 
+## Having the node's key sign needs the node-signature capability
+
+A call that has the node's key sign for its caller now needs `ryeos.sign.node.outbound` at scope any, unless the calling key is the node's own key. That covers `remote/descriptor`, `remote/doctor`, `remote/project-status`, `remote/sync-project-ai` and `remote/import-admitted-root-advanced`, whose outbound calls the node's key signs, and `outbound_principal: node` on `remote/push` and `remote/run`. A key without it, the operator's own key included when its grant does not hold it, is refused `node_signature_not_granted` (403) before the request is read; the code `outbound_principal_node_operator_only` is gone. The full grant holds the capability through `*`. With no `outbound_principal`, a call still goes out as the caller, or as the node when the calling key is the node's.
+
+Detector: none: who is admitted changes; no stored record changes
+Operator steps:
+- None for the operator's full grant. A grant you wrote for a key that runs these services must add `ryeos.sign.node.outbound`.
+
 ## Cuts
 
 ### clean-cut
@@ -854,6 +862,7 @@ Operator steps:
 1. On each release-authority node, after installing this release: `ryeos stop`, then `ryeos node reset policy-generation --node-profile release-authority --host-class <the class the node recorded> --confirm`, then `ryeos start`.
 2. `ryeos node doctor` passes. Nodes on other profiles do nothing.
 3. The same rebuild applies this release's other profile change, the item-listing disclosure swap (`service:items/list` replaces `service:ui/ryeos-ui/items/list`). A policy of your own that discloses the old name must name `service:items/list` instead.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### bundle-resign bundle-release
 Detector: D3b
@@ -993,7 +1002,7 @@ Operator steps:
 
 ### node-policy section external_content.rs
 
-The `external_content` section reads schema 4: it adds the required table `content_tier` with four fields, `max_entries`, `max_file_bytes`, `max_total_bytes` and `max_manifest_bytes`, the size bounds of the ordinary CAS-content tier, with no default in code. A node whose signed policy lacks the table is refused at load. The shipped profiles carry today's figures (10000, 33554432, 268435456 and 1048576). A figure may be zero, which admits nothing of that kind, and a figure above the large-content format's own bound is refused at load. The four limits that were fixed in code (10000 entries, 32 MiB a file, 256 MiB in all, 1 MiB of manifest) are node policy now, and the constants are gone. Where ordinary content first arrives (an import, a retained result, a launch's content, a workspace output captured as ordinary content), the figures apply: an import whose `limits.max_entries` is above `content_tier.max_entries` is refused naming that field, and a file or total above the tier's figure is refused naming `content_tier.max_file_bytes` or `content_tier.max_total_bytes`; before, such an import was silently cut to the old figures. `content_tier.max_file_bytes` is also the size at which a large-content capture stores a file as one blob instead of chunks. Content already stored is not judged again against a lowered figure: it still reads, and only the large-content format's own bounds apply on a read. A workspace-output capture root now carries a required `effective_blob_file_bytes` sealed at launch; a launch or capture record written by an earlier build is refused at load and the work is re-run.
+The `external_content` section reads schema 4: it adds the required table `content_tier` with four fields, `max_entries`, `max_file_bytes`, `max_total_bytes` and `max_manifest_bytes`, the size bounds of the ordinary CAS-content tier, with no default in code. A node whose signed policy lacks the table is refused at load. The shipped profiles carry today's figures (10000, 33554432, 268435456 and 1048576). A figure may be zero, which admits nothing of that kind, and a figure above the large-content format's own bound is refused at load. The four limits that were fixed in code (10000 entries, 32 MiB a file, 256 MiB in all, 1 MiB of manifest) are node policy now, and the constants are gone. Where ordinary content first arrives (an import, a retained result, a launch's content, a workspace output captured as ordinary content), the figures apply: an import whose `limits.max_entries` is above `content_tier.max_entries` is refused naming that field, and a file or total above the tier's figure is refused naming `content_tier.max_file_bytes` or `content_tier.max_total_bytes`; before, such an import was silently cut to the old figures. `content_tier.max_file_bytes` is also the size at which a large-content capture stores a file as one blob instead of chunks. Content already stored is not judged again against a lowered figure: it still reads, and only the large-content format's own bounds apply on a read. A workspace-output capture root now carries a required `effective_blob_file_bytes` sealed at launch; a launch or capture record written by an earlier build is refused at load and the work is re-run. The closures that verify already-stored content (an activation receipt, retained guest-runtime materialization evidence, an effective source binding, a candidate's output capture) now bound a blob by the format's own ceilings instead of the generic 32 MiB closure default, so an ordinary-tier blob above that size no longer makes them refuse.
 
 Every node-policy section now declares the schema number it reads. A stored record whose schema is older, newer or missing is refused by that number, naming the section, the stored number and the one this build reads, before its body is parsed.
 
@@ -1417,6 +1426,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile central-host.yaml
 
@@ -1429,6 +1439,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile contained-workflow.yaml
 
@@ -1441,6 +1452,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile core-knowledge.yaml
 
@@ -1453,6 +1465,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile core-scheduling.yaml
 
@@ -1465,6 +1478,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile core-workflow.yaml
 
@@ -1477,6 +1491,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile core.yaml
 
@@ -1489,6 +1504,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile development.yaml
 
@@ -1501,6 +1517,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile hosted-controller.yaml
 
@@ -1513,6 +1530,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile hosted-node.yaml
 
@@ -1525,6 +1543,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile hosted-workflow.yaml
 
@@ -1537,6 +1556,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile local-inference.yaml
 
@@ -1544,11 +1564,14 @@ The profile names `genesis_roles` (`first_holder: full`, `node: node-own`), the 
 
 The profile discloses `service:items/list`, the core item listing, in place of `service:ui/ryeos-ui/items/list`, a UI wrapper this release deletes.
 
+The profile's `external_content.limits.max_depth` is 12, up from 11: the real local-inference runtime archive nests eleven directory levels below the root a hand import opens, which the old limit refused. Its `max_entries` is 4491, up from 4480: the archive holds 4481 entries and an import adds up to ten. An existing node keeps its policy until its re-init.
+
 Detector: D4b
 Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile member.yaml
 
@@ -1561,6 +1584,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile standard-central-auth.yaml
 
@@ -1573,6 +1597,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### node-policy profile standard.yaml
 
@@ -1585,6 +1610,7 @@ Operator steps:
 - A node initialised by an earlier build records no offline limits in its init completion and refuses every offline request with `offline_limits_unconfigured` until `ryeos init` is run again on its app root, which records the `offline_limits` this profile names (16 requests, 86400 and 3600 seconds). `node.limits.set` cannot be the way out, because it is itself an offline request.
 - None beyond "Upgrading an installed node from rc.1": its re-init replaces the node's policy generation with the profile's.
 - A policy you wrote yourself that discloses `service:ui/ryeos-ui/items/list` names a service that no longer exists. Replace it with `service:items/list` and re-sign it.
+- The profile now states the required `authority_change` section (`run_on_grant_narrowing: at_once`, `node_may_be_sealed: false`, `one_key_change_delay_secs: 0`); see the entry for that section. A node's policy generation lacks it until it is rebuilt from this profile: `ryeos stop`, `ryeos node reset policy-generation --node-profile <profile> --host-class <the class the node recorded> --confirm`, `ryeos start`.
 
 ### version crates/daemon/ryeos-api/src/handlers/items_list.rs::SCHEMA
 
@@ -1614,6 +1640,24 @@ The core read service `service:identity/grants/list` answers on the schema `ryeo
 Detector: none: a new read service response; nothing is stored under the schema
 Operator steps:
 - None: a new read service; nothing is stored under the schema and no node state changes.
+
+### node-policy section authority_change.rs
+
+New policy section `authority_change` (schema 1), required in every node policy generation. It declares three starting statements about what happens when authority changes, each required with no code default: `run_on_grant_narrowing` (`next_step` or `at_once`: what happens to a run in progress whose owner's grant is narrowed or withdrawn), `node_may_be_sealed` (whether an act that would leave nobody able to issue grants or change roles is allowed) and `one_key_change_delay_secs` (seconds a high-impact change signed by one key waits; 0 is no wait). A body that omits a field is refused with `authority_change_field_missing` naming it, and a value the field does not take with `authority_change_field_invalid`. The shipped profiles state `at_once`, `false` and `0`: revoking a grant already cancels the work its authority covered, and no delay or sealing refusal exists today. Nothing reads the fields yet: later rows read them.
+
+Detector: D4, D4b
+
+Operator steps:
+- On a node initialised on this release's profiles there is nothing to do: the section is already in its policy generation.
+- A node whose policy generation lacks `authority_change` refuses to start naming the missing section. Take the shipped value by resetting the policy generation from this release's profile (`ryeos node upgrade` adopts it with `--reset-section authority_change`; by hand, `ryeos node reset policy-generation`). The reset replaces the whole generation, so re-apply any section you had applied yourself afterwards.
+
+### version crates/engine/ryeos-node-runtime/src/node_policy/sections/authority_change.rs::CURRENT_SCHEMA
+
+The schema number (1) of the new `authority_change` policy section; see the entry for that section.
+
+Detector: none: the first schema of a section no earlier release wrote to a node
+Operator steps:
+- None: this is the number the new section is read at; the section's own entry carries the steps.
 
 ### node-policy section authority_log.rs
 

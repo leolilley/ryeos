@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-18T16:24:23Z:a60b95f8a5ef89a47e17099e5b7cd5c8cdc5f8dc89b27cd1bde681f0f61ca4bf:ed25519.rYxjniALavVGE2+W+P/GD0ABnc6UIxxGba5gI5l8cct3PystTfe9Q0kaWdunjtcncb0XeziIqBK321lSJggVDg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:52:12Z:752fa26d3540b8081afc4fbd2e1e61d62a1fadf1e99dc6d89f9debe86b83781e:ed25519.l5plufrDBMxdBrzkXg36jnQ41Oq49B05l4UDi2AZufdK44rP2mGuL4SBuKFw1eVDigJixmsaGct8ooG536eWBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI runner helper in the development bundle; lib/ is
 # excluded from Tool resolution, so this is signed source, not an admitted
 # Tool. It grants no RyeOS authority.
@@ -184,6 +184,82 @@ class Verify(unittest.TestCase):
             subprocess.run(["tar", "--zstd", "-cf", str(empty), "-C", str(root), "target/debug"], check=True)
             with self.assertRaisesRegex(shards.Fault, "no binaries-metadata.json"):
                 shards.archive_listing(empty)
+
+
+class SelectedPlanTests(unittest.TestCase):
+    IDS = ["a", "a::it1", "a::it2", "a::bin/tool", "b", "b::it", "c", "ui::x", "ui::y"]
+
+    def test_selection_follows_each_narrowing_argument(self):
+        pick = lambda entries: shards.selected_ids(self.IDS, entries)  # noqa: E731
+        self.assertEqual(pick([{"package": "a", "args": ["--lib"]}]), {"a"})
+        self.assertEqual(pick([{"package": "a", "args": ["--test", "it2"]}]), {"a::it2"})
+        self.assertEqual(pick([{"package": "a", "args": ["--bins", "--no-tests=pass"]}]), {"a::bin/tool"})
+        self.assertEqual(pick([{"package": "b"}]), {"b", "b::it"})
+        self.assertEqual(pick([{"package": "b", "args": ["--features", "x"]}]), {"b", "b::it"})
+
+    def test_selection_matches_the_classifiers_selected_keys(self):
+        spec = importlib.util.spec_from_file_location(
+            "classify", HERE.parent.parent / "repository-validation" / "lib" / "classify-merge-gate.py"
+        )
+        classify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(classify)
+        for entry in (
+            {"package": "a", "args": ["--lib"]},
+            {"package": "a", "args": ["--test", "it1", "--test", "it2"]},
+            {"package": "a", "args": ["--bins"]},
+            {"package": "a", "args": ["--lib", "--odd"]},
+            {"package": "b"},
+        ):
+            keys = classify.selected_keys(entry, self.IDS)
+            expected = set(self.IDS) & ({k for k in keys} if keys is not None else {i for i in self.IDS if i.split("::")[0] == entry["package"]})
+            self.assertEqual(shards.selected_ids(self.IDS, [entry]), expected, entry)
+
+    def test_an_unselected_binary_is_in_no_shard(self):
+        chosen = shards.selected_ids(self.IDS, [{"package": "a", "args": ["--lib"]}, {"package": "b"}])
+        weights = {b: 1.0 for b in self.IDS if b in chosen}
+        assigned, _ = shards.plan(weights, {}, 2, allow_empty=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            shards.write_plan(Path(tmp), assigned, {}, sorted(chosen), selected=True)
+            named = []
+            for k in (1, 2):
+                text = (Path(tmp) / f"shard-{k}.filterset").read_text()
+                self.assertNotIn("not (", text)
+                named += (Path(tmp) / f"shard-{k}.binaries").read_text().split()
+        self.assertEqual(sorted(named), sorted(chosen))
+        for left_out in set(self.IDS) - chosen:
+            self.assertNotIn(left_out, named)
+
+    def test_a_shard_the_selection_leaves_empty_has_an_empty_filterset(self):
+        assigned, _ = shards.plan({"a": 1.0}, {}, 3, allow_empty=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            shards.write_plan(Path(tmp), assigned, {}, ["a"], selected=True)
+            texts = [(Path(tmp) / f"shard-{k}.filterset").read_text() for k in (1, 2, 3)]
+        self.assertEqual(sorted(texts), ["", "", "binary_id(=a)\n"])
+
+    def test_a_selection_of_nothing_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "sel.json"
+            file.write_text(json.dumps([{"package": "gone"}]))
+            with self.assertRaisesRegex(shards.Fault, "selects no test binary"):
+                shards.selection(set(self.IDS), str(file))
+
+    def test_a_group_with_no_selected_member_is_dropped_by_the_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ids = ["a", "ui::x"]
+            (root / "bins.json").write_text(json.dumps(listing(ids)))
+            (root / "sel.json").write_text(json.dumps([{"package": "a"}]))
+            names = sorted(shards.load_groups())
+            for name in names:
+                (root / f"{name}.json").write_text(json.dumps(group_listing({"ui::x": True, "a": False})))
+            argv = ["plan", "--binaries", str(root / "bins.json"), "--select", str(root / "sel.json"),
+                    "--shards", "2", "--out-dir", str(root / "out")]
+            for name in names:
+                argv += ["--group-listing", f"{name}={root / (name + '.json')}"]
+            self.assertEqual(shards.main(argv), 0)
+            self.assertEqual(json.loads((root / "out" / "groups.json").read_text()), {})
+            named = (root / "out" / "shard-1.binaries").read_text() + (root / "out" / "shard-2.binaries").read_text()
+            self.assertEqual(named.split(), ["a"])
 
 
 if __name__ == "__main__":

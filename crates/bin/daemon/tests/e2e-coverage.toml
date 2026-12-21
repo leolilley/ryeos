@@ -599,7 +599,7 @@ authority = true
 
 [tests.pinned_advance_head_e2e]
 covers = ["ryeos-executor", "ryeos-graph-definition", "ryeos-graph-runtime", "ryeos-node-runtime", "ryeos-project-capture", "ryeos-runtime", "ryeos-state", "ryeos-vault"]
-paths = ["crates/state/ryeos-state/src/project_materialization.rs"]
+paths = ["crates/engine/ryeos-executor/src/execution/source_closure.rs", "crates/state/ryeos-state/src/project_materialization.rs"]
 
 [tests.plan_tool_e2e]
 covers = ["ryeos-accounting", "ryeos-chat-stub", "ryeos-directive-definition", "ryeos-directive-runtime", "ryeos-http-egress", "ryeos-provider-contract", "ryeos-runtime"]
@@ -964,3 +964,9 @@ paths = [
 # Half the job's limit, by Review-B's ruling.
 [merge_gate]
 sharded_budget_seconds = 3600
+# The measured test seconds one shard of a sharded selection should hold; the
+# shard count is the selection's seconds over this, within the two counts below
+# (the ceiling is also the whole-repository form's shard count).
+shard_target_seconds = 3000
+shard_count_min = 2
+shard_count_max = 8

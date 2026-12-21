@@ -346,8 +346,8 @@ async fn a_forwarded_delivery_needs_the_stop_scope_in_both_grants() {
 #[test]
 fn the_stop_scope_is_an_ordinary_scope_for_a_grant_writer() {
     // No writer rule names who may put the stop scope into a grant: the
-    // pass-on rule decides who may hand it on. Offline-operation scopes stay
-    // refused to a writer that is not the local operator.
+    // pass-on rule decides who may hand it on. A delegation never lends an
+    // offline-operation scope; the stop is not one.
     ryeos_node_runtime::identity::reject_offline_scopes(&[
         OFFLINE_STOP_SCOPE.to_owned(),
         QUEUE_SCOPE.to_owned(),
