@@ -9,7 +9,11 @@
 //! - a key holding the thread services at its own scope only gets not found on
 //!   the thread, finds neither the thread nor its title in the list, and cannot
 //!   rename it;
-//! - a key without `threads/set_facet` is refused naming that capability.
+//! - a key without `threads/set_facet` is refused naming that capability;
+//! - a finished thread is not renamed, and the refusal is typed (409);
+//! - a graph launch and a service launch store a title derived from their item
+//!   ref (the tool path above; the directive path is checked in
+//!   `directive_runtime_e2e`).
 
 use ryeosd::test_support as common;
 
@@ -27,6 +31,7 @@ use serde_json::{Value, json};
 const GET: &str = "threads/get";
 const LIST: &str = "threads/list";
 const SET_FACET: &str = "threads/set_facet";
+const TOOL: &str = "tool:titled/weekly_review";
 const REFUSAL_CODE: &str = "missing_required_capability";
 
 fn scoped_key() -> Ed25519SigningKey {
@@ -81,6 +86,7 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
                     capability(GET, GrantScope::Own),
                     capability(LIST, GrantScope::Own),
                     capability(SET_FACET, GrantScope::Own),
+                    GrantCapability::any("ryeos.execute.tool.titled/weekly_review"),
                 ],
             )?;
             write_authorized_key_with_capabilities(
@@ -104,7 +110,6 @@ async fn call_as(
     service: &str,
     parameters: Value,
 ) -> (reqwest::StatusCode, Value) {
-    let path = "/execute";
     let body = json!({
         "item_ref": format!("service:{service}"),
         "ref_bindings": {},
@@ -113,6 +118,33 @@ async fn call_as(
             ryeos_app::execution_policy::ExecutionResponse::Wait
         ),
     });
+    signed_post(h, key, body).await
+}
+
+/// Run a planted tool as `key`, waiting for it, in the project at `project`.
+async fn run_tool_as(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    project: &Path,
+) -> (reqwest::StatusCode, Value) {
+    let body = json!({
+        "item_ref": TOOL,
+        "ref_bindings": {},
+        "project_path": project.to_str().expect("utf-8 project path"),
+        "parameters": {},
+        "execution_policy": ryeos_app::execution_policy::ExecutionPolicy::local_live(
+            ryeos_app::execution_policy::ExecutionResponse::Wait
+        ),
+    });
+    signed_post(h, key, body).await
+}
+
+async fn signed_post(
+    h: &DaemonHarness,
+    key: &Ed25519SigningKey,
+    body: Value,
+) -> (reqwest::StatusCode, Value) {
+    let path = "/execute";
     let bytes = serde_json::to_vec(&body).expect("encode request");
     let node_key = h.node_key.as_ref().expect("fast fixture node key");
     let mut request = reqwest::Client::new()
@@ -145,19 +177,12 @@ async fn owner_service(h: &DaemonHarness, service: &str, parameters: Value) -> V
     body["result"].clone()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stranger() {
-    let (h, _fixture, project) = start_node().await;
-
-    // The run holds for a few seconds; the title is read and renamed while the
-    // thread runs, since a finished thread takes no more events.
+/// Start the planted tool as the node's operator and rename it while it runs
+/// (a finished thread takes no more events). Returns the thread id.
+async fn run_and_rename(h: &DaemonHarness, project: &Path, rename_to: Option<&str>) -> String {
     let run = async {
         let (status, run) = h
-            .post_execute(
-                "tool:titled/weekly_review",
-                project.path().to_str().unwrap(),
-                json!({}),
-            )
+            .post_execute(TOOL, project.to_str().unwrap(), json!({}))
             .await
             .expect("run the tool");
         assert!(status.is_success(), "run: {status} {run:#}");
@@ -165,13 +190,13 @@ async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stran
     };
     let while_running = async {
         let mut thread_id = None;
-        for _ in 0..40 {
-            let listed = owner_service(&h, LIST, json!({})).await;
+        for _ in 0..80 {
+            let listed = owner_service(h, LIST, json!({})).await;
             thread_id = listed["rows"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .find(|row| row["item_ref"] == "tool:titled/weekly_review")
+                .find(|row| row["item_ref"] == TOOL)
                 .and_then(|row| row["thread_id"].as_str().map(str::to_owned));
             if thread_id.is_some() {
                 break;
@@ -181,21 +206,90 @@ async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stran
         let thread_id = thread_id.expect("the running thread shows in the owner's list");
         // The title derived at start reads back through the exact read (the
         // list tier carries the thread; list-built details carry no title).
-        let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+        let got = owner_service(h, GET, json!({"thread_id": thread_id})).await;
         assert_eq!(got["thread"]["title"], "weekly_review", "{got:#}");
-        // The owner renames; the new title is the one read.
-        owner_service(
-            &h,
-            SET_FACET,
-            json!({"thread_id": thread_id, "key": "title", "value": "  Packing list "}),
-        )
-        .await;
-        let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
-        assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
+        if let Some(title) = rename_to {
+            owner_service(
+                h,
+                SET_FACET,
+                json!({"thread_id": thread_id, "key": "title", "value": title}),
+            )
+            .await;
+        }
         thread_id
     };
     let (run, thread_id) = tokio::join!(run, while_running);
     assert_eq!(run["thread"]["thread_id"], thread_id.as_str(), "{run:#}");
+    thread_id
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_title_is_read_and_renamed_by_its_owner() {
+    let (h, _fixture, project) = start_node().await;
+    let thread_id = run_and_rename(&h, project.path(), Some("  Packing list ")).await;
+    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+    assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
+
+    // A holder of the read capability who is not the operator reads the title.
+    let (status, read) = call_as(&h, &no_rename_key(), GET, json!({"thread_id": thread_id})).await;
+    assert!(status.is_success(), "non-operator read: {status} {read:#}");
+    assert_eq!(
+        read["result"]["thread"]["title"], "Packing list",
+        "{read:#}"
+    );
+
+    // A key without the rename capability is refused naming it.
+    let (status, refused) = call_as(
+        &h,
+        &no_rename_key(),
+        SET_FACET,
+        json!({"thread_id": thread_id, "key": "title", "value": "Mine now"}),
+    )
+    .await;
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{refused:#}");
+    assert_eq!(refused["error_code"], REFUSAL_CODE, "{refused:#}");
+    assert_eq!(
+        refused["required_capability"],
+        format!("ryeos.execute.service.{SET_FACET}"),
+        "{refused:#}"
+    );
+
+    // The run has finished by now: a finished thread is not renamed, and the
+    // refusal is typed, not a 500.
+    let (status, refused) = h
+        .post_execute(
+            &format!("service:{SET_FACET}"),
+            ".",
+            json!({"thread_id": thread_id, "key": "title", "value": "Too late"}),
+        )
+        .await
+        .expect("rename a finished thread");
+    assert_eq!(status, reqwest::StatusCode::CONFLICT, "{refused:#}");
+    assert_eq!(refused["error_code"], "thread_terminal", "{refused:#}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_non_operator_owner_reads_the_title_of_their_own_thread() {
+    let (h, _fixture, project) = start_node().await;
+    let owner = scoped_key();
+    let (status, run) = run_tool_as(&h, &owner, project.path()).await;
+    assert!(status.is_success(), "own-scope run: {status} {run:#}");
+    let thread_id = run["thread"]["thread_id"]
+        .as_str()
+        .expect("the run's thread id")
+        .to_owned();
+    let (status, read) = call_as(&h, &owner, GET, json!({"thread_id": thread_id})).await;
+    assert!(status.is_success(), "owner read: {status} {read:#}");
+    assert_eq!(
+        read["result"]["thread"]["title"], "weekly_review",
+        "{read:#}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stranger_sees_neither_the_thread_nor_its_title_in_the_list_tier() {
+    let (h, _fixture, project) = start_node().await;
+    let thread_id = run_and_rename(&h, project.path(), Some("Packing list")).await;
 
     // A key whose scope is its own reaches neither the thread nor its title.
     let stranger = scoped_key();
@@ -224,20 +318,48 @@ async fn a_thread_title_is_read_and_renamed_by_its_owner_and_hidden_from_a_stran
     );
     let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
     assert_eq!(got["thread"]["title"], "Packing list", "{got:#}");
+}
 
-    // A key without the rename capability is refused naming it.
-    let (status, refused) = call_as(
-        &h,
-        &no_rename_key(),
-        SET_FACET,
-        json!({"thread_id": thread_id, "key": "title", "value": "Mine now"}),
+/// A graph launch with no stated title stores one derived from its item ref.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_graph_launch_stores_a_title_derived_from_its_item_ref() {
+    let (h, fixture, project) = start_node().await;
+    let dir = project.path().join(".ryeos/graphs");
+    std::fs::create_dir_all(&dir).expect("graphs dir");
+    let body = "category: test\nversion: \"1.0.0\"\nconfig:\n  start: done\n  nodes:\n    done:\n      node_type: return\n      output: {ok: true}\n";
+    std::fs::write(
+        dir.join("titled_graph.yaml"),
+        lillux::signature::sign_content(body, &fixture.publisher, "#", None),
     )
-    .await;
-    assert_eq!(status, reqwest::StatusCode::FORBIDDEN, "{refused:#}");
-    assert_eq!(refused["error_code"], REFUSAL_CODE, "{refused:#}");
-    assert_eq!(
-        refused["required_capability"],
-        format!("ryeos.execute.service.{SET_FACET}"),
-        "{refused:#}"
-    );
+    .expect("write graph");
+    let (status, run) = h
+        .post_execute(
+            "graph:titled_graph",
+            project.path().to_str().unwrap(),
+            json!({}),
+        )
+        .await
+        .expect("run the graph");
+    assert!(status.is_success(), "graph run: {status} {run:#}");
+    let thread_id = run["thread"]["thread_id"]
+        .as_str()
+        .expect("graph thread id");
+    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+    assert_eq!(got["thread"]["title"], "titled_graph", "{got:#}");
+}
+
+/// A service launch with no stated title stores one derived from its item ref.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_launch_stores_a_title_derived_from_its_item_ref() {
+    let (h, _fixture, _project) = start_node().await;
+    let (status, run) = h
+        .post_execute("service:threads/list", ".", json!({}))
+        .await
+        .expect("run the service");
+    assert!(status.is_success(), "service run: {status} {run:#}");
+    let thread_id = run["thread"]["thread_id"]
+        .as_str()
+        .expect("service thread id");
+    let got = owner_service(&h, GET, json!({"thread_id": thread_id})).await;
+    assert_eq!(got["thread"]["title"], "list", "{got:#}");
 }

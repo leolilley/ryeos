@@ -47,6 +47,17 @@ pub async fn handle(
         .map_err(|e| HandlerError::Internal(format!("{e:#}")))?
         .ok_or(HandlerError::NotFound)?;
     crate::owner_filter::require_seat_reaches_thread(&ctx, &state, &thread.thread_id)?;
+    // A finished thread takes no more events; say so typed, not as a 500.
+    if ryeos_app::state_store::is_terminal_status(&thread.status) {
+        return Err(HandlerError::Structured {
+            code: "thread_terminal".to_owned(),
+            status: 409,
+            body: json!({
+                "error": "the thread has finished and takes no more facets",
+                "error_code": "thread_terminal",
+            }),
+        });
+    }
 
     if req.key.trim().is_empty() {
         return Err(HandlerError::BadRequest(
