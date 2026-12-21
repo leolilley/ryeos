@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ryeos:signed:2026-12-19T18:26:43Z:8c8d890575d9e87822359d86938113e36ae0a0aa747de8ab677f11c071d94230:ed25519.hzSEEV/2ml5Kj1y8l26idkuhEWzTXx7y5bNsg6/m/uwU4UA9AltHoOBQnvdGvSARqMZ58BkxjEOcFAlxBpafCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:44:54Z:8b81888aa24300114b573dc99ab84c813f85825724130d2e6495762442c277f8:ed25519.4XX3mZgDup6fESM/fp/gVqaBZKF2PjP7EX8CyFdh2t55Pg/Fm7pj8wYTamN907UE34lhJ0WQN56atvyNxV5qAg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked host helper in the development bundle; lib/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority. Run it from a checkout of this repository.
@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -1319,24 +1320,75 @@ def selected_keys(entry: dict, keys: list[str]) -> list[str] | None:
 
 def sharded_budget(root: Path) -> float:
     """[merge_gate] sharded_budget_seconds: the changed-crates job's selection above which a merge gate shards."""
-    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
-    if not isinstance(table, dict) or set(table) != {"sharded_budget_seconds"}:
-        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table with only sharded_budget_seconds")
+    table = merge_gate_table(root)
     budget = table["sharded_budget_seconds"]
     if isinstance(budget, bool) or not isinstance(budget, (int, float)) or budget <= 0:
         raise ValueError("[merge_gate] sharded_budget_seconds must be a positive number")
     return float(budget)
 
 
-def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
-    """Whether the merge gate runs the workspace archive and shards instead of the
-    changed-crates job: the measured seconds of the test binaries the entries select
-    above the budget. An entry with no args (or an argument this does not narrow by)
-    counts its whole package; a selected binary, or a package, with no measurement
-    counts as the mean measured package. Returns the decision and its reason."""
+MERGE_GATE_KEYS = {"sharded_budget_seconds", "shard_target_seconds", "shard_count_min", "shard_count_max"}
+# The whole-workspace form's shard count, used only when the shard policy cannot be read (a fault runs the form
+# that runs everything, as before).
+FALLBACK_TEST_SHARDS = 8
+
+
+def merge_gate_table(root: Path) -> dict:
+    table = tomllib.loads((root / E2E_COVERAGE).read_text()).get("merge_gate")
+    if not isinstance(table, dict) or "sharded_budget_seconds" not in table or not set(table) <= MERGE_GATE_KEYS:
+        raise ValueError(f"{E2E_COVERAGE} needs a [merge_gate] table of sharded_budget_seconds, shard_target_seconds, shard_count_min and shard_count_max")
+    return table
+
+
+def shard_policy(root: Path) -> tuple[float, int, int]:
+    """[merge_gate] (shard_target_seconds, shard_count_min, shard_count_max): the measured test seconds one shard of a
+    sharded selection should hold, and the fewest and most shards. Each is required; a missing or bad one names its key."""
+    table = merge_gate_table(root)
+    for key in ("shard_target_seconds", "shard_count_min", "shard_count_max"):
+        if key not in table:
+            raise ValueError(f"[merge_gate] needs {key}")
+    target, low, high = table["shard_target_seconds"], table["shard_count_min"], table["shard_count_max"]
+    if isinstance(target, bool) or not isinstance(target, (int, float)) or target <= 0:
+        raise ValueError("[merge_gate] shard_target_seconds must be a positive number")
+    for key, value in (("shard_count_min", low), ("shard_count_max", high)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"[merge_gate] {key} must be a whole number of at least 1")
+    if low > high:
+        raise ValueError("[merge_gate] shard_count_min is above shard_count_max")
+    return float(target), low, high
+
+
+def whole_repository(paths: list[str]) -> str | None:
+    """Why a change is whole-repository (every test binary can be affected), or None.
+
+    A change to a build input every package shares (the lock file, the root
+    manifest, the toolchain files, cargo configuration) counts as a change to
+    all of them (SHARED_BUILD_INPUTS). The size of the selection never names it.
+    """
+    for path in paths:
+        if path in SHARED_BUILD_INPUTS or path.startswith(SHARED_BUILD_PREFIXES):
+            return f"{path} is a build input every package shares"
+    return None
+
+
+def test_shard_count(selected_seconds: float, policy: tuple[float, int, int]) -> int:
+    """How many shard jobs a sharded selection needs: its seconds over the per-shard target, within the policy's range.
+
+    With nothing measured the most shards (the safe, whole-sized form)."""
+    target, low, high = policy
+    if selected_seconds <= 0:
+        return high
+    return max(low, min(high, math.ceil(selected_seconds / target)))
+
+
+def selected_test_seconds(root: Path, entries: list[dict]) -> tuple[float, float]:
+    """(selected, total): the measured seconds of the test binaries the entries select, and of the workspace.
+
+    An entry with no args (or an argument this does not narrow by) counts its
+    whole package; a selected binary, or a package, with no measurement counts
+    as the mean measured package, and the total grows by the same."""
     seconds = binary_test_seconds(root)
     keys = list(seconds)
-    budget = sharded_budget(root)
     packages: dict[str, float] = {}
     for key, value in seconds.items():
         name = key.split("::", 1)[0]
@@ -1358,11 +1410,19 @@ def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
             else:
                 selected += mean
                 unmeasured += 1
-    total = sum(packages.values()) + mean * unmeasured
+    return selected, sum(packages.values()) + mean * unmeasured
+
+
+def test_sharding(root: Path, entries: list[dict]) -> tuple[bool, str]:
+    """Whether the merge gate runs the sharded jobs instead of the changed-crates job:
+    the measured seconds of the test binaries the entries select above the budget.
+    Returns the decision and its reason."""
+    budget = sharded_budget(root)
+    selected, total = selected_test_seconds(root, entries)
     sharded = selected > budget
     reason = (f"{selected:.0f} s of measured tests selected, budget {budget:.0f} s, "
               f"{100 * selected / total:.0f}% of the workspace's {total:.0f} s: "
-              f"{'the workspace archive and shards' if sharded else 'the changed-crates job'}")
+              f"{'the sharded jobs' if sharded else 'the changed-crates job'}")
     return sharded, reason
 
 
@@ -1452,6 +1512,23 @@ def selection(
         test_sharded = "true" if on else "false"
     except BaseException as error:  # a fault shards, never the single job that runs past its limit
         test_sharded, sharding_reason = "true", f"sharding decision failed ({error}): the workspace archive and shards"
+    # Whole-repository: a shared build input changed; any fault reads as whole,
+    # the form that runs everything. Otherwise a sharded selection gets as many
+    # shards as its measured seconds need.
+    try:
+        why_whole = whole_repository(paths)
+        test_whole = "true" if why_whole else "false"
+        policy = shard_policy(Path(root).resolve())
+        if why_whole:
+            test_shard_total, whole_reason = policy[2], why_whole
+        else:
+            if test_packages == "ERROR":
+                raise RuntimeError("no package list")
+            picked, _ = selected_test_seconds(Path(root).resolve(), json.loads(test_packages))
+            test_shard_total = test_shard_count(picked, policy)
+            whole_reason = f"{picked:.0f} s selected over {test_shard_total} shards"
+    except BaseException as error:
+        test_whole, test_shard_total, whole_reason = "true", FALLBACK_TEST_SHARDS, f"whole-repository decision failed ({error})"
     try:
         if not paths and reason != "no changed paths":
             raise RuntimeError(reason)
@@ -1515,6 +1592,9 @@ def selection(
         "test_legs": test_legs(packages),
         "test_sharded": test_sharded,
         "sharding_reason": sharding_reason,
+        "test_whole": test_whole,
+        "test_shard_total": test_shard_total,
+        "whole_reason": whole_reason,
         "e2e_names": e2e_names,
         "e2e_tests": e2e_tests,
         "e2e_shards": e2e_shards,
@@ -1902,6 +1982,8 @@ def main() -> None:
     print(f"test_packages={test_packages}")
     print(f"test_legs={sel['test_legs']}")
     print(f"test_sharded={test_sharded}")
+    print(f"test_whole_repository={sel['test_whole']}")
+    print(f"test_shard_count={sel['test_shard_total']}")
     print(f"e2e_tests={e2e_tests}")
     print(f"e2e_binaries={e2e_binaries}")
     print(f"e2e_filter={e2e_filter}")
@@ -1920,6 +2002,7 @@ def main() -> None:
     print(f"# classification: {mode} ({reason})")
     print(f"# bundles: {'refresh from the branch' if bundles_changed else 'restore next'} ({bundles_why})")
     print(f"# changed crates' tests: {sharding_reason}")
+    print(f"# whole-repository: {sel['test_whole']} ({sel['whole_reason']})")
     print(f"# daemon e2e: {e2e_reason}")
     for name in FULL_CI_SUITES:
         print(f"# full-CI suite {name}: {suite_values[name]} ({suite_reasons[name]})")
