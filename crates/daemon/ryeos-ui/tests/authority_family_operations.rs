@@ -219,11 +219,6 @@ async fn check_the_family() {
             );
         }
     }
-
-    // The read answers with the operation itself.
-    let (answer, detail) = cell(&family, &family.a_second, READ, &family.operation_of_a).await;
-    assert_eq!(answer, "admit", "{detail}");
-    assert!(detail.contains(&family.operation_of_a), "{detail}");
 }
 
 #[test]

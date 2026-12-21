@@ -1,10 +1,10 @@
-# ryeos:signed:2026-12-21T16:10:52Z:aa873a1f6bbd3c92c253f70dbdba1db71236ce5a3e16286eb85a9dab3efe0726:ed25519.dFM5g8BYZ4cJlERxYfQQAutk/7UCBkUGHMSe1KQpyt+YPOkuBUxGLI/Ef74Xqg8jcFhgflnTbmafxhQxY+6VBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T17:19:25Z:78113abf0d7aa5b7c6622dc769edf35f0be8bbc8db696226de24c76e3ab27bf1:ed25519.xmBOJRfPD8gnHlSYc69AzbL+p/vcAjeaNHjmreOP2IEvV7kqjKXgSSpgwQqZGj+yD/N7Yng/MTCJ5u4yuYJxBg==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.continue-runtime-snapshot-create
 owner:
   record_kind: snapshot_operation
   request_field: operation_id
-  non_owner_refusal: not_found
+non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/continue-runtime-snapshot-create"]
 schema:
