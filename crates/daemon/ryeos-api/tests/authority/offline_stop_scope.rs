@@ -344,41 +344,20 @@ async fn a_forwarded_delivery_needs_the_stop_scope_in_both_grants() {
 }
 
 #[test]
-fn only_the_local_operator_can_write_the_stop_scope_into_a_grant() {
-    assert!(
-        ryeos_node_runtime::identity::reject_offline_grant_scopes(&[OFFLINE_STOP_SCOPE.to_owned()])
-            .is_err()
-    );
-    // The queue scope and wildcards stay ordinary scopes for any writer.
-    ryeos_node_runtime::identity::reject_offline_grant_scopes(&[
+fn the_stop_scope_is_an_ordinary_scope_for_a_grant_writer() {
+    // No writer rule names who may put the stop scope into a grant: the
+    // pass-on rule decides who may hand it on. Offline-operation scopes stay
+    // refused to a writer that is not the local operator.
+    ryeos_node_runtime::identity::reject_offline_scopes(&[
+        OFFLINE_STOP_SCOPE.to_owned(),
         QUEUE_SCOPE.to_owned(),
         "ryeos.execute.service.*".to_owned(),
     ])
     .unwrap();
-    let key = lillux::crypto::generate_signing_key();
-    let request = |scopes: &str| -> ryeos_api::handlers::authorize_client::Request {
-        serde_json::from_value(json!({
-            "public_key": base64::engine::general_purpose::STANDARD
-                .encode(key.public_key().raw_bytes()),
-            "scopes": scopes,
-            "origin_site_id": SITE,
-        }))
-        .unwrap()
-    };
-    let root = std::path::PathBuf::from("/nonexistent");
-    assert!(
-        request(OFFLINE_STOP_SCOPE)
-            .into_params(root.clone())
-            .is_err()
-    );
-    request(OFFLINE_STOP_SCOPE)
-        .into_params_as_local_operator(root)
-        .unwrap();
 }
 
 #[test]
 fn a_delegation_may_lend_the_stop_scope() {
-    // A delegation only lends part of its signer's own grant, so the scope
-    // that cannot be granted to a non-operator can still be lent.
+    // A delegation only lends part of its signer's own grant.
     ryeos_node_runtime::identity::reject_offline_scopes(&[OFFLINE_STOP_SCOPE.to_owned()]).unwrap();
 }

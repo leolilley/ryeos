@@ -17,6 +17,7 @@ const ROLE_HELD: &str = "ryeos.execute.service.objects/get";
 const CONDITIONED: &str = "ryeos.execute.service.objects/conditioned";
 const KEPT: &str = "ryeos.execute.service.objects/kept";
 const UNHELD: &str = "ryeos.execute.service.objects/unheld";
+const STOP: &str = ryeos_node_runtime::identity::OFFLINE_STOP_SCOPE;
 
 /// What each rule answers: the carried conditions, or the refusal's code.
 #[derive(Debug, PartialEq)]
@@ -86,6 +87,10 @@ fn write_operator_grant(state: &ryeos_app::state::AppState, with_role: bool) {
         .capabilities
         .push(GrantCapability::any(CONDITIONED).when(Condition::LocalSocket {}));
     content.capabilities.push(GrantCapability::any(KEPT).kept());
+    if !with_role {
+        // The stop name as a plain direct entry, which may be passed on.
+        content.capabilities.push(GrantCapability::any(STOP));
+    }
     write_authorized_key_toml(
         &state.config.authorized_keys_dir,
         operator.fingerprint(),
@@ -163,6 +168,13 @@ fn live_and_offline_answer_the_same_for_the_same_grants_and_bundles() {
         unreachable!()
     };
     assert!(carried.contains(&Condition::LocalSocket {}), "{carried:?}");
+    // The full role's stop entry carries no leave to pass it on, and its
+    // wildcard never carries the stop: both rules refuse it alike.
+    assert_eq!(
+        live(&state, &[STOP]),
+        Answer::Refused("issuer_not_holding".to_owned())
+    );
+    assert_eq!(live(&state, &[STOP]), offline(&state, &[STOP]));
 
     // Held only directly: a kept entry and an unheld name are refused alike.
     write_operator_grant(&state, false);
@@ -174,6 +186,10 @@ fn live_and_offline_answer_the_same_for_the_same_grants_and_bundles() {
     ] {
         assert_eq!(live(&state, names), offline(&state, names), "{names:?}");
     }
+    // The stop in an entry that may be passed on, passes on alike.
+    let stop = live(&state, &[STOP]);
+    assert!(matches!(stop, Answer::Passes(_)), "{stop:?}");
+    assert_eq!(stop, offline(&state, &[STOP]));
     assert_eq!(
         live(&state, &[KEPT]),
         Answer::Refused("issuer_not_holding".to_owned())
