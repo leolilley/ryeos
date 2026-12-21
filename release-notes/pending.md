@@ -1706,13 +1706,8 @@ The publication policy section is now schema 3 and requires `max_stored` (most p
 
 ### node-policy section publication.rs
 
-The `publication` section moved from schema 2 to schema 3 with the three new required fields.
+The `publication` section moved from schema 2 to schema 3 with the three new required fields; a stored schema 2 section is refused by number, naming the section.
 
+Detector: D4
 Operator steps:
-1. A node whose policy generation holds a schema 2 `publication` section replaces its policy generation from its profile (init with the replace flag), which takes the new section.
-2. A node with a changed publication section copies its own values for the three new fields from the profile's, then edits them.
-
-### version crates/engine/ryeos-node-runtime/src/node_policy/sections/publication.rs::SECTION_SCHEMA
-
-The publication policy section's accepted schema is now 3.
-
+- Run `ryeos node reset policy-generation` (the refusal prints the command with the node's own app root); it takes the new section from the node's profile. A node that changed its publication values copies its own into the three new fields afterwards.
