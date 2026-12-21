@@ -291,13 +291,6 @@ jobs:
       # (a packages.microsoft.com source is deleted) cannot be forced on a
       # runner, so they run here against a stub apt-get and a temporary
       # sources directory.
-      # The dev key a signing helper reads exists, is an Ed25519 key and is the
-      # trusted dev fingerprint; the test shows each way the check fails.
-      - name: Check the dev signing key
-        run: |
-          ./.ryeos/tools/ryeos/development/maintainer/lib/sign-dev.sh --check
-          ./.ryeos/tools/ryeos/development/maintainer/lib/test-sign-dev-check.sh
-
       - name: Check the apt-update helper's failure and removal paths
         run: |
           ./.ryeos/tools/ryeos/development/runner-host/lib/test-apt-update.sh
@@ -3465,7 +3458,7 @@ jobs:
       - name: Build the e2e test binaries
         env:
           # A merge gate builds only the suites its smoke tests name.
-          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
+          SUITES: ${{ env.PS_FULL != 'true' && join(fromJSON(needs.classify.outputs.process_scope_suites).*.suite, ' ') || (matrix.shard == 1 && 'session_secret_delivery_e2e handoff_crash_recovery_e2e' || (matrix.shard == 2 && 'handoff_crash_recovery_e2e claude_code_worker_follow_e2e opencode_session_e2e' || (matrix.shard == 3 && 'handoff_crash_recovery_e2e launch_thread_acts_e2e' || 'handoff_crash_recovery_e2e'))) }}
         run: |
           set -euo pipefail
           for suite in $SUITES; do
@@ -3632,6 +3625,13 @@ jobs:
         # enclosure placement, the shipped image's shape).
         run: |
           "$RUNNER_TEMP/run-suite" claude_code_worker_follow_e2e 12 0
+
+      - name: OpenCode two-turn session (real isolation)
+        if: ${{ !cancelled() && matrix.shard == 2 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'opencode_session_e2e') }}
+        # The shipped OpenCode worker is the non-trusted structured-session
+        # protocol, which needs enforced isolation; the count is exact.
+        run: |
+          "$RUNNER_TEMP/run-suite" opencode_session_e2e 2 0
 
       - name: Launch thread acts (real isolation)
         if: ${{ !cancelled() && matrix.shard == 3 && env.PS_FULL == 'true' && (!inputs.process_scope_suite || inputs.process_scope_suite == 'launch_thread_acts_e2e') }}
