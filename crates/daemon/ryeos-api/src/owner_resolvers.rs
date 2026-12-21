@@ -95,6 +95,10 @@ pub fn registry() -> OwnerResolvers {
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
         ("project", project as ResolveOwner),
+        (
+            "remote_worker_workflow",
+            crate::handlers::remote_worker_workflows::record_owner as ResolveOwner,
+        ),
         ("thread", thread as ResolveOwner),
     ];
     #[cfg(feature = "scheduling")]
@@ -138,9 +142,22 @@ mod tests {
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
         if cfg!(feature = "scheduling") {
-            assert_eq!(kinds, ["command", "fire", "project", "schedule", "thread"]);
+            assert_eq!(
+                kinds,
+                [
+                    "command",
+                    "fire",
+                    "project",
+                    "remote_worker_workflow",
+                    "schedule",
+                    "thread"
+                ]
+            );
         } else {
-            assert_eq!(kinds, ["command", "project", "thread"]);
+            assert_eq!(
+                kinds,
+                ["command", "project", "remote_worker_workflow", "thread"]
+            );
         }
     }
 }
