@@ -162,8 +162,8 @@ fn reached(cell: &str) -> bool {
 
 async fn check_the_family() {
     let family = plant();
-    let of_a = fingerprint(&family.a);
-    let of_retired = fingerprint(&family.a_retired);
+    let of_a = format!("fp:{}", fingerprint(&family.a));
+    let of_retired = format!("fp:{}", fingerprint(&family.a_retired));
 
     for params in [read_params(&of_a), capture_params(THREAD_OF_A)] {
         let service = if params.get("producing_key").is_some() {
