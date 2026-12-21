@@ -8,6 +8,11 @@ use ryeos_state::objects::thread_snapshot::validate_canonical_hash;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// How much of one checker member (an executable or a script) this verifier
+/// reads into memory. A reader's own memory bound, not a tier figure: the
+/// daemon's `content_tier` applied when the content was admitted.
+pub(crate) const CHECKER_MEMBER_READ_BOUND: u64 = 32 * 1024 * 1024;
+
 /// The one Worker this contract may target.
 const ACCEPTED_WORKER: &str = "worker:codex/external-hosted-authoring";
 
@@ -76,9 +81,7 @@ pub(crate) struct CheckerMemberSelection {
 
 impl CheckerProgramSelector {
     pub(crate) fn validate(&self) -> Result<()> {
-        use ryeos_state::objects::{
-            MAX_LARGE_CONTENT_FILE_BYTES, validate_canonical_project_relative_path,
-        };
+        use ryeos_state::objects::validate_canonical_project_relative_path;
         ensure!(
             self.schema == "ryeos.codex.semantic_checker_program.v1"
                 && self.wire_schema == "ryeos.codex.semantic_input.v2",
@@ -114,7 +117,7 @@ impl CheckerProgramSelector {
             validate_canonical_project_relative_path(&member.path)?;
             ensure!(
                 member.path.len() <= 1024
-                    && (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&member.bytes),
+                    && (1..=CHECKER_MEMBER_READ_BOUND).contains(&member.bytes),
                 "checker member exceeds fixed native file bound"
             );
             validate_canonical_hash("checker member digest", &member.sha256)?;
@@ -123,7 +126,7 @@ impl CheckerProgramSelector {
                 .ok_or_else(|| anyhow::anyhow!("checker selected bytes overflow"))?;
         }
         ensure!(
-            total <= 3 * MAX_LARGE_CONTENT_FILE_BYTES,
+            total <= 3 * CHECKER_MEMBER_READ_BOUND,
             "checker selected file aggregate exceeds bound"
         );
         ensure!(
@@ -570,7 +573,7 @@ mod tests {
                 }
                 "oversize" => {
                     changed["semantic_checker"]["code"]["script"]["bytes"] =
-                        json!(ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES + 1);
+                        json!(CHECKER_MEMBER_READ_BOUND + 1);
                 }
                 "escape" => {
                     changed["semantic_checker"]["runtime"]["loader"]["path"] = json!("../loader");

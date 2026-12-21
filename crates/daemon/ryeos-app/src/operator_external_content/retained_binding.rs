@@ -133,15 +133,10 @@ pub(super) fn import(
                 if entry.file_sha256.is_some() {
                     large_store.verify_manifest_commitment(entry)?;
                 } else if let Some(hash) = &entry.blob_hash {
-                    // Existing CAS read verifies its address; the closed manifest
-                    // already bounds each ordinary blob to the content tier.
-                    let bytes = ryeos_state::object_closure::load_exact_cas_blob_with_cas(
-                        &cas,
-                        hash,
-                        ryeos_state::objects::MAX_LARGE_CONTENT_FILE_BYTES
-                            .min(policy.limits.max_file_bytes),
-                    )?;
-                    if entry.size != Some(bytes.len() as u64) {
+                    // Verified by streaming, so nothing of the blob is held.
+                    let size =
+                        ryeos_state::external_content::verify_cas_blob_streaming(&cas, hash)?;
+                    if entry.size != Some(size) {
                         bail!("retained binding blob size contradicts the manifest");
                     }
                 }

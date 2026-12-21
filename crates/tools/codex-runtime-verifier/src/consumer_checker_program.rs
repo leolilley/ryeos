@@ -3,12 +3,12 @@
 //! The root host MUST source the realization set from the retained admitted
 //! root's PerSpawnDaemon handoff. Typed DTO validation does not authenticate that
 //! origin. Namespace-read-only checks do not seal mounts or exclude all writers.
+use crate::finite_product_contract::CHECKER_MEMBER_READ_BOUND;
 use anyhow::{Context as _, Result, ensure};
 use lillux::{PinnedDirectory, PinnedRegularFile};
 use ryeos_state::objects::{
     ExternalContentKind, ExternalContentMode, ExternalContentMountRoot, ExternalContentRealization,
-    ExternalContentRealizationSet, ExternalRealizationDelivery, MAX_LARGE_CONTENT_FILE_BYTES,
-    canonical_value_digest,
+    ExternalContentRealizationSet, ExternalRealizationDelivery, canonical_value_digest,
 };
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -290,7 +290,7 @@ fn open_member(
 
 fn verify_executable(member: &PinnedRegularFile, selected: &CheckerMemberSelection) -> Result<()> {
     ensure!(
-        (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&selected.bytes),
+        (1..=CHECKER_MEMBER_READ_BOUND).contains(&selected.bytes),
         "checker executable exceeds cap"
     );
     member.require_executable()?;
@@ -307,7 +307,7 @@ fn verify_executable(member: &PinnedRegularFile, selected: &CheckerMemberSelecti
 
 fn verify_script_snapshot(bytes: &[u8], selected: &CheckerMemberSelection) -> Result<()> {
     ensure!(
-        (1..=MAX_LARGE_CONTENT_FILE_BYTES).contains(&selected.bytes)
+        (1..=CHECKER_MEMBER_READ_BOUND).contains(&selected.bytes)
             && u64::try_from(bytes.len())? == selected.bytes
             && lillux::sha256_hex(bytes) == selected.sha256,
         "retained checker script snapshot differs from selected exact bytes/hash"
@@ -318,11 +318,8 @@ fn verify_script_snapshot(bytes: &[u8], selected: &CheckerMemberSelection) -> Re
 fn read_script(member: &PinnedRegularFile, selected: &CheckerMemberSelection) -> Result<Vec<u8>> {
     // One stable descriptor read binds the actual retained Vec; no earlier
     // digest followed by an unrelated/unconstrained reread is accepted.
-    let mut reader = member.stable_reader_exact(
-        selected.bytes,
-        &selected.sha256,
-        MAX_LARGE_CONTENT_FILE_BYTES,
-    )?;
+    let mut reader =
+        member.stable_reader_exact(selected.bytes, &selected.sha256, CHECKER_MEMBER_READ_BOUND)?;
     let mut bytes = Vec::with_capacity(usize::try_from(selected.bytes)?);
     reader.read_to_end(&mut bytes)?;
     reader.finish()?;
@@ -525,7 +522,7 @@ mod tests {
         assert!(verify_script_snapshot(b"abc", &selected).is_ok());
         assert!(verify_script_snapshot(b"abd", &selected).is_err());
         assert!(verify_script_snapshot(b"abcd", &selected).is_err());
-        selected.bytes = MAX_LARGE_CONTENT_FILE_BYTES + 1;
+        selected.bytes = CHECKER_MEMBER_READ_BOUND + 1;
         assert!(verify_script_snapshot(b"abc", &selected).is_err());
     }
 

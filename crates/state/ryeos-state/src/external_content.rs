@@ -319,6 +319,19 @@ impl LaunchCaptureBudget {
     }
 }
 
+/// Verify a stored blob against its address by streaming it, and return its
+/// size. Nothing of the blob is held in memory.
+pub fn verify_cas_blob_streaming(cas: &lillux::CasStore, hash: &str) -> anyhow::Result<u64> {
+    let (file, size) = cas
+        .open_blob(hash)?
+        .with_context(|| format!("CAS blob {hash} is missing"))?;
+    let (digest, _) = lillux::digest_open_regular_file_stable_exact(&file, size)?;
+    if digest != hash {
+        anyhow::bail!("CAS blob {hash} failed content verification");
+    }
+    Ok(size)
+}
+
 pub trait ExternalContentBlobSink {
     fn store_file(
         &mut self,
@@ -1134,27 +1147,26 @@ impl VerifiedExternalContentClosure {
         let mut verified_blob_sizes = BTreeMap::new();
 
         for entry in &manifest.entries {
-            let (hash, max_bytes, expected_size) = match entry.kind {
+            let (hash, expected_size) = match entry.kind {
                 ExternalContentManifestEntryKind::File => (
                     entry
                         .blob_hash
                         .as_deref()
                         .expect("validated file entry has blob hash"),
-                    MAX_LARGE_CONTENT_FILE_BYTES,
                     entry.size,
                 ),
                 ExternalContentManifestEntryKind::Symlink => continue,
                 ExternalContentManifestEntryKind::Dir => continue,
             };
-            let bytes = crate::object_closure::load_exact_cas_blob_with_cas(cas, hash, max_bytes)
-                .with_context(|| {
+            // Hash the blob through a stream: verification keeps nothing in
+            // memory, so a blob the owner's figure allows to be large costs no
+            // allocation.
+            let size = verify_cas_blob_streaming(cas, hash).with_context(|| {
                 format!(
                     "load external content blob {hash} for manifest entry {}",
                     entry.path
                 )
             })?;
-            let size = u64::try_from(bytes.len())
-                .map_err(|_| anyhow::anyhow!("external content blob size overflow"))?;
             if let Some(expected_size) = expected_size
                 && size != expected_size
             {
@@ -1336,6 +1348,25 @@ mod tests {
         budget.charge_bytes(5).unwrap();
         let byte_error = budget.charge_bytes(1).unwrap_err().to_string();
         assert!(byte_error.contains("5 aggregate bytes"));
+    }
+
+    #[test]
+    fn a_blob_above_the_old_ordinary_size_verifies_by_streaming() {
+        // A raised `content_tier.max_file_bytes` stores blobs past the old
+        // 32 MiB on purpose; the closure verifies them without reading the
+        // blob into memory, and a corrupted copy is still refused.
+        let (_dir, cas) = temp_cas();
+        let bytes = vec![5u8; 33 * 1024 * 1024];
+        let blob = cas.store_blob(&bytes).unwrap();
+        let size = bytes.len() as u64;
+        let object = manifest(vec![file_entry("big.bin", &blob, size)], size);
+        let hash = cas
+            .store_object(&serde_json::to_value(&object).unwrap())
+            .unwrap();
+        let closure = VerifiedExternalContentClosure::load(&cas, &hash).unwrap();
+        assert_eq!(closure.verified_blob_sizes()[&blob], size);
+        assert_eq!(verify_cas_blob_streaming(&cas, &blob).unwrap(), size);
+        assert!(verify_cas_blob_streaming(&cas, &"0".repeat(64)).is_err());
     }
 
     #[test]
