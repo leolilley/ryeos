@@ -44,11 +44,6 @@ pub(super) fn reconstruct_current_direct_artifact_identity(
     crate::thread_lifecycle::ComparablePlan,
 )> {
     super::require_unguarded_resolution("current direct verifier artifact reconstruction")?;
-    // The verifier runs on this node, but its owner can be an authenticated
-    // remote operator. Use the same admitted-owner boundary as qualification
-    // publication; transport locality must not replace principal/site proof.
-    crate::operator_authority::require_admitted_operator(state, context)?;
-
     request_engine.with_checked_bundle_generation(|_| {
         let admission = resolved
             .root_admission
