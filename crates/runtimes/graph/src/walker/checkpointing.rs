@@ -177,6 +177,50 @@ impl Walker {
         assert!(!should_crash, "injected crash after checkpoint persistence");
     }
 
+    /// Record the state a durable checkpoint holds, as one event, after the
+    /// checkpoint is written, so a recorded state is one the run could resume
+    /// from. A state over the signed bound is not recorded: the event says
+    /// it existed and how large it was. The size is judged before the
+    /// append; a failed append is a callback warning and leaves the step
+    /// without a recorded state. `step` is the last step the state follows.
+    async fn record_graph_state(
+        &self,
+        graph_run_id: &str,
+        next_node: &str,
+        next_step: u32,
+        retry_attempt: u32,
+        state: &Value,
+    ) {
+        let Some(bound) = self.step_state_max_bytes else {
+            return;
+        };
+        let mut payload = serde_json::json!({
+            "graph_run_id": graph_run_id,
+            "step": next_step.saturating_sub(1),
+            "next_node": next_node,
+            "retry_attempt": retry_attempt,
+        });
+        match serde_json::to_vec(state) {
+            Ok(bytes) if bytes.len() as u64 <= bound => payload["state"] = state.clone(),
+            Ok(bytes) => payload["state_omitted"] = serde_json::json!({"bytes": bytes.len()}),
+            Err(error) => {
+                self.record_callback_warning(
+                    "graph_state_recorded",
+                    Err(anyhow::anyhow!("serialize graph state: {error}")),
+                );
+                return;
+            }
+        }
+        let result = self
+            .client
+            .append_runtime_event(
+                ryeos_runtime::events::RuntimeEventType::GraphStateRecorded,
+                payload,
+            )
+            .await;
+        self.record_callback_warning("graph_state_recorded", result);
+    }
+
     /// Write a checkpoint marking a follow suspend. The cursor points at the
     /// follow node itself so re-entry can idempotently re-drive the handoff.
     pub(super) async fn write_follow_checkpoint(
@@ -224,6 +268,8 @@ impl Walker {
         writer.write(&payload)?;
         #[cfg(test)]
         self.inject_post_checkpoint_crash();
+        self.record_graph_state(graph_run_id, follow_node, step, 0, state)
+            .await;
         Ok(())
     }
 
@@ -265,6 +311,8 @@ impl Walker {
         writer.write(&payload)?;
         #[cfg(test)]
         self.inject_post_checkpoint_crash();
+        self.record_graph_state(graph_run_id, next_node, next_step, retry_attempt, state)
+            .await;
 
         // Production-inert crash injection used by the graph recovery e2e.
         if !CheckpointWriter::is_resume()
@@ -390,6 +438,133 @@ mod tests {
 
         let error = validate_checkpoint_payload(&payload).unwrap_err();
         assert!(error.to_string().contains("JSON byte limit"));
+    }
+
+    fn recording_walker(
+        bound: Option<u64>,
+        checkpoint_dir: Option<&std::path::Path>,
+    ) -> (
+        crate::walker::Walker,
+        std::sync::Arc<crate::walker::tests::RecordingMockClient>,
+    ) {
+        use crate::walker::tests::make_recording_callback;
+        let definition = crate::model::GraphDefinition::from_yaml(
+            "version: \"1\"\ncategory: test\nconfig:\n  start: done\n  nodes:\n    done:\n      node_type: return\n",
+            Some("state.yaml"),
+        )
+        .unwrap();
+        let (callback, recorder) = make_recording_callback(Vec::new());
+        let mut walker = crate::walker::Walker::new(
+            definition,
+            "/tmp/test-project".to_string(),
+            "thread-test".to_string(),
+            callback,
+            checkpoint_dir.map(|dir| ryeos_runtime::checkpoint::CheckpointWriter::new(dir)),
+        );
+        if let Some(bound) = bound {
+            walker = walker.with_step_state_bound(bound);
+        }
+        (walker, recorder)
+    }
+
+    fn recorded_states(
+        recorder: &crate::walker::tests::RecordingMockClient,
+    ) -> Vec<serde_json::Value> {
+        recorder
+            .recorded_events()
+            .into_iter()
+            .filter(|(_, ty, _)| ty == "graph_state_recorded")
+            .map(|(_, _, payload)| payload)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_state_at_the_bound_is_recorded_and_one_byte_over_is_omitted() {
+        let at = json!({"k": "x".repeat(10)});
+        let at_bytes = serde_json::to_vec(&at).unwrap().len() as u64;
+        let dir = tempfile::tempdir().unwrap();
+        let (walker, recorder) = recording_walker(Some(at_bytes), Some(dir.path()));
+        walker
+            .write_checkpoint("run-1", "next", 3, &at, &[], 0)
+            .await
+            .unwrap();
+        let over = json!({"k": "x".repeat(11)});
+        walker
+            .write_checkpoint("run-1", "next", 4, &over, &[], 0)
+            .await
+            .unwrap();
+        let events = recorded_states(&recorder);
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["step"], 2);
+        assert_eq!(events[0]["next_node"], "next");
+        assert_eq!(events[0]["state"], at);
+        assert!(events[0].get("state_omitted").is_none());
+        assert_eq!(events[1]["step"], 3);
+        assert!(events[1].get("state").is_none(), "{:?}", events[1]);
+        assert_eq!(
+            events[1]["state_omitted"],
+            json!({"bytes": at_bytes + 1}),
+            "an oversize state says it existed and how large it was"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_retried_step_records_each_attempt_with_its_attempt_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let (walker, recorder) = recording_walker(Some(1024), Some(dir.path()));
+        for (attempt, value) in [(1, 1), (2, 2)] {
+            walker
+                .write_checkpoint("run-1", "flaky", 5, &json!({"v": value}), &[], attempt)
+                .await
+                .unwrap();
+        }
+        let events = recorded_states(&recorder);
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| event["step"] == 4));
+        assert_eq!(events[0]["retry_attempt"], 1);
+        assert_eq!(events[1]["retry_attempt"], 2);
+        assert_eq!(events[1]["state"], json!({"v": 2}));
+    }
+
+    #[tokio::test]
+    async fn no_state_is_recorded_when_the_checkpoint_is_not_written() {
+        // No checkpoint writer: nothing durable, so no recorded state.
+        let (walker, recorder) = recording_walker(Some(1024), None);
+        walker
+            .write_checkpoint("run-1", "next", 2, &json!({}), &[], 0)
+            .await
+            .unwrap();
+        assert!(recorded_states(&recorder).is_empty());
+        // A walker built without a bound records none either.
+        let dir = tempfile::tempdir().unwrap();
+        let (walker, recorder) = recording_walker(None, Some(dir.path()));
+        walker
+            .write_checkpoint("run-1", "next", 2, &json!({}), &[], 0)
+            .await
+            .unwrap();
+        assert!(recorded_states(&recorder).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_follow_suspend_records_the_state_it_entered_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let (walker, recorder) = recording_walker(Some(1024), Some(dir.path()));
+        walker
+            .write_follow_checkpoint(
+                "run-1",
+                "wait",
+                3,
+                &json!({"seen": true}),
+                &[],
+                FollowCheckpointChildren::single(&["directive:test/child".to_string()]),
+            )
+            .await
+            .unwrap();
+        let events = recorded_states(&recorder);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["step"], 2);
+        assert_eq!(events[0]["next_node"], "wait");
+        assert_eq!(events[0]["state"], json!({"seen": true}));
     }
 
     #[tokio::test]
