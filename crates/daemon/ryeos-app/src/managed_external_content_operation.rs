@@ -297,7 +297,7 @@ pub fn publish_activation_receipt(
     let closure = ryeos_state::object_closure::collect_object_closure_with_cas_and_limits(
         &cas,
         [receipt_hash.clone()],
-        ryeos_state::object_closure::ObjectClosureLimits::default(),
+        ryeos_state::object_closure::ObjectClosureLimits::for_stored_content(),
     )?;
     if !closure.is_complete() {
         bail!("managed activation receipt closure is incomplete");
