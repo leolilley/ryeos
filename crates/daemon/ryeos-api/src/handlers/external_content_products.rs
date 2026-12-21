@@ -354,15 +354,11 @@ pub async fn observe_runtime_snapshot_readiness(
 
 pub async fn continue_runtime_snapshot_create(
     req: GetRuntimeSnapshotRequest,
-    ctx: HandlerContext,
+    _ctx: HandlerContext,
     state: Arc<AppState>,
 ) -> Result<Value> {
     let result = tokio::task::spawn_blocking(move || {
-        ryeos_app::operator_runtime_snapshot::continue_staged_create(
-            &state,
-            &ctx,
-            &req.operation_id,
-        )
+        ryeos_app::operator_runtime_snapshot::continue_staged_create(&state, &req.operation_id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("snapshot create continuation join failed: {error}"))??;

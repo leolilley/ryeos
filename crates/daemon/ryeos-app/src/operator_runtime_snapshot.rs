@@ -2117,7 +2117,7 @@ pub fn terminate_qualification_occurrence(
         || {
             terminate_qualification_occurrence_under_contact_gate(
                 state,
-                &QualificationTerminationInvocation::Operator,
+                &QualificationTerminationInvocation::Gated,
                 qualification_operation_id,
             )
         },
@@ -2148,7 +2148,7 @@ pub fn terminate_consumer_qualification_occurrence_for_callback(
 }
 
 enum QualificationTerminationInvocation<'a> {
-    Operator,
+    Gated,
     Consumer {
         token: &'a str,
         coordinate: &'a ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
@@ -2165,7 +2165,7 @@ impl QualificationTerminationInvocation<'_> {
         Option<crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot>,
     > {
         match self {
-            Self::Operator => Ok(None),
+            Self::Gated => Ok(None),
             Self::Consumer {
                 token,
                 coordinate,
@@ -2192,10 +2192,10 @@ fn terminate_qualification_occurrence_under_contact_gate(
         .state_store
         .snapshot_qualification_operation(qualification_operation_id)?
         .context("snapshot qualification operation is absent")?;
-    // An operator call was judged by the service gate against the owner of
+    // A gated call was judged by the service gate against the owner of
     // this record; a consumer callback must carry the record's own owner.
     let owner = match (invocation, admission.as_ref()) {
-        (QualificationTerminationInvocation::Operator, None) => {
+        (QualificationTerminationInvocation::Gated, None) => {
             qualified.intent.owner_principal.clone()
         }
         (QualificationTerminationInvocation::Consumer { .. }, Some(admission)) => {
@@ -3236,7 +3236,6 @@ fn finish_staged_create(
 /// cannot mint another upload attempt.
 pub fn continue_staged_create(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<RuntimeSnapshotRecord> {
     ensure!(
@@ -3288,7 +3287,7 @@ pub fn continue_staged_create(
     let retained =
         crate::operator_guest_runtime_materialization::load_retained_guest_owner_materialization(
             state,
-            &context.fingerprint,
+            &parent.intent.owner_principal,
             source_coordinate_digest,
             materialization_attestation_hash,
             &authority,

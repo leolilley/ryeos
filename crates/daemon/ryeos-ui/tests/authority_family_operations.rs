@@ -179,6 +179,22 @@ async fn check_the_family() {
                 "{service}: B's operation answers A as one that does not exist",
             );
         }
+        // The gate admits A's second key and a scope-any holder as it admits
+        // A's first key, and the handler answers all three alike: it looks
+        // the operation's retained material up by the operation's owner,
+        // never by the caller's key.
+        let first = cell(&family, &family.a, service, &family.operation_of_a)
+            .await
+            .0;
+        for signer in [&family.a_second, &family.any] {
+            assert_eq!(
+                cell(&family, signer, service, &family.operation_of_a)
+                    .await
+                    .0,
+                first,
+                "{service}: every caller the gate admits gets the owner's answer",
+            );
+        }
         assert_eq!(
             cell(&family, &family.b, service, &family.operation_of_a)
                 .await
