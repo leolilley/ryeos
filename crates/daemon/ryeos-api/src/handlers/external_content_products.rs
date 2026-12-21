@@ -471,7 +471,11 @@ pub async fn capture(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -
     )?)
 }
 
-pub async fn get(req: Request, _ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn get(
+    req: ryeos_app::operator_external_content::products::ProductReadRequest,
+    _ctx: HandlerContext,
+    state: Arc<AppState>,
+) -> Result<Value> {
     Ok(serde_json::to_value(
         ryeos_app::operator_external_content::products::get(state, req).await?,
     )?)

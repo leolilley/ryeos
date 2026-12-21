@@ -1,16 +1,17 @@
-# ryeos:signed:2026-12-21T11:58:24Z:8f2c07cc2ae9ab5e0113eeb9bec8d1bbbf056bbb5280bb6bf3fd6df7e0c7bd61:ed25519.MfvrM590UgNawqDxZvg9AWzm/mrnV9B1d0OOJ77UZW8AVHHCmo7JU2P8vqLxoOQH7XrI2AUVodYmmgWra9/WAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T12:11:40Z:6cce623e4419df3b0fc02deba8197e9c41c5abb392de6e8b63f3a6e81399ad75:ed25519.M567I742FaZ6ipPVknE6IN1Q+nqkhFotcCGxSkldPmYnfJp6JLwYCEy3dAz0YaWvWfqsbDURd+fhsg52NxTlCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.product
 owner:
-  record_kind: thread
-  request_field: thread_id
+  record_kind: producing_key
+  request_field: producing_key
 non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/product"]
 schema:
+  producing_key: string
   chain_root_id: string
   thread_id: string
   recipe_binding: string
   product_name: string
-description: Read the exact durable node-authenticated product capture without consulting live workspace or thread history; judged at the owner of the producer thread
+description: Read the exact durable node-authenticated product capture named by its producing key, without consulting live workspace or thread history; judged at the identity that key acts for
 disclosure: {}

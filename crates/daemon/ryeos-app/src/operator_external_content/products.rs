@@ -27,6 +27,44 @@ pub struct ProductRequest {
     pub product_name: String,
 }
 
+/// A read of a captured product. It names the key that produced the thread:
+/// the read never consults the thread, which may have been collected, and the
+/// service gate judges the caller against the identity that key acts for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProductReadRequest {
+    /// `fp:<64 lowercase hex>`: the producing key the capture response and the
+    /// published witness name as the coordinate's owner.
+    pub producing_key: String,
+    pub chain_root_id: String,
+    pub thread_id: String,
+    pub recipe_binding: String,
+    pub product_name: String,
+}
+
+impl ProductReadRequest {
+    fn coordinate(&self) -> anyhow::Result<ProductCaptureCoordinate> {
+        let named = self.producing_key.strip_prefix("fp:").is_some_and(|hex| {
+            lillux::valid_hash(hex) && !hex.bytes().any(|b| b.is_ascii_uppercase())
+        });
+        if !named {
+            return Err(crate::handler_error::typed_refusal(
+                "product_producing_key_invalid",
+                400,
+                "producing_key must be `fp:` followed by 64 lowercase hex digits",
+            )
+            .into());
+        }
+        ProductRequest {
+            chain_root_id: self.chain_root_id.clone(),
+            thread_id: self.thread_id.clone(),
+            recipe_binding: self.recipe_binding.clone(),
+            product_name: self.product_name.clone(),
+        }
+        .coordinate(&self.producing_key)
+    }
+}
+
 impl ProductRequest {
     fn coordinate(&self, owner_principal: &str) -> anyhow::Result<ProductCaptureCoordinate> {
         ryeos_runtime::validate_runtime_thread_id(&self.chain_root_id)
@@ -93,10 +131,12 @@ fn producing_key(state: &AppState, request: &ProductRequest) -> anyhow::Result<S
         .context("product producer has no stored creating key")
 }
 
-pub async fn get(state: Arc<AppState>, request: ProductRequest) -> anyhow::Result<ProductResponse> {
+pub async fn get(
+    state: Arc<AppState>,
+    request: ProductReadRequest,
+) -> anyhow::Result<ProductResponse> {
+    let coordinate = request.coordinate()?;
     tokio::task::spawn_blocking(move || {
-        let producing = producing_key(&state, &request)?;
-        let coordinate = request.coordinate(&producing)?;
         let authority = state.state_store.pinned_state_authority()?;
         let guard = authority.acquire_shared_guard()?;
         let limits = state

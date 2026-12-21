@@ -24,6 +24,25 @@ fn thread(state: &AppState, thread_id: &str) -> Result<RecordOwner, String> {
     Ok(owner.map_or(RecordOwner::Unowned, RecordOwner::Owned))
 }
 
+/// A key named by the request: the identity it acts for. A key that acts for
+/// no identity (retired, revoked, or in conflicting records) is owned by
+/// nobody, so only a scope-any entry reaches what it produced; a value that is
+/// not a key fingerprint names no record. A node that cannot resolve owners is
+/// `Err`, never an answer.
+fn producing_key(state: &AppState, key: &str) -> Result<RecordOwner, String> {
+    use ryeos_engine::trust::OwnerRefusal;
+    match state.engine.trust_store.owner_for(key) {
+        Ok(owner) => Ok(RecordOwner::Owned(owner.principal)),
+        Err(OwnerRefusal::NotAFingerprint(_)) => Ok(RecordOwner::Absent),
+        Err(OwnerRefusal::KeyNotActive { .. } | OwnerRefusal::RecordConflict { .. }) => {
+            Ok(RecordOwner::Unowned)
+        }
+        Err(refusal @ (OwnerRefusal::Unavailable | OwnerRefusal::ChainCorrupt { .. })) => {
+            Err(refusal.code().to_owned())
+        }
+    }
+}
+
 /// A command: the owner of the thread it was sent to.
 fn command(state: &AppState, command_id: &str) -> Result<RecordOwner, String> {
     let Ok(command_id) = command_id.parse::<i64>() else {
@@ -94,6 +113,7 @@ pub fn registry() -> OwnerResolvers {
     #[allow(unused_mut)]
     let mut entries: Vec<(&'static str, ResolveOwner)> = vec![
         ("command", command as ResolveOwner),
+        ("producing_key", producing_key as ResolveOwner),
         ("project", project as ResolveOwner),
         ("thread", thread as ResolveOwner),
     ];
@@ -138,9 +158,19 @@ mod tests {
     fn every_record_kind_a_service_item_names_has_a_resolver() {
         let kinds: Vec<_> = registry().kinds().collect();
         if cfg!(feature = "scheduling") {
-            assert_eq!(kinds, ["command", "fire", "project", "schedule", "thread"]);
+            assert_eq!(
+                kinds,
+                [
+                    "command",
+                    "fire",
+                    "producing_key",
+                    "project",
+                    "schedule",
+                    "thread"
+                ]
+            );
         } else {
-            assert_eq!(kinds, ["command", "project", "thread"]);
+            assert_eq!(kinds, ["command", "producing_key", "project", "thread"]);
         }
     }
 }
