@@ -216,21 +216,27 @@ impl ReconciliationOperation {
     }
 
     /// The sealed local head, parsed structurally. Whether it is the
-    /// configured operator's own is decided on this node by
+    /// requesting key's identity's own is decided on this node by
     /// [`Self::operator_local_head`].
     fn local_head(&self) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         ryeos_state::project_identity::ProjectHeadKey::parse_ref_path(&self.local_head_ref)
     }
 
-    /// The sealed local head, which must be the configured operator's own:
-    /// the operator key must speak for the head's owner on this node now.
+    /// The sealed local head, which must be the requesting key's own: the
+    /// identity that key acts for on this node now is the head's owner. This
+    /// decides whose head is written, not who may call.
     fn operator_local_head(
         &self,
         state: &AppState,
     ) -> Result<ryeos_state::project_identity::ProjectHeadKey> {
         let head = self.local_head()?;
-        if !ryeos_app::project_owner::speaks_for(state, &self.operator_fingerprint, head.owner()) {
-            bail!("project-head reconciliation local head is not the operator's own");
+        let owns = ryeos_app::handler_context::acting_identity_of_key(
+            &state.engine.trust_store,
+            &self.operator_fingerprint,
+        )
+        .is_ok_and(|identity| &identity == head.owner());
+        if !owns {
+            bail!("project-head reconciliation local head is not the requesting identity's own");
         }
         Ok(head)
     }
@@ -284,6 +290,17 @@ impl ReconciliationOperation {
     }
 }
 
+/// The requesting key's bare fingerprint, the form the run seals.
+fn requesting_key_fingerprint(ctx: &HandlerContext) -> Result<String> {
+    let bare = ctx
+        .fingerprint
+        .strip_prefix("fp:")
+        .unwrap_or(&ctx.fingerprint);
+    lillux::crypto::Fingerprint::parse(bare)
+        .map_err(|error| anyhow::anyhow!("requesting key is not canonical: {error}"))?;
+    Ok(bare.to_owned())
+}
+
 pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
     for (label, value) in [
         ("expected local HEAD", &req.expected_local_head),
@@ -297,11 +314,17 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
             ))
         })?;
     }
-    let operator_fingerprint =
-        ryeos_app::operator_authority::require_local_configured_operator(&state, &ctx)?;
+    // The item declares no owner, so the gate admitted the caller at scope
+    // any. The head reconciled is the one the requesting key's identity
+    // owns, and that key (the sealed `operator_fingerprint`) drives the run.
+    ctx.require_verified()?;
+    let operator_fingerprint = requesting_key_fingerprint(&ctx)?;
     let (local_project_path, remote, remote_project_path, project_name, remote_owner) =
         resolve_initial_route(&state, &req.remote, &req.project)?;
-    let operator_owner = ryeos_app::project_owner::owner_principal(&state, &operator_fingerprint)?;
+    let operator_owner = ryeos_app::handler_context::acting_identity_of_key(
+        &state.engine.trust_store,
+        &ctx.fingerprint,
+    )?;
     let local_head_ref =
         ryeos_state::project_identity::ProjectHeadKey::owned_by(&operator_owner, &project_name)
             .ref_path();

@@ -65,6 +65,7 @@ impl Class {
                 concat!("speaks_", "for("),
                 "owner_for(",
                 "owner_principal(",
+                "acting_identity_of_key(",
                 "is_owner(",
                 "require_owner(",
                 "key_owns_project(",
@@ -562,7 +563,7 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
         "project",
         Class::OwnerFiltered,
         "crates/daemon/ryeos-api/src/handlers/remote_pull_worker_result.rs",
-        concat!("speaks_", "for("),
+        "acting_identity_of_key(",
     ),
     (
         "remote/push",
@@ -581,9 +582,9 @@ const CLASSIFIED: &[(&str, &str, Class, &str, &str)] = &[
     (
         "remote/reconcile-project-head",
         "project",
-        Class::OperatorOnly,
+        Class::OwnerFiltered,
         "crates/daemon/ryeos-api/src/handlers/remote_reconcile_project_head.rs",
-        "require_local_configured_operator(",
+        "acting_identity_of_key(",
     ),
     (
         "remote/revoke",
