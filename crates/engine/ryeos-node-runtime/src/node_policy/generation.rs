@@ -1138,6 +1138,19 @@ pub fn read_installed_policy_bodies(
 
 /// Signature/shape verification shared by strict loading and explicit cuts.
 /// Raw bodies never grant launch authority without full section compilation.
+/// Whether every member of the node's live policy directory reads with a
+/// valid signature under `trust_store`: false for a hand-edited member,
+/// which carries none.
+pub fn policy_members_all_signed(
+    app_root: &Path,
+    trust_store: &ryeos_engine::trust::TrustStore,
+) -> bool {
+    lillux::PinnedDirectory::open(&policy_directory(app_root))
+        .ok()
+        .flatten()
+        .is_some_and(|directory| read_signed_policy_bodies(&directory, trust_store).is_ok())
+}
+
 fn read_signed_policy_bodies(
     directory: &lillux::PinnedDirectory,
     trust_store: &ryeos_engine::trust::TrustStore,

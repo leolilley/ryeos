@@ -148,7 +148,7 @@ pub fn queue_policy_edit(
         .context("the node has no identity; it is not initialized")?;
     let signer = lillux::signature::compute_fingerprint(&key.public_key());
     let report = deliver::facts_report(app_root, &node, Some(&signer))?;
-    let remote = signer_authority(&report, &signer)?;
+    let remote = sign::signer_authority(&report, &signer)?;
     let spec = table::lookup(POLICY_APPLY).context("this build has no node.policy-apply")?;
     let reported = report
         .get("facts")
@@ -213,40 +213,3 @@ pub fn queue_policy_edit(
 }
 
 const POLICY_APPLY: &str = "node.policy-apply";
-
-/// The authority `signer` signs under on this node, from the facts report
-/// read for it: `None` for a key on this machine (the local operator or a
-/// local client), or the remote grant it holds.
-fn signer_authority(
-    report: &serde_json::Value,
-    signer: &str,
-) -> Result<Option<super::super::sign::RemoteSigner>> {
-    let reported = report
-        .get("signer")
-        .filter(|value| value.is_object())
-        .context("the node's facts report does not say what authority the key holds")?;
-    let text = |field: &str| reported.get(field).and_then(serde_json::Value::as_str);
-    anyhow::ensure!(
-        text("fingerprint") == Some(signer),
-        "the node's facts report was read for another key"
-    );
-    // A key on this machine, the operator or a local client, names no grant.
-    if reported.get("local_operator") == Some(&serde_json::Value::Bool(true))
-        || (text("principal_class") == Some("local_client") && text("grant_digest").is_some())
-    {
-        return Ok(None);
-    }
-    let (Some(grant_digest), Some(origin_site_id)) = (text("grant_digest"), text("origin_site_id"))
-    else {
-        anyhow::bail!(
-            "offline_operation_signer_ungranted: the node holds no grant {signer} can sign a policy-apply request under ({})",
-            text("grant_error_code")
-                .or(text("principal_class"))
-                .unwrap_or("no grant")
-        );
-    };
-    Ok(Some(super::super::sign::RemoteSigner {
-        grant_digest: grant_digest.to_owned(),
-        origin_site_id: origin_site_id.to_owned(),
-    }))
-}

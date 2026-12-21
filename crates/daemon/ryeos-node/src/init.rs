@@ -2976,7 +2976,7 @@ fn verify_init_completion_checking_capacity(
 /// completion's integrity is proven and the recorded identity is the one it
 /// seals, but whether the live policy generation, registrations or capacity
 /// still match it is not asked. Replacing one policy member reads the host
-/// class here, because the member may be the operator's hand edit, which the
+/// class here when the member is a hand edit, which the
 /// generation loader refuses until the replacement publishes it signed.
 pub fn sealed_substrate_identity(app_root: &Path) -> Result<SubstrateIdentity> {
     let sealed =
