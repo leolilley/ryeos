@@ -345,26 +345,30 @@ async fn the_generic_release_handler_refuses_every_key_but_the_operator() {
     }
 }
 
+/// A pull's item declares no owner, so the gate admits it only at scope
+/// any; past the gate, the named remote is looked up before the output
+/// directory is touched, so a pull to an unknown remote creates nothing.
 #[tokio::test]
-async fn remote_pull_is_the_operators_alone_and_touches_no_path_for_anyone_else() {
+async fn remote_pull_to_an_unknown_remote_touches_no_path() {
     let (_tmp, _owner, state) = test_state::build_test_state();
     let state = Arc::new(state);
     let workspace = tempfile::TempDir::new().unwrap();
     let parent = workspace.path().join("not-yet-created");
     let output_dir = parent.join("out");
-    // The request is refused before it is read, so no valid root is needed.
     let request = json!({
         "remote": "nowhere",
+        "root": {"kind": "thread_result", "thread_id": "T-x"},
+        "object_hashes": ["object:00"],
         "output_dir": output_dir.to_str().unwrap(),
     });
     for (label, ctx) in [
         ("another local key", another_local_key()),
         ("a foreign remote principal", foreign_remote_principal()),
+        ("the operator", operator(&state)),
     ] {
-        let error = call(state.clone(), "remote.pull", ctx, request.clone())
+        call(state.clone(), "remote.pull", ctx, request.clone())
             .await
             .expect_err(label);
-        assert!(is_not_operator_refusal(&error), "{label}: {error:#}");
         assert!(
             !parent.exists(),
             "{label}: the output directory's parent was created"

@@ -3337,29 +3337,29 @@ rows:
     prefix: ''
   today:
     g01_full: admit
-    g02_exact: refuse:service_refused/the_service_refused_the_request
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
     g04_other: stopped:not_found
-    g05_second_key: refuse:service_refused/the_service_refused_the_request
+    g05_second_key: admit
     g06_remote_principal: refuse:missing_required_capability
     g07_remote_node: refuse:missing_required_capability
-    g08_class: refuse:service_refused/the_service_refused_the_request
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
     g01_full: admit
     g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: admit
+    g04_other: stopped:not_found
     g05_second_key: admit
-    g06_remote_principal: admit
-    g07_remote_node: admit
+    g06_remote_principal: refuse:missing_required_capability
+    g07_remote_node: refuse:missing_required_capability
     g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   differs: true
-  why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  why: 'a chain root names its owner: the one check judges the caller at the chain''s owner, so the first identity''s shapes are admitted, another identity gets the answer a missing chain gets, and the remote shapes'' scope-own entries are dropped before the gate'
+  changes_with: ''
 - kind: service
   id: fetch
   gap: none
@@ -5270,13 +5270,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5292,7 +5292,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: a project belongs to an identity, but the full grant stops at its answer before any project is read, so every shape holding the capability takes that answer (shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class)
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: remote/bundle-install
   gap: none
@@ -5326,13 +5326,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:remote_name_required
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:remote_name_required
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:remote_name_required
+    g05_second_key: stopped:remote_name_required
+    g06_remote_principal: stopped:remote_name_required
+    g07_remote_node: stopped:remote_name_required
+    g08_class: stopped:remote_name_required
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5348,7 +5348,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: remote/delegate
   gap: none
@@ -5696,13 +5696,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:internal
-    g02_exact: refuse:local_operator_required
+    g02_exact: stopped:internal
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:local_operator_required
-    g05_second_key: refuse:local_operator_required
-    g06_remote_principal: refuse:local_operator_required
-    g07_remote_node: refuse:local_operator_required
-    g08_class: refuse:local_operator_required
+    g04_other: stopped:internal
+    g05_second_key: stopped:internal
+    g06_remote_principal: stopped:internal
+    g07_remote_node: stopped:internal
+    g08_class: stopped:internal
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5718,7 +5718,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: remote/project-status
   gap: none
@@ -5752,13 +5752,13 @@ rows:
   gap: none
   today:
     g01_full: stopped:method_invalid_arg
-    g02_exact: refuse:operator_key_required
+    g02_exact: stopped:method_invalid_arg
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: stopped:method_invalid_arg
+    g05_second_key: stopped:method_invalid_arg
+    g06_remote_principal: stopped:method_invalid_arg
+    g07_remote_node: stopped:method_invalid_arg
+    g08_class: stopped:method_invalid_arg
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -5774,7 +5774,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: remote/pull-worker-result
   gap: none
@@ -6483,13 +6483,13 @@ rows:
   gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:operator_key_required
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6505,19 +6505,19 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: sync/jobs/list
   gap: none
   today:
     g01_full: admit
-    g02_exact: refuse:operator_key_required
+    g02_exact: admit
     g03_none: refuse:missing_required_capability
-    g04_other: refuse:operator_key_required
-    g05_second_key: refuse:operator_key_required
-    g06_remote_principal: refuse:operator_key_required
-    g07_remote_node: refuse:operator_rejects_remote_node
-    g08_class: refuse:operator_key_required
+    g04_other: admit
+    g05_second_key: admit
+    g06_remote_principal: admit
+    g07_remote_node: admit
+    g08_class: admit
     g09_lapsed: refuse:grant_expired
     g10_no_key: refuse:status_401
   after:
@@ -6533,7 +6533,7 @@ rows:
     g10_no_key: refuse:status_401
   differs: true
   why: 'a node object with no owning identity: the one check judges the capability alone and no check names a kind of caller, so shapes g02_exact, g04_other, g05_second_key, g06_remote_principal, g07_remote_node, g08_class take the full grant''s answer, whose handler outcome is the same past the check'
-  changes_with: AR-12a
+  changes_with: ''
 - kind: service
   id: system/ingest-ignore
   gap: empty-caps
