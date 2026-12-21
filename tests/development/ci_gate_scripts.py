@@ -585,6 +585,49 @@ class TestSharding(unittest.TestCase):
     def test_the_shipped_budget_reads(self):
         self.assertEqual(classify_mod.sharded_budget(TOP), 3600.0)
 
+    def test_a_shared_build_input_is_a_whole_repository_change(self):
+        for path in ("Cargo.lock", "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml"):
+            self.assertIn(path, classify_mod.whole_repository(["crates/a/src/lib.rs", path]))
+
+    def test_the_size_of_a_selection_never_makes_a_change_whole_repository(self):
+        self.assertIsNone(classify_mod.whole_repository(["crates/a/src/lib.rs", "crates/b/Cargo.toml", "docs/x.md"]))
+        self.assertIsNone(classify_mod.whole_repository([]))
+
+    POLICY = (3000.0, 2, 8)
+
+    def test_the_shard_count_follows_the_selected_seconds(self):
+        count = classify_mod.test_shard_count
+        self.assertEqual(count(3700.0, self.POLICY), 2)  # at least the floor
+        self.assertEqual(count(9000.0, self.POLICY), 3)
+        self.assertEqual(count(9001.0, self.POLICY), 4)
+        self.assertEqual(count(99999.0, self.POLICY), 8)  # never more than the ceiling
+        self.assertEqual(count(0.0, self.POLICY), 8)  # nothing measured: the ceiling
+        self.assertEqual(count(9000.0, (3000.0, 3, 5)), 3)
+        self.assertEqual(count(50000.0, (3000.0, 3, 5)), 5)
+
+    def test_the_shard_policy_reads_and_each_key_is_required(self):
+        full = "[merge_gate]\nsharded_budget_seconds = 3600\nshard_target_seconds = 2500\nshard_count_min = 2\nshard_count_max = 6\n"
+        self.assertEqual(classify_mod.shard_policy(self.root(merge_gate=full)), (2500.0, 2, 6))
+        for key in ("shard_target_seconds", "shard_count_min", "shard_count_max"):
+            lacking = "".join(line + "\n" for line in full.splitlines() if not line.startswith(key))
+            with self.assertRaises(ValueError) as caught:
+                classify_mod.shard_policy(self.root(merge_gate=lacking))
+            self.assertIn(key, str(caught.exception))
+        for bad in ("shard_target_seconds = 0", "shard_target_seconds = true", "shard_count_min = 0",
+                    "shard_count_max = 2.5", "shard_count_min = 7"):
+            key = bad.split(" ")[0]
+            changed = "".join((bad if line.startswith(key) else line) + "\n" for line in full.splitlines())
+            with self.assertRaises(ValueError):
+                classify_mod.shard_policy(self.root(merge_gate=changed))
+
+    def test_the_budget_still_reads_without_the_shard_policy(self):
+        self.assertEqual(classify_mod.sharded_budget(self.root()), 3600.0)
+        with self.assertRaises(ValueError):
+            classify_mod.shard_policy(self.root())
+
+    def test_the_shipped_shard_policy_reads(self):
+        self.assertEqual(classify_mod.shard_policy(TOP), (3000.0, 2, 8))
+
 
 class E2ERouting(unittest.TestCase):
     """Tests that need another bundle set or the process-scope job leave the ordinary shards."""
