@@ -4886,7 +4886,7 @@ impl ThreadLifecycleService {
                     owner: self.root_owner(admitted.requested_by.as_deref())?,
                     ..recorded_service_thread_record(&admitted, launch_metadata)
                 },
-                recorded_service_birth_events(admission),
+                recorded_service_birth_events(admission, &admitted.item_ref),
                 launch_metadata,
                 owner,
             )?;
@@ -4918,7 +4918,7 @@ impl ThreadLifecycleService {
             self.recorded_service_child_lineage(&parent.thread_id, thread_id, &admitted.item_ref)?;
         let (persisted, unspawned) = self.publish_recorded_service_child_birth(
             &recorded_service_thread_record(&admitted, launch_metadata),
-            recorded_service_birth_events(admission),
+            recorded_service_birth_events(admission, &admitted.item_ref),
             launch_metadata,
             owner,
             lineage,
@@ -5167,15 +5167,26 @@ fn recorded_service_thread_record(
 
 /// The `thread_started` successor committed with a recorded service birth,
 /// carrying the admitted parameter digest as the thread's birth testimony.
-fn recorded_service_birth_events(admission: &RecordedServiceAdmission) -> Vec<NewEventRecord> {
-    vec![NewEventRecord {
+fn recorded_service_birth_events(
+    admission: &RecordedServiceAdmission,
+    item_ref: &str,
+) -> Vec<NewEventRecord> {
+    // The audit thread carries a title derived from its service, as every
+    // other launch path gives its thread.
+    let titled = NewEventRecord::thread_facet_set_events(&facets_with_default_title(
+        &BTreeMap::new(),
+        item_ref,
+    ));
+    let mut events = vec![NewEventRecord {
         event_type: ryeos_state::event_types::THREAD_STARTED.to_string(),
         storage_class: "indexed".to_string(),
         payload: json!({
             "schema": RECORDED_SERVICE_ADMISSION_SCHEMA,
             (RECORDED_SERVICE_PARAMETERS_DIGEST_FIELD): admission.parameters_digest,
         }),
-    }]
+    }];
+    events.extend(titled);
+    events
 }
 
 impl ThreadLifecycleService {

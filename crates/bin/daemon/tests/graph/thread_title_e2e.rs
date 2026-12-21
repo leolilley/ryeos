@@ -88,6 +88,7 @@ async fn start_node() -> (DaemonHarness, FastFixture, tempfile::TempDir) {
                     capability(SET_FACET, GrantScope::Own),
                     GrantCapability::any("ryeos.execute.tool.titled/weekly_review"),
                     GrantCapability::any("ryeos.use.vault.operator"),
+                    GrantCapability::any("ryeos.write.project.live"),
                 ],
             )?;
             write_authorized_key_with_capabilities(
