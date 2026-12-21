@@ -35,8 +35,8 @@ fn a_node_states_its_own_key_to_a_remote_as_a_key_file() {
     assert_eq!(remote_admit::stated_to_remote(KeyCustody::Unknown), None);
 }
 
-/// A claim stating a custody the admitting node knows to be false (here a
-/// key it finds on its own volume, stated as a device key file) is refused,
+/// A claim stating a custody the admitting node knows to be false (here its
+/// own key, found on its own volume, stated as a device key file) is refused,
 /// typed, and the token stays unclaimed.
 #[tokio::test]
 async fn a_stated_custody_the_admitting_node_contradicts_is_refused() {
@@ -45,13 +45,11 @@ async fn a_stated_custody_the_admitting_node_contradicts_is_refused() {
         test_state::build_test_state_with_bundles_and_hosted_policy(600);
     let token = "conflicting-custody-token";
     let token_file = write_token(&state, token);
-    let operator =
-        ryeos_node_runtime::operator_identity::test_support::load_operator(&state.config.app_root)
-            .unwrap();
+    // The admitting node's own key: it finds that key on its own volume.
     let req = claim(
         &state,
         token,
-        operator.signing_key(),
+        state.identity.signing_key(),
         Some(KeyCustody::File),
     );
     let result = admission_claim::handle(req, Arc::new(state.clone())).await;
