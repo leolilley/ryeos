@@ -267,12 +267,61 @@ fn opt_in_trusted_sessions(state_path: &Path, node: &Ed25519SigningKey) -> Resul
     Ok(())
 }
 
+/// Shorten online GC's park wait from the shipped minute to a few hundred
+/// milliseconds, in the node's signed maintenance policy, so a held turn
+/// refuses GC in seconds. The two fields stay required values of that policy;
+/// only their numbers differ from the shipped ones.
+fn shorten_gc_park(state_path: &Path, node: &Ed25519SigningKey) -> Result<()> {
+    fn set(value: &mut Value, found: &mut u32) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map.iter_mut() {
+                    match key.as_str() {
+                        "gc_park_wait_millis" => {
+                            *child = json!(300);
+                            *found += 1;
+                        }
+                        "gc_park_retries" => {
+                            *child = json!(2);
+                            *found += 1;
+                        }
+                        _ => set(child, found),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| set(item, found)),
+            _ => {}
+        }
+    }
+    let path = state_path.join(".ryeos/node/policies/maintenance.yaml");
+    let body = lillux::signature::strip_signature_lines(&std::fs::read_to_string(&path)?);
+    let mut policy: Value = serde_yaml::from_str(&body)?;
+    let mut found = 0;
+    set(&mut policy, &mut found);
+    ensure!(
+        found == 2,
+        "the maintenance policy names no GC park bound to shorten"
+    );
+    std::fs::write(
+        &path,
+        lillux::signature::sign_content_at(
+            &serde_yaml::to_string(&policy)?,
+            node,
+            "#",
+            None,
+            FAST_FIXTURE_TIME,
+        ),
+    )?;
+    Ok(())
+}
+
 /// Plant the fixture: the worker bundle, the trusted-process-group opt-in
 /// and an active credential profile owned by the fixture operator. Call it
 /// from the `plant` closure of a harness start.
 pub fn plant(state_path: &Path, fixture: &FastFixture, gates: &Path) -> Result<()> {
     fast_fixture::register_workflow_bundles(state_path, fixture)?;
     opt_in_trusted_sessions(state_path, &fixture.node)?;
+    shorten_gc_park(state_path, &fixture.node)?;
     let bundle_root = state_path.join(".ryeos/bundles").join(BUNDLE);
     let script = WORKER_SCRIPT
         .replace(

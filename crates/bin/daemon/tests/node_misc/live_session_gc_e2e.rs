@@ -35,11 +35,11 @@ async fn start_session(
 
 async fn gc(daemon: &DaemonHarness) -> Result<(reqwest::StatusCode, Value)> {
     tokio::time::timeout(
-        Duration::from_secs(180),
+        Duration::from_secs(120),
         daemon.post_execute("service:maintenance/gc", ".", json!({})),
     )
     .await
-    .context("maintenance/gc did not answer within 180 s")?
+    .context("maintenance/gc did not answer within 120 s")?
 }
 
 #[tokio::test(flavor = "multi_thread")]
