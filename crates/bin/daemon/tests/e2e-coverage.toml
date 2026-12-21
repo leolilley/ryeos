@@ -964,3 +964,9 @@ paths = [
 # Half the job's limit, by Review-B's ruling.
 [merge_gate]
 sharded_budget_seconds = 3600
+# The measured test seconds one shard of a sharded selection should hold; the
+# shard count is the selection's seconds over this, within the two counts below
+# (the ceiling is also the whole-repository form's shard count).
+shard_target_seconds = 3000
+shard_count_min = 2
+shard_count_max = 8

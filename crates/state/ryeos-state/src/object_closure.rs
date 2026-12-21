@@ -743,6 +743,19 @@ impl ObjectClosureLimits {
         }
     }
 
+    /// Closure of content the node already admitted. Admission applied the
+    /// owner's content tier where the content entered, and stored content is
+    /// never judged again against a changed figure, so a blob is bounded here
+    /// only by the format's own ceilings. Counts and object sizes keep their
+    /// defaults.
+    pub fn for_stored_content() -> Self {
+        Self {
+            max_blob_bytes: crate::objects::MAX_LARGE_CONTENT_FILE_BYTES,
+            max_total_blob_bytes: crate::objects::MAX_LARGE_CONTENT_TOTAL_BYTES,
+            ..Self::default()
+        }
+    }
+
     pub fn unbounded_for_local_maintenance() -> Self {
         Self {
             max_objects: usize::MAX,
@@ -2662,6 +2675,16 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("exceeds byte limit"));
+    }
+
+    #[test]
+    fn stored_content_limits_admit_a_blob_above_the_generic_default() {
+        let stored = ObjectClosureLimits::for_stored_content();
+        let generic = ObjectClosureLimits::default();
+        assert!(stored.max_blob_bytes > generic.max_blob_bytes);
+        assert!(stored.max_total_blob_bytes > generic.max_total_blob_bytes);
+        assert_eq!(stored.max_objects, generic.max_objects);
+        assert_eq!(stored.max_object_bytes, generic.max_object_bytes);
     }
 
     #[test]
