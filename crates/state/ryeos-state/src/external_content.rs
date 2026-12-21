@@ -189,9 +189,25 @@ pub struct LaunchCaptureBudget {
     remaining_entries: usize,
     remaining_observed_entries: usize,
     remaining_bytes: u64,
+    /// The policy field a file or aggregate refusal names, when the node's
+    /// policy (not the request) is the bound that applied.
+    file_bound_field: Option<&'static str>,
+    total_bound_field: Option<&'static str>,
 }
 
 impl LaunchCaptureBudget {
+    /// Name the policy fields in a refusal that the node's tier caused: a
+    /// file over `file_field`, or an aggregate over `total_field`.
+    pub fn naming_bound_fields(
+        mut self,
+        file_field: Option<&'static str>,
+        total_field: Option<&'static str>,
+    ) -> Self {
+        self.file_bound_field = file_field;
+        self.total_bound_field = total_field;
+        self
+    }
+
     /// A budget at the format's own ceilings, for a caller with no node
     /// policy in reach. A caller that has the policy uses `bounded`.
     pub fn at_format_ceilings() -> Self {
@@ -203,6 +219,8 @@ impl LaunchCaptureBudget {
             remaining_entries: MAX_CAPTURE_ENTRIES,
             remaining_observed_entries: MAX_CAPTURE_ENTRIES,
             remaining_bytes: MAX_CAPTURE_BYTES,
+            file_bound_field: None,
+            total_bound_field: None,
         }
     }
 }
@@ -236,6 +254,8 @@ impl LaunchCaptureBudget {
             remaining_entries: max_entries,
             remaining_observed_entries: max_entries,
             remaining_bytes: max_total_bytes,
+            file_bound_field: None,
+            total_bound_field: None,
         })
     }
 
@@ -252,8 +272,11 @@ impl LaunchCaptureBudget {
     fn ensure_file_bytes(&self, bytes: u64, path: &str) -> anyhow::Result<()> {
         if bytes > self.max_file_bytes {
             anyhow::bail!(
-                "external content file {path} is {bytes} bytes; the admitted bound is {}",
-                self.max_file_bytes
+                "external content file {path} is {bytes} bytes; the admitted bound is {}{}",
+                self.max_file_bytes,
+                self.file_bound_field
+                    .map(|field| format!(" ({field})"))
+                    .unwrap_or_default()
             );
         }
         Ok(())
@@ -285,8 +308,11 @@ impl LaunchCaptureBudget {
     pub fn charge_bytes(&mut self, bytes: u64) -> anyhow::Result<()> {
         self.remaining_bytes = self.remaining_bytes.checked_sub(bytes).ok_or_else(|| {
             anyhow::anyhow!(
-                "external content exceeds {} aggregate bytes",
-                self.max_total_bytes
+                "external content exceeds {} aggregate bytes{}",
+                self.max_total_bytes,
+                self.total_bound_field
+                    .map(|field| format!(" ({field})"))
+                    .unwrap_or_default()
             )
         })?;
         Ok(())
@@ -1310,6 +1336,21 @@ mod tests {
         budget.charge_bytes(5).unwrap();
         let byte_error = budget.charge_bytes(1).unwrap_err().to_string();
         assert!(byte_error.contains("5 aggregate bytes"));
+    }
+
+    #[test]
+    fn a_refusal_the_nodes_tier_caused_names_the_policy_field() {
+        let mut budget = LaunchCaptureBudget::bounded(2, 1, 4, 5)
+            .unwrap()
+            .naming_bound_fields(
+                Some("content_tier.max_file_bytes"),
+                Some("content_tier.max_total_bytes"),
+            );
+        let file = budget.ensure_file_bytes(5, "five.bin").unwrap_err();
+        assert!(format!("{file:#}").contains("(content_tier.max_file_bytes)"));
+        budget.charge_bytes(5).unwrap();
+        let total = budget.charge_bytes(1).unwrap_err();
+        assert!(format!("{total:#}").contains("(content_tier.max_total_bytes)"));
     }
 
     #[cfg(unix)]

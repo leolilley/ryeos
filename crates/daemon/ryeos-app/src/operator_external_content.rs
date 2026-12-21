@@ -1904,7 +1904,13 @@ fn capture_content_import(
             .min(request.maximum_bytes)
             .min(content_tier.max_file_bytes),
         request.maximum_bytes.min(content_tier.max_total_bytes),
-    )?;
+    )?
+    .naming_bound_fields(
+        (content_tier.max_file_bytes < limits.max_file_bytes.min(request.maximum_bytes))
+            .then_some("content_tier.max_file_bytes"),
+        (content_tier.max_total_bytes < request.maximum_bytes)
+            .then_some("content_tier.max_total_bytes"),
+    );
     let capture_policy =
         ryeos_state::ExternalCapturePolicy::new(request.path.clone(), configured_ignore)?;
     let mut sink = DurableContentSink { _guard: guard, cas };
