@@ -414,7 +414,7 @@ is checked against what the node already knows of the key
 (`grant_custody_conflict`), and is recorded on the grant. A protocol-3 claim
 is refused. `ryeos policy-apply membership` is refused with
 `node_policy_section_unknown`. A remote node or remote principal claim states
-no custody, so a token for such a key names a role whose entries ask for none.
+custody the same way (see `remote admit` states where the claiming key is held).
 
 A grant or role entry can require `fact: host_enforces_tool_limits`: met only
 when the node's running host class enforces what a member's tool needs (an
@@ -555,6 +555,14 @@ Operator steps:
 Detector: none: who is admitted changes; no stored record changes
 Operator steps:
 - None: workflows the operator started stay the operator's.
+
+## `remote admit` states where the claiming key is held
+
+`ryeos remote admit` now states custody in the claim it signs, so a token whose role asks where the holder's key is held (the full role does) can be claimed on a remote. As the node, the claim states where the node finds its own key: a key file on its own volume, stated to the remote as `file`, since a stated `node_volume_file` names the remote's own volume and is never accepted there. With `--as-principal`, the claim states what `--custody file|hardware_store` names, with no default. The remote judges the statement by its usual custody rule: missing is refused `grant_custody_missing`, one that contradicts what the remote knows of the key `grant_custody_conflict`, and an accepted one is recorded on the grant.
+
+Detector: none: a claim field the remote already reads; no stored record changes
+Operator steps:
+- An older `ryeos` claims with no custody, and a remote refuses it `grant_custody_missing` when the token's role asks for custody: upgrade, and with `--as-principal` rerun with `--custody file` (or `hardware_store`), which the refusal names.
 
 ## Cuts
 

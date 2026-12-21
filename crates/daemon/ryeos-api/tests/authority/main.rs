@@ -20,6 +20,7 @@ mod operator_key_standing;
 mod path_services_admission;
 mod placement_read_floor;
 mod record_keys;
+mod remote_admit_custody;
 mod remote_node_signature;
 mod retained_operator_owners;
 mod service_recording_authority;

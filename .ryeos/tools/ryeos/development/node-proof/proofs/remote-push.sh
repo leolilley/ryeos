@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ryeos:signed:2026-12-21T08:07:45Z:b0d44e92eecd9ab483c3e6040993ece731d231ce8c9c4a779b1079aefef4193d:ed25519.l66ng4slNzg5lAX14CCbEggxlOKVm5Uia3qcyMSqbhXW9ASQUkMOfXQzKSlaFlDnAoHkKvxV8NkVoYS/jbrFDw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T09:16:37Z:84da9053d8052623a2d0b907269a8b593bdccdcab87ab9830f1c8f57b913346f:ed25519.EoR2rdrgETJ2s2F+3MUa1cN6fiha1AIilfI0MY4LWGMS1/gLcsnV03Xddv3pz2D9RsXBnre+2wixSPGgCQImBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 # Externally invoked CI proof in the development bundle; proofs/ is excluded
 # from Tool resolution, so this is signed source, not an admitted Tool. It
 # grants no RyeOS authority.
@@ -13,7 +13,8 @@
 #            a remote_node token admitting node 1's key to attest forwarded
 #            requests, and a remote_principal token bound to node 1's site
 #            for the object and HEAD writes a push makes. Node 1's operator
-#            claims both with `remote admit` (the second `--as-principal`)
+#            claims both with `remote admit` (the second `--as-principal`,
+#            stating `--custody file`; the first states the node key's own)
 #            and signs a delegation for those writes with `remote delegate`.
 #   claim 1  node 1's operator, whose full grant holds remote/push at scope
 #            any, pushes a project to node 2, which records its HEAD.
@@ -127,7 +128,7 @@ on_ok "$root2" admission-token --class remote_principal --origin-site-id "$site1
 principal_token="$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d=d.get("result", d); print(d["token"])' "$work/out")" \
     || die "the remote_principal token answer carries no token"
 on_ok "$root1" remote admit --as-principal --remote "$remote" --token "$principal_token" \
-    --scopes "$hosted_writes"
+    --scopes "$hosted_writes" --custody file
 note "node 2 admitted node 1's operator as a remote principal: $(head -c 300 "$work/out")"
 
 on_ok "$root1" remote delegate --remote "$remote" --scopes "$hosted_writes" --lifetime-secs 3600
