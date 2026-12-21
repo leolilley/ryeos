@@ -267,27 +267,21 @@ async fn check_the_family() {
             "each of A's keys reaches A's export: {answer} {detail}"
         );
     }
-    let (answer, detail) = cell(
-        &family,
-        &family.any,
-        PUBLISH,
-        publish_params(&family, '5', EXPORT_OF_A, &family.b),
-    )
-    .await;
-    assert_ne!(answer, "admit", "{detail}");
-    assert!(detail.contains("publication_signer_not_owner"), "{detail}");
-    let (answer, detail) = cell(
-        &family,
-        &family.any,
-        PUBLISH,
-        publish_params(&family, '6', EXPORT_OF_A, &family.a_retired),
-    )
-    .await;
-    assert_ne!(answer, "admit", "{detail}");
-    assert!(
-        detail.contains("publication_signer_key_not_active"),
-        "{detail}"
-    );
+    // A scope-any submitter passes the gate for anyone's export; whether the
+    // owner signed is the verifier's judgement (the engine tests).
+    for (digit, signed_by) in [('5', &family.b), ('6', &family.a_retired)] {
+        let (answer, detail) = cell(
+            &family,
+            &family.any,
+            PUBLISH,
+            publish_params(&family, digit, EXPORT_OF_A, signed_by),
+        )
+        .await;
+        assert!(
+            !answer.starts_with("refuse:") && answer != "stopped:not_found",
+            "{answer} {detail}"
+        );
+    }
 
     // Retire.
     let of_a = store_publication(&family, '7', EXPORT_OF_A, &family.a);
