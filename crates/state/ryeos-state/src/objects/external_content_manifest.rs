@@ -754,6 +754,22 @@ mod tests {
     }
 
     #[test]
+    fn a_stored_manifest_above_the_old_ordinary_figures_still_validates() {
+        // The read path judges only the format's ceilings, so content stored
+        // under a figure an owner later lowers (here, past the old 10000
+        // entries) is not re-judged against it.
+        let entries: Vec<_> = (0..10_001)
+            .map(|index| {
+                entry(
+                    &format!("f{index:05}"),
+                    ExternalContentManifestEntryKind::Dir,
+                )
+            })
+            .collect();
+        manifest(entries).validate().unwrap();
+    }
+
+    #[test]
     fn realization_symlinks_must_resolve_inside_the_manifest_root() {
         let mut absolute = entry("bin/python", ExternalContentManifestEntryKind::Symlink);
         absolute.target = Some("/usr/bin/python3".to_owned());
