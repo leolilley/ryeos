@@ -8,7 +8,6 @@ use anyhow::{Context as _, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::handler_context::HandlerContext;
 use crate::registry::ServiceDescriptor;
 use ryeos_app::state::AppState;
 use ryeos_executor::executor::ServiceAvailability;
@@ -21,7 +20,7 @@ pub struct Request {
     pub binding: String,
 }
 
-pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> Result<Value> {
+pub async fn handle(req: Request, state: Arc<AppState>) -> Result<Value> {
     let (section, id) = req
         .binding
         .split_once('/')
@@ -29,7 +28,7 @@ pub async fn handle(req: Request, ctx: HandlerContext, state: Arc<AppState>) -> 
         .context("binding must be `<section>/<id>`")?;
     let (section, id) = (section.to_owned(), id.to_owned());
     let report = tokio::task::spawn_blocking(move || {
-        ryeos_app::provider_inventory::run_provider_inventory(&state, &ctx, &section, &id)
+        ryeos_app::provider_inventory::run_provider_inventory(&state, &section, &id)
     })
     .await
     .map_err(|error| anyhow::anyhow!("provider inventory join failed: {error}"))??;
@@ -40,9 +39,7 @@ pub const DESCRIPTOR: ServiceDescriptor = ServiceDescriptor {
     service_ref: "service:external-execution/provider-inventory",
     endpoint: "external-execution.provider-inventory",
     availability: ServiceAvailability::DaemonOnly,
-    handler: |params, ctx, _proof, state| {
-        Box::pin(
-            async move { handle(crate::handler_error::parse_request(params)?, ctx, state).await },
-        )
+    handler: |params, _ctx, _proof, state| {
+        Box::pin(async move { handle(crate::handler_error::parse_request(params)?, state).await })
     },
 };
