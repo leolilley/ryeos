@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:44Z:a1fef0ba283b1fbb1f760dac57f27e75440470088582f563f816ebd8a2ee8dd5:ed25519.wEV0Wnevoj1/7v1zOXx65icwQybUvt7J8IM4HjPNBCbu9ZDt9X2ejpi5uaY2msjKXmMAd0qul6j1sYLlCAHBAQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T16:10:52Z:5514a5165574a82b5a799e5f9303dc88491f7247e12e5651005d030980e5d442:ed25519.ifrZoNJpBVprQzw+h69xpu+/4470qo9rTIH3w3tDB9lWzZ/f9HLmgUcGVG1Sp12yvQmLY19yaQ1FooP+LQNmCw==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.bootstrap-runtime-source-operation
 owner:
-  none: true
+  record_kind: bootstrap_operation
+  request_field: operation_id
+  non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/bootstrap-runtime-source-operation"]
 schema:
   operation_id: string
 description: Read the exact retained one-shot bootstrap source operation without issuing provider contact
-# Reads a retained provider operation; requires an admitted operator.
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

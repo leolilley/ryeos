@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:45Z:dffae2b24646b835ea8f5ae7d78a1388eefcbae6edf3fe497097e3379a56dcaf:ed25519.IoIzgX5LioDTGl7whmnZ+ZHYiUCd559172IFbL1wWf3Wn4DebMHJjWCSsBxkCCQlUkYHXunOnyqRMq8570ITDA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T16:10:53Z:ae3a48a05b7efe3d522478359263850f49e3db677e26c9ed8a15eaa4becb4d04:ed25519.xn4ps4/0nBZ6aWvyNtFq77/n2Dk5v1Jyj9//r6d207wMaYTkuChY9BcdIQMjw/YC/qTNnuiPnK/FB9XqeC7YAA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.runtime-snapshot-qualification
 owner:
-  none: true
+  record_kind: qualification_operation
+  request_field: operation_id
+  non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/runtime-snapshot-qualification"]
 schema:
   operation_id: string
-description: Read one exact operator-owned restored qualification operation without provider contact
-# Operator-only: the handler requires the admitted (or local configured) operator.
+description: Read one exact restored qualification operation without provider contact
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

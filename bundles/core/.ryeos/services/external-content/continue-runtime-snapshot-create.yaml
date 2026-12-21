@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:44Z:b73e4830a47b0c99bb83a253992b45d1e9f2df68763c5975c203ab7ad0d1f232:ed25519.KbEwgIkjuxVzGmH2BWRqJB5mDNDneawTdwImCufXsZTnbttsTx7vsxW3TQqV3wy22pZYutJuB02btQpMm+EmBQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T16:10:52Z:aa873a1f6bbd3c92c253f70dbdba1db71236ce5a3e16286eb85a9dab3efe0726:ed25519.dFM5g8BYZ4cJlERxYfQQAutk/7UCBkUGHMSe1KQpyt+YPOkuBUxGLI/Ef74Xqg8jcFhgflnTbmafxhQxY+6VBA==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.continue-runtime-snapshot-create
 owner:
-  none: true
+  record_kind: snapshot_operation
+  request_field: operation_id
+  non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/continue-runtime-snapshot-create"]
 schema:
   operation_id: string
 description: Continue only the one unclaimed create stage of an exact accepted upload using its retained signed producer and adapter closure; no new upload is permitted
-# The handler requires the admitted node operator (external content acquisition and qualification).
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}

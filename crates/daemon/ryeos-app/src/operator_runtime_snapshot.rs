@@ -408,27 +408,61 @@ fn bootstrap_source_checked(
     }
 }
 
+/// The key a retained provider operation was started with, by operation id:
+/// the stored owner the service gate resolves to an identity.
+pub fn bootstrap_operation_key(state: &AppState, id: &str) -> Result<Option<String>> {
+    Ok(state
+        .state_store
+        .snapshot_bootstrap_operation(id)?
+        .map(|record| record.intent.owner_principal))
+}
+
+/// See [`bootstrap_operation_key`], for a bootstrap source's termination.
+pub fn bootstrap_termination_key(state: &AppState, id: &str) -> Result<Option<String>> {
+    Ok(state
+        .state_store
+        .bootstrap_termination_operation(id)?
+        .map(|record| record.intent.owner_principal))
+}
+
+/// See [`bootstrap_operation_key`], for a runtime snapshot operation.
+pub fn snapshot_operation_key(state: &AppState, id: &str) -> Result<Option<String>> {
+    Ok(state
+        .state_store
+        .runtime_snapshot_operation(id)?
+        .map(|record| record.intent.owner_principal))
+}
+
+/// See [`bootstrap_operation_key`], for a restored qualification operation.
+pub fn qualification_operation_key(state: &AppState, id: &str) -> Result<Option<String>> {
+    Ok(state
+        .state_store
+        .snapshot_qualification_operation(id)?
+        .map(|record| record.intent.owner_principal))
+}
+
+/// See [`bootstrap_operation_key`], for a qualification termination.
+pub fn qualification_termination_key(state: &AppState, id: &str) -> Result<Option<String>> {
+    Ok(state
+        .state_store
+        .qualification_termination_operation(id)?
+        .map(|record| record.intent.owner_principal))
+}
+
 /// Exact point read of the one-shot bootstrap operation. An uncertain result
 /// remains uncertain; reading it never authorizes a replacement create.
 pub fn get_bootstrap_source(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<SnapshotBootstrapRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     ensure!(
         lillux::valid_hash(operation_id),
         "bootstrap operation ID is invalid"
     );
-    let record = state
+    state
         .state_store
         .snapshot_bootstrap_operation(operation_id)?
-        .context("bootstrap operation is absent")?;
-    ensure!(
-        record.intent.owner_principal == context.fingerprint,
-        "bootstrap operation belongs to another operator"
-    );
-    Ok(record)
+        .context("bootstrap operation is absent")
 }
 
 /// Observe the exact created source through an authenticated read-only GET.
@@ -436,10 +470,9 @@ pub fn get_bootstrap_source(
 /// durably retained, and neither result grants snapshot upload by itself.
 pub fn observe_bootstrap_source(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<SnapshotBootstrapRecord> {
-    let record = get_bootstrap_source(state, context, operation_id)?;
+    let record = get_bootstrap_source(state, operation_id)?;
     ensure!(
         record.phase == SnapshotBootstrapPhase::OccurrenceBound,
         "bootstrap source is not a timely verified occurrence"
@@ -451,7 +484,7 @@ pub fn observe_bootstrap_source(
         Some(observation) => state
             .state_store
             .bind_snapshot_bootstrap_readiness(&observation),
-        None => get_bootstrap_source(state, context, operation_id),
+        None => get_bootstrap_source(state, operation_id),
     }
 }
 
@@ -525,33 +558,25 @@ fn fetch_bootstrap_source_readiness(
 
 pub fn get_bootstrap_source_termination(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<BootstrapTerminationRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     ensure!(
         lillux::valid_hash(operation_id),
         "bootstrap termination ID is invalid"
     );
-    let record = state
+    state
         .state_store
         .bootstrap_termination_operation(operation_id)?
-        .context("bootstrap termination is absent")?;
-    ensure!(
-        record.intent.owner_principal == context.fingerprint,
-        "bootstrap termination belongs to another operator"
-    );
-    Ok(record)
+        .context("bootstrap termination is absent")
 }
 
 /// One mutation opportunity per exact source occurrence. An ambiguous POST
 /// only permits a later authenticated GET, never another termination POST.
 pub fn terminate_bootstrap_source(
     state: &AppState,
-    context: &HandlerContext,
     bootstrap_operation_id: &str,
 ) -> Result<BootstrapTerminationRecord> {
-    let source = get_bootstrap_source(state, context, bootstrap_operation_id)?;
+    let source = get_bootstrap_source(state, bootstrap_operation_id)?;
     terminate_retained_bootstrap_source(state, source)
 }
 
@@ -755,12 +780,7 @@ pub fn staging_source_ceiling(
 /// Exact, read-only recovery lookup. A lost response to a non-idempotent
 /// provider attempt must be reconciled through its retained operation, never
 /// by issuing another create request.
-pub fn get_operation(
-    state: &AppState,
-    context: &HandlerContext,
-    operation_id: &str,
-) -> Result<RuntimeSnapshotRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
+pub fn get_operation(state: &AppState, operation_id: &str) -> Result<RuntimeSnapshotRecord> {
     ensure!(
         operation_id.len() == 64
             && operation_id
@@ -768,57 +788,38 @@ pub fn get_operation(
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
         "runtime snapshot operation ID is not a canonical SHA-256 digest"
     );
-    let operation = state
+    state
         .state_store
         .runtime_snapshot_operation(operation_id)?
-        .context("runtime snapshot operation is absent")?;
-    ensure!(
-        operation.intent.owner_principal == context.fingerprint,
-        "runtime snapshot operation belongs to another operator"
-    );
-    Ok(operation)
+        .context("runtime snapshot operation is absent")
 }
 
 pub fn get_qualification_operation(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<SnapshotQualificationRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     ensure!(
         lillux::valid_hash(operation_id),
         "qualification operation ID is not a canonical digest"
     );
-    let record = state
+    state
         .state_store
         .snapshot_qualification_operation(operation_id)?
-        .context("snapshot qualification operation is absent")?;
-    ensure!(
-        record.intent.owner_principal == context.fingerprint,
-        "snapshot qualification belongs to another operator"
-    );
-    Ok(record)
+        .context("snapshot qualification operation is absent")
 }
 
 pub fn get_qualification_termination(
     state: &AppState,
-    context: &HandlerContext,
     operation_id: &str,
 ) -> Result<QualificationTerminationRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     ensure!(
         lillux::valid_hash(operation_id),
         "qualification termination ID is not a canonical digest"
     );
-    let record = state
+    state
         .state_store
         .qualification_termination_operation(operation_id)?
-        .context("qualification termination operation is absent")?;
-    ensure!(
-        record.intent.owner_principal == context.fingerprint,
-        "qualification termination belongs to another operator"
-    );
-    Ok(record)
+        .context("qualification termination operation is absent")
 }
 
 /// Create at most one restored Sandbox for the exact retained snapshot.
@@ -846,7 +847,7 @@ fn create_qualification_occurrence_checked(
     qualification_binding_id: &str,
     snapshot_operation_id: &str,
 ) -> Result<SnapshotQualificationRecord> {
-    let source = get_operation(state, context, snapshot_operation_id)?;
+    let source = get_operation(state, snapshot_operation_id)?;
     ensure!(
         source.phase == RuntimeSnapshotPhase::Bound && source.readiness.is_some(),
         "qualification source snapshot is not ready"
@@ -1139,19 +1140,11 @@ fn quarantine_verifier(
 /// qualification or activation grant.
 pub fn verify_qualification_occurrence(
     state: &AppState,
-    context: &HandlerContext,
     qualification_operation_id: &str,
 ) -> Result<RestoredVerifierAttemptRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     crate::hosted_operation::with_qualification_occurrence_contact(
         qualification_operation_id,
-        || {
-            verify_qualification_occurrence_under_contact_gate(
-                state,
-                context,
-                qualification_operation_id,
-            )
-        },
+        || verify_qualification_occurrence_under_contact_gate(state, qualification_operation_id),
     )
 }
 
@@ -1173,18 +1166,15 @@ pub struct QualificationOccurrenceObservation {
 /// bound qualification is running. Claims nothing and changes no journal.
 pub fn observe_qualification_occurrence(
     state: &AppState,
-    context: &HandlerContext,
     qualification_operation_id: &str,
 ) -> Result<QualificationOccurrenceObservation> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let qualified = state
         .state_store
         .snapshot_qualification_operation(qualification_operation_id)?
         .context("snapshot qualification operation is absent")?;
     ensure!(
-        qualified.intent.owner_principal == context.fingerprint
-            && qualified.phase == SnapshotQualificationPhase::OccurrenceBound,
-        "snapshot qualification has no operator-owned bound occurrence"
+        qualified.phase == SnapshotQualificationPhase::OccurrenceBound,
+        "snapshot qualification has no bound occurrence"
     );
     let occurrence = qualified
         .occurrence
@@ -1285,18 +1275,15 @@ fn occurrence_not_running(observation: &QualificationOccurrenceObservation) -> a
 
 fn verify_qualification_occurrence_under_contact_gate(
     state: &AppState,
-    context: &HandlerContext,
     qualification_operation_id: &str,
 ) -> Result<RestoredVerifierAttemptRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     let qualified = state
         .state_store
         .snapshot_qualification_operation(qualification_operation_id)?
         .context("snapshot qualification operation is absent")?;
     ensure!(
-        qualified.intent.owner_principal == context.fingerprint
-            && qualified.phase == SnapshotQualificationPhase::OccurrenceBound,
-        "restored verifier has no operator-owned bound occurrence"
+        qualified.phase == SnapshotQualificationPhase::OccurrenceBound,
+        "restored verifier has no bound occurrence"
     );
     let occurrence = qualified
         .occurrence
@@ -1306,7 +1293,7 @@ fn verify_qualification_occurrence_under_contact_gate(
         !occurrence.contact_deadline_exceeded,
         "restored occurrence was created late"
     );
-    let source = get_operation(state, context, &qualified.intent.snapshot_operation_id)?;
+    let source = get_operation(state, &qualified.intent.snapshot_operation_id)?;
     ensure!(
         source.phase == RuntimeSnapshotPhase::Bound,
         "restored verifier source is not bound"
@@ -2123,16 +2110,14 @@ fn verify_consumer_occurrence_with_callback(
 /// cannot repeat the POST. Provider terminal status is not writer exclusion.
 pub fn terminate_qualification_occurrence(
     state: &AppState,
-    context: &HandlerContext,
     qualification_operation_id: &str,
 ) -> Result<QualificationTerminationRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     crate::hosted_operation::with_qualification_occurrence_contact(
         qualification_operation_id,
         || {
             terminate_qualification_occurrence_under_contact_gate(
                 state,
-                &QualificationTerminationInvocation::Operator(context),
+                &QualificationTerminationInvocation::Operator,
                 qualification_operation_id,
             )
         },
@@ -2163,7 +2148,7 @@ pub fn terminate_consumer_qualification_occurrence_for_callback(
 }
 
 enum QualificationTerminationInvocation<'a> {
-    Operator(&'a HandlerContext),
+    Operator,
     Consumer {
         token: &'a str,
         coordinate: &'a ryeos_external_execution_contract::restored_runtime_measurement::ConsumerRuntimeVerificationCoordinate,
@@ -2180,10 +2165,7 @@ impl QualificationTerminationInvocation<'_> {
         Option<crate::operator_external_content::product_qualification::AuthenticatedConsumerRoot>,
     > {
         match self {
-            Self::Operator(context) => {
-                crate::operator_authority::require_admitted_operator(state, context)?;
-                Ok(None)
-            }
+            Self::Operator => Ok(None),
             Self::Consumer {
                 token,
                 coordinate,
@@ -2206,19 +2188,21 @@ fn terminate_qualification_occurrence_under_contact_gate(
     qualification_operation_id: &str,
 ) -> Result<QualificationTerminationRecord> {
     let admission = invocation.authenticate_consumer(state, qualification_operation_id)?;
+    let qualified = state
+        .state_store
+        .snapshot_qualification_operation(qualification_operation_id)?
+        .context("snapshot qualification operation is absent")?;
+    // An operator call was judged by the service gate against the owner of
+    // this record; a consumer callback must carry the record's own owner.
     let owner = match (invocation, admission.as_ref()) {
-        (QualificationTerminationInvocation::Operator(context), None) => {
-            context.fingerprint.clone()
+        (QualificationTerminationInvocation::Operator, None) => {
+            qualified.intent.owner_principal.clone()
         }
         (QualificationTerminationInvocation::Consumer { .. }, Some(admission)) => {
             admission.purpose().owner_fingerprint.clone()
         }
         _ => anyhow::bail!("qualification termination invocation lost authority"),
     };
-    let qualified = state
-        .state_store
-        .snapshot_qualification_operation(qualification_operation_id)?
-        .context("snapshot qualification operation is absent")?;
     ensure!(
         qualified.intent.owner_principal == owner
             && qualified.phase == SnapshotQualificationPhase::OccurrenceBound,
@@ -2363,12 +2347,8 @@ fn terminate_qualification_occurrence_under_contact_gate(
 /// Observe availability of the exact already-bound provider locator. This is
 /// a read-only provider request and retains only provider readiness; restored
 /// bytes still require independent qualification before activation.
-pub fn observe_readiness(
-    state: &AppState,
-    context: &HandlerContext,
-    operation_id: &str,
-) -> Result<RuntimeSnapshotRecord> {
-    let record = get_operation(state, context, operation_id)?;
+pub fn observe_readiness(state: &AppState, operation_id: &str) -> Result<RuntimeSnapshotRecord> {
+    let record = get_operation(state, operation_id)?;
     ensure!(
         record.phase == RuntimeSnapshotPhase::Bound,
         "snapshot has no bound locator"
@@ -2380,7 +2360,7 @@ pub fn observe_readiness(
         .intent
         .source_bootstrap_operation_id
         .as_deref()
-        .map(|id| get_bootstrap_source(state, context, id))
+        .map(|id| get_bootstrap_source(state, id))
         .transpose()?;
     let binding = if let Some(bootstrap) = &bootstrap {
         state
@@ -2896,7 +2876,7 @@ fn produce_checked(
             bootstrap_operation_id,
             ..
         } => {
-            let bootstrap = get_bootstrap_source(state, context, bootstrap_operation_id)?;
+            let bootstrap = get_bootstrap_source(state, bootstrap_operation_id)?;
             ensure!(
                 bootstrap.phase == SnapshotBootstrapPhase::OccurrenceBound
                     && bootstrap.readiness.is_some()
@@ -3259,7 +3239,6 @@ pub fn continue_staged_create(
     context: &HandlerContext,
     operation_id: &str,
 ) -> Result<RuntimeSnapshotRecord> {
-    crate::operator_authority::require_admitted_operator(state, context)?;
     ensure!(
         lillux::valid_hash(operation_id),
         "snapshot operation ID is invalid"
@@ -3269,12 +3248,11 @@ pub fn continue_staged_create(
         .runtime_snapshot_operation(operation_id)?
         .context("snapshot operation is absent")?;
     ensure!(
-        parent.intent.owner_principal == context.fingerprint
-            && matches!(
-                &parent.intent.source,
-                RuntimeSnapshotSource::BundleMaterialization { .. }
-            ),
-        "snapshot continuation has no owned materialized source"
+        matches!(
+            &parent.intent.source,
+            RuntimeSnapshotSource::BundleMaterialization { .. }
+        ),
+        "snapshot continuation has no materialized source"
     );
     if parent.phase == RuntimeSnapshotPhase::Bound {
         return Ok(parent);
@@ -3288,7 +3266,7 @@ pub fn continue_staged_create(
         .source_bootstrap_operation_id
         .as_deref()
         .context("staged snapshot lost its bootstrap operation")?;
-    let bootstrap = get_bootstrap_source(state, context, bootstrap_id)?;
+    let bootstrap = get_bootstrap_source(state, bootstrap_id)?;
     ensure!(
         bootstrap.phase == SnapshotBootstrapPhase::OccurrenceBound
             && bootstrap.readiness.is_some()

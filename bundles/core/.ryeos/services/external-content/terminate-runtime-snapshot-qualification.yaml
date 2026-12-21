@@ -1,12 +1,14 @@
-# ryeos:signed:2026-12-18T16:24:45Z:739387b6b7aa2a68cb3dbafa4adf4b2b1c89df342974a4d5035c5c40346a0b3f:ed25519.gTynkvE45F4I3l/J9em+w7LEoGVTWefXaMhunriZSHL1OORIhYyvppfAENldJXlS0JKp+iZXyWpCMRaKEmejCQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
+# ryeos:signed:2026-12-21T16:10:53Z:0361ab39634b07d61437b214e4455d92d6026b5313a7687ecfb156d05c81d3aa:ed25519.t6Gi2RaF013TD7eJS8kanc1W5cFZ4lp5lG6p8vk1mgw8JYx/EaGaQqZktYJaVOmv92GGtYOSWxQB3vOv7UX0DQ==:741a8bc609b398aaec0685e5aefb682faf5129a66bd192f888d23bb642c18eea
 kind: service
 endpoint: external-content.terminate-runtime-snapshot-qualification
 owner:
-  none: true
+  record_kind: qualification_operation
+  request_field: qualification_operation_id
+  non_owner_refusal: not_found
 issues_authority: false
 required_caps: ["ryeos.execute.service.external-content/terminate-runtime-snapshot-qualification"]
 schema:
   qualification_operation_id: string
 description: Terminate one exact restored qualification Sandbox; replay observes only and provider terminal status is not guest-writer proof
-# Operator-only: the handler requires the admitted (or local configured) operator.
+# Judged by the one gate: a caller reads or acts on an operation its own identity started, or any with scope any.
 disclosure: {}
