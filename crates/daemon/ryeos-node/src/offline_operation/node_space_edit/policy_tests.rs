@@ -20,7 +20,7 @@ use crate::offline_operation::{deliver, facts, sign, table};
 
 const SECTION: &str = "ingest_ignore";
 const EDITED: &str = "schema: 2\npatterns:\n  - \"*.trace\"\n";
-const LATER: &str = "schema: 2\npatterns:\n  - \"*.trace\"\n  - \"*.tmp\"\n";
+const LATER: &str = "schema: 2\npatterns:\n  - \"*.tmp\"\n  - \"*.trace\"\n";
 const POLICY_APPLY_SCOPE: &str = "ryeos.offline.node.policy-apply";
 
 fn workspace_root() -> PathBuf {
